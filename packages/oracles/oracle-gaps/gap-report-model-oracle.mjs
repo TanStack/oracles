@@ -5211,8 +5211,13 @@ function judge(
       const spun = !r.hang && r.work > callBudget
       const byCount = spun || (r.hang && r.cut === `count`)
       if (r.hang && r.cut === `wall`) wallCut = true
-      // A count that could depend on time kills nothing: a gap.
-      else if (byCount && r.clocked) countGap = true
+      // A count that could depend on time kills nothing: a gap. So does a
+      // built-in cut that an excluded (flaky) test caused: the copy ends
+      // there, as a gap, and a later test of it never kills (register C
+      // 2026-11-24, "Every built-in cut by an excluded test ends the copy as a
+      // gap").
+      else if ((byCount && r.clocked) || ((r.hang || spun) && r.t.flaky))
+        countGap = true
       else if (r.hang || spun)
         builtIn = {
           route: r.hang ? r.route : cutRouteOf(r, callBudget),
