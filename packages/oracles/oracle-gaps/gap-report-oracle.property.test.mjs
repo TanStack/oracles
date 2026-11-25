@@ -7029,9 +7029,6 @@ const required = [
   // passing laws").
   `a failing law left its file's other laws judging`,
   `blocked by a failing law`,
-  // A flaky test's later part spins past the call budget (register C
-  // 2026-11-24): reached only by its constructed history, appended last.
-  `a flaky test's later part spins past the call budget`,
   // The failing law's position, production calls and hook (review of #176,
   // F1 to F4), each entered by its constructed history.
   `a heavy failing law left its file's other laws judging`,
@@ -7603,6 +7600,9 @@ oracleProperty({
     ),
     states: [
       ...required,
+      // Reached only by its own constructed history (appended last, register C
+      // 2026-11-24); no other history enters it.
+      `a flaky test's later part spins past the call budget`,
       ...posixStops,
       ...everyStops,
       `a property test's later run spins into bounded work`,
@@ -12496,10 +12496,13 @@ oracleProperty({
       {
         name: `a flaky test's later part spins past the call budget`,
         enters: [`a flaky test's later part spins past the call budget`],
-        build: (generated) =>
-          soloKill(generated, [
+        // File b: its loops are emitted under the `strict` gate, which holds in
+        // every run; file a's gate holds only under seed 1, so its loops never
+        // run in a fixed-seed check.
+        build: (generated) => ({
+          ...soloKill(generated, [
             {
-              ...judging(`a`, `determinism`, 7),
+              ...judging(`b`, `determinism`, 7),
               fn: 0,
               flaky: true,
               hangs: true,
@@ -12507,8 +12510,10 @@ oracleProperty({
               timerWait: { waitMs: 3000, unref: false },
               then: { route: `case`, input: 5 },
             },
-            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 7), fn: 0 },
           ]),
+          owners: [`b`],
+        }),
       },
     ]),
   },
