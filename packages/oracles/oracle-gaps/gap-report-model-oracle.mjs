@@ -4958,7 +4958,11 @@ function runsOfTests(plan, tests, sites, active) {
         // A test that hangs where another would judge never ends. Without a
         // `pulse` it goes idle (no progress); with one, its timer keeps it busy,
         // so only the backstop cuts it (a wall-clock cut).
-        if (changed && t.hangs)
+        // A flaky test never hangs in the fixture (the emitter gates the hang
+        // on `!flaky`): its later parts still run, and their calls and timers
+        // count toward the copy's budget and idle (M, "An excluded test still
+        // runs").
+        if (changed && t.hangs && !t.flaky)
           return {
             clocked: readsClock(t) || waited,
             rowClocked:
