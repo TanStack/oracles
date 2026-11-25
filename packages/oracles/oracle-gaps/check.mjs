@@ -111,6 +111,20 @@ const cutVerdicts = (row, map = (key) => key) => [
     ...(row?.clocked ? { clocked: true } : {}),
   },
 ]
+// The verdicts a copy wrote before it was cut (capture-setup.mjs recordVerdict,
+// an `early` row). A cut never erases them: a verdict on a reproducible route
+// is a kill (register C 2026-11-24, "A verdict before a cut still kills").
+const earlyVerdictsOf = (capture, belongs = () => true) =>
+  !existsSync(capture)
+    ? []
+    : captureLines(capture, { partial: true })
+        .filter((line) => line.includes(`"early":true`))
+        .map((line) => JSON.parse(line))
+        .filter(belongs)
+        .map((row) => ({
+          test: row.key.split(` > `).slice(1).join(` > `),
+          ...row.verdict,
+        }))
 // The least call budget a copy gets (capture-setup.mjs): mutation-helper calls
 // in one test before it counts as a loop that never ends. A file's budget is
 // a hundred times the most calls any of its unmutated tests made, if more.
@@ -1026,12 +1040,14 @@ export default async (env) => {
       running.catch(() => undefined)
       forceCancel(context)
       span(`run`, started, { ...profiled, timedOut: true })
+      const earlyVerdicts = earlyVerdictsOf(capture)
       rmSync(capture, { force: true })
       return {
         file,
         timedOut: true,
         seconds,
         cause: spun ? `spin` : `backstop`,
+        earlyVerdicts,
         ...(spun
           ? { builtIn: cutVerdicts(JSON.parse(spun)), spin: true, spunBy }
           : {}),
@@ -1386,7 +1402,14 @@ export default async (env) => {
               cutRows.set(copy, row)
               if (row.key) spunBy.set(copy, row.key)
             }
-            if (copy && !row.closed && !row.idle && !row.spin && !row.started)
+            if (
+              copy &&
+              !row.closed &&
+              !row.idle &&
+              !row.spin &&
+              !row.started &&
+              !row.early
+            )
               rows.get(copy).push(row)
           }
         return rows
@@ -1460,6 +1483,9 @@ export default async (env) => {
           }),
           timedOutAt: current,
           cause: cutCause,
+          earlyVerdicts: earlyVerdictsOf(capture, (row) =>
+            posix(row.key ?? ``).startsWith(`${copies[current]} > `),
+          ),
           ...(cutCause === `backstop`
             ? {}
             : {
@@ -2067,6 +2093,7 @@ export default async (env) => {
             timedOut: true,
             seconds: hung.limitMs / 1000,
             cause: batch.cause,
+            earlyVerdicts: batch.earlyVerdicts,
             ...(batch.builtIn ? { builtIn: batch.builtIn } : {}),
           },
           batch.inputs[batch.timedOutAt],

@@ -860,12 +860,26 @@ if (!proto[WRAPPED]) {
 // oracles judge (transitional; check.mjs), with the route active when it
 // failed.
 function recordAssertion() {
-  verdicts.set(`(unnamed)\u0000${route}`, {
+  recordVerdict(`(unnamed)\u0000${route}`, {
     property: currentFile,
     law: `(unnamed)`,
     checkpoint: `assertion`,
     route,
   })
+}
+// A verdict is kept on its test's row, written at the test's end, and also
+// written at once as an `early` row. A cut copy may never end its test (a
+// backstop, or a loop whose budget throw the test's own code swallows), and
+// then its row is never written. The early row keeps the verdict, which is a
+// kill when its route is reproducible: a later cut never erases it (register C
+// 2026-11-24, "A verdict before a cut still kills"; check.mjs `earlyOf`).
+function recordVerdict(key, value) {
+  verdicts.set(key, value)
+  if (state.capture && inTest)
+    appendFileSync(
+      state.capture,
+      `${JSON.stringify({ file: thisFile, early: true, key: testKey(currentTask), verdict: value })}\n`,
+    )
 }
 
 // A mutant run may stop at its first kill (maintainer decision,
@@ -891,7 +905,7 @@ globalThis.__oracleVerdict = ({ property, law, checkpoint }) => {
   // A verdict carries the route active when it fired, so a test that runs
   // several campaigns is attributed per campaign.
   const key = `${property}\u0000${law}\u0000${checkpoint}\u0000${route}`
-  verdicts.set(key, { property, law, checkpoint, route })
+  recordVerdict(key, { property, law, checkpoint, route })
 }
 // The route the framework registered for the current test (index.mjs routeOf).
 let route

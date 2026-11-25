@@ -93,6 +93,16 @@ export function outcomeOf(
           verdicts: [{ law: BUILT_IN[unit.cause], route }],
         })
       }
+      // A verdict the copy recorded before its cut keeps its kill: a cut never
+      // erases a verdict that was already observed (register C 2026-11-24).
+      for (const v of unit.earlyVerdicts ?? []) {
+        const route = routeOf(v.route)
+        failures.push({
+          test: v.test ?? `(unnamed test)`,
+          route,
+          verdicts: [{ ...v, route }],
+        })
+      }
       continue
     }
     const rows = new Map(unit.rows)
