@@ -5480,7 +5480,10 @@ function blockingOf(plan) {
             ? {
                 test: first,
                 error: FAILING_ERROR,
-                replayed: owner ? [FAILING_LAW] : undefined,
+                // Every failing oracle file prints a replay of its first
+                // failed test, in path order (stream.mjs), so the first such
+                // file's replay is the baseline's (law 3).
+                replayed: [FAILING_LAW],
               }
             : {
                 test: first,
