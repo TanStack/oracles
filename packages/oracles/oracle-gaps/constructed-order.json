@@ -123,6 +123,7 @@
     "a property test's count cut lands in its first part after a run with no positive n",
     "a slow kill after a 22 s wait, past the old backstop",
     "a later owner's kill joined before an earlier owner's hang under four contexts",
-    "a failing law's spin beside a clocked spin in another file is blocked"
+    "a failing law's spin beside a clocked spin in another file is blocked",
+    "a flaky test's later part spins past the call budget"
   ]
 }

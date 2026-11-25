@@ -4158,6 +4158,16 @@ async function driver(plan, observe) {
       )
     )
       states.add(`a failing law that spins under a mutant cut its copy`)
+    // A flaky test's later part spins past the call budget: its calls count
+    // toward the copy's budget (M, "An excluded test still runs"), so the cut
+    // by count is a gap, `indeterminate` (register C 2026-11-24).
+    if (
+      plan.tests.some((t) => t.flaky && t.loops > 0 && t.then) &&
+      cli.mutants.some(
+        (m) => m.source === SOURCE && m.outcome === `indeterminate`,
+      )
+    )
+      states.add(`a flaky test's later part spins past the call budget`)
     // A refused run's output is recorded with its scratch paths named, and
     // this package lies inside the CLI's directory: the case in which the
     // naming order decides whether a random name stays in the trace. The
@@ -7019,6 +7029,9 @@ const required = [
   // passing laws").
   `a failing law left its file's other laws judging`,
   `blocked by a failing law`,
+  // A flaky test's later part spins past the call budget (register C
+  // 2026-11-24): reached only by its constructed history, appended last.
+  `a flaky test's later part spins past the call budget`,
   // The failing law's position, production calls and hook (review of #176,
   // F1 to F4), each entered by its constructed history.
   `a heavy failing law left its file's other laws judging`,
@@ -8971,14 +8984,12 @@ oracleProperty({
                 // verdict test judges (M, "An excluded test still runs"). The
                 // override is per test, so the history still takes back.
                 tests: [
-                  ...generated.tests
-                    .slice(0, 4)
-                    .map((t) => ({
-                      ...t,
-                      hangs: false,
-                      loops: 0,
-                      timerWait: null,
-                    })),
+                  ...generated.tests.slice(0, 4).map((t) => ({
+                    ...t,
+                    hangs: false,
+                    loops: 0,
+                    timerWait: null,
+                  })),
                   { ...judging(`b`, `fixed seed`, 7), fn: 0 },
                 ],
               }
@@ -12474,6 +12485,30 @@ oracleProperty({
           failingLawCalls: `once`,
           failingLawSpins: true,
         }),
+      },
+      // A flaky test's later part spins past the call budget (M, "An excluded
+      // test still runs"; register C 2026-11-24, "Every built-in cut by an
+      // excluded test ends the copy as a gap"). The test's first part is a
+      // 19,999-call loop and its wait, then its second part is one more. Under
+      // the mutant the two parts make about 120,000 calls, past the 100,000
+      // budget, so the copy is cut by count inside the flaky test, and the
+      // kill test after it never runs: a gap, `indeterminate`, not a kill.
+      {
+        name: `a flaky test's later part spins past the call budget`,
+        enters: [`a flaky test's later part spins past the call budget`],
+        build: (generated) =>
+          soloKill(generated, [
+            {
+              ...judging(`a`, `determinism`, 7),
+              fn: 0,
+              flaky: true,
+              hangs: true,
+              loops: 19_999,
+              timerWait: { waitMs: 3000, unref: false },
+              then: { route: `case`, input: 5 },
+            },
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+          ]),
       },
     ]),
   },
