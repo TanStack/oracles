@@ -8965,8 +8965,20 @@ oracleProperty({
                 // A drawn `spinData` would make file b's verdict test spin
                 // where it would judge, so its kill could not happen.
                 spinData: false,
+                // The base's kept tests never hang and never spend their calls
+                // on a loop or a timer: a drawn hang or loop in a flaky test
+                // would cut the copy by count or by state before file b's
+                // verdict test judges (M, "An excluded test still runs"). The
+                // override is per test, so the history still takes back.
                 tests: [
-                  ...generated.tests.slice(0, 4),
+                  ...generated.tests
+                    .slice(0, 4)
+                    .map((t) => ({
+                      ...t,
+                      hangs: false,
+                      loops: 0,
+                      timerWait: null,
+                    })),
                   { ...judging(`b`, `fixed seed`, 7), fn: 0 },
                 ],
               }
