@@ -5442,6 +5442,11 @@ const failingLawTarget = (plan) =>
  * under the config the run loaded: a config that only `--config` names, too
  * (F12 with law 3).
  */
+// Whether a file owns some function of the plan (static call tree, ownersOf).
+const ownsAnyFunction = (plan, file) => {
+  const ownedBy = ownersOf(plan)
+  return plan.functions.some((fn) => [...ownedBy(fn.id)].includes(file))
+}
 function blockingOf(plan) {
   if (plan.fault === `setupThrows`)
     return [
@@ -5480,10 +5485,12 @@ function blockingOf(plan) {
             ? {
                 test: first,
                 error: FAILING_ERROR,
-                // Every failing oracle file prints a replay of its first
-                // failed test, in path order (stream.mjs), so the first such
-                // file's replay is the baseline's (law 3).
-                replayed: [FAILING_LAW],
+                // A failing owner's replay runs its failing test (law 3): a
+                // failing file that owns a function prints it, in path order.
+                // A failing file that owns nothing prints none.
+                replayed: ownsAnyFunction(plan, file)
+                  ? [FAILING_LAW]
+                  : undefined,
               }
             : {
                 test: first,
