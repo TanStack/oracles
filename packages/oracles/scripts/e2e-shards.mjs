@@ -535,9 +535,6 @@ export const shards = {
     `fixed seed 20261105: a failing law's spin in one owner file blocks a passing kill in another`,
     `random seed: a failing law's spin in one owner file blocks a passing kill in another`,
     `determinism: constructed history: a failing law's spin in one owner file blocks a passing kill in another`,
-    `fixed seed 20261105: a flaky test's later part spins past the call budget`,
-    `random seed: a flaky test's later part spins past the call budget`,
-    `determinism: constructed history: a flaky test's later part spins past the call budget`,
   ],
 }
 
