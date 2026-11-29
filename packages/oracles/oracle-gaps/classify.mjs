@@ -96,6 +96,10 @@ export function outcomeOf(
       // A verdict the copy recorded before its cut keeps its kill: a cut never
       // erases a verdict that was already observed (register C 2026-11-24).
       for (const v of unit.earlyVerdicts ?? []) {
+        // A test left out of judging never judges, before a cut or after one
+        // (An excluded test still runs, M 2026-11-23).
+        // The copy's record names the copy's file, so the key is the owner's.
+        if (nondeterministic.has(`${unit.file} > ${v.test}`)) continue
         const route = routeOf(v.route)
         failures.push({
           test: v.test ?? `(unnamed test)`,
