@@ -208,7 +208,7 @@ export function baselineLines(files, config, platform = process.platform) {
           `baseline`,
           `fail ${name}: ${tests.length === 0 ? `did not load` : `failed outside its tests`}: ${codeSpan(escapeControls(failure.split(`\n`)[0]))}`,
         ),
-        ...replayLines([...vitest, file], platform),
+        ...(replays ? replayLines([...vitest, file], platform) : []),
       ]
     const message = first.message ?? ``
     return [
