@@ -26,10 +26,20 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { packedShards } from './ci-packed-shards.mjs'
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
 const anyOf = (names) => `(?:${names.map(escape).join(`|`)})`
 const rest = Symbol(`rest`)
+// A partition's shards as packed from CI's measured durations
+// (scripts/pack-shards-from-ci.mjs writes ci-packed-shards.mjs).
+const packed = (partition) =>
+  Object.fromEntries(
+    Object.entries(packedShards[partition]).map(([shard, names]) => [
+      shard,
+      anyOf(names),
+    ]),
+  )
 
 // The self-oracle's test names, split by the start of the name after its
 // kind (`determinism: fixed history: `, `fixed history: `, `calibration: `):
@@ -642,190 +652,30 @@ export const partitions = {
   // The end-to-end gap oracle's random units, which every pull request runs
   // (maintainer decision CI-1; v21.2 P4, R26): each run draws a fresh
   // campaign seed, and a failing unit prints its replay line and its
-  // history. 87 units, packed longest first into four shards of 560 s of
-  // weight. Under the 12 measured seeds the worst shard is 475 s of tests,
-  // about 8.4 minutes a job. Three shards were too few: under seed
-  // 1047281476 one took 570 s of tests and its job 10:00 (run 44221410343).
-  // CI's random units do not shrink (GAP_E2E_SHRINKS=0, pr.yml), so a
-  // failing seed's job takes about its passing time.
-  // Weights (merged with main at 9881146, #131): each unit weighs the larger
-  // of its longest CI time in runs 44200775802, 44216367366, 44221410343 and
-  // 44225053167 and its longest passing time on the Arca pool at 7e0d436
-  // (tags r90e-*; and r90b-* at 7418dcc) times the median CI/Arclet ratio of
-  // its kind (1.22). A packing is judged by its worst shard under each measured
-  // seed (CI as measured, Arclet times the ratio), against the maintainer's
-  // decision "Pack CI jobs to about 9 min" (2026-11-17; P12: never over 10).
+  // history. The shards are packed longest-first from the durations CI
+  // measured (scripts/pack-shards-from-ci.mjs, scripts/ci-durations.json), so
+  // each job is predicted under the maintainer's decision "Pack CI jobs to
+  // about 9 min" (2026-11-17; P12: never over 10). A unit's cost follows its
+  // seed, so each unit takes its longest time across the runs. CI's random
+  // units do not shrink (GAP_E2E_SHRINKS=0, pr.yml).
   'oracle-gaps-random': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-oracle`],
     suite: `oracle-gaps.report`,
     select: `random seed: `,
     // Every name is checked against the listed tests (partitionErrors).
     exactNames: true,
-    shards: {
-      // 387 s of measured weight (CI run 45339396414).
-      1: anyOf([
-        `a .ts config in a package with no module type that calls require`,
-        `a backstop cut ends the copies ahead of a later kill`,
-        `a config whose plugin loads test files with a sync read`,
-        `a copy waiting on an unref'd timer`,
-        `a daemon check with the default output directory`,
-        `a declaration fault: brokenOwner`,
-        `a declaration fault: configNull`,
-        `a declaration fault: missingSource`,
-        `a declaration fault: outsideSource`,
-        `a module data mutant whose owner file holds no plan test`,
-        `a property test's count cut lands in its first part after a run with no positive n`,
-        `a slow kill after a 16 s wait`,
-        `a spin after a short async read`,
-        `a start refuses a stale claim`,
-        `a start refuses an empty claim`,
-        `a stop before the CLI starts, after a stopped check`,
-        `a stop by SIGTERM as the CLI starts`,
-        `a stream log lost after its note, then stopped`,
-        `a supervised child exits when its supervisor is killed`,
-        `a test edits the helper it read, during a check through the daemon`,
-        `an authored mutant whose owner hangs`,
-        `an edit that changed the cold result after a hang replaced the only context`,
-        `an edit to data a test reads through fs (promise)`,
-        `two starts race for a stale claim`,
-      ]),
-      // 387 s of measured weight (CI run 45339396414).
-      2: anyOf([
-        `a capture row read while the worker wrote it`,
-        `a check through the daemon that works past the bound`,
-        `a clocked owner beside a counted one under the work budget`,
-        `a config whose test root is a subdirectory that holds the tests`,
-        `a daemon check with the default output directory, unsupervised`,
-        `a declaration fault: configNoDefault`,
-        `a declaration fault: configThrows`,
-        `a kill past the work budget in a later owner`,
-        `a lazy module loaded before a hang in the same batch`,
-        `a property test's later run spins into bounded work`,
-        `a slow but healthy warm-up`,
-        `a slow kill after a 22 s wait, past the old backstop`,
-        `a start refuses a dangling claim`,
-        `a test edits the data it read, during a check through the daemon`,
-        `an ambiguous authored mutant`,
-        `an authored mutant whose owner spins`,
-        `an edit to data a test reads through fs (callback)`,
-        `an edit to data that only a spun copy reads`,
-        `an unchanged check through the daemon while a test reads a source through fs`,
-        `every outcome class, the abort stop`,
-        `every outcome class, the warm stop`,
-        `ordinary tests left out by default`,
-        `test.projects in a parent's config`,
-      ]),
-      // 387 s of measured weight (CI run 45339396414).
-      3: anyOf([
-        `a check abandoned while a context warms in place of a cut one`,
-        `a check whose daemon stops answering`,
-        `a config fault in a run that owns nothing`,
-        `a config that --config names`,
-        `a config whose test root holds no test file`,
-        `a copy waiting on a pipe it opened`,
-        `a copy waiting on a timer`,
-        `a declaration fault: apiLessTypescript`,
-        `a declaration fault: configSyntax`,
-        `a failing owner under a config that --config names`,
-        `a heavy test that reads the clock after its work`,
-        `a load failure beside a hang`,
-        `a module data mutant judged past nondeterministic plan tests`,
-        `a package whose parent directory has its config`,
-        `a reset check after its warm daemon was replaced`,
-        `a run after a killed CLI`,
-        `a run with eleven contexts`,
-        `a second daemon check of the budget witness`,
-        `a start refuses an unreadable claim`,
-        `a stop as the CLI starts`,
-        `a value change at a ?. read and at a return`,
-        `an edit sequence through the daemon`,
-        `an edit to data a test reads through fs (statDir)`,
-      ]),
-      // 387 s of measured weight (CI run 45339396414).
-      4: anyOf([
-        `a clocked copy that spins`,
-        `a config whose test root is above the package`,
-        `a daemon pause that cannot engage`,
-        `a daemon start slower than the bound`,
-        `a declaration fault: badEntry`,
-        `a declaration fault: brokenVitest`,
-        `a declaration fault: nonLiteral`,
-        `a failing owner under its parent's config`,
-        `a later owner's test listed first beside an earlier owner's hang`,
-        `a package with no config`,
-        `a probe branch under a generated test's work bound`,
-        `a refused run beside the CLI's directory, under a name that extends it`,
-        `a stop before the CLI starts`,
-        `a stream log lost after its note, then completed`,
-        `a stream log lost after its note, then stopped, unsupervised`,
-        `a stream log that cannot be written`,
-        `a supervised check with no ps on its PATH`,
-        `an awaiting config in a package with no module type`,
-        `an edit during a check through the daemon`,
-        `an edit sequence over the witness module, the second half`,
-        `an edit to a module that only mutated runs load`,
-        `an edit to data a test reads through fs (sync)`,
-        `an unchanged check through the daemon under a config's pre plugin`,
-        `two batches each read a capture row while its worker wrote it`,
-        `two runs on one output directory`,
-      ]),
-      // 387 s of measured weight (CI run 45339396414).
-      5: anyOf([
-        `generated`,
-        `a .cjs config that calls require`,
-        `a ?. read of an object absent only at load`,
-        `a batch whose run rejects`,
-        `a config whose test root is a symbolic link`,
-        `a copy beside the runner's pending timer`,
-        `a copy beside the runner's pending write`,
-        `a declaration fault: noTypescript`,
-        `a declaration fault: projects`,
-        `a declaration fault: setupThrows`,
-        `a declaration fault: setupThrows, then the abort stop`,
-        `a flaky owner's loop calls under the call budget`,
-        `a hang in a file whose test does a short read`,
-        `a heavy test that reads the clock first`,
-        `a later owner's kill joined before an earlier owner's hang under four contexts`,
-        `a slow owner's kill and another owner's kill`,
-        `a stale authored mutant and a reformat`,
-        `a stop with the default output directory`,
-        `an edit sequence over the witness module, the first half`,
-        `an edit to data that only a copy spun alone reads`,
-        `an unsupervised run stopped after its note`,
-        `every outcome class`,
-        `two authored mutants`,
-        `a failing law beside its file's passing laws`,
-        `a failing law in a file that owns no function prints no replay`,
-        `a failing afterAll in a file that owns no function prints no replay`,
-        `a heavy failing law at the start of its file, beside a passing law`,
-        `a failing beforeAll around a law`,
-        `a failing afterAll around a law that calls production`,
-        `a failing law that spins under a mutant before a passing law`,
-        `module data that only the failing owner's passing pair judges`,
-        `a failing law's spin beside a clocked spin in another file is blocked`,
-        `a failing law's spin in one owner file blocks a passing kill in another`,
-      ]),
-    },
+    // Packed from the durations CI measured (scripts/ci-durations.json),
+    // by scripts/pack-shards-from-ci.mjs.
+    shards: packed('oracle-gaps-random'),
   },
   // The end-to-end gap oracle's determinism units, which every pull request
   // runs, in blocking jobs (the maintainer's decision "#90 job stays
   // blocking", 2026-11-16; v21.2 R55 (a)). Each unit runs one history twice
   // and compares the two traces: results and fixed lines, not the heartbeats,
-  // which are progress (maintainer decision, 2026-11-14; v21.2 R52). 89
-  // units. Six shards hold 490 s of measured weight each, and the seventh
-  // (`rest`) the remaining 317 s and the untimed units. The weights are the
-  // mean of each unit's time in two CI runs at a1e1c140 and 4626959b (the
-  // per-backstop limit in place); the runs' job sums differed by about 10%.
-  // The witness module's edit sequence runs as two halves,
-  // where the whole took 344 to 364 s on an Arclet (#106). Every unit is in
-  // a shard: the daemon edit sequence (#92, fixed by #126) passed 4 of 4 and
-  // the daemon pause that cannot engage (#105) 6 of 6 on this branch.
-  // Weights (merged with main at 9881146, #131): each unit weighs the larger
-  // of its longest CI time in runs 44200775802, 44216367366, 44221410343 and
-  // 44225053167 and its longest passing time on the Arca pool at 7e0d436
-  // (tags r90e-*; and r90b-* at 7418dcc) times the median CI/Arclet ratio of
-  // its kind (1.58). A packing is judged by its worst shard under each measured
-  // seed (CI as measured, Arclet times the ratio), against the maintainer's
+  // which are progress (maintainer decision, 2026-11-14; v21.2 R52). The
+  // witness module's edit sequence runs as two halves (#106). The shards are
+  // packed longest-first from the durations CI measured
+  // (scripts/pack-shards-from-ci.mjs, scripts/ci-durations.json), against the
   // decision "Pack CI jobs to about 9 min" (2026-11-17; P12: never over 10).
   'oracle-gaps-determinism': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-oracle`],
@@ -833,172 +683,9 @@ export const partitions = {
     select: `determinism: `,
     // Every name is checked against the listed tests (partitionErrors).
     exactNames: true,
-    shards: {
-      // ~6.8 min of CI weight (pool durations x 1.65).
-      1: anyOf([
-        `constructed history: a .cjs config that calls require`,
-        `constructed history: a declaration fault: configNoDefault`,
-        `constructed history: a failing owner under a config that --config names`,
-        `constructed history: a load failure beside a hang`,
-        `constructed history: a property test's count cut lands in its first part after a run with no positive n`,
-        `constructed history: a run with eleven contexts`,
-        `constructed history: a stale authored mutant and a reformat`,
-        `constructed history: a start refuses a stale claim`,
-        `constructed history: a stop by SIGTERM as the CLI starts`,
-        `constructed history: a supervised child exits when its supervisor is killed`,
-        `constructed history: an authored mutant whose owner hangs`,
-      ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
-      2: anyOf([
-        `constructed history: a backstop cut ends the copies ahead of a later kill`,
-        `constructed history: a config fault in a run that owns nothing`,
-        `constructed history: a config whose test root is a subdirectory that holds the tests`,
-        `constructed history: a daemon check with the default output directory, unsupervised`,
-        `constructed history: a declaration fault: nonLiteral`,
-        `constructed history: a declaration fault: setupThrows`,
-        `constructed history: a failing owner under its parent's config`,
-        `constructed history: a flaky owner's loop calls under the call budget`,
-        `constructed history: a start refuses an empty claim`,
-        `constructed history: an ambiguous authored mutant`,
-        `constructed history: an edit to data that only a copy spun alone reads`,
-        `constructed history: an unchanged check through the daemon while a test reads a source through fs`,
-        `constructed history: every outcome class`,
-      ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
-      3: anyOf([
-        `constructed history: a .ts config in a package with no module type that calls require`,
-        `constructed history: a check through the daemon that works past the bound`,
-        `constructed history: a check whose daemon stops answering`,
-        `constructed history: a copy waiting on an unref'd timer`,
-        `constructed history: a daemon start slower than the bound`,
-        `constructed history: a declaration fault: outsideSource`,
-        `constructed history: a later owner's kill joined before an earlier owner's hang under four contexts`,
-        `constructed history: a module data mutant whose owner file holds no plan test`,
-        `constructed history: a second daemon check of the budget witness`,
-        `constructed history: a stream log lost after its note, then stopped`,
-        `constructed history: a stream log that cannot be written`,
-        `constructed history: a value change at a ?. read and at a return`,
-        `constructed history: every outcome class, the warm stop`,
-        `constructed history: ordinary tests left out by default`,
-        `constructed history: two authored mutants`,
-      ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
-      4: anyOf([
-        `constructed history: a clocked copy that spins`,
-        `constructed history: a heavy test that reads the clock after its work`,
-        `constructed history: a module data mutant judged past nondeterministic plan tests`,
-        `constructed history: a package whose parent directory has its config`,
-        `constructed history: a package with no config`,
-        `constructed history: a slow but healthy warm-up`,
-        `constructed history: a start refuses a dangling claim`,
-        `constructed history: a stop as the CLI starts`,
-        `constructed history: an edit during a check through the daemon`,
-        `constructed history: an edit sequence over the witness module, the second half`,
-        `constructed history: an edit to data a test reads through fs (statDir)`,
-        `constructed history: an unsupervised run stopped after its note`,
-        `constructed history: test.projects in a parent's config`,
-        `constructed history: two batches each read a capture row while its worker wrote it`,
-      ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
-      5: anyOf([
-        `constructed history: a ?. read of an object absent only at load`,
-        `constructed history: a clocked owner beside a counted one under the work budget`,
-        `constructed history: a config whose plugin loads test files with a sync read`,
-        `constructed history: a copy waiting on a timer`,
-        `constructed history: a declaration fault: missingSource`,
-        `constructed history: a declaration fault: projects`,
-        `constructed history: a failing law that spins under a mutant before a passing law`,
-        `constructed history: a later owner's test listed first beside an earlier owner's hang`,
-        `constructed history: a probe branch under a generated test's work bound`,
-        `constructed history: a stop before the CLI starts, after a stopped check`,
-        `constructed history: a stop with the default output directory`,
-        `constructed history: an edit that changed the cold result after a hang replaced the only context`,
-        `constructed history: an edit to data a test reads through fs (promise)`,
-        `constructed history: two starts race for a stale claim`,
-        `generated 0`,
-      ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
-      6: anyOf([
-        `constructed history: a batch whose run rejects`,
-        `constructed history: a check abandoned while a context warms in place of a cut one`,
-        `constructed history: a config whose test root is above the package`,
-        `constructed history: a declaration fault: configNull`,
-        `constructed history: a declaration fault: setupThrows, then the abort stop`,
-        `constructed history: a failing law in a file that owns no function prints no replay`,
-        `constructed history: a hang in a file whose test does a short read`,
-        `constructed history: a heavy failing law at the start of its file, beside a passing law`,
-        `constructed history: a refused run beside the CLI's directory, under a name that extends it`,
-        `constructed history: a test edits the helper it read, during a check through the daemon`,
-        `constructed history: an authored mutant whose owner spins`,
-        `constructed history: an edit sequence through the daemon`,
-        `constructed history: an edit to a module that only mutated runs load`,
-      ]),
-      // ~9.3 min of CI weight (pool durations x 1.65).
-      7: anyOf([
-        `constructed history: a config that --config names`,
-        `constructed history: a copy beside the runner's pending write`,
-        `constructed history: a declaration fault: apiLessTypescript`,
-        `constructed history: a declaration fault: noTypescript`,
-        `constructed history: a failing afterAll around a law that calls production`,
-        `constructed history: a failing law beside its file's passing laws`,
-        `constructed history: a failing law's spin beside a clocked spin in another file is blocked`,
-        `constructed history: a failing law's spin in one owner file blocks a passing kill in another`,
-        `constructed history: a heavy test that reads the clock first`,
-        `constructed history: a reset check after its warm daemon was replaced`,
-        `constructed history: a start refuses an unreadable claim`,
-        `constructed history: a supervised check with no ps on its PATH`,
-        `constructed history: an edit sequence over the witness module, the first half`,
-        `fixed history: a module array mutant judged past nondeterministic plan tests under a daemon pause`,
-      ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
-      8: anyOf([
-        `constructed history: a config whose test root is a symbolic link`,
-        `constructed history: a copy beside the runner's pending timer`,
-        `constructed history: a declaration fault: brokenOwner`,
-        `constructed history: a declaration fault: brokenVitest`,
-        `constructed history: a declaration fault: configThrows`,
-        `constructed history: a failing afterAll in a file that owns no function prints no replay`,
-        `constructed history: a lazy module loaded before a hang in the same batch`,
-        `constructed history: a run after a killed CLI`,
-        `constructed history: a slow kill after a 16 s wait`,
-        `constructed history: a stop before the CLI starts`,
-        `constructed history: an edit to data that only a spun copy reads`,
-        `constructed history: an unchanged check through the daemon under a config's pre plugin`,
-        `constructed history: two runs on one output directory`,
-      ]),
-      // ~4.3 min of CI weight (pool durations x 1.65).
-      9: anyOf([
-        `constructed history: a config whose test root holds no test file`,
-        `constructed history: a daemon pause that cannot engage`,
-        `constructed history: a declaration fault: badEntry`,
-        `constructed history: a kill past the work budget in a later owner`,
-        `constructed history: a property test's later run spins into bounded work`,
-        `constructed history: a stream log lost after its note, then stopped, unsupervised`,
-        `constructed history: an awaiting config in a package with no module type`,
-        `constructed history: an edit to data a test reads through fs (sync)`,
-        `constructed history: every outcome class, the abort stop`,
-        `constructed history: module data that only the failing owner's passing pair judges`,
-        `fixed history: a filed base whose owner reads an absent object through ?.`,
-        `fixed history: a module boolean flip judged past a console test`,
-        `generated 2`,
-      ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
-      10: anyOf([
-        `constructed history: a capture row read while the worker wrote it`,
-        `constructed history: a copy waiting on a pipe it opened`,
-        `constructed history: a daemon check with the default output directory`,
-        `constructed history: a declaration fault: configSyntax`,
-        `constructed history: a failing beforeAll around a law`,
-        `constructed history: a slow kill after a 22 s wait, past the old backstop`,
-        `constructed history: a slow owner's kill and another owner's kill`,
-        `constructed history: a spin after a short async read`,
-        `constructed history: a stream log lost after its note, then completed`,
-        `constructed history: a test edits the data it read, during a check through the daemon`,
-        `constructed history: an edit to data a test reads through fs (callback)`,
-        `fixed history: a module object field-drop judged past a console test`,
-        `generated 1`,
-      ]),
-    },
+    // Packed from the durations CI measured (scripts/ci-durations.json),
+    // by scripts/pack-shards-from-ci.mjs.
+    shards: packed('oracle-gaps-determinism'),
   },
   'oracle-gaps-static-windows': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-static`],
@@ -1207,171 +894,11 @@ export const partitions = {
     previously: `fixed seed`,
     // Every name is checked against the listed tests (partitionErrors).
     exactNames: true,
-    // Windows runs on its own partition, in ten shards sized by the measured
-    // durations (review of #73, P12): the heaviest tests each have a shard of
-    // their own, and the rest are dealt out longest-first. Each shard's pattern
-    // stays short: cmd.exe limits the command line.
-    shards: {
-      // 240 s of measured weight (CI run 45376762468, Windows).
-      1: anyOf([
-        `a property test's count cut lands in its first part after a run with no positive n`,
-      ]),
-      // 239 s of measured weight (CI run 45376762468, Windows).
-      2: anyOf([`a property test's later run spins into bounded work`]),
-      // 236 s of measured weight (CI run 45376762468, Windows).
-      3: anyOf([
-        `a config that --config names`,
-        `a config whose test root holds no test file`,
-        `a declaration fault: setupThrows, then the abort stop`,
-        `a failing law that spins under a mutant before a passing law`,
-        `a start refuses a dangling claim`,
-        `a start refuses an empty claim`,
-        `every outcome class`,
-      ]),
-      // 235 s of measured weight (CI run 45376762468, Windows).
-      4: anyOf([
-        `a config whose test root is a subdirectory that holds the tests`,
-        `a declaration fault: missingSource`,
-        `a declaration fault: outsideSource`,
-        `a hang in a file whose test does a short read`,
-        `a module data mutant judged past nondeterministic plan tests`,
-        `a package with no config`,
-        `a start refuses a stale claim`,
-        `a stream log lost after its note, then completed`,
-        `a value change at a ?. read and at a return`,
-        `an awaiting config in a package with no module type`,
-        `an edit sequence over the witness module, the second half`,
-        `an edit to a module that only mutated runs load`,
-      ]),
-      // 236 s of measured weight (CI run 45376762468, Windows).
-      5: anyOf([
-        `a ?. read of an object absent only at load`,
-        `a check abandoned while a context warms in place of a cut one`,
-        `a config fault in a run that owns nothing`,
-        `a config whose plugin loads test files with a sync read`,
-        `a copy beside the runner's pending write`,
-        `a declaration fault: configNull`,
-        `a declaration fault: noTypescript`,
-        `a declaration fault: projects`,
-        `a failing afterAll around a law that calls production`,
-        `a failing owner under its parent's config`,
-        `a slow but healthy warm-up`,
-        `a stale authored mutant and a reformat`,
-        `an ambiguous authored mutant`,
-        `an edit to data a test reads through fs (callback)`,
-        `an unsupervised run stopped after its note`,
-      ]),
-      // 236 s of measured weight (CI run 45376762468, Windows).
-      6: anyOf([
-        `a capture row read while the worker wrote it`,
-        `a copy beside the runner's pending timer`,
-        `a declaration fault: brokenVitest`,
-        `a declaration fault: configNoDefault`,
-        `a failing owner under a config that --config names`,
-        `a heavy test that reads the clock first`,
-        `a later owner's test listed first beside an earlier owner's hang`,
-        `a probe branch under a generated test's work bound`,
-        `a slow owner's kill and another owner's kill`,
-        `a stop before the CLI starts`,
-        `a stop before the CLI starts, after a stopped check`,
-        `a stream log lost after its note, then stopped`,
-        `an edit that changed the cold result after a hang replaced the only context`,
-        `an edit to data a test reads through fs (statDir)`,
-        `two runs on one output directory`,
-      ]),
-      // 236 s of measured weight (CI run 45376762468, Windows).
-      7: anyOf([
-        `a backstop cut ends the copies ahead of a later kill`,
-        `a clocked owner beside a counted one under the work budget`,
-        `a config whose test root is a symbolic link`,
-        `a declaration fault: apiLessTypescript`,
-        `a declaration fault: brokenOwner`,
-        `a declaration fault: configThrows`,
-        `a flaky owner's loop calls under the call budget`,
-        `a heavy failing law at the start of its file, beside a passing law`,
-        `a refused run beside the CLI's directory, under a name that extends it`,
-        `a start refuses an unreadable claim`,
-        `a stream log lost after its note, then stopped, unsupervised`,
-        `a test edits the data it read, during a check through the daemon`,
-        `a test edits the helper it read, during a check through the daemon`,
-        `every outcome class, the warm stop`,
-        `two authored mutants`,
-      ]),
-      // 236 s of measured weight (CI run 45376762468, Windows).
-      8: anyOf([
-        `a batch whose run rejects`,
-        `a clocked copy that spins`,
-        `a copy waiting on a timer`,
-        `a daemon start slower than the bound`,
-        `a heavy test that reads the clock after its work`,
-        `a package whose parent directory has its config`,
-        `a reset check after its warm daemon was replaced`,
-        `a slow kill after a 22 s wait, past the old backstop`,
-        `a spin after a short async read`,
-        `a stop as the CLI starts`,
-        `a stop by SIGTERM as the CLI starts`,
-        `an edit sequence through the daemon`,
-        `an unchanged check through the daemon while a test reads a source through fs`,
-        `ordinary tests left out by default`,
-      ]),
-      // 236 s of measured weight (CI run 45376762468, Windows).
-      9: anyOf([
-        `a daemon check with the default output directory`,
-        `a declaration fault: nonLiteral`,
-        `a declaration fault: setupThrows`,
-        `a failing law beside its file's passing laws`,
-        `a failing law in a file that owns no function prints no replay`,
-        `a failing afterAll in a file that owns no function prints no replay`,
-        `a failing law's spin beside a clocked spin in another file is blocked`,
-        `a failing law's spin in one owner file blocks a passing kill in another`,
-        `a later owner's kill joined before an earlier owner's hang under four contexts`,
-        `a module data mutant whose owner file holds no plan test`,
-        `a run with eleven contexts`,
-        `a supervised check with no ps on its PATH`,
-        `an edit during a check through the daemon`,
-        `an edit sequence over the witness module, the first half`,
-        `an edit to data that only a copy spun alone reads`,
-        `an edit to data that only a spun copy reads`,
-        `two batches each read a capture row while its worker wrote it`,
-        `two starts race for a stale claim`,
-      ]),
-      // 236 s of measured weight (CI run 45376762468, Windows).
-      10: anyOf([
-        `a .cjs config that calls require`,
-        `a .ts config in a package with no module type that calls require`,
-        `a config whose test root is above the package`,
-        `a copy waiting on a pipe it opened`,
-        `a declaration fault: badEntry`,
-        `a failing beforeAll around a law`,
-        `a lazy module loaded before a hang in the same batch`,
-        `a load failure beside a hang`,
-        `a second daemon check of the budget witness`,
-        `a slow kill after a 16 s wait`,
-        `an edit to data a test reads through fs (promise)`,
-        `an edit to data a test reads through fs (sync)`,
-        `every outcome class, the abort stop`,
-        `generated`,
-        `module data that only the failing owner's passing pair judges`,
-      ]),
-      // 235 s of measured weight (CI run 45376762468, Windows).
-      11: anyOf([
-        `a check through the daemon that works past the bound`,
-        `a check whose daemon stops answering`,
-        `a copy waiting on an unref'd timer`,
-        `a daemon check with the default output directory, unsupervised`,
-        `a daemon pause that cannot engage`,
-        `a declaration fault: configSyntax`,
-        `a kill past the work budget in a later owner`,
-        `a run after a killed CLI`,
-        `a stop with the default output directory`,
-        `a stream log that cannot be written`,
-        `a supervised child exits when its supervisor is killed`,
-        `an authored mutant whose owner hangs`,
-        `an authored mutant whose owner spins`,
-        `an unchanged check through the daemon under a config's pre plugin`,
-        `test.projects in a parent's config`,
-      ]),
-    },
+    // Windows runs on its own partition, in eleven shards packed from the
+    // durations CI measured on Windows (scripts/ci-durations.json, read by
+    // scripts/pack-shards-from-ci.mjs). Each shard's pattern stays short:
+    // cmd.exe limits the command line.
+    shards: packed('oracle-gaps-fixed-seed-windows'),
   },
 }
 

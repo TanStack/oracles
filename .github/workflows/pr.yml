@@ -167,8 +167,9 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       # The end-to-end oracle's fixed-seed units, in five shards. Its random
       # units and determinism units run in their own jobs, and its
-      # calibrations run locally.
-      - run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed "$SHARD")"
+      # calibrations run locally. The verbose reporter prints each unit's
+      # duration, which pack-shards-from-ci.mjs reads from the log.
+      - run: pnpm exec vitest --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed "$SHARD")"
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
