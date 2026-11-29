@@ -5445,7 +5445,12 @@ const failingLawTarget = (plan) =>
 // Whether a file owns some function of the plan (static call tree, ownersOf).
 const ownsAnyFunction = (plan, file) => {
   const ownedBy = ownersOf(plan)
-  return plan.functions.some((fn) => [...ownedBy(fn.id)].includes(file))
+  // Module data owned by the file is an owned unit too (the CLI's units are
+  // functions and module data), so its owner's replay is owed.
+  return (
+    (plan.history?.dataOwners ?? []).includes(file) ||
+    plan.functions.some((fn) => [...ownedBy(fn.id)].includes(file))
+  )
 }
 function blockingOf(plan) {
   if (plan.fault === `setupThrows`)
@@ -5500,7 +5505,11 @@ function blockingOf(plan) {
             : {
                 test: first,
                 error: `Error: this owner fails with no mutant active`,
-                replayed: [`${BROKEN_SUITE} fixed seed 999`],
+                // The broken owner's replay, as any failing law's: a file that
+                // owns no function prints none (law 3).
+                replayed: ownsAnyFunction(plan, file)
+                  ? [`${BROKEN_SUITE} fixed seed 999`]
+                  : undefined,
               }),
       },
     ]

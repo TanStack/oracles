@@ -8878,10 +8878,20 @@ oracleProperty({
           functions: [[{ kind: `push`, quote: `'` }]],
           containers: [],
           overloads: [],
-          owners: [`a`],
+          // The failing owner owns the function, so its replay is owed (law 3).
+          owners: [fields.fault === `brokenOwner` ? `b` : `a`],
           wholeFile: `none`,
           witness: false,
-          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          tests: [
+            {
+              ...judging(
+                fields.fault === `brokenOwner` ? `b` : `a`,
+                `fixed seed`,
+                1,
+              ),
+              fn: 0,
+            },
+          ],
           authored: null,
           fault: `none`,
           stability: `none`,
