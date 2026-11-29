@@ -3639,7 +3639,7 @@ async function driver(plan, observe) {
     // A failing owner's replay, run as the author would run it (law 3). It is
     // observed for every plan with a failing law, so that a replay the
     // baseline prints where none is owed is seen too.
-    if (plan.fault === `brokenOwner` || plan.failingLaw !== undefined)
+    if (plan.fault === `brokenOwner` || failsALaw(plan))
       observe(`replay`, { command: replay, ran: replayed(dir, replay) })
     // Reach comes from what the CLI reported, mapped onto the plan.
     const states = new Set()
@@ -6058,7 +6058,7 @@ function leadBreach(plan, cli, observations, expected) {
   // a file that failed outside its tests, the whole file, which runs every
   // test that ran in the baseline. A replay is owed only where the model names
   // one: none is printed otherwise.
-  if (plan.fault === `brokenOwner` || plan.failingLaw !== undefined) {
+  if (plan.fault === `brokenOwner` || failsALaw(plan)) {
     const replay = observations.find((o) => o.checkpoint === `replay`)?.value
     const whole = expected.replayedFile !== undefined
     const kept = whole
@@ -6987,6 +6987,11 @@ const changedValues = [
 // The state of the constructed history `a ?. read of an object absent only
 // at load` (see there).
 const loadOnlyAbsent = `a plain read in place of ?. on an object absent only at load set up an error`
+// Whether a plan has a failing law (`failingLaw` is `none` otherwise).
+const failsALaw = (plan) =>
+  [`a`, `b`].some(
+    (file) => plan.failingLaw === file || plan.failingLaw === `both`,
+  )
 const required = [
   // Reached only by its own constructed history (see there): no generated
   // history kills the CLI.
@@ -7390,6 +7395,9 @@ const everyStops = [`a run whose process aborted`]
 // `every outcome class` gives its generated tests input 1, which declares
 // none.
 const constructedOnly = [
+  // A failing law in a file that owns no function: only its constructed
+  // histories set up that layout (law 3).
+  `a failing law whose file owns no function prints no replay`,
   `a daemon pause that did not engage`,
   `a warm daemon was replaced before the pause`,
   `a probe branch's work under a generated test's bound judged nothing`,
