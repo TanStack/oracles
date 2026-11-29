@@ -375,10 +375,13 @@ export const shards = {
     // (about 2 s on an Arclet).
     `fixed seed 20261105: a failing law beside its file's passing laws`,
     `fixed seed 20261105: a failing law in a file that owns no function prints no replay`,
+    `fixed seed 20261105: a failing afterAll in a file that owns no function prints no replay`,
     `random seed: a failing law beside its file's passing laws`,
     `random seed: a failing law in a file that owns no function prints no replay`,
+    `random seed: a failing afterAll in a file that owns no function prints no replay`,
     `determinism: constructed history: a failing law beside its file's passing laws`,
     `determinism: constructed history: a failing law in a file that owns no function prints no replay`,
+    `determinism: constructed history: a failing afterAll in a file that owns no function prints no replay`,
     // The failing law's position, calls and hooks: one or two small
     // functions each, about 2 s on an Arclet (the heavy law's loop adds
     // about a second).

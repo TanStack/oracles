@@ -6054,16 +6054,27 @@ function leadBreach(plan, cli, observations, expected) {
       `the last stdout line is ${JSON.stringify(cli.lastLine)}, not ${JSON.stringify(done)}`,
       `baseline lead`,
     )
-  // The failing owner's replay runs exactly its failing test (law 3), and a
-  // replay is owed only where the model names one: none is printed otherwise.
+  // The failing owner's replay runs exactly its failing test (law 3), or, for
+  // a file that failed outside its tests, the whole file, which runs every
+  // test that ran in the baseline. A replay is owed only where the model names
+  // one: none is printed otherwise.
   if (plan.fault === `brokenOwner` || plan.failingLaw !== undefined) {
     const replay = observations.find((o) => o.checkpoint === `replay`)?.value
-    if (JSON.stringify(replay?.ran) !== JSON.stringify(expected.replayed))
+    const whole = expected.replayedFile !== undefined
+    const kept = whole
+      ? replay?.command !== undefined &&
+        !replay.command.includes(` -t `) &&
+        replay.ran?.length === expected.replayedFile
+      : JSON.stringify(replay?.ran) === JSON.stringify(expected.replayed)
+    if (!kept)
       return violation(
         `replay`,
-        `the replay command ${JSON.stringify(replay?.command)} ran ${JSON.stringify(replay?.ran)}, owed ${expected.replayed === undefined ? `none` : `only ${JSON.stringify(expected.replayed)}`}`,
+        `the replay command ${JSON.stringify(replay?.command)} ran ${JSON.stringify(replay?.ran)}, owed ${whole ? `the whole file, ${expected.replayedFile} tests` : expected.replayed === undefined ? `none` : `only ${JSON.stringify(expected.replayed)}`}`,
         `ownership`,
-        { actual: replay?.ran, expected: expected.replayed },
+        {
+          actual: replay?.ran,
+          expected: whole ? expected.replayedFile : expected.replayed,
+        },
       )
   }
   const partial = observations.find((o) => o.checkpoint === `partial`)?.value
@@ -12514,6 +12525,21 @@ oracleProperty({
             owners: [`b`],
             tests: [{ ...judging(`b`, `fixed seed`, 7), fn: 0 }],
             failingLaw: `a`,
+          }),
+      },
+      // The same, with a describe whose `afterAll` throws: file a fails outside
+      // its tests, and as a file that owns no function it prints no whole-file
+      // replay either (law 3). Appended at the end of the list.
+      {
+        name: `a failing afterAll in a file that owns no function prints no replay`,
+        enters: [`a failing law whose file owns no function prints no replay`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            functions: [[kill]],
+            owners: [`b`],
+            tests: [{ ...judging(`b`, `fixed seed`, 7), fn: 0 }],
+            failingLaw: `a`,
+            failingLawHook: `afterAll`,
           }),
       },
     ]),

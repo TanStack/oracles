@@ -5480,7 +5480,12 @@ function blockingOf(plan) {
         failed: broken.length + (lawFails ? 1 : 0),
         hook: law && plan.failingLawHook !== `none` ? HOOK_ERROR : undefined,
         ...(first === undefined
-          ? {}
+          ? // A describe's failing hook fails the file outside its tests:
+            // its owner replays the whole file (law 3), which runs every test
+            // of the file that ran.
+            law && ownsAnyFunction(plan, file)
+            ? { replayedFile: true }
+            : {}
           : first === failingLawName(plan)
             ? {
                 test: first,
@@ -5994,7 +5999,7 @@ function model(plan) {
     rejectedBatch: plan.rejectBatch > 0 ? plan.rejectBatch : undefined,
     baseline: baselineOf(plan),
     blocking: blockingOf(plan).filter((f) => !f.ordinary),
-    replayed: blockingOf(plan).find((f) => f.replayed)?.replayed,
+    ...replayOwed(plan),
     // A native addon can crash the whole process from a worker thread, so a
     // package that depends on one runs its tests in child processes.
     pool:
@@ -6020,6 +6025,24 @@ function model(plan) {
       probe: mutants.filter((m) => m.probe).length,
     },
   }
+}
+
+/**
+ * The replay the baseline prints (law 3): the first failing owner's. A
+ * test-level replay owes its named tests (`replayed`); a file that failed
+ * outside its tests replays whole, and owes the count of its tests that ran
+ * (`replayedFile`, the baseline's count, since the whole file runs again).
+ */
+const replayOwed = (plan) => {
+  const owed = blockingOf(plan).find((f) => f.replayed || f.replayedFile)
+  if (owed === undefined) return {}
+  return owed.replayedFile
+    ? {
+        replayedFile: baselineOf(plan).find(
+          (b) => b.file === `tests/${owed.file}.test.ts`,
+        ).ran,
+      }
+    : { replayed: owed.replayed }
 }
 
 const testName = (t, index) =>
