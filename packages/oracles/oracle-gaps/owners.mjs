@@ -505,6 +505,17 @@ export function ownership(ts, program, pkg, oracles) {
     ownsAny: (source) =>
       owners.has(source) || functionsOf(source).some((fn) => owners.has(fn)),
     /**
+     * Whether an oracle file owns a function: an entry of one, or a whole
+     * source it owns that has functions. A failing law's file that owns none
+     * prints no replay (law 3).
+     */
+    ownsFunction: (file) =>
+      [...owners].some(
+        ([unit, files]) =>
+          files.has(file) &&
+          (typeof unit !== `string` || functionsOf(unit).length > 0),
+      ),
+    /**
      * The innermost unit (a function or module data) whose text holds a
      * position (an offset in the source), by its name (`<module>` for none),
      * and its owners. A whole-file entry owns every unit in the file.

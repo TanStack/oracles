@@ -2292,6 +2292,8 @@ export default async (env) => {
       return {
         file: relative(file),
         ordinary: !oracleFiles.has(file),
+        // A failing oracle file replays only when it owns a function (law 3).
+        replays: !oracleFiles.has(file) || owned.ownsFunction(file),
         failure: first.failed.get(file),
         ...(first.failed.has(file) ? { laws } : {}),
         tests,

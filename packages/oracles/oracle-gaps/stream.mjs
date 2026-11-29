@@ -176,7 +176,9 @@ function violationLines(message) {
  * (undefined when it passed), and its tests, each with its state, its
  * error, and its names (`testNamesOf`). A file with no failing test (one
  * that did not load) replays whole. A control character in a name or a
- * failure prints as its escape, so each line stays one line. `config` is
+ * failure prints as its escape, so each line stays one line. `replays` says
+ * whether a failing file prints a replay: a failing oracle file that owns no
+ * function does not (law 3, the failing owner's replay). `config` is
  * the config `--config` named, relative to the package: Vitest would
  * discover another config or none, so the replay names it too.
  */
@@ -185,7 +187,7 @@ export function baselineLines(files, config, platform = process.platform) {
     config === undefined
       ? [`vitest`, `run`]
       : [`vitest`, `run`, `--config`, config]
-  return files.flatMap(({ file, ordinary, failure, tests }) => {
+  return files.flatMap(({ file, ordinary, replays = true, failure, tests }) => {
     const name = `${file}${ordinary ? ` (ordinary)` : ``}`
     const ran = tests.filter(
       (t) => t.state === `passed` || t.state === `failed`,
@@ -216,16 +218,18 @@ export function baselineLines(files, config, platform = process.platform) {
       ),
       `  failing: ${codeSpan(escapeControls((first.names ?? [first.fullName]).join(` > `)))}: ${codeSpan(escapeControls(message.split(`\n`)[0]))}`,
       ...violationLines(message),
-      ...replayLines(
-        [
-          ...vitest,
-          file,
-          ...(first.names === undefined
-            ? []
-            : [`-t`, escapeControls(replayPattern(first.names))]),
-        ],
-        platform,
-      ),
+      ...(replays
+        ? replayLines(
+            [
+              ...vitest,
+              file,
+              ...(first.names === undefined
+                ? []
+                : [`-t`, escapeControls(replayPattern(first.names))]),
+            ],
+            platform,
+          )
+        : []),
     ]
   })
 }
