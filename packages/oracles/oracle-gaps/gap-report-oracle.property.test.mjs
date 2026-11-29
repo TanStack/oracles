@@ -3636,11 +3636,23 @@ async function driver(plan, observe) {
         exit: slow.exit,
       })
     }
-    // A failing owner's replay, run as the author would run it (law 3).
-    if (plan.fault === `brokenOwner`)
+    // A failing owner's replay, run as the author would run it (law 3). It is
+    // observed for every plan with a failing law, so that a replay the
+    // baseline prints where none is owed is seen too.
+    if (plan.fault === `brokenOwner` || plan.failingLaw !== undefined)
       observe(`replay`, { command: replay, ran: replayed(dir, replay) })
     // Reach comes from what the CLI reported, mapped onto the plan.
     const states = new Set()
+    // A failing law in a file that owns no function prints no replay (law 3).
+    const lawOwners = ownersOf(plan)
+    if (
+      [`a`, `b`].some(
+        (file) =>
+          (plan.failingLaw === file || plan.failingLaw === `both`) &&
+          !plan.functions.some((fn) => [...lawOwners(fn.id)].includes(file)),
+      )
+    )
+      states.add(`a failing law whose file owns no function prints no replay`)
     if (twinSame)
       states.add(`a slow owner's kill reported as when it did not wait`)
     // A kill after a 16 s wait, and one whose copy waits on a timer, each
@@ -6042,13 +6054,14 @@ function leadBreach(plan, cli, observations, expected) {
       `the last stdout line is ${JSON.stringify(cli.lastLine)}, not ${JSON.stringify(done)}`,
       `baseline lead`,
     )
-  // The failing owner's replay runs exactly its failing test (law 3).
-  if (expected.replayed) {
+  // The failing owner's replay runs exactly its failing test (law 3), and a
+  // replay is owed only where the model names one: none is printed otherwise.
+  if (plan.fault === `brokenOwner` || plan.failingLaw !== undefined) {
     const replay = observations.find((o) => o.checkpoint === `replay`)?.value
     if (JSON.stringify(replay?.ran) !== JSON.stringify(expected.replayed))
       return violation(
         `replay`,
-        `the replay command ${JSON.stringify(replay?.command)} ran ${JSON.stringify(replay?.ran)}, owed only ${JSON.stringify(expected.replayed)}`,
+        `the replay command ${JSON.stringify(replay?.command)} ran ${JSON.stringify(replay?.ran)}, owed ${expected.replayed === undefined ? `none` : `only ${JSON.stringify(expected.replayed)}`}`,
         `ownership`,
         { actual: replay?.ran, expected: expected.replayed },
       )
@@ -7029,6 +7042,8 @@ const required = [
   // passing laws").
   `a failing law left its file's other laws judging`,
   `blocked by a failing law`,
+  // A failing law whose file owns no function prints no replay (law 3).
+  `a failing law whose file owns no function prints no replay`,
   // The failing law's position, production calls and hook (review of #176,
   // F1 to F4), each entered by its constructed history.
   `a heavy failing law left its file's other laws judging`,
@@ -12484,6 +12499,22 @@ oracleProperty({
           failingLawCalls: `once`,
           failingLawSpins: true,
         }),
+      },
+      // A failing law in file a, which owns no function: file b owns the one
+      // function and judges its mutant, so a's failing law is no owner's
+      // replay. The baseline prints no replay (law 3, "Replay" rule), even
+      // though file a fails: the replay names an owner, and a is not one.
+      // Appended at the end of the list.
+      {
+        name: `a failing law in a file that owns no function prints no replay`,
+        enters: [`a failing law whose file owns no function prints no replay`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            functions: [[kill]],
+            owners: [`b`],
+            tests: [{ ...judging(`b`, `fixed seed`, 7), fn: 0 }],
+            failingLaw: `a`,
+          }),
       },
     ]),
   },
