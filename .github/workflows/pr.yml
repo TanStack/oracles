@@ -208,7 +208,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           GAP_E2E_SHRINKS: 0
   test-oracle-gaps-determinism:
-    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/9)
+    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/10)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
@@ -218,7 +218,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -226,7 +226,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's determinism units, in seven shards, the witness
+      # The end-to-end oracle's determinism units, in ten shards, the witness
       # module's two halves among them (the maintainer's decision "#90 job
       # stays blocking", 2026-11-16). Each unit runs a history twice and
       # compares the results and fixed lines; heartbeats are checked for shape.
