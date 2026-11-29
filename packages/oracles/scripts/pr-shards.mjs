@@ -551,6 +551,7 @@ export const partitions = {
         `a ?. read of an object absent only at load`,
         `a check whose daemon stops answering`,
         `a clocked copy that spins`,
+        `a flaky test's verdict before a no-progress cut kills nothing`,
         `a copy beside the runner's pending write`,
         `a declaration fault: configThrows`,
         `a declaration fault: noTypescript`,
@@ -744,6 +745,7 @@ export const partitions = {
       // 387 s of measured weight (CI run 45339396414).
       4: anyOf([
         `a clocked copy that spins`,
+        `a flaky test's verdict before a no-progress cut kills nothing`,
         `a config whose test root is above the package`,
         `a daemon pause that cannot engage`,
         `a daemon start slower than the bound`,
@@ -885,6 +887,7 @@ export const partitions = {
       // ~6.8 min of CI weight (pool durations x 1.65).
       4: anyOf([
         `constructed history: a clocked copy that spins`,
+        `constructed history: a flaky test's verdict before a no-progress cut kills nothing`,
         `constructed history: a heavy test that reads the clock after its work`,
         `constructed history: a module data mutant judged past nondeterministic plan tests`,
         `constructed history: a package whose parent directory has its config`,
@@ -1301,6 +1304,7 @@ export const partitions = {
       8: anyOf([
         `a batch whose run rejects`,
         `a clocked copy that spins`,
+        `a flaky test's verdict before a no-progress cut kills nothing`,
         `a copy waiting on a timer`,
         `a daemon start slower than the bound`,
         `a heavy test that reads the clock after its work`,
