@@ -933,7 +933,7 @@ export const partitions = {
         `constructed history: an edit sequence through the daemon`,
         `constructed history: an edit to a module that only mutated runs load`,
       ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
+      // ~9.3 min of CI weight (pool durations x 1.65).
       7: anyOf([
         `constructed history: a config that --config names`,
         `constructed history: a copy beside the runner's pending write`,
@@ -947,6 +947,7 @@ export const partitions = {
         `constructed history: a reset check after its warm daemon was replaced`,
         `constructed history: a start refuses an unreadable claim`,
         `constructed history: a supervised check with no ps on its PATH`,
+        `constructed history: an edit sequence over the witness module, the first half`,
         `fixed history: a module array mutant judged past nondeterministic plan tests under a daemon pause`,
       ]),
       // ~6.8 min of CI weight (pool durations x 1.65).
@@ -965,7 +966,7 @@ export const partitions = {
         `constructed history: an unchanged check through the daemon under a config's pre plugin`,
         `constructed history: two runs on one output directory`,
       ]),
-      // ~6.8 min of CI weight (pool durations x 1.65).
+      // ~4.3 min of CI weight (pool durations x 1.65).
       9: anyOf([
         `constructed history: a config whose test root holds no test file`,
         `constructed history: a daemon pause that cannot engage`,
@@ -974,7 +975,6 @@ export const partitions = {
         `constructed history: a property test's later run spins into bounded work`,
         `constructed history: a stream log lost after its note, then stopped, unsupervised`,
         `constructed history: an awaiting config in a package with no module type`,
-        `constructed history: an edit sequence over the witness module, the first half`,
         `constructed history: an edit to data a test reads through fs (sync)`,
         `constructed history: every outcome class, the abort stop`,
         `constructed history: module data that only the failing owner's passing pair judges`,
