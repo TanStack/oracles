@@ -93,6 +93,14 @@ export function runCapture(
   args: ReadonlyArray<string>,
   options: CaptureOptions = {},
 ): Promise<RunResult> {
+  // A limit is a length of time: one that is not (NaN, or below 0) is refused before anything starts.
+  for (const name of [`timeoutMs`, `idleMs`] as const) {
+    const ms = options[name]
+    if (ms !== undefined && !(ms >= 0))
+      throw new RangeError(
+        `runCapture: ${name} must be a number of at least 0, got ${ms}`,
+      )
+  }
   guardExit()
   return new Promise((resolve) => {
     const child = spawn(command, args, {

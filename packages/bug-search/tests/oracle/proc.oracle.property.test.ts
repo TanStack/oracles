@@ -763,6 +763,87 @@ oracleProperty({
   ],
 })
 
+// ---------- a limit that is not a length of time ----------
+
+const BAD = [
+  { option: `timeoutMs`, value: Number.NaN },
+  { option: `idleMs`, value: Number.NaN },
+  { option: `timeoutMs`, value: -1 },
+  { option: `idleMs`, value: -0.5 },
+] as const
+type Bad = (typeof BAD)[number]
+
+async function driveBad(
+  b: Bad,
+  observe: (checkpoint: string, value: unknown) => void,
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), `proc-bad-`))
+  const ran = join(dir, `ran`)
+  try {
+    let error: unknown
+    try {
+      await bounded(
+        runCapture(`sh`, [`-c`, `: > '${ran}'`], { [b.option]: b.value }),
+        BOUND_MS,
+      )
+    } catch (e) {
+      error = e
+    }
+    observe(
+      `refused`,
+      error instanceof Error
+        ? { name: error.name, message: error.message }
+        : null,
+    )
+    // A command that started writes its file at once: the driver waits for it on file events, up to half a second.
+    observe(`started`, await untilFile(ran, 500))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+oracleProperty({
+  id: `bug-search.proc.bad-limit`,
+  law: {
+    statement: `For every time limit or idle limit that is not a number of at least 0 (NaN, or below 0), runCapture refuses it with a RangeError that names the option and the value, and starts nothing.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a limit that is not a number of at least 0 is refused before anything starts, so a caller that loses its limit fails at once.`,
+    limits: `NaN and two negative values, for each option. Infinity is a limit (none is reached).`,
+  },
+  owns: [`src/proc.ts#runCapture`],
+  histories: { enumerated: [...BAD] },
+  label: (b) => `${b.option} ${String(b.value)}`,
+  timeout: 30_000,
+  model: (b: Bad) => b,
+  driver: driveBad,
+  check: (b, trace) => {
+    const r = seen(trace, `refused`) as { name: string; message: string } | null
+    return (
+      differs(`refused`, `bad limit`, r?.name, `RangeError`) ??
+      differs(
+        `refused`,
+        `bad limit`,
+        r !== null &&
+          r.message.includes(b.option) &&
+          r.message.includes(String(b.value)),
+        true,
+      ) ??
+      differs(`started`, `bad limit`, seen(trace, `started`), false) ??
+      pass
+    )
+  },
+  calibrations: [
+    {
+      name: `a NaN limit that starts the command`,
+      law: `bad limit`,
+      history: { enumerated: 0 },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `started` ? { ...o, value: true } : o,
+        ),
+    },
+  ],
+})
+
 // ---------- signals: never after an end, and every group stopped at exit ----------
 
 const DECIDED_SIGNALS = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24`
