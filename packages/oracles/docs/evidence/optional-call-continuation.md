@@ -131,10 +131,13 @@ product work threshold. Probe and results are
 `/tmp/2502-reach-index-probe.mjs` and `/tmp/2502-reach-index-{before,after}.json`.
 The oracle reports are `/tmp/2502-framework-classify-{before,after}`.
 
-The final combined audit is `/tmp/2502-framework-validation-final`. It uses both
-changed source files and both existing oracle owners, with authored mutants for
-lost wrapper context and lost prior reach. The DB receiving audit remains the
-five-mutant audit below.
+The final combined audit is `/tmp/2502-framework-validation-final`. Both
+unmutated passes run 33,688 tests (33,406 validity and 282 classification), with
+zero nondeterministic tests. The two authored mutants, lost wrapper context and
+lost prior reach, are killed on reproducible routes. The report has zero gaps,
+zero crashes and zero unowned warnings. It judges both changed source files
+through the existing owners. The DB receiving audit remains the five-mutant
+audit below.
 
 ## Receiving evidence
 
