@@ -7407,6 +7407,9 @@ const everyStops = [`a run whose process aborted`]
 // `every outcome class` gives its generated tests input 1, which declares
 // none.
 const constructedOnly = [
+  // Only its own constructed history (#99) sets up the flaky test beside the hang, so
+  // "every outcome class" does not witness it.
+  `a no-progress cut beside a flaky test's verdict`,
   // A failing law in a file that owns no function: only its constructed
   // histories set up that layout (law 3).
   `a failing law whose file owns no function prints no replay`,
