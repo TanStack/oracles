@@ -148,6 +148,13 @@ async function drive(
   observe: (checkpoint: string, value: unknown) => void,
 ) {
   const root = mkdtempSync(join(tmpdir(), `prefix-runner-`))
+  // The inherited variables and the working folder are set for the bench and restored when the driver ends, even when
+  // its bound passes while the bench still runs: the next test in this process must not inherit them.
+  const cwd = process.cwd()
+  const saved = Object.fromEntries(
+    Object.keys(INHERITED).map((k) => [k, process.env[k]]),
+  )
+  Object.assign(process.env, INHERITED)
   try {
     // The driver's own bound: a run that never ends is an error the check sees.
     await Promise.race([
@@ -162,6 +169,10 @@ async function drive(
     // A throw from the runner is an observation: the check rejects it.
     observe(`threw`, e instanceof Error ? `${e.name}: ${e.message}` : String(e))
   } finally {
+    process.chdir(cwd)
+    for (const [k, v] of Object.entries(saved))
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
     execFileSync(`chmod`, [`-R`, `u+w`, root])
     rmSync(root, { recursive: true, force: true })
   }
@@ -178,22 +189,11 @@ async function bench(
     join(hostile, `vitest.config.mjs`),
     `throw new Error('runOracles read the vitest config of the folder it runs in')\n`,
   )
-  const cwd = process.cwd()
+  // The driver changes back to its own folder when it ends (see drive).
   process.chdir(hostile)
-  const saved = Object.fromEntries(
-    Object.keys(INHERITED).map((k) => [k, process.env[k]]),
-  )
-  Object.assign(process.env, INHERITED)
-  try {
-    await benchHere(root, observe)
-    // The folder it runs from: nothing written there, not even vitest's results cache.
-    observe(`where it ran`, readdirSync(hostile).sort())
-  } finally {
-    process.chdir(cwd)
-    for (const [k, v] of Object.entries(saved))
-      if (v === undefined) delete process.env[k]
-      else process.env[k] = v
-  }
+  await benchHere(root, observe)
+  // The folder it runs from: nothing written there, not even vitest's results cache.
+  observe(`where it ran`, readdirSync(hostile).sort())
 }
 
 async function benchHere(

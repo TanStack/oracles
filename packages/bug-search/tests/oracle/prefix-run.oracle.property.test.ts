@@ -369,7 +369,6 @@ const replayLine = (t: TestH) =>
   `Replay: ORACLE_SEED=${7 + t.history} ORACLE_PATH=${t.history}:1 ORACLE_PROPERTY=${sq(propOf(t))} ORACLE_UNIT=${sq(unitName(t))} vitest run -t ${sq(printedPattern(t))}`
 function record(h: RecordH): RunRecord {
   const tests = h.tests.map((t): TestRecord => {
-    const test = fullName(t)
     const names = namesOf(t)
     const violation = {
       name: `OracleViolation`,
@@ -379,14 +378,13 @@ function record(h: RecordH): RunRecord {
     }
     switch (t.kind) {
       case `pass`:
-        return { test, names, state: `passed`, errors: [] }
+        return { names, state: `passed`, errors: [] }
       case `skip`:
-        return { test, names, state: `skipped`, errors: [] }
+        return { names, state: `skipped`, errors: [] }
       case `own`:
-        return { test, names, state: `failed`, errors: [violation] }
+        return { names, state: `failed`, errors: [violation] }
       case `cause`:
         return {
-          test,
           names,
           state: `failed`,
           errors: [
@@ -400,7 +398,6 @@ function record(h: RecordH): RunRecord {
       case `mixed`:
         // A law violation and a second error in one test: the violation decides it.
         return {
-          test,
           names,
           state: `failed`,
           errors: [
@@ -410,7 +407,6 @@ function record(h: RecordH): RunRecord {
         }
       case `other`:
         return {
-          test,
           names,
           state: `failed`,
           errors: [{ name: `OracleModelError`, message: `model threw` }],

@@ -53,10 +53,8 @@ const MAX_DELAY = 2 ** 31 - 1
 function after(ms: number, fire: () => void): () => void {
   let t: NodeJS.Timeout
   const arm = (left: number) => {
-    t = setTimeout(
-      () => (left > MAX_DELAY ? arm(left - MAX_DELAY) : fire()),
-      Math.min(left, MAX_DELAY),
-    )
+    const step = Math.min(left, MAX_DELAY)
+    t = setTimeout(() => (step === left ? fire() : arm(left - step)), step)
   }
   arm(ms)
   return () => clearTimeout(t)

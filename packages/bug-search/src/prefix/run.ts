@@ -76,9 +76,7 @@ export interface ErrorRecord {
 }
 
 export interface TestRecord {
-  /** The full test name: `<property> > <unit>`, inside its suites. */
-  test: string
-  /** Its suites' names and its own, outermost first: the full name joins them with ` > `, so only these keep their bounds. */
+  /** Its suites' names and its own, outermost first (vitest's full name joins them with ` > `, losing their bounds). */
   names: Array<string>
   state: `passed` | `failed` | `skipped` | `pending`
   errors: Array<ErrorRecord>
@@ -108,7 +106,7 @@ function couldNotRun(r: RunRecord): string | undefined {
   if (r.unhandled.length) return `unhandled: ${r.unhandled.join(`; `)}`
   for (const t of r.tests)
     if (t.state === `failed` && !t.errors.some((e) => violationOf(e)))
-      return `${t.test}: ${t.errors.map((e) => e.name).join(`, `) || `failed with no error`}`
+      return `${t.names.join(` > `)}: ${t.errors.map((e) => e.name).join(`, `) || `failed with no error`}`
   return undefined
 }
 
@@ -127,11 +125,11 @@ const shellWords = (text: string): Array<string> =>
     ),
   )
 
-/** The `NAME=value` words of a printed command, by name. */
+/** The `NAME=value` words of a printed command, by name: a Replay line prints every variable this reads. */
 function printedVariables(text: string) {
   const words = shellWords(text)
   return (name: string) =>
-    words.find((w) => w.startsWith(`${name}=`))?.slice(name.length + 1)
+    words.find((w) => w.startsWith(`${name}=`))!.slice(name.length + 1)
 }
 
 /** vitest's name filter for a test: its names, escaped, joined by a space (vitest 4) or ` > ` (5), as the framework prints it. */
@@ -158,7 +156,7 @@ function replayOf(
     property,
     test: namePattern(t.names),
     seed: Number(value(`ORACLE_SEED`)),
-    path: value(`ORACLE_PATH`)!,
+    path: value(`ORACLE_PATH`),
     unit: value(`ORACLE_UNIT`),
   }
 }
@@ -326,7 +324,6 @@ export interface ModuleData {
   project: string
   errors: ReadonlyArray<{ message?: unknown }>
   tests: ReadonlyArray<{
-    fullName: string
     names: ReadonlyArray<string>
     state: string
     errors?: ReadonlyArray<ErrorLike>
@@ -356,7 +353,6 @@ export function recordOf(
       p.loadErrors.push(`${m.moduleId}: ${String(e.message)}`)
     for (const t of m.tests)
       p.tests.push({
-        test: t.fullName,
         names: [...t.names],
         state: t.state as TestRecord[`state`],
         errors: (t.errors ?? []).map(errorRecord),
@@ -382,7 +378,7 @@ const data = (m) => ({
   moduleId: m.moduleId,
   project: m.project.name,
   errors: m.errors().map((e) => ({ message: e.message })),
-  tests: [...m.children.allTests()].map((t) => ({ fullName: t.fullName, names: names(t), state: t.result().state, errors: (t.result().errors ?? []).map(err) })),
+  tests: [...m.children.allTests()].map((t) => ({ names: names(t), state: t.result().state, errors: (t.result().errors ?? []).map(err) })),
 })
 const add = (record) => appendFileSync(${JSON.stringify(out)}, JSON.stringify(record) + '\\n')
 export default {
@@ -480,8 +476,7 @@ export async function runOracles(
       o.jobs.map((job) => {
         // A job's record stands once all its oracle files ended, whether vitest then reported the run's end or not.
         const r = records[job.id]
-        const ended =
-          r !== undefined && (end !== undefined || r.modules === files)
+        const ended = r !== undefined && r.modules === files
         const timedOut = ended
           ? r.tests.some((t) => t.errors.some((e) => TIMED_OUT.test(e.message)))
           : ran.timedOut
