@@ -449,7 +449,7 @@ oracleProperty({
   id: `bench-seal.digest`,
   law: {
     statement: `For every finished snapshot, each file and symlink outside node_modules is in its digest with its path, its content or target, and its execute bit, so two snapshots have the same digest exactly when those agree.`,
-    authority: `README.md, Sealed snapshots and read-only inputs (the seal hashes every file and symlink under snap/ except node_modules, and records each file's sha256 in snap.done.json). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: execute bits are part of the seal.`,
+    authority: `README.md, Sealed snapshots and trees (the seal hashes every file and symlink under snap/ except node_modules, and records each file's sha256 in snap.done.json). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: execute bits are part of the seal.`,
     limits: `Single edits of one fixed tree, and a long file that differs only at its last byte; directories and node_modules are not entries (node_modules is changed by setup).`,
   },
   owns: [
@@ -510,7 +510,7 @@ oracleProperty({
   id: `bench-seal.read-only`,
   law: {
     statement: `For every finished snapshot, no file or directory in it keeps a write bit after the seal (symlinks aside).`,
-    authority: `README.md, Sealed snapshots and read-only inputs (the seal removes the write bits and keeps the execute bits; trees are read-only after they are built). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: execute bits are part of the seal.`,
+    authority: `README.md, Sealed snapshots and trees (the seal removes the write bits and keeps the execute bits; a tree is read-only once built). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: execute bits are part of the seal.`,
     limits: `The snapshots come from the sealed setup of one upstream commit each, with the setup writing node_modules, an empty directory, a nested node_modules or a named pipe; the edits that change only contents leave the kinds of entries, and so the write bits, as they are, and are the digest law's.`,
   },
   owns: [`src/seal.ts#makeReadOnly`, `src/snapshot.ts#snapshotRepo`],
@@ -656,7 +656,7 @@ oracleProperty({
   id: `bench-seal.intact`,
   law: {
     statement: `For every sealed snapshot changed after sealing, verify and prefix refuse it, and the intact check names every changed, added and removed path (a removed snapshot has every path removed); a snapshot with no marker, or a marker without its digest, is refused as not finished, naming the snapshot command.`,
-    authority: `README.md, Sealed snapshots and read-only inputs: verify and prefix recompute the digest first; on a mismatch they stop and name the changed, added and removed files. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: every failure names what failed, and an unfinished snapshot is refused.`,
+    authority: `README.md, Sealed snapshots and trees: verify and prefix recompute the digest first; on a mismatch they stop and name the changed, added and removed files. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: every failure names what failed, and an unfinished snapshot is refused.`,
     limits: `The edits are made with the snapshot writable again, as an operator who chmods it back would; a file named after an Object.prototype property is a path like any other.`,
   },
   owns: [

@@ -876,7 +876,7 @@ oracleProperty({
   id: `bug-search.key.fixes`,
   law: {
     statement: `For every bug, its fixes are the 7-to-40 character lowercase hex words on its line that name a commit in the clone, each paired with its parent; a bug with no such fix, or whose only fix is a root commit, is listed as unusable with the reason.`,
-    authority: `packages/bug-search/docs/adding-a-benchmark.md, §4 (the scorer matches every 7-to-40-character hex word against the repo's history); packages/bug-search/README.md, "a fix sha with no parent (a root commit) is skipped". Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: verify fails an unusable bug, and prefix leaves it out of the total and lists it.`,
+    authority: `packages/bug-search/docs/adding-a-benchmark.md, §4 (the scorer matches every 7-to-40-character hex word against the repo's history); packages/bug-search/README.md, Answer keys: "A bug is unusable, and is listed apart and left out of the total, when no fix sha names a commit of the clone, or when its only fix is a root commit." Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: verify fails an unusable bug, and prefix leaves it out of the total and lists it.`,
     limits: `A word that is a prefix of two commits is not generated. Lowercase only: an uppercase or glued word is not a fix. The classes are checked as sets, so pair order is not judged.`,
   },
   owns: [`src/key.ts#keyClasses`, `src/key.ts#readKey`],

@@ -491,7 +491,7 @@ oracleProperty({
   id: `bug-search.prefix.what-runs`,
   law: {
     statement: `For every usable bug, the plan explores each fix's fix^ and replays each failure found there on the snapshot and on that fix; unusable bugs are listed apart and are not part of the total.`,
-    authority: `${README}: "The oracle runs on the snapshot and on every key class's fix^ and fix trees". ${DECIDED}: prefix leaves unusable bugs out of the total and lists them. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23: explore each bug's fix^, confirm by exact replay.`,
+    authority: `${README}, prefix: "For each usable bug, \`prefix\` explores the commit before each of its fixes (fix^) with the oracle files" and each failure "is replayed exactly, by its property, unit, seed and path, on the snapshot and on the fix"; Answer keys: "A bug is unusable, and is listed apart and left out of the total". ${DECIDED}: prefix leaves unusable bugs out of the total and lists them. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23: explore each bug's fix^, confirm by exact replay.`,
     limits: `Up to three bugs with two fixes each and four failures. Bug ids are distinct (the key rejects a repeated id).`,
   },
   owns: [`src/prefix/plan.ts#explorations`, `src/prefix/plan.ts#replays`],
@@ -526,7 +526,7 @@ oracleProperty({
   id: `bug-search.prefix.placebo`,
   law: {
     statement: `For every fix, its placebo pair (fix^^, fix^) is confounded when fix^ is any fix the key names, usable or not, and is listed as having no fix^^ when fix^ is a root commit.`,
-    authority: `${README}: "with --placebo the same rules on (fix^^, fix^), a pair without the fix, skipping pairs whose fix^ is itself a key fix". ${DECIDED}: a pair with no fix^^ is listed, not skipped silently.`,
+    authority: `${README}, prefix, Placebo: "A pair is skipped and counted when its fix^ is a fix the key names (that pair holds a fix), or when fix^ is a root commit (no fix^^)." ${DECIDED}: a pair with no fix^^ is listed, not skipped silently.`,
     limits: `Commit and tree names are given; resolving them in git is the command's.`,
   },
   owns: [`src/prefix/plan.ts#placebo`],
@@ -562,7 +562,7 @@ oracleProperty({
   id: `bug-search.prefix.judge-text`,
   law: {
     statement: `For every judge request, the judge sees the law, the shrunk history, the expected and actual values, and the bug's key line as the only candidate.`,
-    authority: `${README}: "the judge ... confirms that one of the class's stable flips (at most 5, each with the oracle's expected and actual values) shows that class's caller-visible behavior, with the class as the only candidate."`,
+    authority: `${README}, prefix, Caught: "shown its law, history, expected and actual values, with the bug's key line as the only candidate."`,
     limits: `The judge's own limit applies: it sees the first 1,500 code points of a request.`,
   },
   owns: [`src/prefix/plan.ts#requestText`],
@@ -602,7 +602,7 @@ oracleProperty({
   id: `bug-search.prefix.verdicts`,
   law: {
     statement: `For every judge request, it is confirmed only when the judge answers with that bug's id; any other answer is a no, and no answer is no verdict.`,
-    authority: `${README}: "caught: the judge ... confirms that one of the class's stable flips ... shows that class's caller-visible behavior, with the class as the only candidate." ${DECIDED}: approved as law X5.`,
+    authority: `${README}, prefix, Caught: "with a judge, the judge confirms one of the bug's stable flips". ${DECIDED}: approved as law X5.`,
     limits: `Answers come from the judge's batches; asking it is the judge's contract.`,
   },
   owns: [`src/prefix/plan.ts#verdicts`],

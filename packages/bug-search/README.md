@@ -163,7 +163,11 @@ again while what the judge sees is unchanged: the repro's path within the run,
 its finding line, the first 1,500 code points of its text, and its candidate
 key lines. A copied run folder still hits these verdicts. `--judge cache-only`
 never calls a model: it answers only from them, and counts a request they lack
-as unanswered.
+as unanswered. The judge is asked in batches, each request at most once per
+attempt. A batch it does not answer in full is asked again, about its
+unanswered requests only, and the answers it already gave are kept; a judge
+call that fails, or answers with no object, gave no answer. A request that no
+attempt answers is counted as unanswered.
 
 **Replays.** A failure is replayed by its seed, path, property and unit, as
 the framework's Replay line prints them, and by a test pattern of the failing

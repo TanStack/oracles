@@ -177,7 +177,7 @@ oracleProperty({
   id: `bug-search.prefix.layout`,
   law: {
     statement: `For every tree and set of oracle files, the scratch plan shows each tree file at its own path except where an oracle file has that path or lies above it, and no entry of the plan lies inside a linked entry, so building it writes nothing inside the tree.`,
-    authority: `${README}: "Trees are read-only after they are built." ${DECIDED}: one scratch folder per version, the oracle files at their repo-relative path.`,
+    authority: `${README}, Sealed snapshots and trees: a tree is "read-only once built". ${DECIDED}: one scratch folder per version, the oracle files at their repo-relative path.`,
     limits: `Paths of up to three segments from four names; an oracle file never has a tree folder's path.`,
   },
   owns: [`src/prefix/run.ts#layoutPlan`],
@@ -733,7 +733,7 @@ oracleProperty({
   id: `bug-search.prefix.failures`,
   law: {
     statement: `For every run record that ran, its failures are exactly the distinct (property, shrunk history) pairs of its law violations, each with its expected and actual values and the replay of one of its failing tests.`,
-    authority: `${README}: failures "are (law, minimized input) pairs"; the framework's OracleViolation carries the law, the history and the values, and a campaign's error prints its replay.`,
+    authority: `${README}, prefix: "Each failure it finds (a law, its shrunk history, the expected and actual values)"; the framework's OracleViolation carries the law, the history and the values, and a campaign's error prints its replay.`,
     limits: `Run records as the runner's reporter writes them.`,
   },
   owns: [`src/prefix/run.ts#exploration`],
@@ -1186,7 +1186,7 @@ oracleProperty({
   id: `bug-search.prefix.cache`,
   law: {
     statement: `For every two runs, they share a cache key exactly when they have the same oracle files and contents, runner settings, snapshot build, version (the tree as built: its commit and its build's folder), and exploration seed or replayed failure; and a run stopped by the time limit, a run whose vitest ended without a report, and a run whose record holds an error outside any test are never cached.`,
-    authority: `${README}: "Results are cached ... where the hash covers the oracle directory"; the staged prefix test "does not cache a time limit". ${DECIDED}: the cache key is the oracle contents, settings, version and seed or replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the key also holds the snapshot build (its seal), so a rebuilt snapshot runs again; a run whose vitest crashed is not kept. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a run whose record holds an error outside any test is not kept (it depends on the jobs that shared its batch). ${README}, runtime state: a tree's folder hash covers the snapshot's path, its seal and treeSetup.`,
+    authority: `${README}, prefix, The run cache: "The same command again runs nothing; a changed oracle file, setting or seed runs again. A run is not kept when it was stopped by a time limit, when its vitest ended without its final report, or when an error outside any test came with it". ${DECIDED}: the cache key is the oracle contents, settings, version and seed or replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the key also holds the snapshot build (its seal), so a rebuilt snapshot runs again; a run whose vitest crashed is not kept. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a run whose record holds an error outside any test is not kept (it depends on the jobs that shared its batch). ${README}, runtime state: a tree's folder hash covers the snapshot's path, its seal and treeSetup.`,
     limits: `Two files at most, one changed input at a time.`,
   },
   owns: [`src/prefix/run.ts#cacheKey`, `src/prefix/run.ts#cacheable`],

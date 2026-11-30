@@ -672,7 +672,7 @@ oracleProperty({
   id: `bug-search.verify.concurrency`,
   law: {
     statement: `For every verify run, at most BUG_SEARCH_REPRO_PROCS repros run at once, and the results come back in key order.`,
-    authority: `README.md: "BUG_SEARCH_REPRO_PROCS caps repro processes across all repos (the Python runner had no cap)". ${DECIDED}: the cap bounds verify's repros too.`,
+    authority: `README.md, Commands (environment): "\`BUG_SEARCH_REPRO_PROCS\` (a cap on repro processes; no cap when unset)". ${DECIDED}: the cap bounds verify's repros too.`,
     limits: `"At most" is the law: a serial run meets it. The completion order is set by a runner that yields a number of turns per class, not by time.`,
   },
   owns: [`src/verify.ts#verifyKey`],
@@ -840,7 +840,7 @@ oracleProperty({
   id: `bug-search.verify.sealed`,
   law: {
     statement: `For every sealed snapshot changed after sealing, verify refuses to score and names every changed, added and removed path.`,
-    authority: `packages/bug-search/README.md, "Sealed snapshots and read-only inputs": "Scoring and verify recompute the digest first. On a mismatch they stop and name the changed, added and removed files." This is approved law S4.`,
+    authority: `packages/bug-search/README.md, Sealed snapshots and trees: "\`verify\` and \`prefix\` recompute the digest first; on a mismatch they stop and name the changed, added and removed files." This is approved law S4.`,
     limits: `Judges verify only; prefix's refusal is its own oracle's. A fixture is sealed with the real digest of its files, as the setup does. Each edit touches one file: a change, an addition, or a removal.`,
   },
   owns: [`src/verify.ts#verifyKey`],

@@ -687,7 +687,7 @@ oracleProperty({
   id: `bug-search.prefix.stable-flip`,
   law: {
     statement: `For every known bug, a failure found by exploring its fix^ is a stable flip when its replay fails on the snapshot and passes on the fix, and none of those runs couldn't run.`,
-    authority: `${README}: "a failure on the snapshot and on fix^ that is absent on fix ... A failure that first appears between the snapshot and fix^ does not count"; "A setup error ... misses the class". ${DECIDED}: explore each bug's fix^, confirm by exact replay on the snapshot and the fix.`,
+    authority: `${README}, prefix, Stable flip: "a found failure whose replay fails on the snapshot and passes on the fix, with none of those runs unable to run." ${DECIDED}: explore each bug's fix^, confirm by exact replay on the snapshot and the fix.`,
     limits: `At most three bugs with two fixes each, and a pool of seven failures. Bug ids are distinct (the key rejects a repeated id).`,
   },
   owns: [`src/prefix/score.ts`],
@@ -719,7 +719,7 @@ oracleProperty({
   id: `bug-search.prefix.caught`,
   law: {
     statement: `For every bug, it is caught when the judge confirms one of at most five of its stable flips, each shown with the oracle's expected and actual values and the bug as the only candidate; with no judge, any stable flip counts.`,
-    authority: `${README}: "the judge ... confirms that one of the class's stable flips (at most 5, each with the oracle's expected and actual values) shows that class's caller-visible behavior, with the class as the only candidate ... --judge none counts every stable flip."`,
+    authority: `${README}, prefix, Caught: "with a judge, the judge confirms one of the bug's stable flips (at most 5, one per law before any law gets a second), shown its law, history, expected and actual values, with the bug's key line as the only candidate. With \`--judge none\`, any stable flip counts."`,
     limits: `The judge's answers are given; asking it is the judge's own contract. Which five flips are asked is the scorer's choice. Bug ids are distinct (the key rejects a repeated id).`,
   },
   owns: [`src/prefix/score.ts`],
@@ -803,7 +803,7 @@ oracleProperty({
   id: `bug-search.prefix.noise`,
   law: {
     statement: `For every bug, the report gives the found failures that are not stable flips, those that still fail on the fix and those that do not fail on the snapshot; with placebo on, it applies the stable-flip rule to each (fix^^, fix^) pair, skipping and counting a pair whose fix^ is another bug's fix and a pair with no fix^^.`,
-    authority: `${README}: "Noise is reported with every result: the snapshot's distinct failures ... with --placebo the same rules on (fix^^, fix^), a pair without the fix, skipping pairs whose fix^ is itself a key fix." ${DECIDED}: the noise is the found failures that are not flips.`,
+    authority: `${README}, prefix: the report line per bug holds "failures not on the snapshot and failures that still fail on the fix"; Placebo: "With \`--placebo\` the same rules run on (fix^^, fix^), a pair without the fix. A pair is skipped and counted when its fix^ is a fix the key names (that pair holds a fix), or when fix^ is a root commit (no fix^^)." ${DECIDED}: the noise is the found failures that are not flips.`,
     limits: `Whether a pair is confounded is given; finding it from the key's fixes is the command's. Bug ids are distinct (the key rejects a repeated id).`,
   },
   owns: [`src/prefix/score.ts`],
@@ -835,7 +835,7 @@ oracleProperty({
   id: `bug-search.prefix.quiet-report`,
   law: {
     statement: `For every score, the quiet report holds counts and bug ids only, never key text, and quiet mode refuses a repo outside train.`,
-    authority: `${README}: "--quiet prints counts and ids only, and refuses repos outside train."`,
+    authority: `${README}, prefix options, \`--quiet\`: "Counts and bug ids only, no key text; refused for a repo outside \`train\`".`,
     limits: `Key text is matched as the whole key line. Bug ids are distinct (the key rejects a repeated id).`,
   },
   owns: [`src/prefix/score.ts`],

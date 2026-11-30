@@ -124,7 +124,7 @@ oracleProperty({
   id: `bug-search.cli.cache`,
   law: {
     statement: `For every prefix command, a repeated run comes whole from the cache with the same report, a changed oracle file, setting or seed, or a snapshot built again, runs again, and a run stopped by the time limit is never kept.`,
-    authority: `packages/bug-search/README.md: "Results are cached ... where the hash covers the oracle directory"; the staged prefix test "does not cache a time limit". Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the cache key is the oracle contents, settings, version and seed or replay, and the snapshot build.`,
+    authority: `packages/bug-search/README.md, prefix, The run cache: "The same command again runs nothing; a changed oracle file, setting or seed runs again. A run is not kept when it was stopped by a time limit" and "a snapshot built again runs everything again". Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the cache key is the oracle contents, settings, version and seed or replay, and the snapshot build.`,
     limits: `One repo, one usable bug, an oracle that finds nothing (replays are the cli law's and the cache key law's); each command's runs are compared as none or some.`,
   },
   owns: [`src/cli.ts#run`, `src/cli.ts#main`, `src/prefix/command.ts`],
