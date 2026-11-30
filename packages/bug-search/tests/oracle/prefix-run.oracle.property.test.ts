@@ -1,0 +1,1051 @@
+/**
+ * This oracle owns the decisions of the prefix runner, which runs a set of
+ * `@tanstack/oracles` files on one version of a bench library: where each
+ * file sits in its scratch folder, what a run's test results say, the
+ * environment that selects an exploration or a replay, and which results the
+ * cache keeps. It owns `src/prefix/run.ts`'s `layoutPlan`, `exploration`,
+ * `replayResult`, `exploreEnv`, `replayEnv`, `cacheKey` and `cacheable`.
+ *
+ * ```ts
+ * layoutPlan([`test/x.oracle.property.test.ts`], list)
+ *   // → test/ a real folder, test/x.oracle… copied, every other entry linked to the tree
+ * exploration({ tests: [violation of p with history H] })
+ *   // → { failures: [{ property: 'p', history: 'H', expected, actual, replay }] }
+ * exploration({ tests: [a determinism test failed] }) // → { couldNotRun: … }
+ * exploreEnv(11) // → ORACLE_SEED=11, ORACLE_RUNS_MULTIPLIER=50
+ * cacheKey(job, files, settings) // → the same key exactly when two jobs are the same run
+ * ```
+ *
+ * Why can the runner not just link the tree's `test` folder and drop the
+ * oracle file into it? Because a file written into a linked folder lands in
+ * the tree, and the trees are sealed: the oracle would change the library it
+ * judges, for every later run.
+ *
+ * Three parts. The plan is the scratch folder: real folders along each oracle
+ * file's path, the oracle files copied in, and every other entry a link into
+ * the tree. The run record is what the reporter writes: each test's state and
+ * errors, the exit code, and whether the time limit stopped it. The cache key
+ * names one run: the oracle files' contents, the runner settings, the version
+ * and the seed or replayed history.
+ *
+ * Laws. For every tree and set of oracle files, the plan shows each tree file
+ * at its own path except where an oracle file has that path or lies above it,
+ * and no entry of the plan lies inside a linked entry, so building it writes
+ * nothing inside the tree (layout). For every run record, its failures are
+ * exactly the distinct (property, shrunk history) pairs of its law violations,
+ * each with its expected and actual values and its replay (failures). A load
+ * failure, the time limit, or a failed test whose error is not a law
+ * violation makes the run couldn't-run, with its reason (couldn't run). An
+ * exploration runs with multiplier 50 and the given seed; a replay selects
+ * exactly the failure's unit (budget). A replay of a failure fails when the
+ * selected test fails with a law violation and passes when it passes
+ * (replay). Two runs share a cache key exactly when they are the same run, and
+ * a run stopped by the time limit is never cached (cache).
+ *
+ * How the oracle knows. Histories are small trees (a few folders and files),
+ * oracle file sets that share folders with the tree or not, run records built
+ * from every kind of test outcome (pass, a law violation in its own error or
+ * in its cause, another error, a skip, a load failure, the time limit), and
+ * pairs of runs that differ in one input. The model reads the tree as a set
+ * of paths and the record as data.
+ *
+ * Limits: an oracle file never has the path of a tree folder; paths are
+ * plain (no `..`); run records come from the runner's own reporter.
+ */
+import fc from 'fast-check'
+import { differs, oracleProperty, pass } from '@tanstack/oracles'
+import {
+  RUNS_MULTIPLIER,
+  cacheKey,
+  cacheable,
+  exploration,
+  exploreEnv,
+  layoutPlan,
+  replayEnv,
+  replayResult,
+} from '../../src/prefix/run.ts'
+import type { Observation } from '@tanstack/oracles'
+import type { OracleJob, RunRecord, TestRecord } from '../../src/prefix/run.ts'
+
+/** Production's result, or the error it threw, as data: a throw is an observation the check rejects. */
+const attempt = <TValue>(f: () => TValue): TValue | { threw: string } => {
+  try {
+    return f()
+  } catch (e) {
+    return { threw: e instanceof Error ? `${e.name}: ${e.message}` : String(e) }
+  }
+}
+const seen = (trace: ReadonlyArray<Observation>, c: string) =>
+  trace.find((o) => o.checkpoint === c)?.value
+const DECIDED = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23`
+const README = `packages/bug-search/README.md`
+
+// ---------- layout ----------
+
+const seg = fc.constantFrom(`a`, `b`, `test`, `src`)
+const path = fc.array(seg, { minLength: 1, maxLength: 3 })
+type LayoutH = { tree: Array<Array<string>>; oracle: Array<Array<string>> }
+const layoutH: fc.Arbitrary<LayoutH> = fc.record({
+  tree: fc.array(path, { minLength: 1, maxLength: 6 }),
+  oracle: fc.array(path, { minLength: 1, maxLength: 2 }),
+})
+// The legal domain: the tree's files are the leaves of its paths, and an oracle
+// file is never a tree folder, never below a tree file, and never above another oracle file.
+function legal(h: LayoutH) {
+  const join = (p: Array<string>) => p.join(`/`)
+  const paths = [...new Set(h.tree.map(join))]
+  const tree = paths
+    .filter((f) => !paths.some((g) => g.startsWith(`${f}/`)))
+    .sort()
+  const ancestors = (o: string) =>
+    o
+      .split(`/`)
+      .slice(0, -1)
+      .map((_, i, a) => a.slice(0, i + 1).join(`/`))
+  const candidates = [...new Set(h.oracle.map(join))]
+  const oracle = candidates.filter(
+    (o) =>
+      !tree.some((f) => f.startsWith(`${o}/`)) &&
+      !ancestors(o).some((a) => tree.includes(a)) &&
+      !candidates.some((x) => x.startsWith(`${o}/`)),
+  )
+  return { tree, oracle }
+}
+type Plan = ReturnType<typeof legal>
+const listDir = (tree: ReadonlyArray<string>) => (dir: string) => {
+  const pre = dir ? `${dir}/` : ``
+  return [
+    ...new Set(
+      tree
+        .filter((f) => f.startsWith(pre))
+        .map((f) => f.slice(pre.length).split(`/`)[0]!),
+    ),
+  ]
+}
+const under = (p: string, q: string) => p === q || p.startsWith(`${q}/`)
+function checkLayout(plan: Plan, trace: ReadonlyArray<Observation>) {
+  const got = seen(trace, `plan`) as
+    | { dirs: Array<string>; links: Array<string>; copies: Array<string> }
+    | { threw: string }
+  if (`threw` in got)
+    return differs(`plan`, `layout`, got.threw, undefined) ?? pass
+  // Each tree file is seen through exactly one link at or above it, or is shadowed by an oracle file.
+  for (const f of plan.tree) {
+    const shadowed = plan.oracle.some((o) => under(f, o))
+    const through = got.links.filter((l) => under(f, l)).length
+    const v = differs(
+      `plan`,
+      `layout`,
+      { file: f, through },
+      { file: f, through: shadowed ? 0 : 1 },
+    )
+    if (v) return v
+  }
+  const v =
+    differs(
+      `plan`,
+      `layout`,
+      [...got.copies].sort(),
+      [...plan.oracle].sort(),
+    ) ??
+    // Nothing the plan creates lies inside a link: that would write into the tree.
+    differs(
+      `plan`,
+      `layout`,
+      [...got.dirs, ...got.copies, ...got.links].filter((e) =>
+        got.links.some((l) => l !== e && under(e, l)),
+      ),
+      [],
+    ) ??
+    // Every link names something in the tree.
+    differs(
+      `plan`,
+      `layout`,
+      got.links.filter((l) => !plan.tree.some((f) => under(f, l))),
+      [],
+    )
+  return v ?? pass
+}
+
+oracleProperty({
+  id: `bug-search.prefix.layout`,
+  law: {
+    statement: `For every tree and set of oracle files, the scratch plan shows each tree file at its own path except where an oracle file has that path or lies above it, and no entry of the plan lies inside a linked entry, so building it writes nothing inside the tree.`,
+    authority: `${README}: "Trees are read-only after they are built." ${DECIDED}: one scratch folder per version, the oracle files at their repo-relative path.`,
+    limits: `Paths of up to three segments from four names; an oracle file never has a tree folder's path.`,
+  },
+  owns: [`src/prefix/run.ts#layoutPlan`],
+  histories: {
+    arbitrary: layoutH,
+    runs: 200,
+    fixedSeeds: [20261123],
+    states: [
+      `an oracle file beside tree files`,
+      `an oracle file replacing a tree file`,
+    ],
+    constructed: [
+      {
+        name: `an oracle file beside tree files`,
+        enters: [`an oracle file beside tree files`],
+        build: (): LayoutH => ({
+          tree: [
+            [`test`, `a`],
+            [`src`, `a`],
+          ],
+          oracle: [[`test`, `b`]],
+        }),
+      },
+      {
+        name: `an oracle file replacing a tree file`,
+        enters: [`an oracle file replacing a tree file`],
+        build: (): LayoutH => ({
+          tree: [[`test`, `a`], [`b`]],
+          oracle: [[`test`, `a`]],
+        }),
+      },
+    ],
+  },
+  resolve: legal,
+  model: () => undefined,
+  reached: (p) => [
+    ...(p.oracle.some((o) =>
+      p.tree.some(
+        (f) =>
+          f !== o &&
+          f.split(`/`).slice(0, -1).join(`/`) ===
+            o.split(`/`).slice(0, -1).join(`/`) &&
+          o.includes(`/`),
+      ),
+    )
+      ? [`an oracle file beside tree files`]
+      : []),
+    ...(p.oracle.some((o) => p.tree.includes(o))
+      ? [`an oracle file replacing a tree file`]
+      : []),
+  ],
+  driver: (p, observe) => {
+    observe(
+      `plan`,
+      attempt(() => layoutPlan(p.oracle, listDir(p.tree))),
+    )
+  },
+  check: checkLayout,
+  calibrations: [
+    {
+      name: `the oracle's folder is linked whole`,
+      law: `layout`,
+      history: { constructed: `an oracle file beside tree files` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `plan`
+            ? {
+                ...o,
+                value: { dirs: [], links: [`test`, `src`], copies: [`test/b`] },
+              }
+            : o,
+        ),
+    },
+  ],
+})
+
+// ---------- run records ----------
+
+type Kind = `pass` | `own` | `cause` | `mixed` | `other` | `skip`
+type TestH = {
+  property: number
+  history: number
+  unit: number
+  kind: Kind
+  replayable: boolean
+}
+type RecordH = { tests: Array<TestH>; load: boolean; timedOut: boolean }
+const testH: fc.Arbitrary<TestH> = fc.record({
+  property: fc.nat({ max: 2 }),
+  history: fc.nat({ max: 2 }),
+  unit: fc.nat({ max: 1 }),
+  kind: fc.constantFrom<Kind>(
+    `pass`,
+    `own`,
+    `cause`,
+    `cause`,
+    `mixed`,
+    `other`,
+    `skip`,
+  ),
+  replayable: fc.boolean(),
+})
+const recordH: fc.Arbitrary<RecordH> = fc.record({
+  tests: fc.array(testH, { maxLength: 5 }),
+  load: fc.oneof(
+    { arbitrary: fc.constant(false), weight: 6 },
+    { arbitrary: fc.constant(true), weight: 1 },
+  ),
+  timedOut: fc.oneof(
+    { arbitrary: fc.constant(false), weight: 6 },
+    { arbitrary: fc.constant(true), weight: 1 },
+  ),
+})
+const prop = (i: number) => `lib.law-${i}`
+const hist = (i: number) => `{"x":${i}}`
+const unitName = (t: TestH) =>
+  t.unit ? `fixed history: h${t.history}` : `random seed: generated`
+// A violation of history 2 in its own error prints no History line: its history is empty.
+const bare = (t: TestH) => t.kind === `own` && t.history === 2
+const shownHistory = (t: TestH) => (bare(t) ? `` : hist(t.history))
+const violationMessage = (t: TestH) =>
+  [
+    `${prop(t.property)} violated at checkpoint "value" (law: value).`,
+    `Law: x`,
+    ...(bare(t) ? [] : [`History: ${hist(t.history)}`]),
+    `Rerun: -t x`,
+  ].join(`\n`)
+const replayLine = (t: TestH) =>
+  `Replay: ORACLE_SEED=${7 + t.history} ORACLE_PATH=${t.history}:1 ORACLE_PROPERTY='${prop(t.property)}' ORACLE_UNIT='${unitName(t)}' vitest run -t x`
+function record(h: RecordH): RunRecord {
+  const tests = h.tests.map((t): TestRecord => {
+    const test = `${prop(t.property)} > ${unitName(t)}`
+    const violation = {
+      name: `OracleViolation`,
+      message: violationMessage(t),
+      expected: `"e${t.history}"`,
+      actual: `"a${t.history}"`,
+    }
+    switch (t.kind) {
+      case `pass`:
+        return { test, state: `passed`, errors: [] }
+      case `skip`:
+        return { test, state: `skipped`, errors: [] }
+      case `own`:
+        return { test, state: `failed`, errors: [violation] }
+      case `cause`:
+        return {
+          test,
+          state: `failed`,
+          errors: [
+            {
+              name: `Error`,
+              message: `Property failed\nCounterexample: [x]\n${t.replayable ? replayLine(t) : `Rerun: -t x`}`,
+              cause: violation,
+            },
+          ],
+        }
+      case `mixed`:
+        // A law violation and a second error in one test: the violation decides it.
+        return {
+          test,
+          state: `failed`,
+          errors: [
+            { name: `AssertionError`, message: `teardown failed` },
+            violation,
+          ],
+        }
+      case `other`:
+        return {
+          test,
+          state: `failed`,
+          errors: [{ name: `OracleModelError`, message: `model threw` }],
+        }
+    }
+  })
+  return {
+    timedOut: h.timedOut,
+    crashed: false,
+    loadErrors: h.load ? [`tests/x.oracle.property.test.ts: SyntaxError`] : [],
+    tests,
+  }
+}
+type OwedRun =
+  | { couldNotRun: string }
+  | {
+      failures: Array<{
+        property: string
+        history: string
+        expected: string
+        actual: string
+        replay: Record<string, unknown>
+      }>
+    }
+function owedRun(h: RecordH): OwedRun {
+  // The reason names what stopped the run: the limit, the load error, or the test and its error.
+  if (h.timedOut) return { couldNotRun: `time limit` }
+  if (h.load) return { couldNotRun: `SyntaxError` }
+  const other = h.tests.find((t) => t.kind === `other`)
+  if (other)
+    return {
+      couldNotRun: `${prop(other.property)} > ${unitName(other)}: OracleModelError`,
+    }
+  const failures: Array<{
+    property: string
+    history: string
+    expected: string
+    actual: string
+    replay: Record<string, unknown>
+  }> = []
+  for (const t of h.tests) {
+    if (t.kind !== `own` && t.kind !== `cause` && t.kind !== `mixed`) continue
+    const k = `${prop(t.property)}|${shownHistory(t)}`
+    if (failures.some((f) => `${f.property}|${f.history}` === k)) continue
+    const replay =
+      t.kind === `cause` && t.replayable
+        ? {
+            property: prop(t.property),
+            unit: unitName(t),
+            seed: 7 + t.history,
+            path: `${t.history}:1`,
+          }
+        : { property: prop(t.property), unit: unitName(t) }
+    failures.push({
+      property: prop(t.property),
+      history: shownHistory(t),
+      expected: `"e${t.history}"`,
+      actual: `"a${t.history}"`,
+      replay,
+    })
+  }
+  return { failures }
+}
+const recordStates = [
+  `a violation in its cause`,
+  `a violation in its own error`,
+  `an oracle's own check failed`,
+  `a load failure`,
+  `the time limit`,
+  `a violation beside another error`,
+]
+const recordReached = (h: RecordH) => [
+  ...(h.tests.some((t) => t.kind === `cause`) ? [recordStates[0]!] : []),
+  ...(h.tests.some((t) => t.kind === `own`) ? [recordStates[1]!] : []),
+  ...(h.tests.some((t) => t.kind === `other`) ? [recordStates[2]!] : []),
+  ...(h.load ? [recordStates[3]!] : []),
+  ...(h.timedOut ? [recordStates[4]!] : []),
+  ...(h.tests.some((t) => t.kind === `mixed`) ? [recordStates[5]!] : []),
+]
+const recordConstructed = [
+  {
+    name: recordStates[0]!,
+    enters: [recordStates[0]!],
+    build: (g: RecordH): RecordH => ({
+      ...g,
+      load: false,
+      timedOut: false,
+      tests: [
+        { property: 0, history: 0, unit: 0, kind: `cause`, replayable: true },
+        ...g.tests.filter((t) => t.kind !== `other`).slice(0, 4),
+      ],
+    }),
+  },
+  {
+    name: recordStates[1]!,
+    enters: [recordStates[1]!],
+    build: (g: RecordH): RecordH => ({
+      ...g,
+      load: false,
+      timedOut: false,
+      tests: [
+        { property: 1, history: 1, unit: 1, kind: `own`, replayable: false },
+        ...g.tests.filter((t) => t.kind !== `other`).slice(0, 4),
+      ],
+    }),
+  },
+  {
+    name: recordStates[2]!,
+    enters: [recordStates[2]!],
+    build: (g: RecordH): RecordH => ({
+      ...g,
+      tests: [
+        { property: 0, history: 0, unit: 0, kind: `other`, replayable: false },
+        ...g.tests.slice(0, 4),
+      ],
+    }),
+  },
+  {
+    name: recordStates[3]!,
+    enters: [recordStates[3]!],
+    build: (g: RecordH): RecordH => ({ ...g, load: true }),
+  },
+  {
+    name: recordStates[4]!,
+    enters: [recordStates[4]!],
+    build: (g: RecordH): RecordH => ({ ...g, timedOut: true }),
+  },
+  {
+    name: recordStates[5]!,
+    enters: [recordStates[5]!],
+    build: (g: RecordH): RecordH => ({
+      ...g,
+      load: false,
+      timedOut: false,
+      tests: [
+        { property: 2, history: 2, unit: 0, kind: `mixed`, replayable: true },
+        ...g.tests.filter((t) => t.kind !== `other`).slice(0, 4),
+      ],
+    }),
+  },
+]
+const recordHistories = {
+  arbitrary: recordH,
+  runs: 200,
+  fixedSeeds: [20261123],
+  states: recordStates,
+  constructed: recordConstructed,
+}
+const keyOf = (f: { property: string; history: string }) =>
+  `${f.property}|${f.history}`
+
+function checkExploration(
+  h: RecordH,
+  trace: ReadonlyArray<Observation>,
+  o: OwedRun,
+) {
+  const got = seen(trace, `exploration`) as
+    | { couldNotRun?: string; failures?: Array<Record<string, unknown>> }
+    | undefined
+  if (`couldNotRun` in o)
+    return (
+      differs(
+        `exploration`,
+        `couldn't run`,
+        typeof got?.couldNotRun === `string` &&
+          got.couldNotRun.includes(o.couldNotRun),
+        true,
+      ) ?? pass
+    )
+  if (got?.failures === undefined)
+    return differs(`exploration`, `couldn't run`, got, o) ?? pass
+  const sort = <TItem extends { property: unknown; history: unknown }>(
+    xs: Array<TItem>,
+  ) => [...xs].sort((a, b) => (keyOf(a as never) < keyOf(b as never) ? -1 : 1))
+  // A replay found on any of a failure's tests will do: the record may hold it more than once.
+  const replays = (k: string) =>
+    h.tests
+      .filter(
+        (t) =>
+          (t.kind === `own` || t.kind === `cause` || t.kind === `mixed`) &&
+          `${prop(t.property)}|${shownHistory(t)}` === k,
+      )
+      .map((t) =>
+        t.kind === `cause` && t.replayable
+          ? {
+              property: prop(t.property),
+              unit: unitName(t),
+              seed: 7 + t.history,
+              path: `${t.history}:1`,
+            }
+          : { property: prop(t.property), unit: unitName(t) },
+      )
+  type Found = {
+    property: string
+    history: string
+    expected: string
+    actual: string
+    replay: unknown
+  }
+  const g = sort<Found>(got.failures as Array<Found>)
+  const w = sort(o.failures)
+  return (
+    differs(
+      `exploration`,
+      `failures`,
+      g.map(({ replay: _r, ...rest }) => rest),
+      w.map(({ replay: _r, ...rest }) => rest),
+    ) ??
+    differs(
+      `exploration`,
+      `failures`,
+      g.every((f) =>
+        replays(keyOf(f)).some(
+          (r) => JSON.stringify(r) === JSON.stringify(f.replay),
+        ),
+      ),
+      true,
+    ) ??
+    pass
+  )
+}
+
+oracleProperty({
+  id: `bug-search.prefix.failures`,
+  law: {
+    statement: `For every run record that ran, its failures are exactly the distinct (property, shrunk history) pairs of its law violations, each with its expected and actual values and the replay of one of its failing tests.`,
+    authority: `${README}: failures "are (law, minimized input) pairs"; the framework's OracleViolation carries the law, the history and the values, and a campaign's error prints its replay.`,
+    limits: `Run records as the runner's reporter writes them.`,
+  },
+  owns: [`src/prefix/run.ts#exploration`],
+  histories: recordHistories,
+  model: owedRun,
+  reached: recordReached,
+  driver: (h, observe) =>
+    observe(
+      `exploration`,
+      attempt(() => exploration(record(h))),
+    ),
+  check: checkExploration,
+  calibrations: [
+    {
+      name: `a duplicate failure counts twice`,
+      law: `failures`,
+      history: { constructed: recordStates[0]! },
+      corrupt: (trace) =>
+        trace.map((o) => {
+          const v = o.value as { failures?: Array<unknown> }
+          return o.checkpoint === `exploration` && v.failures?.length
+            ? { ...o, value: { failures: [...v.failures, v.failures[0]] } }
+            : o
+        }),
+    },
+  ],
+})
+
+oracleProperty({
+  id: `bug-search.prefix.couldnt-run`,
+  law: {
+    statement: `For every run record, a load failure, the time limit, or a failed test whose error is not a law violation makes the run couldn't-run, with its reason.`,
+    authority: `${DECIDED}: only broken rules earn credit; an oracle whose own checks fail couldn't run.`,
+    limits: `Run records as the runner's reporter writes them.`,
+  },
+  owns: [`src/prefix/run.ts#exploration`],
+  histories: recordHistories,
+  model: owedRun,
+  reached: recordReached,
+  driver: (h, observe) =>
+    observe(
+      `exploration`,
+      attempt(() => exploration(record(h))),
+    ),
+  check: checkExploration,
+  calibrations: [
+    {
+      name: `an oracle's own failed check is credited`,
+      law: `couldn't run`,
+      history: { constructed: recordStates[2]! },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `exploration`
+            ? { ...o, value: { failures: [] } }
+            : o,
+        ),
+    },
+  ],
+})
+
+// ---------- replay results ----------
+
+type ReplayH = RecordH
+const replayH: fc.Arbitrary<ReplayH> = fc.record({
+  tests: fc.array(testH, { maxLength: 3 }),
+  load: fc.oneof(
+    { arbitrary: fc.constant(false), weight: 4 },
+    { arbitrary: fc.constant(true), weight: 1 },
+  ),
+  timedOut: fc.oneof(
+    { arbitrary: fc.constant(false), weight: 4 },
+    { arbitrary: fc.constant(true), weight: 1 },
+  ),
+})
+function owedReplay(h: ReplayH): `fail` | `pass` | { couldNotRun: string } {
+  if (h.timedOut) return { couldNotRun: `time limit` }
+  if (h.load) return { couldNotRun: `SyntaxError` }
+  if (h.tests.some((t) => t.kind === `other`))
+    return { couldNotRun: `OracleModelError` }
+  const ran = h.tests.filter((t) => t.kind !== `skip`)
+  if (!ran.length) return { couldNotRun: `selected no test` }
+  return ran.some(
+    (t) => t.kind === `own` || t.kind === `cause` || t.kind === `mixed`,
+  )
+    ? `fail`
+    : `pass`
+}
+oracleProperty({
+  id: `bug-search.prefix.replay`,
+  law: {
+    statement: `For every replay's run record, the replay fails when its selected test failed with a law violation, passes when it passed, and couldn't run otherwise (a load failure, the time limit, another error, or no test selected).`,
+    authority: `${DECIDED}: confirm each found failure by exact replay on the snapshot and on the fix.`,
+    limits: `The replay selects one test; the record holds what ran.`,
+  },
+  owns: [`src/prefix/run.ts#replayResult`],
+  histories: {
+    arbitrary: replayH,
+    runs: 200,
+    fixedSeeds: [20261123],
+    states: [`no test selected`],
+    constructed: [
+      {
+        name: `no test selected`,
+        enters: [`no test selected`],
+        build: (g: ReplayH): ReplayH => ({
+          ...g,
+          load: false,
+          timedOut: false,
+          tests: g.tests.map((t) => ({ ...t, kind: `skip` })),
+        }),
+      },
+    ],
+  },
+  model: owedReplay,
+  reached: (h) =>
+    !h.load && !h.timedOut && h.tests.every((t) => t.kind === `skip`)
+      ? [`no test selected`]
+      : [],
+  driver: (h, observe) => {
+    observe(
+      `replay`,
+      attempt(() => replayResult(record(h))),
+    )
+  },
+  check: (_h, trace, o) => {
+    const got = seen(trace, `replay`) as
+      `fail` | `pass` | { couldNotRun?: string; threw?: string } | undefined
+    // A replay that couldn't run says why.
+    return typeof o === `object`
+      ? (differs(
+          `replay`,
+          `replay`,
+          typeof got === `object` && got.couldNotRun?.includes(o.couldNotRun),
+          true,
+        ) ?? pass)
+      : (differs(`replay`, `replay`, got, o) ?? pass)
+  },
+  calibrations: [
+    {
+      name: `a replay that selected nothing passes`,
+      law: `replay`,
+      history: { constructed: `no test selected` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `replay` ? { ...o, value: `pass` } : o,
+        ),
+    },
+    {
+      name: `a replay that couldn't run gives no reason`,
+      law: `replay`,
+      history: { constructed: `no test selected` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `replay` ? { ...o, value: { couldNotRun: `` } } : o,
+        ),
+    },
+  ],
+})
+
+// ---------- budget ----------
+
+type BudgetH = {
+  seed: number
+  replay: { property: number; unit: number; seed: number | null; path: string }
+}
+oracleProperty({
+  id: `bug-search.prefix.budget`,
+  law: {
+    statement: `For every exploration seed, the exploration runs with that seed and run multiplier 50; for every failure, its replay selects that failure's property and unit, and its seed and path when it has them.`,
+    authority: `${DECIDED}: 5,000 runs, under a minute, through the run multiplier for now; confirm by exact replay.`,
+    limits: `The variables' names are the framework's default prefix, ORACLE.`,
+  },
+  owns: [`src/prefix/run.ts#exploreEnv`, `src/prefix/run.ts#replayEnv`],
+  histories: {
+    arbitrary: fc.record({
+      seed: fc.integer({ min: -(2 ** 31), max: 2 ** 31 - 1 }),
+      replay: fc.record({
+        property: fc.nat({ max: 3 }),
+        unit: fc.nat({ max: 1 }),
+        seed: fc.option(fc.integer({ min: -(2 ** 31), max: 2 ** 31 - 1 }), {
+          nil: null,
+        }),
+        path: fc.constantFrom(`0`, `1:2:0`, `3:0:1:1`),
+      }),
+    }),
+    runs: 100,
+    fixedSeeds: [20261123],
+    fixed: [
+      {
+        name: `a seeded replay`,
+        history: {
+          seed: 11,
+          replay: { property: 0, unit: 0, seed: 5, path: `1:2:0` },
+        },
+      },
+    ],
+  },
+  resolve: (h: BudgetH) => ({
+    seed: h.seed,
+    replay:
+      h.replay.seed === null
+        ? {
+            property: prop(h.replay.property),
+            unit: h.replay.unit
+              ? `fixed history: h0`
+              : `random seed: generated`,
+          }
+        : {
+            property: prop(h.replay.property),
+            unit: `random seed: generated`,
+            seed: h.replay.seed,
+            path: h.replay.path,
+          },
+  }),
+  model: (p) => ({
+    explore: {
+      env: { ORACLE_SEED: String(p.seed), ORACLE_RUNS_MULTIPLIER: `50` },
+    },
+    replay: {
+      env:
+        `seed` in p.replay
+          ? {
+              ORACLE_SEED: String(p.replay.seed),
+              ORACLE_PATH: p.replay.path,
+              ORACLE_PROPERTY: p.replay.property,
+              ORACLE_UNIT: p.replay.unit,
+            }
+          : {},
+      test: `${p.replay.property} > ${p.replay.unit}`,
+    },
+  }),
+  driver: (p, observe) => {
+    observe(
+      `explore`,
+      attempt(() => exploreEnv(p.seed)),
+    )
+    observe(
+      `replay`,
+      attempt(() => replayEnv(p.replay)),
+    )
+    observe(`multiplier`, RUNS_MULTIPLIER)
+  },
+  check: (_p, trace, o) =>
+    differs(`explore`, `budget`, seen(trace, `explore`), o.explore) ??
+    differs(`replay`, `budget`, seen(trace, `replay`), o.replay) ??
+    differs(`multiplier`, `budget`, seen(trace, `multiplier`), 50) ??
+    pass,
+  calibrations: [
+    {
+      name: `the exploration runs the oracle's own budget`,
+      law: `budget`,
+      history: { fixed: `a seeded replay` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `explore`
+            ? { ...o, value: { env: { ORACLE_SEED: `1` } } }
+            : o,
+        ),
+    },
+  ],
+})
+
+// ---------- cache ----------
+
+type Contents = `x` | `y` | null
+type CacheH = {
+  files: { a: Contents; b: Contents }
+  timeoutSec: number
+  version: string
+  // A replay of a generated failure has its seed and path; one of a fixed history has neither.
+  run:
+    | { seed: number }
+    | {
+        replay:
+          | { property: string; unit: string; seed: number; path: string }
+          | { property: string; unit: string }
+      }
+  change:
+    | `none`
+    | `file`
+    | `content`
+    | `settings`
+    | `snapshot`
+    | `version`
+    | `seed`
+    | `replay`
+}
+const contents = fc.constantFrom<Contents>(`x`, `y`, null)
+const cacheH: fc.Arbitrary<CacheH> = fc.record({
+  files: fc.record({ a: contents, b: contents }),
+  timeoutSec: fc.constantFrom(60, 120),
+  version: fc.constantFrom(`aaaa`, `bbbb`),
+  run: fc.oneof(
+    fc.record({ seed: fc.integer({ min: 0, max: 3 }) }),
+    fc.record({
+      replay: fc.oneof(
+        fc.record({
+          property: fc.constantFrom(`p`, `q`),
+          unit: fc.constantFrom(`u`),
+          seed: fc.integer({ min: 0, max: 3 }),
+          path: fc.constantFrom(`0`, `1`),
+        }),
+        fc.record({
+          property: fc.constantFrom(`p`, `q`),
+          unit: fc.constantFrom(`fixed history: h0`),
+        }),
+      ),
+    }),
+  ),
+  change: fc.constantFrom<CacheH[`change`]>(
+    `none`,
+    `file`,
+    `content`,
+    `settings`,
+    `snapshot`,
+    `version`,
+    `seed`,
+    `replay`,
+  ),
+})
+const NAMES = {
+  a: `t/a.oracle.property.test.ts`,
+  b: `t/b.oracle.property.test.ts`,
+} as const
+type CacheInput = {
+  job: OracleJob
+  files: ReadonlyArray<readonly [string, string]>
+  settings: { timeoutSec: number }
+  snapshot: string
+}
+// A job as the command makes it: a tree named by its version, and the environment of its exploration seed or replay.
+const jobOf = (id: string, version: string, run: CacheH[`run`]): OracleJob => ({
+  id,
+  tree: `/cache/trees/lib/seal/${version}`,
+  ...(`seed` in run ? exploreEnv(run.seed) : replayEnv(run.replay)),
+})
+const inputOf = (c: CacheH): CacheInput => ({
+  job: jobOf(`explore 0`, c.version, c.run),
+  files: (Object.keys(NAMES) as Array<keyof typeof NAMES>).flatMap((k) =>
+    c.files[k] === null ? [] : [[NAMES[k], c.files[k]] as [string, string]],
+  ),
+  settings: { timeoutSec: c.timeoutSec },
+  // The snapshot build the trees were made from (its seal).
+  snapshot: `seal-1`,
+})
+const changed = (c: CacheH): CacheInput => {
+  const a = inputOf(c)
+  switch (c.change) {
+    case `none`:
+      // The same run under another id, its files listed in another order.
+      return {
+        ...a,
+        job: jobOf(`replay 7`, c.version, c.run),
+        files: [...a.files].reverse(),
+      }
+    case `file`:
+      return { ...a, files: [...a.files, [`t/c.oracle.property.test.ts`, `x`]] }
+    case `content`:
+      return {
+        ...a,
+        files: a.files.length
+          ? a.files.map(([f, x], i) => [f, i === 0 ? `${x}!` : x])
+          : [[NAMES.a, `x`]],
+      }
+    case `settings`:
+      return {
+        ...a,
+        settings: { ...a.settings, timeoutSec: a.settings.timeoutSec + 1 },
+      }
+    case `snapshot`:
+      // The same commit's tree after the snapshot was built again.
+      return { ...a, snapshot: `seal-2` }
+    case `version`:
+      return { ...a, job: jobOf(`explore 0`, `${c.version}c`, c.run) }
+    case `seed`:
+      return {
+        ...a,
+        job: jobOf(
+          `explore 0`,
+          c.version,
+          `seed` in c.run ? { seed: c.run.seed + 10 } : { seed: 0 },
+        ),
+      }
+    case `replay`:
+      return {
+        ...a,
+        job: jobOf(
+          `explore 0`,
+          c.version,
+          !(`replay` in c.run)
+            ? { replay: { property: `p`, unit: `u`, seed: 0, path: `0` } }
+            : `seed` in c.run.replay
+              ? { replay: { ...c.run.replay, path: `${c.run.replay.path}:9` } }
+              : {
+                  replay: {
+                    ...c.run.replay,
+                    property: c.run.replay.property === `p` ? `q` : `p`,
+                  },
+                },
+        ),
+      }
+  }
+}
+const runKey = (c: CacheInput) =>
+  cacheKey(c.job, c.files, c.settings, c.snapshot)
+oracleProperty({
+  id: `bug-search.prefix.cache`,
+  law: {
+    statement: `For every two runs, they share a cache key exactly when they have the same oracle files and contents, runner settings, snapshot build, version, and exploration seed or replayed failure; and a run stopped by the time limit, or whose vitest ended without a report, is never cached.`,
+    authority: `${README}: "Results are cached ... where the hash covers the oracle directory"; the staged prefix test "does not cache a time limit". ${DECIDED}: the cache key is the oracle contents, settings, version and seed or replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the key also holds the snapshot build (its seal), so a rebuilt snapshot runs again; a run whose vitest crashed is not kept.`,
+    limits: `Two files at most, one changed input at a time.`,
+  },
+  owns: [`src/prefix/run.ts#cacheKey`, `src/prefix/run.ts#cacheable`],
+  histories: {
+    arbitrary: cacheH,
+    runs: 100,
+    fixedSeeds: [20261123],
+    fixed: [
+      {
+        name: `changed content`,
+        history: {
+          files: { a: `x`, b: null },
+          timeoutSec: 60,
+          version: `aaaa`,
+          run: { seed: 1 },
+          change: `content`,
+        },
+      },
+      // A fixed history's replay has no seed: only its selected test tells two replays apart.
+      {
+        name: `another fixed-history replay`,
+        history: {
+          files: { a: `x`, b: null },
+          timeoutSec: 60,
+          version: `aaaa`,
+          run: { replay: { property: `p`, unit: `fixed history: h0` } },
+          change: `replay`,
+        },
+      },
+    ],
+  },
+  model: (c: CacheH) => ({ same: c.change === `none` }),
+  driver: (c, observe) => {
+    observe(
+      `same`,
+      attempt(() => runKey(inputOf(c)) === runKey(changed(c))),
+    )
+    const ran = { timedOut: false, crashed: false, loadErrors: [], tests: [] }
+    observe(
+      `cacheable`,
+      attempt(() => ({
+        timedOut: cacheable({ ...ran, timedOut: true }),
+        crashed: cacheable({
+          ...ran,
+          crashed: true,
+          loadErrors: [
+            `no record: vitest ended without one for this job (exit -9)`,
+          ],
+        }),
+        ran: cacheable(ran),
+      })),
+    )
+  },
+  check: (_c, trace, o) =>
+    differs(`same`, `cache`, seen(trace, `same`), o.same) ??
+    differs(`cacheable`, `cache`, seen(trace, `cacheable`), {
+      timedOut: false,
+      crashed: false,
+      ran: true,
+    }) ??
+    pass,
+  calibrations: [
+    {
+      name: `a changed oracle file hits the old key`,
+      law: `cache`,
+      history: { fixed: `changed content` },
+      corrupt: (trace) =>
+        trace.map((o) => (o.checkpoint === `same` ? { ...o, value: true } : o)),
+    },
+  ],
+})
