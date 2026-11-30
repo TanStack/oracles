@@ -542,6 +542,11 @@ const testCase = fc.record({
   // hook, so it stays a constant that only constructed histories set (the
   // hook exception of "Randomness wins").
   pendingIo: fc.constant(null),
+  // A judging test's caught verdict (`caughtVerdict`, the emitter's), which
+  // only a constructed history sets: a constant, so no draw moves. Drawing it
+  // would shift every later field's draws and the fixed seed's histories, a
+  // change that needs its own maintainer decision.
+  caughtVerdict: fc.constant(false),
 })
 // Law 9's edits. Each content edit changes what some evidence depends on:
 // a test file, a source statement, the source's line numbers, an owns list,
@@ -1351,6 +1356,7 @@ const takenBack = (t) => ({
     ? { waitMs: t.timerWait.waitMs, unref: t.timerWait.unref === true }
     : null,
   pendingIo: null,
+  caughtVerdict: false,
 })
 // The neutral value of each constructed-only field: a drawn record holds it,
 // and the take-back maps a constructed history back to it.
@@ -4901,6 +4907,14 @@ function runsOfTests(plan, tests, sites, active) {
         const prod = after
         if (!t.judgesShared && changed) after += mutated.work * (t.loops ?? 0)
         marks.push({ route, work: after, prod, ...eventsOf(plan, t, changed) })
+        // A judging test's caught verdict (`caughtVerdict`) fires where its
+        // output differs, after the call and before any cut the test makes
+        // (the emitter's order). The test passes, so the verdict judges only
+        // if a cut ends the copy before the test's end (register C
+        // 2026-11-24, "A verdict before a cut still kills"). `changed` implies
+        // that the call returned, since a throw is not a changed output.
+        if (changed && t.caughtVerdict && t.judges)
+          found.push({ route, law: t.law })
         // A test that writes to the console and then waits on a timer due past
         // its horizon, while the runner's own write is pending (`pendingIo:
         // 'runner'`) or its own interval runs (`'runnerTimer'`), cannot make
@@ -5232,6 +5246,11 @@ function judge(
   const unmutated = files.reduce((sum, file) => sum + mostBefore(file), 0)
   const workBudget = Math.max(WORK_FLOOR, 10 * unmutated)
   const counted = new Set()
+  // The verdicts a copy recorded before a backstop or no-progress cut ended
+  // it. A cut never erases them (register C 2026-11-24, "A verdict before a
+  // cut still kills"); production keeps them for these cuts, and not for a
+  // count's (check.mjs `spunRun` carries none).
+  const early = []
   // A count cut that a failing law's spin caused ends the mutant's copies at
   // that file, as production does: a mutant it cuts is blocked, and no later
   // copy runs (C 2026-11-23, "Count-cut label precedence", step 1).
@@ -5273,6 +5292,7 @@ function judge(
         }
       if (r.hang || spun) {
         hung.add(file)
+        if (r.hang && r.cut !== `count`) early.push(...r.verdicts)
         ended = true
         break
       }
@@ -5313,6 +5333,7 @@ function judge(
   const live = [
     ...runs.filter((r) => counted.has(r.t.file) && !hung.has(r.t.file)),
     ...builtIns.map((v) => ({ route: v.route, verdicts: [v], changed: true })),
+    ...early.map((v) => ({ route: v.route, verdicts: [v], changed: true })),
   ]
   const verdicts = (route) =>
     live.flatMap((r) =>
@@ -6365,12 +6386,20 @@ function oracleTestFile(plan, file) {
               `    if (rawSource !== readFileSync(new URL('../src/sut.ts', import.meta.url), 'utf8')) throw new Error('the raw import is not the module text')`,
             ]
           : []),
+        // A test that fires a verdict and catches its own failure. A judging
+        // test fires it where its output differs, as its judgment does, so a
+        // copy that hangs after it has a verdict before its cut (register C
+        // 2026-11-24); a test that judges nothing fires it on every run.
         ...(t.caughtVerdict
           ? [
-              `    try {`,
-              `      g.__oracleVerdict?.({ property: 'fixture-${file}', law: 'L', checkpoint: 'caught' })`,
-              `      throw new Error('caught')`,
-              `    } catch {}`,
+              t.judges
+                ? `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) {`
+                : `    {`,
+              `      try {`,
+              `        g.__oracleVerdict?.({ property: 'fixture-${file}', law: 'L', checkpoint: 'caught' })`,
+              `        throw new Error('caught')`,
+              `      } catch {}`,
+              `    }`,
             ]
           : []),
         // A draw from the ambient random source, which the capture seeds by

@@ -42,9 +42,10 @@ const DRAWS = 500
 // drawn, and their draws shifted the later fields' lines (recorded anew). A
 // test's record hashes without the constructed fields, and each one is
 // recorded as its own line after the others, with its neutral value checked.
-const CONSTRUCTED_TEST_FIELDS = [`pendingIo`]
+const CONSTRUCTED_TEST_FIELDS = [`pendingIo`, `caughtVerdict`]
 const NEUTRAL_TEST_VALUES: Record<string, unknown> = {
   pendingIo: null,
+  caughtVerdict: false,
 }
 type Sample = Record<string, unknown>
 
@@ -219,7 +220,10 @@ describe(`the gap oracle's history grammar`, () => {
     // A test's own hook switch (#99): what is pending while it waits, which
     // switches ORACLE_GAPS_TEST_SAMPLES, ORACLE_GAPS_TEST_RUNNER_WRITE or
     // ORACLE_GAPS_TEST_RUNNER_TIMER.
-    const neutralTest: Record<string, unknown> = { pendingIo: null }
+    const neutralTest: Record<string, unknown> = {
+      pendingIo: null,
+      caughtVerdict: false,
+    }
     for (const seed of [FIXED_SEED, 1, 2]) {
       const samples = fc.sample(histories, { seed, numRuns: DRAWS }) as Array<
         Record<string, unknown> & {

@@ -3810,6 +3810,17 @@ async function driver(plan, observe) {
       cli.report?.results?.some((r) => r.outcome === `timeout`)
     )
       states.add(`a backstop cut ends the copies ahead of a later kill`)
+    // A judging test records its verdict, catches its own failure, and hangs
+    // with a timer alive, so only the backstop cuts its copy. The verdict
+    // before the cut kills (register C 2026-11-24, "A verdict before a cut
+    // still kills"). The generator never draws `caughtVerdict`.
+    if (
+      plan.history.tests.some(
+        (t) => t.caughtVerdict && t.judges && t.hangs && t.pulse,
+      ) &&
+      cli.report?.results?.some((r) => r.outcome === `killed`)
+    )
+      states.add(`a judging test's verdict before a backstop cut kills`)
     // Two owners that each make 30,000 extra calls: the second owner's copy
     // passes the work budget, so its own kill does not count, and it fails
     // bounded work instead (M, 2026-11-16).
@@ -7002,6 +7013,9 @@ const failsALaw = (plan) =>
     (file) => plan.failingLaw === file || plan.failingLaw === `both`,
   )
 const required = [
+  // Reached only by its own constructed history (see there): a judging test's
+  // verdict before the backstop cuts its copy kills (C 2026-11-24).
+  `a judging test's verdict before a backstop cut kills`,
   // Reached only by its own constructed history (#99): a flaky test's verdict
   // before a no-progress cut, which kills nothing.
   `a no-progress cut beside a flaky test's verdict`,
@@ -7407,6 +7421,9 @@ const everyStops = [`a run whose process aborted`]
 // `every outcome class` gives its generated tests input 1, which declares
 // none.
 const constructedOnly = [
+  // Only its own constructed history sets up the judging test that catches its
+  // verdict and hangs (`caughtVerdict`), which the generator never draws.
+  `a judging test's verdict before a backstop cut kills`,
   // Only its own constructed history (#99) sets up the flaky test beside the hang, so
   // "every outcome class" does not witness it.
   `a no-progress cut beside a flaky test's verdict`,
@@ -12894,6 +12911,31 @@ oracleProperty({
           failingLawCalls: `once`,
           failingLawSpins: true,
           heavy: 0,
+        }),
+      },
+      // Appended at the end of the list (C-6). A judging test records its
+      // verdict, catches its own failure, and then hangs where its output
+      // differs, with a timer alive, so no idle or count cut ends its copy: only
+      // the backstop does. The verdict was recorded before that cut, so it
+      // kills (register C 2026-11-24, "A verdict before a cut still kills"). A
+      // gap here would mean the early verdict was dropped (a backstop never
+      // erases a kill already observed). The mutant's test is `fixed seed`, a
+      // reproducible route, and the backstop is 2 s, as in the backstop history.
+      {
+        name: `a judging test's verdict before a backstop cut kills`,
+        enters: [`a judging test's verdict before a backstop cut kills`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, {
+                caughtVerdict: true,
+                hangs: true,
+                pulse: true,
+              }),
+              fn: 0,
+            },
+          ]),
+          hangMs: 2_000,
         }),
       },
     ]),

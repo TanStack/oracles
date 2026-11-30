@@ -89,7 +89,8 @@
     ["failingLawCalls", "ff0d269a8d93ea9f"],
     ["failingLawHook", "7cf5f2bd7c4336db"],
     ["failingLawSpins", "362980c5da04e1a1"],
-    ["tests.pendingIo", "02f66613e9490d15"]
+    ["tests.pendingIo", "02f66613e9490d15"],
+    ["tests.caughtVerdict", "04378653193a64e7"]
   ],
   "histories": [
     ["functions", "66c0e9c56951c377"],
@@ -181,6 +182,7 @@
     ["failingLawCalls", "ff0d269a8d93ea9f"],
     ["failingLawHook", "7cf5f2bd7c4336db"],
     ["failingLawSpins", "362980c5da04e1a1"],
-    ["tests.pendingIo", "02f66613e9490d15"]
+    ["tests.pendingIo", "02f66613e9490d15"],
+    ["tests.caughtVerdict", "04378653193a64e7"]
   ]
 }
