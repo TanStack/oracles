@@ -721,11 +721,17 @@ function askEnding() {
   asking ??= new Promise((resolve) => {
     if (process.send === undefined) return resolve(undefined)
     // With no supervisor left to answer (the channel closed, or the send
-    // fails), the ending stands: this run writes it, as it did before the ask.
-    process.once(`disconnect`, () => resolve(undefined))
-    process.once(`message`, (answer) => resolve(answer.stopped))
+    // fails), this run is an orphan: its supervisor's watchdog (watchSupervisor)
+    // would kill its group, and no line is written. The group is killed here,
+    // as that watchdog does; an answer that came first disarms it.
+    const orphaned = () => signalTree(process.pid, `SIGKILL`)
+    process.once(`disconnect`, orphaned)
+    process.once(`message`, (answer) => {
+      process.off(`disconnect`, orphaned)
+      resolve(answer.stopped)
+    })
     process.send(`ending`, (error) => {
-      if (error) resolve(undefined)
+      if (error) orphaned()
     })
     // A test-only fault while the ask waits (ORACLE_GAPS_TEST_ASK_FAULT names a
     // marker the fault writes first).
