@@ -34,14 +34,14 @@ when any bug fails. With several repos, each repo's lines start with
 
 `prefix` options:
 
-| Option                             | Meaning                                                                                                                |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--oracle DIR`                     | The oracle files: every `*.oracle.property.test.{ts,js,mjs,…}` under DIR, outside `node_modules`.                      |
-| `--seed N`                         | The exploration's campaign seed, any safe integer (1).                                                                 |
-| `--judge claude\|cache-only\|none` | Who confirms a flip (claude: Haiku). `cache-only` answers only from earlier verdicts; `none` counts every stable flip. |
-| `--placebo`                        | Also apply the rules to each (fix^^, fix^) pair, a pair without the fix.                                               |
-| `--quiet`                          | Counts and bug ids only, no key text; refused for a repo outside `train`, before anything runs.                        |
-| `--timeout-s S`                    | Seconds one oracle test may run (60).                                                                                  |
+| Option                             | Meaning                                                                                                                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--oracle DIR`                     | The oracle files: every `*.oracle.property.test.{ts,js,mjs,…}` under DIR, outside `node_modules`.                                                                                |
+| `--seed N`                         | The exploration's campaign seed, any safe integer (1).                                                                                                                           |
+| `--judge claude\|cache-only\|none` | Who confirms a flip (claude: a low-cost, fast model, `--model haiku`; Haiku, Luna or similar). `cache-only` answers only from earlier verdicts; `none` counts every stable flip. |
+| `--placebo`                        | Also apply the rules to each (fix^^, fix^) pair, a pair without the fix.                                                                                                         |
+| `--quiet`                          | Counts and bug ids only, no key text; refused for a repo outside `train`, before anything runs.                                                                                  |
+| `--timeout-s S`                    | Seconds one oracle test may run (60).                                                                                                                                            |
 
 Environment: `BUG_SEARCH_CACHE` and `BUG_SEARCH_KEYS` (used when the flag is
 not given), `BUG_SEARCH_REPRO_PROCS` (a cap on repro processes; no cap when
@@ -156,6 +156,14 @@ the whole batch); a snapshot built again runs everything again. The judge
 keeps its own verdicts, so the same flips are not asked twice. Two `prefix`
 runs on one repo may run at once: each judge batch claims a pair of its own,
 so neither reads the other's request or replaces its verdicts.
+
+**The judge.** Its verdicts are kept per repo in `<cache>/prefix/judge/<name>/`,
+as `judge-in-<k>.json` and `judge-out-<k>.json` pairs. A request is not asked
+again while what the judge sees is unchanged: the repro's path within the run,
+its finding line, the first 1,500 code points of its text, and its candidate
+key lines. A copied run folder still hits these verdicts. `--judge cache-only`
+never calls a model: it answers only from them, and counts a request they lack
+as unanswered.
 
 **Replays.** A failure is replayed by its seed, path, property and unit, as
 the framework's Replay line prints them, and by a test pattern of the failing

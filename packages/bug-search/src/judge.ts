@@ -71,7 +71,8 @@ export function judgePrompt(inPath: string, outPath: string): string {
 }
 
 /**
- * The Haiku judge: `claude -p` reads the batch file and writes the verdict
+ * The Claude judge: `claude -p` with a low-cost, fast model (the `haiku`
+ * alias; Haiku, Luna or similar would do) reads the batch file and writes the verdict
  * file, whose object is the answer. A missing or non-object file throws, and
  * so does a call past its time limit, whatever it wrote: `judgeItems` counts
  * both as no answer.

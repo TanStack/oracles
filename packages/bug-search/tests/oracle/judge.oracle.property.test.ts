@@ -44,7 +44,7 @@
  * asks again (bug-search.judge.cache). The cache-only judge never asks: for
  * every request it gives no answer, and no model process starts
  * (bug-search.judge.cache-only). For every batch, the Claude judge runs
- * `claude -p` with Haiku on the batch file, and its answer is the object the
+ * `claude -p` with a low-cost, fast model (the `haiku` alias) on the batch file, and its answer is the object the
  * process writes: decide returns that object, and throws when no object was
  * written (bug-search.judge.claude).
  *
@@ -351,7 +351,7 @@ oracleProperty({
   id: `bug-search.judge.cache`,
   law: {
     statement: `For every request whose repro path within the run, finding line, first 1,500 code points of repro text, and candidate key lines are unchanged since a run judged it, a rerun in the same directory does not ask the judge again; any change to what the judge sees asks again.`,
-    authority: `packages/bug-search/README.md "Interfaces": "The judge cache reuses the verdicts in a repo directory's existing judge-in-<k>.json / judge-out-<k>.json files when an entry's inputs are the same (the repro's path within the run, the finding line, the repro source, and the candidates). A copied run directory still hits the cache."; packages/bug-search/src/judge.ts header ("so a rescore asks only about entries it has not seen"); packages/bug-search/src/judge.ts \`findingLine\` ("The findings line a repro belongs to: \`| <n> |\` in \`out/<family>.md\`") and \`PendingItem\` ("empty means every key class").`,
+    authority: `packages/bug-search/README.md, The judge: "A request is not asked again while what the judge sees is unchanged: the repro's path within the run, its finding line, the first 1,500 code points of its text, and its candidate key lines. A copied run folder still hits these verdicts."; packages/bug-search/src/judge.ts header ("so a rescore asks only about entries it has not seen"); packages/bug-search/src/judge.ts \`findingLine\` ("The findings line a repro belongs to: \`| <n> |\` in \`out/<family>.md\`") and \`PendingItem\` ("empty means every key class").`,
     limits: `The judge sees the first 1,500 code points of a repro and the first 400 of its finding line, so a change past those is not asked again. A request outside the \`repros/<family>/<file>\` layout is keyed by its full path, so a copied run is not a hit for it. A request is judged alone: the other requests of its batch do not enter its key. A request that no attempt answers is not cached.`,
   },
   owns: [`src/judge.ts#judgeItems`],
@@ -423,7 +423,7 @@ oracleProperty({
   id: `bug-search.judge.cache-only`,
   law: {
     statement: `The cache-only judge never asks: for every request it gives no answer, and no model process starts.`,
-    authority: `packages/bug-search/README.md "Interfaces" ("\`CacheOnlyJudge\` never answers"); packages/bug-search/src/cli.ts \`--judge\` help ("cache-only never calls a model (unanswered entries count as judge_missing)").`,
+    authority: `packages/bug-search/README.md, The judge: "\`--judge cache-only\` never calls a model: it answers only from them, and counts a request they lack as unanswered."`,
     limits: `Any no-answer result is accepted, a rejection or an empty object alike, so the message of a rejection is not checked. The fake \`claude\` is on PATH, so a judge that spawned the model would be seen.`,
   },
   owns: [`src/judge.ts#CacheOnlyJudge.decide`],
@@ -507,8 +507,8 @@ function checkClaude(
 oracleProperty({
   id: `bug-search.judge.claude`,
   law: {
-    statement: `For every batch, the Claude judge runs \`claude -p\` with Haiku on the batch file, and its answer is the object the process writes: decide returns that object, and throws when no object was written; a call past its time limit is stopped and gives no answer, whatever it wrote.`,
-    authority: `packages/bug-search/README.md "Interfaces" ("\`ClaudeJudge\` runs Haiku"); packages/bug-search/src/cli.ts \`--judge\` help ("claude (default) asks Haiku about entries the judge cache lacks"); packages/bug-search/src/judge.ts \`ClaudeJudge\` (the batch file in, the verdict file out). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-28: a judge call past its limit is stopped and its entries are unanswered.`,
+    statement: `For every batch, the Claude judge runs \`claude -p\` with the \`haiku\` model alias (a low-cost, fast model) on the batch file, and its answer is the object the process writes: decide returns that object, and throws when no object was written; a call past its time limit is stopped and gives no answer, whatever it wrote.`,
+    authority: `packages/bug-search/README.md, the --judge option (claude: a low-cost, fast model, \`--model haiku\`); packages/bug-search/src/judge.ts \`ClaudeJudge\` (the batch file in, the verdict file out). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-28: a judge call past its limit is stopped and its entries are unanswered.`,
     limits: `The time limit is the judge's option (the CLI gives 600 s); here 0.3 s for a call that hangs. The budget and the model's name beyond \`haiku\` are not checked: no law names them. The process's exit code does not change the answer, as the law says the object written is the answer.`,
   },
   owns: [`src/judge.ts#ClaudeJudge.decide`],
