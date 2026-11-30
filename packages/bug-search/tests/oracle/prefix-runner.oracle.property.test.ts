@@ -230,10 +230,10 @@ async function benchHere(
       `import { test } from 'vitest'\ntest('t', async () => { setTimeout(() => { throw new Error('stray') }, 0); await new Promise((resolve) => setTimeout(resolve, 20)) })\n`,
     )
     const hangs = oracle(`hangs`, `await new Promise(() => {})\n`)
-    // A test that never ends: its own 0.5 s limit stops it; vitest's default (5 s) would lose to the batch's limit (0.5 s × 8).
+    // A test of 2 s: its own 0.5 s limit (--timeout-s) stops it; under vitest's default limit (5 s) it would pass.
     const slow = oracle(
       `slow`,
-      `import { test } from 'vitest'\ntest('slow', () => new Promise(() => {}))\n`,
+      `import { test } from 'vitest'\ntest('slow', () => new Promise((resolve) => setTimeout(resolve, 2000)))\n`,
     )
     // A test that kills its own vitest: the batch ends with no report and no time limit.
     const killer = oracle(
