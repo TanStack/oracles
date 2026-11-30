@@ -83,6 +83,15 @@ async function usage(b: Bench, observe: Observe) {
     `throw new Error('a dependency file')\n`,
   )
   const { call } = b
+  const seedLine = (seed: string) => [
+    `prefix`,
+    `lib`,
+    `--oracle`,
+    b.oracle,
+    `--judge`,
+    `none`,
+    `--seed=${seed}`,
+  ]
   const lines = {
     none: await call([], false),
     help: await call([`help`], false),
@@ -93,6 +102,15 @@ async function usage(b: Bench, observe: Observe) {
     noRepo: await call([`verify`]),
     noOracle: await call([`prefix`, `lib`]),
     badSeed: await call([`prefix`, `lib`, `--oracle`, b.oracle, `--seed`, `x`]),
+    // A campaign seed is a safe integer (the framework's ORACLE_SEED rule): a fraction and a number past 2^53 are not.
+    fractionSeed: await call(seedLine(`1.5`)),
+    hugeSeed: await call(seedLine(`1e20`)),
+    // An empty or blank seed is no number, though Number reads it as 0.
+    emptySeed: await call(seedLine(``)),
+    blankSeed: await call(seedLine(` `)),
+    // Zero and a negative seed are campaign seeds: the command gets past them, to the unfinished snapshot.
+    zeroSeed: await call(seedLine(`0`)),
+    negativeSeed: await call(seedLine(`-3`)),
     badTimeout: await call([
       `prefix`,
       `lib`,
@@ -153,6 +171,33 @@ async function usage(b: Bench, observe: Observe) {
   })
   observe(`ran nothing`, {
     snapshot: existsSync(join(b.cache, `repos`)),
+    prefix: existsSync(join(b.cache, `prefix`)),
+    loads: existsSync(b.loads),
+  })
+  // `--quiet` outside train, on a repo whose snapshot is finished: refused before any tree, oracle run or judge.
+  const snapped = await call([`snapshot`, `held`])
+  const quiet = {
+    alone: await call([`prefix`, `held`, `--oracle`, b.oracle, `--quiet`]),
+    placebo: await call([
+      `prefix`,
+      `held`,
+      `--oracle`,
+      b.oracle,
+      `--quiet`,
+      `--placebo`,
+      `--judge`,
+      `none`,
+    ]),
+  }
+  observe(`quiet refused`, {
+    snapshot: snapped.code,
+    lines: Object.fromEntries(
+      Object.entries(quiet).map(([k, r]) => [
+        k,
+        { code: r.code, out: r.out.join(`\n`) },
+      ]),
+    ),
+    trees: existsSync(join(b.cache, `trees`)),
     prefix: existsSync(join(b.cache, `prefix`)),
     loads: existsSync(b.loads),
   })
@@ -233,15 +278,42 @@ const owedUsage: Record<string, [number, string | Array<string>]> = {
   unknown: [2, `unknown command "nope"`],
   noRepo: [1, `verify takes repo names`],
   noOracle: [1, `prefix takes one repo name and --oracle DIR`],
-  badSeed: [1, `--seed must be a positive number, got x`],
+  badSeed: [1, `--seed must be a safe integer, got x`],
+  fractionSeed: [1, `--seed must be a safe integer, got 1.5`],
+  hugeSeed: [1, `--seed must be a safe integer, got 1e20`],
+  emptySeed: [1, `--seed must be a safe integer, got `],
+  blankSeed: [1, `--seed must be a safe integer, got  `],
+  zeroSeed: [1, `lib: its snapshot is not finished`],
+  negativeSeed: [1, `lib: its snapshot is not finished`],
   badTimeout: [1, `--timeout-s must be a positive number, got 0`],
   badJudge: [1, `--judge must be claude, cache-only or none, got gpt`],
   badFlag: [1, `Unknown option '--bogus'`],
   otherCommandsFlag: [1, `Unknown option '--force'`],
   noOracleFiles: [1, `no *.oracle.property.test.* file under`],
   brokenRepo: [1, `bad:`],
-  unknownRepo: [1, `unknown repo "no-such-repo" (known: lib)`],
+  unknownRepo: [1, `unknown repo "no-such-repo" (known: held, lib)`],
   defaultBench: [1, [`unknown repo "no-such-repo" (known: `, `charts`]],
+}
+
+/** `--quiet` on the held-out repo: exit 1, naming the split. */
+const QUIET = { code: 1, named: true }
+const quietOf = (trace: ReadonlyArray<Observation>) => {
+  const q = at(trace, `quiet refused`) as
+    | (Record<string, unknown> & {
+        lines: Record<string, { code: number; out: string }>
+      })
+    | undefined
+  if (!q) return q
+  const named = (r: { code: number; out: string } | undefined) => ({
+    code: r?.code,
+    named:
+      r?.out.includes(`--quiet is for train repos only (this repo is test)`) ??
+      false,
+  })
+  return {
+    ...q,
+    lines: { alone: named(q.lines.alone), placebo: named(q.lines.placebo) },
+  }
 }
 
 const flips = (bug: string, caught: boolean, judged: string) =>
@@ -430,7 +502,7 @@ oracleProperty({
   law: {
     statement: `For every command line the CLI does not accept, it names the problem and exits non-zero without running anything; help (or -h, also after a command) prints the usage and exits 0, and no command at all prints it and exits 2.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: adopted as the CLI usage law.`,
-    limits: `The command lines in the scenario: no command, help, -h, a command's --help, an unknown command, a missing repo name or --oracle, a bad --seed, --timeout-s or --judge, an unknown flag, another command's flag, an oracle folder with no oracle file outside node_modules, a repo whose manifest is broken, and an unknown repo name (with the bench given, and with the package's own bench); the installed command as a process for --help, an unknown command and a missing repo name.`,
+    limits: `The command lines in the scenario: no command, help, -h, a command's --help, an unknown command, a missing repo name or --oracle, a bad --seed (not a safe integer: text, empty, blank, a fraction, a number past 2^53; zero and a negative seed pass), --timeout-s or --judge, --quiet for a held-out repo with a finished snapshot (alone, and with --placebo and --judge none), an unknown flag, another command's flag, an oracle folder with no oracle file outside node_modules, a repo whose manifest is broken, and an unknown repo name (with the bench given, and with the package's own bench); the installed command as a process for --help, an unknown command and a missing repo name.`,
   },
   owns: [`src/cli.ts#run`, `src/cli.ts#main`],
   histories: { enumerated: [`a bench with a placebo flip`] },
@@ -464,10 +536,28 @@ oracleProperty({
         prefix: false,
         loads: false,
       }) ??
+      differs(`quiet refused`, `usage`, quietOf(trace), {
+        snapshot: 0,
+        lines: { alone: QUIET, placebo: QUIET },
+        trees: false,
+        prefix: false,
+        loads: false,
+      }) ??
       pass
     )
   },
   calibrations: [
+    {
+      name: `--quiet outside train refused only after the oracle ran`,
+      law: `usage`,
+      history: { enumerated: 0 },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `quiet refused`
+            ? { ...o, value: { ...(o.value as object), loads: true } }
+            : o,
+        ),
+    },
     {
       name: `an unknown command exits 0`,
       law: `usage`,

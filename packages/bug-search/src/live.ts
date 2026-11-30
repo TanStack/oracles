@@ -4,7 +4,7 @@
  *
  * A manifest lists them under `live`: a base commit (usually the upstream
  * HEAD) and class ids, in order. Each id has a patch,
- * `bench/<name>/live/<ID>.patch`. The snapshot step applies the patches as a
+ * `<keys>/<name>/live/<ID>.patch`, in the private keys folder. The snapshot step applies the patches as a
  * chain of commits on the local branch `live` of the full clone: the first on
  * the base, each later one on the one before. Every commit has a fixed author,
  * committer, date and message, and no user or system git configuration takes
@@ -31,7 +31,7 @@ export const LIVE_IDENTITY = {
 
 export interface LivePatch {
   id: string
-  /** The patch file, `bench/<name>/live/<id>.patch`. */
+  /** The patch file, `<keys>/<name>/live/<id>.patch`. */
   file: string
 }
 

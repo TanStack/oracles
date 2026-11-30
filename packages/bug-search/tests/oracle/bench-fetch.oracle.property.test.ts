@@ -1,0 +1,334 @@
+/**
+ * This oracle owns which commits of a repo's clone a key's fix shas are found
+ * in, as `verifyKey` reports them: HEAD's history first, and origin fetched
+ * once when a key line names no commit there. It owns `src/key.ts#keyCommits`.
+ *
+ * ```ts
+ * verifyKey(repo) // → B1 OK: its fix is in HEAD's history, and nothing is fetched
+ * verifyKey(repo) // → B2 OK: its fix was pushed upstream after the clone, found after one fetch
+ * verifyKey(repo) // → B3 OK: its fix is on another upstream branch
+ * verifyKey(repo) // → B4 FAIL, no fix sha found in the key line: no upstream commit has it, after one fetch
+ * ```
+ *
+ * Why would a key line that names a real upstream fix read as unusable? The
+ * clone is made once, when the snapshot is first built. A fix merged upstream
+ * later, or one that lives on a branch other than the clone's HEAD, is not in
+ * HEAD's history of that clone, so the key line names no commit the scorer can
+ * see. Fetching on every run would hide that, at the cost of the network on
+ * every verify; fetching never leaves the bug unusable until the clone is
+ * deleted by hand.
+ *
+ * Two parts carry the promise. The local history is HEAD's (with the live
+ * branch). The fetch is the one `git fetch origin` a run makes when some key
+ * line names no commit of the local history; after it, the history is HEAD's
+ * and origin's branches'.
+ *
+ * Law. For every key, a fix sha in HEAD's history is found with no fetch; when
+ * a key line names no commit there, origin is fetched once, and a fix pushed
+ * upstream since the clone, or on another upstream branch, is found; a sha no
+ * upstream commit has is still not found (fetch).
+ *
+ * How the oracle knows. A history is a key of one to three lines, each fix in
+ * one place: HEAD's history at the clone, pushed to upstream's main after the
+ * clone, on an upstream branch other than main, or nowhere. The driver makes a
+ * real upstream and a clone of it (as snapshot clones), adds the later commits
+ * upstream, and pushes one more commit to main last, so the clone has it only
+ * when it fetched. It runs `verifyKey` with the real git, through a git shim
+ * on the PATH that counts fetches, and in-memory trees and repro exits (each
+ * fix is a passing one). The model reads the key only: a fix found is OK, a
+ * missing one FAIL with its reason, one fetch when any line's fix is not in
+ * HEAD's history, and none otherwise.
+ *
+ * Limits: one clone with one upstream; up to three key lines; the fix shas are
+ * full shas; the live branch is bench-live's.
+ */
+import { execFileSync } from 'node:child_process'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { differs, oracleProperty, pass } from '@tanstack/oracles'
+import { digestSnapshot } from '../../src/seal.ts'
+import { verifyKey } from '../../src/verify.ts'
+import type { Observation } from '@tanstack/oracles'
+import type { Repo } from '../../src/repos.ts'
+import type { ExitStatus } from '../../src/repro.ts'
+
+type Place = `head` | `pushed` | `side` | `nowhere`
+type Key = Array<Place>
+
+const KEYS: Array<Key> = [
+  [`head`],
+  [`head`, `head`],
+  [`pushed`],
+  [`side`],
+  [`nowhere`],
+  [`head`, `pushed`],
+  [`pushed`, `nowhere`, `side`],
+  [`head`, `nowhere`],
+]
+
+// ---------- the model ----------
+
+interface Owed {
+  rows: Array<string>
+  fetches: number
+  /** The upstream commit pushed last, after the clone: in the clone exactly when it fetched. */
+  fetchedLatest: boolean
+}
+
+function owed(k: Key): Owed {
+  const fetched = k.some((p) => p !== `head`)
+  return {
+    rows: k.map((p, i) =>
+      p === `nowhere`
+        ? `B${i + 1}\tFAIL\tno fix sha found in the key line`
+        : `B${i + 1}\tOK`,
+    ),
+    fetches: fetched ? 1 : 0,
+    fetchedLatest: fetched,
+  }
+}
+
+// ---------- the driver ----------
+
+type Observe = (checkpoint: string, value: unknown) => void
+
+const git = (cwd: string, ...a: Array<string>) =>
+  execFileSync(
+    `git`,
+    [
+      `-c`,
+      `core.hooksPath=/dev/null`,
+      `-c`,
+      `user.name=t`,
+      `-c`,
+      `user.email=t@x`,
+      ...a,
+    ],
+    {
+      cwd,
+      encoding: `utf8`,
+      env: {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: `/dev/null`,
+        GIT_AUTHOR_DATE: `2024-01-01T00:00:00Z`,
+        GIT_COMMITTER_DATE: `2024-01-01T00:00:00Z`,
+      },
+    },
+  ).trim()
+
+/** Commits one change to `file` in `repo` and returns its sha. */
+const commit = (repo: string, file: string, text: string) => {
+  writeFileSync(join(repo, file), text)
+  git(repo, `add`, `-A`)
+  git(repo, `commit`, `-q`, `-m`, `${file}: ${text.trim()}`)
+  return git(repo, `rev-parse`, `HEAD`)
+}
+
+async function drive(k: Key, observe: Observe): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), `bench-fetch-`))
+  const saved = {
+    PATH: process.env.PATH,
+    GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
+    GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+  }
+  try {
+    const up = join(root, `upstream`)
+    mkdirSync(up)
+    git(root, `init`, `-q`, `-b`, `main`, up)
+    commit(up, `start.txt`, `start\n`)
+    // The fixes in HEAD's history exist before the clone; the others come after it.
+    const shas: Array<string> = k.map((p, i) =>
+      p === `head` ? commit(up, `fix${i}.txt`, `head fix ${i}\n`) : ``,
+    )
+    const full = join(root, `cache`, `repos`, `lib`, `full`)
+    mkdirSync(dirname(full), { recursive: true })
+    git(root, `clone`, `--no-checkout`, `--quiet`, up, full)
+    k.forEach((p, i) => {
+      if (p === `pushed`)
+        shas[i] = commit(up, `fix${i}.txt`, `pushed fix ${i}\n`)
+      if (p === `side`) {
+        git(up, `checkout`, `-q`, `-b`, `side${i}`)
+        shas[i] = commit(up, `fix${i}.txt`, `side fix ${i}\n`)
+        git(up, `checkout`, `-q`, `main`)
+      }
+      // A full sha that no commit has.
+      if (p === `nowhere`) shas[i] = `${String(i).repeat(2)}${`f`.repeat(38)}`
+    })
+    const latest = commit(up, `latest.txt`, `pushed last\n`)
+
+    // A sealed, empty snapshot, the key, and empty repro files: the trees and the exits are in memory.
+    const snap = join(root, `cache`, `repos`, `lib`, `snap`)
+    mkdirSync(snap)
+    const d = digestSnapshot(snap)
+    writeFileSync(
+      join(dirname(snap), `snap.done.json`),
+      JSON.stringify({
+        url: up,
+        cutoff: `x`,
+        setup: [],
+        contentHash: d.contentHash,
+        files: d.files,
+        seal: `x`,
+      }),
+    )
+    const keyDir = join(root, `keys`, `lib`, `key`)
+    mkdirSync(join(keyDir, `repro`), { recursive: true })
+    const keyPath = join(keyDir, `ANSWER-KEY.md`)
+    writeFileSync(
+      keyPath,
+      `# key\n${shas.map((s, i) => `B${i + 1} | bug ${i + 1} | x | ${s} | 2024`).join(`\n`)}\n`,
+    )
+    k.forEach((_, i) =>
+      writeFileSync(join(keyDir, `repro`, `B${i + 1}.mjs`), ``),
+    )
+    const repo: Repo = {
+      name: `lib`,
+      split: `train`,
+      full,
+      snap,
+      key: keyPath,
+      keyReproDir: join(keyDir, `repro`),
+      tsx: false,
+      kind: `x`,
+      area: `x`,
+      hint: `x`,
+      weak: [],
+      contaminated: [],
+      treeSetup: [],
+      url: up,
+      cutoff: `x`,
+      setup: [],
+    }
+
+    // A git on the PATH that logs each command whose subcommand is fetch, then runs the real git. The user's and the
+    // system's git config (hooks, aliases) stay out, so the machine does not change what git runs.
+    const bin = join(root, `bin`)
+    mkdirSync(bin)
+    const log = join(root, `fetch-log`)
+    writeFileSync(log, ``)
+    const real = execFileSync(`sh`, [`-c`, `command -v git`], {
+      encoding: `utf8`,
+    }).trim()
+    writeFileSync(
+      join(bin, `git`),
+      [
+        `#!/bin/sh`,
+        `sub() { while [ $# -gt 0 ]; do case "$1" in -C|-c) shift 2 ;; -*) shift ;; *) echo "$1"; return ;; esac; done; }`,
+        // A git that is itself a wrapper calls git through the PATH again: only the outermost call counts.
+        `[ -z "$FETCH_SHIM" ] && [ "$(sub "$@")" = fetch ] && echo fetch >> '${log}'`,
+        `FETCH_SHIM=1 exec '${real}' "$@"`,
+        ``,
+      ].join(`\n`),
+    )
+    chmodSync(join(bin, `git`), 0o755)
+    process.env.PATH = `${bin}:${saved.PATH ?? ``}`
+    process.env.GIT_CONFIG_GLOBAL = `/dev/null`
+    process.env.GIT_CONFIG_NOSYSTEM = `1`
+
+    const rows: Array<string> = []
+    // Every fix found is a passing one: its repro exits 1 on the snapshot and on fix^, and 0 on fix.
+    const runRepro = (
+      _r: Repo,
+      _repro: string,
+      at: string,
+    ): Promise<ExitStatus> =>
+      Promise.resolve(basename(at).endsWith(`-after`) ? 0 : 1)
+    await verifyKey(repo, {
+      trees: {
+        tree: (_r, rev) =>
+          Promise.resolve(
+            rev.endsWith(`^`) ? `${rev.slice(0, -1)}-before` : `${rev}-after`,
+          ),
+      },
+      runRepro,
+      print: (l) => rows.push(l),
+    })
+    // A bug's row: OK, or FAIL with its reason (an OK row's exits are bug-search.verify.verdict's), in id order (the
+    // order of the rows is bug-search.verify.concurrency's).
+    observe(
+      `rows`,
+      rows
+        .filter((l) => /^B\d/.test(l))
+        .map((l) =>
+          l.split(`\t`)[1] === `OK` ? l.split(`\t`).slice(0, 2).join(`\t`) : l,
+        )
+        .sort(),
+    )
+    observe(
+      `fetches`,
+      readFileSync(log, `utf8`).split(`\n`).filter(Boolean).length,
+    )
+    let has = true
+    try {
+      git(full, `cat-file`, `-e`, `${latest}^{commit}`)
+    } catch {
+      has = false
+    }
+    observe(`fetched latest`, has)
+  } catch (e) {
+    observe(`threw`, e instanceof Error ? e.message : String(e))
+  } finally {
+    for (const [name, v] of Object.entries(saved))
+      if (v === undefined) delete process.env[name]
+      else process.env[name] = v
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+// ---------- the check ----------
+
+const seen = (trace: ReadonlyArray<Observation>, c: string): unknown =>
+  trace.find((o) => o.checkpoint === c)?.value
+
+oracleProperty({
+  id: `bug-search.key.fetch`,
+  law: {
+    statement: `For every key, a fix sha in HEAD's history is found with no fetch; when a key line names no commit there, origin is fetched once, and a fix pushed upstream since the clone, or on another upstream branch, is found; a sha no upstream commit has is still not found.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: verify and prefix fetch origin once when a key line's fix sha is not in the clone, then read HEAD's history plus the fetched refs; no network when nothing is missing.`,
+    limits: `One clone of one upstream, up to three key lines with full shas; prefix reads the same commits through the same function (its wiring is the CLI oracle's); the live branch is bench-live's.`,
+  },
+  owns: [`src/key.ts#keyCommits`],
+  histories: { enumerated: KEYS },
+  label: (k) => k.join(` `),
+  model: owed,
+  driver: drive,
+  check: (_k, trace, o) =>
+    differs(`threw`, `fetch`, seen(trace, `threw`), undefined) ??
+    differs(`rows`, `fetch`, seen(trace, `rows`), o.rows) ??
+    differs(`fetches`, `fetch`, seen(trace, `fetches`), o.fetches) ??
+    differs(
+      `fetched latest`,
+      `fetch`,
+      seen(trace, `fetched latest`),
+      o.fetchedLatest,
+    ) ??
+    pass,
+  calibrations: [
+    {
+      name: `a fetch on every run`,
+      law: `fetch`,
+      history: { enumerated: 0 },
+      corrupt: (trace) =>
+        trace.map((x) => (x.checkpoint === `fetches` ? { ...x, value: 1 } : x)),
+    },
+    {
+      name: `a fix pushed after the clone read as unusable`,
+      law: `fetch`,
+      history: { enumerated: 2 },
+      corrupt: (trace) =>
+        trace.map((x) =>
+          x.checkpoint === `rows`
+            ? { ...x, value: [`B1\tFAIL\tno fix sha found in the key line`] }
+            : x,
+        ),
+    },
+  ],
+})

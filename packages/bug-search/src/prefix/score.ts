@@ -238,6 +238,12 @@ export function score(
   }
 }
 
+/** Refuses a quiet report for a repo outside train: the command line checks this before it runs anything. */
+export function assertQuietAllowed(o: { quiet: boolean; split: string }): void {
+  if (o.quiet && o.split !== `train`)
+    throw new Error(`--quiet is for train repos only (this repo is ${o.split})`)
+}
+
 /**
  * The report. The full report has one line per bug with its key line; the
  * quiet one only counts and bug ids, and refuses a repo outside train.
@@ -246,8 +252,7 @@ export function reportLines(
   s: PrefixScore,
   o: { quiet: boolean; split: string; keyLines: ReadonlyMap<string, string> },
 ): Array<string> {
-  if (o.quiet && o.split !== `train`)
-    throw new Error(`--quiet is for train repos only (this repo is ${o.split})`)
+  assertQuietAllowed(o)
   const lines = o.quiet
     ? []
     : s.bugs.map(

@@ -37,10 +37,10 @@ when any bug fails. With several repos, each repo's lines start with
 | Option                             | Meaning                                                                                                                |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `--oracle DIR`                     | The oracle files: every `*.oracle.property.test.{ts,js,mjs,…}` under DIR, outside `node_modules`.                      |
-| `--seed N`                         | The exploration's campaign seed (1).                                                                                   |
+| `--seed N`                         | The exploration's campaign seed, any safe integer (1).                                                                 |
 | `--judge claude\|cache-only\|none` | Who confirms a flip (claude: Haiku). `cache-only` answers only from earlier verdicts; `none` counts every stable flip. |
 | `--placebo`                        | Also apply the rules to each (fix^^, fix^) pair, a pair without the fix.                                               |
-| `--quiet`                          | Counts and bug ids only, no key text; refused for a repo outside `train`.                                              |
+| `--quiet`                          | Counts and bug ids only, no key text; refused for a repo outside `train`, before anything runs.                        |
 | `--timeout-s S`                    | Seconds one oracle test may run (60).                                                                                  |
 
 Environment: `BUG_SEARCH_CACHE` and `BUG_SEARCH_KEYS` (used when the flag is
@@ -79,7 +79,9 @@ A repo's key is `<keys>/<name>/key/ANSWER-KEY.md`, with its repros at
 
 A bug line starts with its id (a capital letter and digits) and a bar:
 `B1 | behavior | example | <fix sha> | date`. Its fixes are the 7-to-40
-character hex words after the first bar that start a commit of the clone. A
+character hex words after the first bar that start a commit of the clone:
+HEAD's history and the live branch, and, when a key line names none of
+them, origin's branches after one `git fetch origin` (no fetch otherwise). A
 line may end with `| weak` or `| contaminated`, bare or with a reason in
 parentheses. An indented or bulleted line that looks like a bug line is
 reported, not read. A repeated id is an error.
@@ -151,11 +153,14 @@ nothing; a changed oracle file, setting or seed runs again. A run is not kept
 when it was stopped by a time limit, when its vitest ended without its final
 report, or when an error outside any test came with it (that error belongs to
 the whole batch); a snapshot built again runs everything again. The judge
-keeps its own verdicts, so the same flips are not asked twice.
+keeps its own verdicts, so the same flips are not asked twice. Two `prefix`
+runs on one repo may run at once: each judge batch claims a pair of its own,
+so neither reads the other's request or replaces its verdicts.
 
-**Replays.** A failure is replayed by the lines the framework printed for it:
-its seed, path, property and unit, and its `-t` test pattern, which selects
-that one test through any suites around it. The runner drops the `ORACLE_`
+**Replays.** A failure is replayed by its seed, path, property and unit, as
+the framework's Replay line prints them, and by a test pattern of the failing
+test's own names (its suites, its property, its unit), which selects that one
+test whatever the names hold. The runner drops the `ORACLE_`
 variables of its own environment, so a job runs with its own selection only.
 
 **Time limits.** One oracle test may run `--timeout-s`. A batch of runs stops

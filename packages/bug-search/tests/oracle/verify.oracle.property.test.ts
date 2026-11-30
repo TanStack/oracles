@@ -30,7 +30,9 @@
  * How the oracle knows. A history is a key plan: up to five classes, each a
  * fix, a root-only bug, a bug with no commit in the clone, or a fix whose
  * repro file is missing, plus up to two look-alike lines and an optional
- * `BUG_SEARCH_REPRO_PROCS`. The model reads the plan only: a fix's verdict is
+ * `BUG_SEARCH_REPRO_PROCS`. The key file may start with a byte order mark,
+ * and the look-alike lines may open it, so the first one follows the mark: a
+ * second read of the key that keeps the mark misses that line. The model reads the plan only: a fix's verdict is
  * the rule above, an unusable bug is a FAIL with its reason, and each
  * bug-looking look-alike is a WARN. The driver writes the key and the repro
  * files, runs `verifyKey` with an in-memory tree source, a runner that serves
@@ -86,6 +88,10 @@ interface Plan {
   procs: number | null
   classes: Array<Cls>
   looks: Array<Look>
+  /** The key file starts with a byte order mark, as some editors write it. */
+  bom: boolean
+  /** The look-alike lines open the file, before the title, so the first one follows the BOM. */
+  looksFirst: boolean
 }
 
 const exit = fc.constantFrom<Exit>(0, 1, 2, `T`)
@@ -113,6 +119,8 @@ const plan = fc.record({
       maxLength: 2,
     },
   ),
+  bom: fc.boolean(),
+  looksFirst: fc.boolean(),
 })
 
 const hex = (name: string): string =>
@@ -264,8 +272,9 @@ function fixture(dir: string, p: Plan): Fixture {
       })
     }
   })
-  p.looks.forEach((l, j) => lines.push(lookLine(l, j)))
-  writeFileSync(keyPath, lines.join(`\n`) + `\n`)
+  const looks = p.looks.map((l, j) => lookLine(l, j))
+  const all = p.looksFirst ? [...looks, ...lines] : [...lines, ...looks]
+  writeFileSync(keyPath, `${p.bom ? `\uFEFF` : ``}${all.join(`\n`)}\n`)
 
   const treeOf = (rev: string): string | null => {
     if (rev.endsWith(`^`)) {
@@ -342,7 +351,7 @@ async function drive(
         trees: fx.trees,
         runRepro: fx.runRepro,
         print: (line) => rows.push(line),
-        revList: () => Promise.resolve(fx.commits),
+        commits: () => Promise.resolve(fx.commits),
       })
       counts = { ok: r.ok, bad: r.bad }
       returned = r.lines.map(here)
@@ -474,6 +483,7 @@ const STATE = {
   unknown: `an unknown sha`,
   missing: `a missing repro`,
   look: `a look-alike bug line`,
+  bomLook: `a look-alike first line after a BOM`,
   over: `more runs than the knob`,
 } as const
 
@@ -486,6 +496,8 @@ function entered(p: Plan): Array<string> {
   if (p.classes.some((c) => c.kind === `unknown`)) out.push(STATE.unknown)
   if (p.classes.some((c) => c.kind === `no repro`)) out.push(STATE.missing)
   if (p.looks.some((l) => l !== `prose`)) out.push(STATE.look)
+  if (p.bom && p.looksFirst && p.looks.length > 0 && p.looks[0] !== `prose`)
+    out.push(STATE.bomLook)
   if (p.procs !== null && fixes.length > p.procs) out.push(STATE.over)
   return out
 }
@@ -538,6 +550,16 @@ const CONSTRUCTED: Array<ConstructedHistory<Plan>> = [
     name: STATE.look,
     enters: [STATE.look],
     build: (g) => ({ ...g, looks: [`indented bug`, ...g.looks.slice(0, 1)] }),
+  },
+  {
+    name: STATE.bomLook,
+    enters: [STATE.bomLook, STATE.look],
+    build: (g) => ({
+      ...g,
+      bom: true,
+      looksFirst: true,
+      looks: [`bulleted bug`, ...g.looks.slice(0, 1)],
+    }),
   },
   {
     name: STATE.over,
@@ -779,7 +801,7 @@ async function driveSealed(
           return Promise.resolve(1)
         },
         print: (line) => rows.push(line),
-        revList: () => Promise.resolve([]),
+        commits: () => Promise.resolve([]),
       })
     } catch (x) {
       threw = here(String(x))
@@ -911,7 +933,7 @@ async function driveWiring(
       trees,
       runRepro: nodeReproRunner(20, `node`, join(dir, `tmp`)),
       print: (line) => rows.push(line),
-      revList: () => Promise.resolve(commits),
+      commits: () => Promise.resolve(commits),
     })
     observe(`rows`, rows)
     observe(`counts`, { ok: r.ok, bad: r.bad })

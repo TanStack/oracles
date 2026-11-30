@@ -9,10 +9,6 @@ export async function git(repoDir: string, args: ReadonlyArray<string>) {
   return runCapture(`git`, [`-C`, repoDir, ...args])
 }
 
-/**
- * `git rev-list --topo-order --reverse HEAD [live]`: every commit, oldest
- * first, with the live fix commits when the clone has a `live` branch.
- */
 /** Runs a command and throws `<what> failed: <its stderr>` when it exits non-zero. */
 async function must(what: string, run: Promise<RunResult>): Promise<string> {
   const r = await run
@@ -21,10 +17,14 @@ async function must(what: string, run: Promise<RunResult>): Promise<string> {
 }
 
 /**
- * `git rev-list --topo-order --reverse HEAD [live]`: every commit, oldest
- * first, with the live fix commits when the clone has a `live` branch.
+ * `git rev-list --topo-order --reverse HEAD [--remotes=origin] [live]`: every
+ * commit, oldest first, with origin's branches when `remotes` is set, and the
+ * live fix commits when the clone has a `live` branch.
  */
-export async function revList(full: string): Promise<Array<string>> {
+export async function revList(
+  full: string,
+  o: { remotes?: boolean } = {},
+): Promise<Array<string>> {
   const live = await revParse(full, LIVE_REF)
   const out = await must(
     `git rev-list in ${full}`,
@@ -33,10 +33,16 @@ export async function revList(full: string): Promise<Array<string>> {
       `--topo-order`,
       `--reverse`,
       `HEAD`,
+      ...(o.remotes ? [`--remotes=origin`] : []),
       ...(live ? [LIVE_REF] : []),
     ]),
   )
   return out.split(/\s+/).filter(Boolean)
+}
+
+/** `git fetch origin`: the clone's origin branches as upstream has them now. */
+export async function fetchOrigin(full: string): Promise<void> {
+  await must(`git fetch in ${full}`, git(full, [`fetch`, `--quiet`, `origin`]))
 }
 
 /** The full sha a revision names, or `` when it names no commit. */

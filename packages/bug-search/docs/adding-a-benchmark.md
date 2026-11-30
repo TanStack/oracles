@@ -22,6 +22,7 @@ In the private keys folder (`--keys`, `BUG_SEARCH_KEYS`, or `~/.local/share/bug-
   key/CUTOFF           the cutoff sha
   key/SKIPPED.md       fixes you could not reproduce, and why (optional)
   key/repro/<ID>.mjs   one repro per class
+  live/<ID>.patch      the fix of a class still present upstream (see Live fixes; optional)
 ```
 
 `<name>` is the directory name. It must be equal to the manifest's `name`.
@@ -162,13 +163,13 @@ A bug that is still present upstream has no maintainer fix commit, so the scorer
 
 1. Confirm the bug: the documented contract must promise the behavior the repro checks. Drop a behavior that is a design question.
 2. Check out the base (usually the upstream HEAD) in a scratch clone. Write the smallest fix that makes the repro pass. Run the library's own tests with its own runner, under a time limit. If a fix breaks a test that asserts the current behavior, the bug is a design question: do not keep it.
-3. Write each fix as a patch, `bench/<name>/live/<ID>.patch`, a `git diff` with `a/` and `b/` prefixes. The patches form a chain: the first applies on the base, and each later one applies on the result of the one before. Keep the fixes independent, so that every repro still fails on its fix's parent.
+3. Write each fix as a patch, `<keys>/<name>/live/<ID>.patch` in the private keys folder, a `git diff` with `a/` and `b/` prefixes. The patches form a chain: the first applies on the base, and each later one applies on the result of the one before. Keep the fixes independent, so that every repro still fails on its fix's parent.
 4. List them in the manifest's `live` field, in order: `"live": {"base": "<full sha>", "fixes": ["N14", "N15"]}`.
-5. Run `bug-search snapshot <name>`. It fetches the base when the clone lacks it, applies the patches as commits on the local branch `live` of the full clone, and prints the sha of each one (`<name>: live <ID> <sha>`). It does this on every run, also when the snapshot is up to date, so an existing cache gets the branch too.
+5. Run `bug-search snapshot <name>`. It fetches the base when the clone lacks it and applies the patches as commits on the local branch `live` of the full clone. It does this on every run, also when the snapshot is up to date, so an existing cache gets the branch too. It prints no shas: read them from the clone, newest first, each with its message `live fix <ID>`: `git -C <cache>/repos/<name>/full log --format='%H %s' live`.
 6. Write a key line for each class with its live sha, as for any fix. The scorer lists the `live` branch with HEAD, and builds the trees of a live commit and its parent like any others.
 
-Every live commit has the same author, committer and date (`bug-search <bug-search@invalid>`, 2026-11-14T00:00:00Z) and the message `live fix <ID>`, and no user or system git configuration takes part. A sha therefore depends only on the base, the patches and their order, and it is the same on every machine. A change to any patch changes its sha and the shas of all the patches after it: run `snapshot` again and update those key lines. `verify` reports a key line whose sha the clone does not have as `no fix sha found in the key line`.
+Every live commit has the same author, committer and date (`bug-search <bug-search@invalid>`, 2026-11-14T00:00:00Z) and the message `live fix <ID>`, and no user or system git configuration takes part. A sha therefore depends only on the base, the patches and their order, and it is the same on every machine. A change to any patch changes its sha and the shas of all the patches after it: run `snapshot` again and update those key lines. When a key line names no commit of the clone, `verify` and `prefix` fetch origin once and look in origin's branches too. A key line whose sha is still not found is reported as `no fix sha found in the key line`.
 
-## Keys are public
+## Keys are private, fixes are public
 
-The answer keys in this repo are public. A model trained after a key was published can know its bugs. See [the contamination policy](./benchmark.md#contamination-policy): every new model generation needs fresh keys, built with this process from fixes authored after that model's cutoff.
+The answer keys are kept out of this repository, in the private keys folder. The upstream fixes they name are public, so a model trained after a fix was published can know its bug. See [the contamination policy](./benchmark.md#contamination-policy): every new model generation needs fresh keys, built with this process from fixes authored after that model's cutoff.

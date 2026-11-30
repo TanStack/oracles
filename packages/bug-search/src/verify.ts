@@ -11,11 +11,11 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { knobsFromEnv } from './config.ts'
-import { revList as gitRevList } from './git.ts'
-import { keyClasses, parseKeyText } from './key.ts'
+import { keyClasses, keyCommits, readKey } from './key.ts'
 import { mapPool } from './proc.ts'
 import { assertSnapshotIntact } from './seal.ts'
-import { pyPairRepr, readTextLossy } from './text.ts'
+import { pyPairRepr } from './text.ts'
+import type { ParsedKey } from './key.ts'
 import type { Repo } from './repos.ts'
 import type { ExitStatus, ReproRunner } from './repro.ts'
 import type { TreeSource } from './trees.ts'
@@ -92,7 +92,8 @@ export interface VerifyDeps {
   trees: TreeSource
   runRepro: ReproRunner
   print: (line: string) => void
-  revList?: (full: string) => Promise<Array<string>>
+  /** The clone's commits for the key (keyCommits, by default). */
+  commits?: (full: string, parsed: ParsedKey) => Promise<Array<string>>
   /** Repros at once. Defaults to `BUG_SEARCH_REPRO_PROCS` (no cap when unset). */
   parallel?: number
 }
@@ -108,9 +109,16 @@ export async function verifyKey(
   deps: VerifyDeps,
 ): Promise<VerifyResult> {
   assertSnapshotIntact(repo)
-  const order = await (deps.revList ?? gitRevList)(repo.full)
-  const { classes, unusable } = await keyClasses(repo, order, deps.trees)
-  const { lookalikes } = parseKeyText(readTextLossy(repo.key))
+  // The key is read once: its classes and its look-alike lines come from the same text.
+  const parsed = readKey(repo.key)
+  const order = await (deps.commits ?? keyCommits)(repo.full, parsed)
+  const { classes, unusable } = await keyClasses(
+    repo,
+    order,
+    deps.trees,
+    parsed,
+  )
+  const { lookalikes } = parsed
   // A class runs its repros one after another, so `limit` lanes bound the
   // repros in flight.
   const limit = deps.parallel ?? knobsFromEnv().reproProcs

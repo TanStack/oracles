@@ -10,9 +10,10 @@
  * deterministically. A judge cache reuses the verdicts in a repo directory's
  * existing `judge-in-<k>.json` / `judge-out-<k>.json` pairs when an entry's
  * inputs (repro path within the run, finding line, repro source, candidates)
- * are the same, so a rescore asks only about entries it has not seen. A call
- * names its pairs past the indices already in the directory, so a later call
- * never replaces the verdicts an earlier one wrote.
+ * are the same, so a rescore asks only about entries it has not seen. Each
+ * batch that asks claims a free pair index with an exclusive create, so no
+ * call, earlier or running at the same time, replaces the verdicts another
+ * wrote or reads its request.
  */
 import { createHash } from 'node:crypto'
 import {
@@ -255,13 +256,20 @@ function writeJson(path: string, value: unknown): void {
 }
 
 /** The first judge-file index free in a repo directory: past every pair already there. */
-function nextPairIndex(repoDir: string): number {
-  let next = 0
-  for (const f of readdirSync(repoDir)) {
-    const m = /^judge-(?:in|out)-(\d+)\.json$/.exec(f)
-    if (m) next = Math.max(next, Number(m[1]) + 1)
+/**
+ * Claims the first free pair index: its batch file is created exclusively, so
+ * two calls in one directory (two prefix runs at once) never share a pair, and
+ * an index that a pair already holds is passed over.
+ */
+function claimPair(repoDir: string): number {
+  for (let k = 0; ; k++) {
+    try {
+      writeFileSync(join(repoDir, `judge-in-${k}.json`), `[]`, { flag: `wx` })
+      return k
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== `EEXIST`) throw e
+    }
   }
-  return next
 }
 
 export async function judgeItems(
@@ -278,17 +286,11 @@ export async function judgeItems(
     )
   if (!items.length) return { verdict: {}, missing: 0 }
   const cache = loadJudgeCache(repoDir)
-  // This call's pairs take indices past the ones already there, so a later
-  // call never replaces the verdicts an earlier call wrote.
-  const first = nextPairIndex(repoDir)
   const chunks: Array<Array<PendingItem>> = []
   for (let b = 0; b < items.length; b += o.batchSize)
     chunks.push(items.slice(b, b + o.batchSize))
-  const parts = await mapPool(chunks, o.parallel, async (chunk, i) => {
-    const k = first + i
+  const parts = await mapPool(chunks, o.parallel, async (chunk) => {
     const payload = chunk.map((it) => judgeEntry(it, keyLines))
-    const inPath = join(repoDir, `judge-in-${k}.json`)
-    const outPath = join(repoDir, `judge-out-${k}.json`)
     const got: Record<string, unknown> = {}
     for (const e of payload) {
       const key = entryKey(e)
@@ -297,7 +299,12 @@ export async function judgeItems(
       }
     }
     const unanswered = () => payload.filter((e) => !Object.hasOwn(got, e.id))
-    const askedHere = unanswered().length
+    // A batch that asks nothing writes no pair: its verdicts are in the earlier pairs.
+    if (!unanswered().length) return got
+    // A batch that asks claims a pair of its own: no other call, earlier or at the same time, writes it.
+    const k = claimPair(repoDir)
+    const inPath = join(repoDir, `judge-in-${k}.json`)
+    const outPath = join(repoDir, `judge-out-${k}.json`)
     for (let attempt = 0; attempt < o.attempts; attempt++) {
       // Only the entries still unanswered: a retry keeps the earlier answers.
       const todo = unanswered()
@@ -325,12 +332,9 @@ export async function judgeItems(
     }
     const out: Record<string, unknown> = {}
     for (const e of payload) if (Object.hasOwn(got, e.id)) out[e.id] = got[e.id]
-    // The pair on disk records the whole batch and the verdicts used. A batch
-    // that asked nothing writes none: its verdicts are in the earlier pairs.
-    if (askedHere > 0) {
-      writeJson(inPath, payload)
-      writeJson(outPath, out)
-    }
+    // The pair on disk records the whole batch and the verdicts used.
+    writeJson(inPath, payload)
+    writeJson(outPath, out)
     return out
   })
   const verdict: Record<string, unknown> = {}

@@ -16,10 +16,11 @@ import {
   keysDir,
   knobsFromEnv,
 } from './config.ts'
-import { revList, revParse } from './git.ts'
+import { revParse } from './git.ts'
 import { CacheOnlyJudge, ClaudeJudge } from './judge.ts'
+import { keyCommits } from './key.ts'
 import { prefixScore } from './prefix/command.ts'
-import { reportLines } from './prefix/score.ts'
+import { assertQuietAllowed, reportLines } from './prefix/score.ts'
 import { loadBench, repoByName } from './repos.ts'
 import { nodeReproRunner } from './repro.ts'
 import { snapshotRepo } from './snapshot.ts'
@@ -93,6 +94,15 @@ function judgeOf(name: string | undefined): Judge | undefined {
   if (name === `cache-only`) return new CacheOnlyJudge()
   if (name === `none`) return undefined
   throw new Error(`--judge must be claude, cache-only or none, got ${name}`)
+}
+
+/** A campaign seed: a safe integer, as the framework reads ORACLE_SEED. */
+const seedOf = (s: string | undefined) => {
+  if (s === undefined) return 1
+  const n = Number(s)
+  if (s.trim() === `` || !Number.isSafeInteger(n))
+    throw new Error(`--seed must be a safe integer, got ${s}`)
+  return n
 }
 
 const number = (s: string | undefined, flag: string, fallback: number) => {
@@ -170,6 +180,10 @@ export async function main(
   if (repos.length !== 1 || !v.oracle)
     throw new Error(`prefix takes one repo name and --oracle DIR`)
   const repo = repos[0]!
+  // Every refusal comes before any tree, oracle run or judge call.
+  assertQuietAllowed({ quiet: Boolean(v.quiet), split: repo.split })
+  const seed = seedOf(v.seed)
+  const timeoutSec = number(v[`timeout-s`], `--timeout-s`, 60)
   const oracleRoot = resolve(v.oracle)
   const oracleFiles = oracleFilesIn(oracleRoot)
   if (!oracleFiles.length)
@@ -179,7 +193,7 @@ export async function main(
     oracleRoot,
     oracleFiles,
     trees,
-    revList,
+    commits: keyCommits,
     revParse,
     judge: judgeOf(v.judge),
     judgeOptions: {
@@ -188,8 +202,8 @@ export async function main(
       attempts: JUDGE_ATTEMPTS,
     },
     placebo: Boolean(v.placebo),
-    seed: number(v.seed, `--seed`, 1),
-    timeoutSec: number(v[`timeout-s`], `--timeout-s`, 60),
+    seed,
+    timeoutSec,
     cacheRoot: join(cache, `prefix`),
   })
   for (const l of reportLines(r.score, {

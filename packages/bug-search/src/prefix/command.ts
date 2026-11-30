@@ -30,6 +30,7 @@ import {
 } from './run.ts'
 import { failureKey, judgeRequests, requestKey, score } from './score.ts'
 import type { Judge, JudgeRunOptions } from '../judge.ts'
+import type { ParsedKey } from '../key.ts'
 import type { Repo } from '../repos.ts'
 import type { TreeSource } from '../trees.ts'
 import type { PlanBug } from './plan.ts'
@@ -48,8 +49,8 @@ export interface PrefixOptions {
   oracleRoot: string
   oracleFiles: ReadonlyArray<string>
   trees: TreeSource
-  /** The clone's commits, newest first (HEAD and live). */
-  revList: (full: string) => Promise<Array<string>>
+  /** The clone's commits for the key, oldest first (keyCommits). */
+  commits: (full: string, parsed: ParsedKey) => Promise<Array<string>>
   /** A revision's full sha, or `` when it names no commit. */
   revParse: (full: string, rev: string) => Promise<string>
   /** Without a judge, any stable flip counts. */
@@ -122,8 +123,8 @@ export async function prefixScore(o: PrefixOptions): Promise<PrefixResult> {
   // A snapshot changed since its seal is not the cutoff: refuse it, naming what changed.
   assertSnapshotIntact(repo)
   const { seal } = done
-  const order = await o.revList(repo.full)
   const parsed = readKey(repo.key)
+  const order = await o.commits(repo.full, parsed)
   const kc = await keyClasses(repo, order, o.trees, parsed)
   const bugs: Array<PlanBug> = kc.classes.map((c) => ({
     id: c.id,

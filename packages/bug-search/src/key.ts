@@ -9,6 +9,7 @@
  * with a reason in parentheses.
  */
 import { readFileSync } from 'node:fs'
+import { fetchOrigin, revList } from './git.ts'
 import { PY_WS, pyStrip, textLines, universalNewlines } from './text.ts'
 import type { Repo } from './repos.ts'
 import type { TreeSource } from './trees.ts'
@@ -99,6 +100,23 @@ export function readKey(path: string): ParsedKey {
   } catch (e) {
     throw new Error(`${path}: ${(e as Error).message}`)
   }
+}
+
+/**
+ * The clone's commits that a key's fix shas are looked up in: HEAD's history
+ * (with the live branch). When a key line names no commit there, origin is
+ * fetched once and its branches are read too, so a fix merged upstream after
+ * the clone, or on another branch, is found; with every line found, nothing
+ * touches the network.
+ */
+export async function keyCommits(
+  full: string,
+  parsed: ParsedKey,
+): Promise<Array<string>> {
+  const local = await revList(full)
+  if (parsed.entries.every((e) => fixShas(e, local).length > 0)) return local
+  await fetchOrigin(full)
+  return revList(full, { remotes: true })
 }
 
 /**

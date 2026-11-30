@@ -7,7 +7,8 @@
  * below and well above the range; a commit that fixes the upper side; a
  * commit that changes only the docs; and the key's fix of the lower side
  * (B1). B1's placebo pair (upper fix, docs) changes no behavior; the pair
- * (cutoff, upper fix) holds a real flip. B2's fix is not in the clone. The oracle file holds three
+ * (cutoff, upper fix) holds a real flip. B2's fix is not in the clone. A
+ * second repo, `held`, is the same library in the test split. The oracle file holds three
  * laws (below the range, above it, the value) and appends a line to a log each
  * time a run loads it, so a check sees which jobs ran.
  */
@@ -168,6 +169,22 @@ function make(root: string): Bench {
       setupTimeoutSec: 1,
     }),
   )
+  // A held-out repo (split test) of the same library, with no setup: `--quiet` is refused for it.
+  mkdirSync(join(benchDir, `held`), { recursive: true })
+  writeFileSync(
+    join(benchDir, `held`, `manifest.json`),
+    JSON.stringify({
+      name: `held`,
+      url: lib,
+      cutoff,
+      split: `test`,
+      kind: `math`,
+      area: `clamp`,
+      hint: `import src/clamp.mjs`,
+      tsx: false,
+      setup: [],
+    }),
+  )
   // A repo whose manifest is broken (a misspelled field): naming it fails with its error; the good repo still works.
   mkdirSync(join(benchDir, `bad`), { recursive: true })
   writeFileSync(
@@ -191,6 +208,9 @@ function make(root: string): Bench {
   const key = `# key\n\nB1 | clamp is wrong well below the range | clamp(-6, 0, 0) is 1 | ${fix.slice(0, 8)} | 2024\nB2 | a bug whose fix is not in this clone | x | abcdef12 | 2024\n`
   writeFileSync(keyFile, key)
   writeFileSync(join(keys, `lib`, `key`, `repro`, `B1.mjs`), REPRO)
+  mkdirSync(join(keys, `held`, `key`, `repro`), { recursive: true })
+  writeFileSync(join(keys, `held`, `key`, `ANSWER-KEY.md`), key)
+  writeFileSync(join(keys, `held`, `key`, `repro`, `B1.mjs`), REPRO)
   const loads = join(root, `loads.log`)
   const oracle = join(root, `oracle`)
   mkdirSync(join(oracle, `test`), { recursive: true })
