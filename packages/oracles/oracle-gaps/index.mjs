@@ -192,7 +192,9 @@ const STOP_GRACE_MS = 2000
 // it before the child starts (startLog), and is then the only writer of the
 // child's stderr to it (superviseRun). Undefined until the log is open.
 let streamLog
-let writingEnding = false
+// Whether this run has asked its supervisor for its ending (askEnding). Once it
+// has, a stop is the supervisor's to answer, so this process ignores it.
+let endingAsked = false
 const logPathOf = (out) => join(out, `stream.log`)
 /** Appends `text` to the stream log at `path`; a failure is the refusal that ends the run. */
 const appendLog = (path, text) => {
@@ -539,9 +541,15 @@ function superviseRun(out, pkg) {
       `${process.env.ORACLE_GAPS_TEST_STARTED}.child`,
       `${child.pid}\n`,
     )
+  // The child asks before it writes its ending. A stop this process has
+  // received answers the ask with that stop, and the child ends with it; any
+  // other ask is answered as an ending that stands (P10, M 2026-11-30).
   child.on(`message`, (message) => {
     if (message !== `ending`) return
-    ending = true
+    if (stopped === undefined) {
+      ending = true
+      child.send({ ending: true })
+    } else child.send({ stopped })
     if (heldForward !== undefined) signalTree(child.pid, heldForward)
   })
   // The run's stderr, passed on as it comes, written to the stream log as it is
@@ -688,22 +696,38 @@ async function checkThroughDaemon(options) {
 // The run's ending, once: its refusal or error is written to its output
 // directory and stdout and stderr, and the process exits with its code.
 let ended = false
-const holdStops = () => {
-  writingEnding = true
-  process.send?.(`ending`)
+/**
+ * Asks the supervisor whether the run's ending may stand (P10, register M
+ * 2026-11-30, "The supervisor's stop wins"). It answers with the stop it has
+ * received, which ends this run stopped, or without one, and then this run
+ * writes its ending. Only the supervisor orders its stops against the asks, so
+ * the outcome does not depend on how the OS delivers signals to the two
+ * processes. Resolves with the stop's signal, or undefined when the ending
+ * stands. An unsupervised run has no one to ask.
+ */
+function askEnding() {
+  endingAsked = true
+  if (process.send === undefined) return Promise.resolve(undefined)
+  return new Promise((resolve) => {
+    process.once(`message`, (answer) => resolve(answer.stopped))
+    process.send(`ending`)
+  })
 }
 function endWith(error, out) {
   if (ended) return
   ended = true
-  const ending = endRun(error, out)
-  holdStops()
-  try {
-    writeStream(ending.stderr)
-  } catch {
-    // The log cannot take the ending, which writeStream wrote to stderr first.
-  }
-  process.stdout.write(`${ending.done}\n`)
-  exitWhenFlushed(ending.exitCode)
+  void askEnding().then((stopped) => {
+    if (stopped !== undefined)
+      return process.exit(128 + constants.signals[stopped])
+    const ending = endRun(error, out)
+    try {
+      writeStream(ending.stderr)
+    } catch {
+      // The log cannot take the ending, which writeStream wrote to stderr first.
+    }
+    process.stdout.write(`${ending.done}\n`)
+    exitWhenFlushed(ending.exitCode)
+  })
 }
 
 // A file URL escapes a space, `#`, and the like, so the script's own URL is
@@ -759,13 +783,14 @@ async function run() {
   // A test that runs this CLI starts a run of its own, in a group of its own.
   delete process.env.ORACLE_GAPS_INTERNAL_SUPERVISED
   // A stop ends the run at once, with no line: an error that the stop causes
-  // is no refusal, and the supervisor writes the stopped line. Once the run
-  // writes its ending, a stop no longer cuts it off.
+  // is no refusal, and the supervisor writes the stopped line. A stop that
+  // reaches this process after it has asked for its ending is the supervisor's
+  // to answer (askEnding), so it is ignored here.
   // The all-or-nothing stop law (#57 and #58): a stop after the note writes one
   // done stopped line on each stream; a supervised child's stop is the
   // supervisor's line; a stop before the note waits for it (the early stop).
   const onStop = (signal) => {
-    if (writingEnding) return
+    if (endingAsked) return
     if (!supervised) return runStarted && stopNow(signal)
     process.exit(128 + constants.signals[signal])
   }
@@ -793,7 +818,9 @@ async function run() {
       const summary = await (options.daemon ? checkThroughDaemon : checkCold)(
         options,
       )
-      holdStops()
+      const stopped = await askEnding()
+      if (stopped !== undefined)
+        return process.exit(128 + constants.signals[stopped])
       // The summary ends with the done line (report.mjs), which ends stderr
       // too.
       console.log(summary)
