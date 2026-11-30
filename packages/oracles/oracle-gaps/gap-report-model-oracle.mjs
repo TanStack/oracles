@@ -4913,8 +4913,10 @@ function runsOfTests(plan, tests, sites, active) {
         // if a cut ends the copy before the test's end (register C
         // 2026-11-24, "A verdict before a cut still kills"). `changed` implies
         // that the call returned, since a throw is not a changed output.
+        // It records the work done by then (`prod`): a count cut comes after
+        // it only if the production call stayed within the call budget.
         if (changed && t.caughtVerdict && t.judges)
-          found.push({ route, law: t.law })
+          found.push({ route, law: t.law, atWork: prod })
         // A test that writes to the console and then waits on a timer due past
         // its horizon, while the runner's own write is pending (`pendingIo:
         // 'runner'`) or its own interval runs (`'runnerTimer'`), cannot make
@@ -5019,9 +5021,12 @@ function runsOfTests(plan, tests, sites, active) {
             before,
           }
         if (changed && t.judges) {
+          // The judgment comes after the part's loop, so it fires at the
+          // part's end (`after`); a soft one lets the test go on.
           found.push({
             route,
             law: t.judgeBy === `verdict` ? t.law : `(unnamed)`,
+            atWork: after,
           })
           if (t.judgeBy !== `soft`)
             return {
@@ -5246,10 +5251,14 @@ function judge(
   const unmutated = files.reduce((sum, file) => sum + mostBefore(file), 0)
   const workBudget = Math.max(WORK_FLOOR, 10 * unmutated)
   const counted = new Set()
-  // The verdicts a copy recorded before a backstop or no-progress cut ended
-  // it. A cut never erases them (register C 2026-11-24, "A verdict before a
-  // cut still kills"); production keeps them for these cuts, and not for a
-  // count's (check.mjs `spunRun` carries none).
+  // The verdicts a copy recorded before any cut ended it: a backstop, no
+  // progress, or a count. A cut never erases them (register C 2026-11-24, "A
+  // verdict before a cut still kills": "before any cut"). A hang's run holds
+  // only the verdicts before its hang. A spun run holds its whole run's, so
+  // a verdict came before the count cut when the work done by the time it
+  // fired (`atWork`) was within the call budget: a caught verdict after its
+  // production call, or a soft assertion at the end of an earlier part or
+  // property run.
   const early = []
   // A count cut that a failing law's spin caused ends the mutant's copies at
   // that file, as production does: a mutant it cuts is blocked, and no later
@@ -5292,7 +5301,13 @@ function judge(
         }
       if (r.hang || spun) {
         hung.add(file)
-        if (r.hang && r.cut !== `count`) early.push(...r.verdicts)
+        early.push(
+          ...(spun
+            ? r.verdicts.filter(
+                (v) => v.atWork !== undefined && v.atWork <= callBudget,
+              )
+            : r.verdicts),
+        )
         ended = true
         break
       }

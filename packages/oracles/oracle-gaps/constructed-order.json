@@ -124,6 +124,9 @@
     "a slow kill after a 22 s wait, past the old backstop",
     "a later owner's kill joined before an earlier owner's hang under four contexts",
     "a failing law's spin beside a clocked spin in another file is blocked",
-    "a flaky test's verdict before a no-progress cut kills nothing"
+    "a flaky test's verdict before a no-progress cut kills nothing",
+    "a judging test's verdict before a backstop cut kills",
+    "a judging test's verdict before a clocked count cut kills",
+    "a non-judging property test's later run spins into bounded work"
   ]
 }

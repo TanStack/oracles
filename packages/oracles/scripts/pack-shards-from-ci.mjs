@@ -40,12 +40,24 @@ const suite = `oracle-gaps.report > `
 // shard count it has today (its floor).
 const partitions = {
   'oracle-gaps-fixed-seed': { select: `fixed seed 20261105: `, floor: 5 },
-  'oracle-gaps-random': { select: `random seed: `, floor: 5 },
+  'oracle-gaps-random': { select: `random seed: `, floor: 6 },
   'oracle-gaps-determinism': { select: `determinism: `, floor: 10 },
   'oracle-gaps-fixed-seed-windows': {
     select: `fixed seed 20261105: `,
     floor: 11,
   },
+}
+
+// A new test that repeats a measured test's work weighs as that test until
+// CI measures it: the name's end, and the measured name's end in its place.
+const weighsAs = {
+  "a non-judging property test's later run spins into bounded work": `a property test's later run spins into bounded work`,
+}
+const borrowed = (name, measured) => {
+  for (const [end, as] of Object.entries(weighsAs))
+    if (name.endsWith(end))
+      return measured.get(`${name.slice(0, -end.length)}${as}`)
+  return undefined
 }
 
 // A job's time limit, in milliseconds.
@@ -215,8 +227,9 @@ function packAll(data) {
     // The partition's tests are the names that e2e-shards.mjs lists (its
     // check keeps that list equal to `vitest list`), not the names that CI
     // measured: a test added since the measured runs has no time yet and
-    // would otherwise be in no shard. Such a test is charged the mean
-    // measured time until a later `fetch` measures it.
+    // would otherwise be in no shard. Such a test is charged the time of the
+    // test whose work it repeats (`weighsAs`), or else the mean measured
+    // time, until a later `fetch` measures it.
     const meanMs =
       [...measured.values()].reduce((sum, ms) => sum + ms, 0) / measured.size
     const unmeasured = []
@@ -227,7 +240,10 @@ function packAll(data) {
         .map((full) => full.slice(select.length))
         .map((name) => {
           if (!measured.has(name)) unmeasured.push(name)
-          return [name, measured.get(name) ?? meanMs]
+          return [
+            name,
+            measured.get(name) ?? borrowed(name, measured) ?? meanMs,
+          ]
         }),
     )
     // The job's setup, the longest measured across its runs.
@@ -291,9 +307,7 @@ if (command === `fetch`) {
       `${partition}: ${info.count} shards for ${info.tests} tests; setup ${seconds(info.overheadMs)}; ` +
         `predicted ${info.shards.map((shard) => seconds(info.overheadMs + shard.ms)).join(` `)}; ` +
         `slowest observed job ${seconds(info.observedMs)}\n` +
-        info.unmeasured
-          .map((name) => `  not yet measured, charged the mean: ${name}\n`)
-          .join(``),
+        info.unmeasured.map((name) => `  not yet measured: ${name}\n`).join(``),
     )
   process.stdout.write(`wrote ${packedFile}\n`)
 } else {

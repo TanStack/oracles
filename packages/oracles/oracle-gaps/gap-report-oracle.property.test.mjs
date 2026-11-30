@@ -3821,6 +3821,20 @@ async function driver(plan, observe) {
       cli.report?.results?.some((r) => r.outcome === `killed`)
     )
       states.add(`a judging test's verdict before a backstop cut kills`)
+    // The same verdict before a count cut: the test records its verdict,
+    // catches its own failure, and then loops past its call budget after a
+    // clock read, so the count cut is clocked and names no built-in kill. The
+    // verdict before the cut still kills (register C 2026-11-24, "A verdict
+    // before a cut still kills": any cut). The generator never draws
+    // `caughtVerdict`.
+    if (
+      plan.history.tests.some(
+        (t) => t.caughtVerdict && t.judges && t.loops && t.timed === `clock`,
+      ) &&
+      cli.report?.results?.some((r) => r.outcome === `killed`) &&
+      cli.report.results.every((r) => r.class !== `indeterminate`)
+    )
+      states.add(`a judging test's verdict before a clocked count cut kills`)
     // Two owners that each make 30,000 extra calls: the second owner's copy
     // passes the work budget, so its own kill does not count, and it fails
     // bounded work instead (M, 2026-11-16).
@@ -4646,6 +4660,16 @@ async function driver(plan, observe) {
         )
       )
         states.add(`a property test's later run spins into bounded work`)
+      // The same later spin after a soft assertion's verdict in an earlier
+      // run: the verdict came before the cut, so it kills (C 2026-11-24).
+      if (
+        plan.history.tests.some(
+          (t) => t.asProp && t.judges && t.judgeBy === `soft` && t.loops,
+        ) &&
+        cli.evidence?.spin > 0 &&
+        cli.mutants.some((x) => x.outcome === `killed`)
+      )
+        states.add(`a soft verdict before a property test's later spin kills`)
       // The same in a generated function, whose tests' bounds the plan
       // derives (measured: how often generated histories reach the law).
       const inGenerated = /^(?:f\d+|C\d\.)/.test(m.function ?? ``)
@@ -7016,6 +7040,9 @@ const required = [
   // Reached only by its own constructed history (see there): a judging test's
   // verdict before the backstop cuts its copy kills (C 2026-11-24).
   `a judging test's verdict before a backstop cut kills`,
+  // Reached only by its own constructed history (see there): a judging test's
+  // verdict before a clocked count cut kills (C 2026-11-24).
+  `a judging test's verdict before a clocked count cut kills`,
   // Reached only by its own constructed history (#99): a flaky test's verdict
   // before a no-progress cut, which kills nothing.
   `a no-progress cut beside a flaky test's verdict`,
@@ -7424,6 +7451,9 @@ const constructedOnly = [
   // Only its own constructed history sets up the judging test that catches its
   // verdict and hangs (`caughtVerdict`), which the generator never draws.
   `a judging test's verdict before a backstop cut kills`,
+  // Only its own constructed history sets up the judging test that catches its
+  // verdict and then loops past its call budget (`caughtVerdict`).
+  `a judging test's verdict before a clocked count cut kills`,
   // Only its own constructed history (#99) sets up the flaky test beside the hang, so
   // "every outcome class" does not witness it.
   `a no-progress cut beside a flaky test's verdict`,
@@ -7669,6 +7699,7 @@ oracleProperty({
       ...posixStops,
       ...everyStops,
       `a property test's later run spins into bounded work`,
+      `a soft verdict before a property test's later spin kills`,
       `a property test's count cut lands in its first part after a run with no positive n`,
     ],
     measured: [
@@ -12014,9 +12045,14 @@ oracleProperty({
         // copy is cut by count: the cut is a built-in verdict on the route at
         // the cut, which is unregistered. The model counted one run and
         // judged a registered kill (M26, loop-false). Built as is: a literal,
-        // so no generated base changes it.
+        // so no generated base changes it. File a's test judges by a soft
+        // assertion, so the first run with a positive n records its verdict on
+        // the registered route before the later run's cut. That verdict kills
+        // (register C 2026-11-24, "A verdict before a cut still kills": soft
+        // verdicts too, any cut); the twin below, whose test judges nothing,
+        // keeps the cut's built-in verdict on the unregistered route.
         name: `a property test's later run spins into bounded work`,
-        enters: [`a property test's later run spins into bounded work`],
+        enters: [`a soft verdict before a property test's later spin kills`],
         build: () => ({
           pair: false,
           failingLaw: 'none',
@@ -12860,6 +12896,303 @@ oracleProperty({
           failingLawSpins: false,
         }),
       },
+      // Appended at the end of the list (C-6). A judging test records its
+      // verdict, catches its own failure, and then hangs where its output
+      // differs, with a timer alive, so no idle or count cut ends its copy: only
+      // the backstop does. The verdict was recorded before that cut, so it
+      // kills (register C 2026-11-24, "A verdict before a cut still kills"). A
+      // gap here would mean the early verdict was dropped (a backstop never
+      // erases a kill already observed). The mutant's test is `fixed seed`, a
+      // reproducible route, and the backstop is 2 s, as in the backstop history.
+      {
+        name: `a judging test's verdict before a backstop cut kills`,
+        enters: [`a judging test's verdict before a backstop cut kills`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, {
+                caughtVerdict: true,
+                hangs: true,
+                pulse: true,
+              }),
+              fn: 0,
+            },
+          ]),
+          hangMs: 2_000,
+        }),
+      },
+      // Appended at the end of the list (C-6). The count-cut twin of the
+      // history above: a judging test reads the clock, records its verdict
+      // where its output differs, catches its own failure, and then calls the
+      // function past its call budget. The count cut is clocked (the clock read
+      // came before it, C 2026-11-29), so it names no built-in kill and would
+      // be a gap. The verdict was recorded before the cut, so the mutant is
+      // killed (register C 2026-11-24, "A verdict before a cut still kills":
+      // any cut). A gap here means a spun copy dropped its early verdicts.
+      {
+        name: `a judging test's verdict before a clocked count cut kills`,
+        enters: [`a judging test's verdict before a clocked count cut kills`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, {
+                caughtVerdict: true,
+                timed: `clock`,
+                loops: 30_000,
+              }),
+              fn: 0,
+            },
+          ]),
+        }),
+      },
+      // Appended at the end of the list (C-6). The twin of the seed 61620462
+      // history, with file a's property test judging nothing: no verdict comes
+      // before the later run's count cut, so the cut's built-in verdict on the
+      // unregistered route decides (unregistered-kill).
+      {
+        // The exact history of the seed 61620462, path 0 counterexample (the
+        // random unit `every outcome class`), captured uncapped. Its one
+        // property test (file a) runs 20 times under seed 1, and the runs with
+        // a positive n each call the function 30,001 times in each part. The
+        // second such run passes the call budget in its second part, so the
+        // copy is cut by count: the cut is a built-in verdict on the route at
+        // the cut, which is unregistered. The model counted one run and
+        // judged a registered kill (M26, loop-false). Built as is: a literal,
+        // so no generated base changes it.
+        name: `a non-judging property test's later run spins into bounded work`,
+        enters: [`a property test's later run spins into bounded work`],
+        build: () => ({
+          pair: false,
+          failingLaw: 'none',
+          failingLawAt: 'end',
+          failingLawCalls: 'none',
+          failingLawHook: 'none',
+          failingLawSpins: false,
+          functions: [
+            [{ kind: 'loop', quote: "'" }],
+            [{ kind: 'helperCall', helper: 'report' }],
+          ],
+          containers: ['free'],
+          overloads: [false, false, true],
+          owners: ['a'],
+          library: [
+            [
+              { kind: 'push', quote: "'" },
+              {
+                __proto__: null,
+                kind: 'if',
+                op: '<',
+                k: 5,
+                not: false,
+                quote: "'",
+              },
+              { kind: 'if', op: '!==', k: 9, not: false, quote: "'" },
+            ],
+          ],
+          libraryOwners: [],
+          runes: [
+            [{ kind: 'runeDerivedBy' }, { kind: 'runeDerived' }],
+            [{ kind: 'runeDerivedBy' }],
+          ],
+          derived: {
+            __proto__: null,
+            params: 'property',
+            field: false,
+            before: [{ kind: 'push' }],
+            form: 'plain',
+            after: [{ __proto__: null, kind: 'tag' }],
+          },
+          sourceSpelling: 'dot',
+          dotGen: false,
+          ownsSpelling: 'redundant',
+          wholeFile: 'none',
+          template: false,
+          tests: [
+            {
+              __proto__: null,
+              file: 'a',
+              route: 'case',
+              registered: true,
+              name: 'plain',
+              fn: 4,
+              input: 0,
+              judges: false,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'soft',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: true,
+              then: { __proto__: null, route: 'enumerated', input: 5 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 30000,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              file: 'b',
+              route: 'determinism',
+              registered: false,
+              name: 'route',
+              fn: 7,
+              input: 3,
+              judges: true,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: true,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: true,
+              then: { route: 'case', input: 2 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              __proto__: null,
+              file: 'c',
+              route: 'calibration',
+              registered: false,
+              name: 'route',
+              fn: 4,
+              input: 9,
+              judges: false,
+              law: 'L',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: false,
+              then: { __proto__: null, route: 'probe calibration', input: 4 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+          ],
+          witness: 'capture',
+          authored: { stmt: 0, kind: 'apply' },
+          declaration: 'wrapper',
+          ownerless: false,
+          fault: 'none',
+          stability: 'insertGuard',
+          ordinary: true,
+          lazyGate: false,
+          secondAuthored: false,
+          consoleOutput: true,
+          config: 'async',
+          configEnv: true,
+          setupGlobal: true,
+          native: 'gyp',
+          depSubpath: true,
+          unbuiltDep: true,
+          boot: false,
+          budget: 'two',
+          stopRuns: [
+            { signal: 'SIGTERM', pool: 'forks', when: 'run' },
+            { signal: 'SIGINT', pool: 'threads', when: 'run' },
+            { signal: 'SIGINT', pool: 'threads', when: 'after' },
+          ],
+          onlyRun: false,
+          pragma: true,
+          cliPath: 'spaced',
+          concurrentStart: true,
+          configFile: 'vitest.config.ts',
+          configPlace: 'discovered',
+          packageType: 'module',
+          configAwait: true,
+          configRequire: false,
+          contexts: 4,
+          steps: null,
+          dataOwners: ['b', 'none', 'b'],
+          exportOwners: ['a', 'b', 'a'],
+          importer: 'a',
+          midrunBy: 'a',
+          midrunTarget: 'data',
+          prePlugin: true,
+          fsRead: 'sync',
+          laterSteps: NO_LATER_STEPS,
+          tornRows: false,
+          pauseEngages: true,
+          warmReplaced: false,
+          testRoot: 'parent',
+          loadPlugin: false,
+          rejectBatch: 0,
+          outMode: 'explicit',
+          logBlocked: false,
+          overlap: false,
+          stopWitness: false,
+          spawnStop: false,
+          spawnSignal: 'SIGINT',
+          spawnDelay: 296,
+          spawnOnStart: false,
+          claimScenario: false,
+          logLost: false,
+          supervisorDeath: false,
+          unsupervised: false,
+          psMissing: false,
+          holdOverlap: false,
+          replyHeld: false,
+          spinData: false,
+          siblingDir: false,
+          hookStops: true,
+          spinThrows: false,
+          slowStart: false,
+          shortWait: false,
+          absentObjects: [
+            'null',
+            'undefined',
+            'null',
+            'undefined',
+            'null',
+            'undefined',
+            'null',
+            'null',
+          ],
+          optionalChains: [
+            {
+              __proto__: null,
+              links: 1,
+              level: 0,
+              call: 'plain',
+              returns: 'nothing',
+            },
+          ],
+          hangMs: null,
+          heavy: 10000,
+        }),
+      },
       // A failing law in file a, which owns no function: file b owns the one
       // function and judges its mutant, so a's failing law is no owner's
       // replay. The baseline prints no replay (law 3, "Replay" rule), even
@@ -12911,31 +13244,6 @@ oracleProperty({
           failingLawCalls: `once`,
           failingLawSpins: true,
           heavy: 0,
-        }),
-      },
-      // Appended at the end of the list (C-6). A judging test records its
-      // verdict, catches its own failure, and then hangs where its output
-      // differs, with a timer alive, so no idle or count cut ends its copy: only
-      // the backstop does. The verdict was recorded before that cut, so it
-      // kills (register C 2026-11-24, "A verdict before a cut still kills"). A
-      // gap here would mean the early verdict was dropped (a backstop never
-      // erases a kill already observed). The mutant's test is `fixed seed`, a
-      // reproducible route, and the backstop is 2 s, as in the backstop history.
-      {
-        name: `a judging test's verdict before a backstop cut kills`,
-        enters: [`a judging test's verdict before a backstop cut kills`],
-        build: (generated) => ({
-          ...soloKill(generated, [
-            {
-              ...judging(`a`, `fixed seed`, 7, {
-                caughtVerdict: true,
-                hangs: true,
-                pulse: true,
-              }),
-              fn: 0,
-            },
-          ]),
-          hangMs: 2_000,
         }),
       },
     ]),

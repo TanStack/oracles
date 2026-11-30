@@ -114,17 +114,26 @@ const cutVerdicts = (row, map = (key) => key) => [
 // The verdicts a copy wrote before it was cut (capture-setup.mjs recordVerdict,
 // an `early` row). A cut never erases them: a verdict on a reproducible route
 // is a kill (register C 2026-11-24, "A verdict before a cut still kills").
-const earlyVerdictsOf = (capture, belongs = () => true) =>
-  !existsSync(capture)
-    ? []
-    : captureLines(capture, { partial: true })
-        .filter((line) => line.includes(`"early":true`))
-        .map((line) => JSON.parse(line))
-        .filter(belongs)
-        .map((row) => ({
-          test: row.key.split(` > `).slice(1).join(` > `),
-          ...row.verdict,
-        }))
+// That holds for any cut, a count's too, but only for a verdict before it: a
+// copy's rows after its spin row (a test that caught the budget's throw and
+// went on) come after its cut.
+function earlyVerdictsOf(capture, belongs = () => true) {
+  if (!existsSync(capture)) return []
+  const spun = new Set()
+  const early = []
+  for (const line of captureLines(capture, { partial: true })) {
+    if (!line.includes(`"early":true`) && !line.includes(`"spin":true`))
+      continue
+    const row = JSON.parse(line)
+    if (row.spin) spun.add(row.file)
+    else if (row.early && !spun.has(row.file) && belongs(row))
+      early.push({
+        test: row.key.split(` > `).slice(1).join(` > `),
+        ...row.verdict,
+      })
+  }
+  return early
+}
 // The least call budget a copy gets (capture-setup.mjs): mutation-helper calls
 // in one test before it counts as a loop that never ends. A file's budget is
 // a hundred times the most calls any of its unmutated tests made, if more.
@@ -1074,6 +1083,7 @@ export default async (env) => {
     }
     const rows = []
     let closing = {}
+    const earlyVerdicts = spun ? earlyVerdictsOf(capture) : []
     if (existsSync(capture)) {
       for (const line of readFileSync(capture, `utf8`)
         .split(`\n`)
@@ -1094,6 +1104,7 @@ export default async (env) => {
         closing,
         cutVerdicts(JSON.parse(spun)),
         spunBy,
+        earlyVerdicts,
       )
     const tests = modules.flatMap((module) =>
       [...module.children.allTests()].map((testCase) => {
@@ -1164,12 +1175,23 @@ export default async (env) => {
    * a timeout. It ended, so its closing row names what it read, which it is
    * stored under (F-D).
    */
-  function spunRun(file, seconds, modules, closing = {}, builtIn, spunBy) {
+  function spunRun(
+    file,
+    seconds,
+    modules,
+    closing = {},
+    builtIn,
+    spunBy,
+    earlyVerdicts,
+  ) {
     return {
       file,
       timedOut: true,
       cause: `spin`,
       builtIn,
+      // A spun copy keeps the verdicts it recorded before its spin (C
+      // 2026-11-24, "A verdict before a cut still kills").
+      earlyVerdicts,
       spin: true,
       spunBy,
       seconds,
@@ -1452,6 +1474,9 @@ export default async (env) => {
                 spunBy.has(copies[i])
                   ? keyFor(copies[i], item.file)(spunBy.get(copies[i]))
                   : undefined,
+                earlyVerdictsOf(capture, (row) =>
+                  posix(row.key ?? ``).startsWith(`${copies[i]} > `),
+                ),
               )
             const map = keyFor(copies[i], item.file)
             const own = rows
@@ -1517,6 +1542,9 @@ export default async (env) => {
               spunBy.has(copy)
                 ? keyFor(copy, item.file)(spunBy.get(copy))
                 : undefined,
+              earlyVerdictsOf(capture, (row) =>
+                posix(row.key ?? ``).startsWith(`${copy} > `),
+              ),
             )
           const map = keyFor(copy, item.file)
           const modules = result.testModules.filter((m) => m.moduleId === copy)

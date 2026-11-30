@@ -562,6 +562,8 @@ export const partitions = {
         `a check whose daemon stops answering`,
         `a clocked copy that spins`,
         `a flaky test's verdict before a no-progress cut kills nothing`,
+        `a judging test's verdict before a backstop cut kills`,
+        `a judging test's verdict before a clocked count cut kills`,
         `a copy beside the runner's pending write`,
         `a declaration fault: configThrows`,
         `a declaration fault: noTypescript`,
@@ -586,6 +588,7 @@ export const partitions = {
       ]),
       // 434 s of measured weight (CI, scaled from Arclet r99-green-fixed by 1.58).
       4: anyOf([
+        `a non-judging property test's later run spins into bounded work`,
         `a capture row read while the worker wrote it`,
         `a check through the daemon that works past the bound`,
         `a config fault in a run that owns nothing`,
