@@ -291,8 +291,10 @@ export function baselineOf(firstRows, secondRows, failing = []) {
   const leftOut = new Set([...nondeterministic, ...laws])
   const reachedBy = new Map()
   for (const [key, row] of firstRows)
-    for (const id of row.hits)
-      reachedBy.set(id, [...(reachedBy.get(id) ?? []), key])
+    for (const id of row.hits) {
+      if (!reachedBy.has(id)) reachedBy.set(id, [])
+      reachedBy.get(id).push(key)
+    }
   const rank = new Map([...firstRows.keys()].map((key, i) => [key, i]))
   // Each deterministic test's work, the site evaluations its production
   // code made (capture-setup.mjs `calls`), where the two runs agree and

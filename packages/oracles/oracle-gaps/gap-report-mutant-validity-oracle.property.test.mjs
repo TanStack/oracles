@@ -3680,3 +3680,145 @@ oracleProperty({
   calibrations,
   timeout: 120_000,
 })
+
+// Type-only wrappers do not end a JavaScript optional chain. In particular,
+// `root?.read(key)!.add(key)` skips the whole continuation when root is absent.
+// Parentheses are a nearby different case: they can end the chain, and the
+// original program then throws. Keep both rather than normalizing wrappers.
+// This reuses the inert-instrumentation law above. Its reference is ordinary
+// execution of the authored source, independent of instrumenter's AST walk.
+const continuationHistory = fc.record({
+  wrapper: fc.constantFrom(
+    `none`,
+    `non-null`,
+    `as`,
+    `assertion`,
+    `satisfies`,
+    `parentheses`,
+  ),
+  depth: fc.integer({ min: 1, max: 3 }),
+  consumer: fc.constantFrom(`property`, `element`, `call`, `method`),
+  value: fc.integer({ min: -5, max: 5 }),
+})
+const continuationState = `a nullish optional call crosses a non-null assertion into its consumer`
+function continuationPlan(history) {
+  let expression = `root?.read(b)`
+  for (let i = 0; i < history.depth; i++) {
+    switch (history.wrapper) {
+      case `non-null`:
+        expression += `!`
+        break
+      case `as`:
+        expression = `(${expression} as any)`
+        break
+      case `assertion`:
+        expression = `(<any>${expression})`
+        break
+      case `satisfies`:
+        expression = `(${expression} satisfies any)`
+        break
+      case `parentheses`:
+        expression = `(${expression})`
+        break
+    }
+  }
+  const suffix = {
+    property: `.value`,
+    element: `['value']`,
+    call: `()`,
+    method: `.add(b)`,
+  }[history.consumer]
+  return {
+    history,
+    domain: [
+      [undefined, history.value],
+      [null, history.value],
+      [true, history.value],
+    ],
+    text: `function f(a, b) {
+      const root = a ? { read(key) {
+        g;
+        return Object.assign(() => key, {value: key, add(value) { g; return value }})
+      }} : a;
+      return ${expression}${suffix}
+    }`,
+  }
+}
+oracleProperty({
+  id: `oracle-gaps.optional-call-continuation`,
+  law: {
+    statement: `With no mutant active, instrumentation preserves the authored program's result, throw and getter reads across type-only wrappers of call receivers and callees.`,
+    authority: `The existing inert-instrumentation law of this owner and gap-report law 3: a test that passes alone passes under the CLI. JavaScript optional-chain semantics and TypeScript's erasure of type-only assertions supply the reference execution.`,
+    limits: `A synchronous bounded grammar of one optional read call, one to three identical wrappers and four continuations, judged on nullish and present receivers. Error names and getter read counts are observed; asynchronous interleaving and error messages remain outside this instrument claim.`,
+  },
+  owns: [`oracle-gaps/schemata.mjs#instrument`],
+  histories: {
+    arbitrary: continuationHistory,
+    runs: 80,
+    fixedSeeds: [44_500_301],
+    states: [continuationState],
+    constructed: [
+      {
+        name: `retain a generated continuation across non-null assertions`,
+        enters: [continuationState],
+        build: (history) => ({ ...history, wrapper: `non-null` }),
+      },
+    ],
+    fixed: [
+      {
+        name: `an absent bucket skips its get and add calls`,
+        history: {
+          wrapper: `non-null`,
+          depth: 1,
+          consumer: `method`,
+          value: 1,
+        },
+      },
+    ],
+  },
+  resolve: continuationPlan,
+  // The original source runs under the language's own evaluator, with the
+  // same observable reads as the transformed code; no instrumenter helper
+  // computes expected behavior.
+  model: (plan) => runAll(load(plan.text), plan.domain),
+  driver: (plan, observe) => {
+    const { code } = instrument(
+      ts,
+      `/continuation.ts`,
+      plan.text,
+      `src/continuation.ts`,
+    )
+    observe(`returned`, runsUnder(code, null, plan.domain))
+    if (plan.history.wrapper === `non-null`) observe(`reach`, continuationState)
+  },
+  check: (_plan, observations, expected) => {
+    const actual = observations.find(
+      ({ checkpoint }) => checkpoint === `returned`,
+    )?.value
+    return actual && sameRuns(actual, expected)
+      ? pass
+      : violation(
+          `returned`,
+          `instrumentation changed the optional call continuation`,
+          LAW_INERT,
+        )
+  },
+  calibrations: [
+    {
+      name: `rejects an introduced throw when the receiver is absent`,
+      law: LAW_INERT,
+      history: { fixed: `an absent bucket skips its get and add calls` },
+      corrupt: (observations) =>
+        observations.map((observation) =>
+          observation.checkpoint === `returned`
+            ? {
+                ...observation,
+                value: observation.value.map((run, index) =>
+                  index === 0 ? { ...run, result: `threw TypeError` } : run,
+                ),
+              }
+            : observation,
+        ),
+    },
+  ],
+})
