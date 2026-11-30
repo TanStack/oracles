@@ -561,6 +561,7 @@ export const partitions = {
         `a ?. read of an object absent only at load`,
         `a check whose daemon stops answering`,
         `a clocked copy that spins`,
+        `a flaky test's verdict before a no-progress cut kills nothing`,
         `a copy beside the runner's pending write`,
         `a declaration fault: configThrows`,
         `a declaration fault: noTypescript`,

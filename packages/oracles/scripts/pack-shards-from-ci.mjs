@@ -28,6 +28,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { shards as e2eShards } from './e2e-shards.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const durationsFile = join(here, `ci-durations.json`)
@@ -205,11 +206,29 @@ function packAll(data) {
         const times = job.failed.includes(full) ? failedTimes : passed
         times.set(name, Math.max(times.get(name) ?? 0, ms ?? unprintedMs))
       }
-    const weights = new Map(
+    const measured = new Map(
       [...new Set([...passed.keys(), ...failedTimes.keys()])].map((name) => [
         name,
         passed.get(name) ?? failedTimes.get(name),
       ]),
+    )
+    // The partition's tests are the names that e2e-shards.mjs lists (its
+    // check keeps that list equal to `vitest list`), not the names that CI
+    // measured: a test added since the measured runs has no time yet and
+    // would otherwise be in no shard. Such a test is charged the mean
+    // measured time until a later `fetch` measures it.
+    const meanMs =
+      [...measured.values()].reduce((sum, ms) => sum + ms, 0) / measured.size
+    const unmeasured = []
+    const weights = new Map(
+      Object.values(e2eShards)
+        .flat()
+        .filter((full) => full.startsWith(select))
+        .map((full) => full.slice(select.length))
+        .map((name) => {
+          if (!measured.has(name)) unmeasured.push(name)
+          return [name, measured.get(name) ?? meanMs]
+        }),
     )
     // The job's setup, the longest measured across its runs.
     const overheadMs = Math.max(...jobs.map((job) => job.overheadMs))
@@ -224,6 +243,7 @@ function packAll(data) {
       observedMs,
       shards,
       tests: weights.size,
+      unmeasured,
     }
   }
   return packed
@@ -270,7 +290,10 @@ if (command === `fetch`) {
     process.stdout.write(
       `${partition}: ${info.count} shards for ${info.tests} tests; setup ${seconds(info.overheadMs)}; ` +
         `predicted ${info.shards.map((shard) => seconds(info.overheadMs + shard.ms)).join(` `)}; ` +
-        `slowest observed job ${seconds(info.observedMs)}\n`,
+        `slowest observed job ${seconds(info.observedMs)}\n` +
+        info.unmeasured
+          .map((name) => `  not yet measured, charged the mean: ${name}\n`)
+          .join(``),
     )
   process.stdout.write(`wrote ${packedFile}\n`)
 } else {

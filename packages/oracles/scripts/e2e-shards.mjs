@@ -473,6 +473,7 @@ export const shards = {
     `fixed seed 20261105: a copy beside the runner's pending write`,
     `fixed seed 20261105: a copy beside the runner's pending timer`,
     `fixed seed 20261105: a clocked copy that spins`,
+    `fixed seed 20261105: a flaky test's verdict before a no-progress cut kills nothing`,
     `fixed seed 20261105: an authored mutant whose owner hangs`,
     `fixed seed 20261105: a stream log lost after its note, then stopped, unsupervised`,
     `fixed seed 20261105: a heavy test that reads the clock after its work`,
@@ -491,6 +492,7 @@ export const shards = {
     `random seed: a copy beside the runner's pending write`,
     `random seed: a copy beside the runner's pending timer`,
     `random seed: a clocked copy that spins`,
+    `random seed: a flaky test's verdict before a no-progress cut kills nothing`,
     `random seed: an authored mutant whose owner hangs`,
     `random seed: a stream log lost after its note, then stopped, unsupervised`,
     `random seed: a heavy test that reads the clock after its work`,
@@ -510,6 +512,7 @@ export const shards = {
     `determinism: constructed history: a copy beside the runner's pending write`,
     `determinism: constructed history: a copy beside the runner's pending timer`,
     `determinism: constructed history: a clocked copy that spins`,
+    `determinism: constructed history: a flaky test's verdict before a no-progress cut kills nothing`,
     `determinism: constructed history: an authored mutant whose owner hangs`,
     `determinism: constructed history: a stream log lost after its note, then stopped, unsupervised`,
     `determinism: constructed history: a heavy test that reads the clock after its work`,
@@ -614,7 +617,10 @@ function listed() {
   return JSON.parse(run.stdout).map((test) => test.name)
 }
 
-const [command, shard] = process.argv.slice(2)
+// The command line runs only when this file is the entry module, so
+// pack-shards-from-ci.mjs can import the shards.
+const main = process.argv[1] === fileURLToPath(import.meta.url)
+const [command, shard] = main ? process.argv.slice(2) : []
 if (command === `pattern`) process.stdout.write(`${patternOf(shard)}\n`)
 else if (command === `check`) {
   const errors = partitionErrors(listed())
