@@ -4891,12 +4891,16 @@ function runsOfTests(plan, tests, sites, active) {
           mutated.trace.join() !== base.trace.join() &&
           (n === undefined || n > 0)
         // Where the output differs, a `loops` witness calls the function that
-        // many more times, so its work is the call's work once per call.
+        // many more times, so its work is the call's work once per call. The
+        // production call comes before that loop in the test (`prod`), so a
+        // cut in the loop follows the production call's work and its events.
         if (!t.judgesShared) {
           before += base.work * (1 + extra)
-          after += mutated.work * (1 + extra + (changed ? (t.loops ?? 0) : 0))
+          after += mutated.work * (1 + extra)
         }
-        marks.push({ route, work: after })
+        const prod = after
+        if (!t.judgesShared && changed) after += mutated.work * (t.loops ?? 0)
+        marks.push({ route, work: after, prod, ...eventsOf(plan, t, changed) })
         // A test that writes to the console and then waits on a timer due past
         // its horizon, while the runner's own write is pending (`pendingIo:
         // 'runner'`) or its own interval runs (`'runnerTimer'`), cannot make
@@ -5065,6 +5069,43 @@ function runsOfTests(plan, tests, sites, active) {
 // on a timer or on I/O where its output changed.
 const readsClock = (t) =>
   (Boolean(t.timed) && t.timed !== `turn`) || t.pendingIo === `short`
+// The clock and timer events of one campaign, where the fixture emits them
+// (`campaign` in the emitter): `pre` before its production call, in every run;
+// `mid` a slow wait, before its loop, where the output changed; and `post`
+// after its loop, the `after` clock read in every run and, where the output
+// changed, the timer, I/O and file waits that follow the loop. The events of a
+// count cut are the ones before it (C 2026-11-29, "A cut is clocked only by
+// what happened before it"), so the position of each event matters.
+const eventsOf = (plan, t, changed) => ({
+  pre:
+    (Boolean(t.timed) && t.timed !== `turn` && t.timed !== `after`) ||
+    t.pendingIo === `short`,
+  mid: changed && Boolean(t.slow),
+  post:
+    t.timed === `after` ||
+    (changed &&
+      Boolean(
+        t.timerWait ||
+        t.ioWait ||
+        t.pendingIo === `test` ||
+        (fsGated(plan, t.file, t) &&
+          (plan.fsRead === `promise` || plan.fsRead === `callback`)),
+      )),
+})
+// Whether a count cut at the call budget is clocked: the first part whose
+// cumulative work passes the budget is the cut. Every event of the parts
+// before it has happened. In the cut part, its pre-call events have, and its
+// `mid` wait has only if the budget falls in its loop (its production call's
+// work does not pass the budget). Its `post` events, and the events of later
+// parts, come after the cut and do not count.
+const clockedAtCut = (r, budget) => {
+  const at = r.marks.findIndex((m) => m.work > budget)
+  return r.marks.some((m, q) =>
+    q < at
+      ? m.pre || m.mid || m.post
+      : q === at && (m.pre || (m.prod <= budget && m.mid)),
+  )
+}
 // A verdict test of file b that reads the data with an async read (`fsRead`
 // promise or callback) where its output differs has I/O of its own that
 // completes there (C, 2026-11-17: clocked by state).
@@ -5215,12 +5256,15 @@ function judge(
       const spun = !r.hang && r.work > callBudget
       const byCount = spun || (r.hang && r.cut === `count`)
       if (r.hang && r.cut === `wall`) wallCut = true
-      // A count that could depend on time kills nothing: a gap. So does a
-      // built-in cut that an excluded (flaky) test caused: the copy ends
-      // there, as a gap, and a later test of it never kills (register C
-      // 2026-11-24, "Every built-in cut by an excluded test ends the copy as a
-      // gap").
-      else if ((byCount && r.clocked) || ((r.hang || spun) && r.t.flaky))
+      // A count that could depend on time kills nothing: a gap. A spun copy's
+      // clock is judged at its cut (C 2026-11-29). So does a built-in cut that
+      // an excluded (flaky) test caused: the copy ends there, as a gap, and a
+      // later test of it never kills (register C 2026-11-24, "Every built-in
+      // cut by an excluded test ends the copy as a gap").
+      else if (
+        (byCount && (spun ? clockedAtCut(r, callBudget) : r.clocked)) ||
+        ((r.hang || spun) && r.t.flaky)
+      )
         countGap = true
       else if (r.hang || spun)
         builtIn = {
