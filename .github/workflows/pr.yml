@@ -294,10 +294,10 @@ jobs:
       - test-oracle-gaps-determinism
       - test-vitest-5
       - test-vitest-5-oracle-framework
-      # The blocking Windows jobs (the non-blocking end-to-end job is not a
-      # dependency until it is green).
+      # The blocking Windows jobs.
       - windows-unit
       - windows-gap-classify
+      - windows-gap-end-to-end
       - windows-gap-oracles
       - windows-gap-cli
     if: >-
@@ -404,10 +404,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
     runs-on: windows-latest
-    # Not blocking yet: these suites fail on Windows, tracked by class in
-    # https://github.com/TanStack/oracles/issues/72. Remove this line when they
-    # are green.
-    continue-on-error: true
+    # Blocking since #99 (register M 2026-11-16 and M 2026-11-30): the jobs
+    # were green on #99's final runs. Windows fixed seed 3/11's one failure on
+    # 985b8048 is an open counterexample owned by #185.
     timeout-minutes: 20
     strategy:
       fail-fast: false

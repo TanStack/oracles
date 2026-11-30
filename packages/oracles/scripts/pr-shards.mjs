@@ -484,18 +484,10 @@ export const partitions = {
     },
   },
   // The end-to-end gap oracle's fixed-seed units, which a pull request runs
-  // (`-t "fixed seed"`): 87 units, packed longest first into four shards of
-  // 401 s of weight: about 7 minutes a job. Three shards would reach 533 s
-  // (main's own third shard ran 11.2 minutes with #131's units). The CI
-  // times come from each unit's reach line, since this job's reporter
-  // prints no durations.
-  // Weights (merged with main at 9881146, #131): each unit weighs the larger
-  // of its longest CI time in runs 44200775802, 44216367366, 44221410343 and
-  // 44225053167 and its longest passing time on the Arca pool at 7e0d436
-  // (tags r90e-*; and r90b-* at 7418dcc) times the median CI/Arclet ratio of
-  // its kind (1.9). A packing is judged by its worst shard under each measured
-  // seed (CI as measured, Arclet times the ratio), against the maintainer's
-  // decision "Pack CI jobs to about 9 min" (2026-11-17; P12: never over 10).
+  // (`-t "fixed seed"`), in five jobs packed longest-first from the durations
+  // CI measured (the job runs with the verbose reporter, so its log prints
+  // each test's time), against the maintainer's decision "Pack CI jobs to
+  // about 9 min" (2026-11-17; P12: never over 10).
   'oracle-gaps-fixed-seed': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-oracle`],
     suite: `oracle-gaps.report`,
@@ -503,155 +495,11 @@ export const partitions = {
     // The tests that one job selected before: the shards together must
     // select exactly these.
     previously: `fixed seed`,
-    shards: {
-      // 434 s of measured weight (CI, scaled from Arclet r99-green-fixed by 1.58).
-      1: anyOf([
-        `a .cjs config that calls require`,
-        `a config whose plugin loads test files with a sync read`,
-        `a config whose test root is above the package`,
-        `a copy beside the runner's pending timer`,
-        `a copy waiting on a timer`,
-        `a daemon check with the default output directory, unsupervised`,
-        `a daemon start slower than the bound`,
-        `a declaration fault: badEntry`,
-        `a declaration fault: outsideSource`,
-        `a lazy module loaded before a hang in the same batch`,
-        `a package whose parent directory has its config`,
-        `a probe branch under a generated test's work bound`,
-        `a property test's count cut lands in its first part after a run with no positive n`,
-        `a slow kill after a 22 s wait, past the old backstop`,
-        `a start refuses an empty claim`,
-        `a stop before the CLI starts, after a stopped check`,
-        `a stop by SIGTERM as the CLI starts`,
-        `an authored mutant whose owner hangs`,
-        `an edit sequence over the witness module, the first half`,
-        `an edit to data that only a spun copy reads`,
-        `an unsupervised run stopped after its note`,
-        `ordinary tests left out by default`,
-        `two runs on one output directory`,
-      ]),
-      // 434 s of measured weight (CI, scaled from Arclet r99-green-fixed by 1.58).
-      2: anyOf([
-        `a .ts config in a package with no module type that calls require`,
-        `a batch whose run rejects`,
-        `a clocked owner beside a counted one under the work budget`,
-        `a config whose test root holds no test file`,
-        `a config whose test root is a symbolic link`,
-        `a declaration fault: brokenOwner`,
-        `a declaration fault: configNoDefault`,
-        `a declaration fault: configNull`,
-        `a declaration fault: projects`,
-        `a declaration fault: setupThrows, then the abort stop`,
-        `a property test's later run spins into bounded work`,
-        `a reset check after its warm daemon was replaced`,
-        `a run after a killed CLI`,
-        `a stop before the CLI starts`,
-        `a stop with the default output directory`,
-        `a supervised child exits when its supervisor is killed`,
-        `a value change at a ?. read and at a return`,
-        `an edit that changed the cold result after a hang replaced the only context`,
-        `an edit to a module that only mutated runs load`,
-        `an edit to data a test reads through fs (sync)`,
-        `an unchanged check through the daemon while a test reads a source through fs`,
-        `generated`,
-        `two starts race for a stale claim`,
-      ]),
-      // 434 s of measured weight (CI, scaled from Arclet r99-green-fixed by 1.58).
-      3: anyOf([
-        `a ?. read of an object absent only at load`,
-        `a check whose daemon stops answering`,
-        `a clocked copy that spins`,
-        `a flaky test's verdict before a no-progress cut kills nothing`,
-        `a judging test's verdict before a backstop cut kills`,
-        `a judging test's verdict before a clocked count cut kills`,
-        `a copy beside the runner's pending write`,
-        `a declaration fault: configThrows`,
-        `a declaration fault: noTypescript`,
-        `a declaration fault: nonLiteral`,
-        `a declaration fault: setupThrows`,
-        `a hang in a file whose test does a short read`,
-        `a later owner's kill joined before an earlier owner's hang under four contexts`,
-        `a module data mutant whose owner file holds no plan test`,
-        `a slow but healthy warm-up`,
-        `a slow kill after a 16 s wait`,
-        `a slow owner's kill and another owner's kill`,
-        `a start refuses a dangling claim`,
-        `a stream log lost after its note, then stopped`,
-        `a supervised check with no ps on its PATH`,
-        `a test edits the data it read, during a check through the daemon`,
-        `an ambiguous authored mutant`,
-        `an edit to data a test reads through fs (callback)`,
-        `an edit to data a test reads through fs (statDir)`,
-        `every outcome class`,
-        `every outcome class, the abort stop`,
-        `test.projects in a parent's config`,
-      ]),
-      // 434 s of measured weight (CI, scaled from Arclet r99-green-fixed by 1.58).
-      4: anyOf([
-        `a non-judging property test's later run spins into bounded work`,
-        `a capture row read while the worker wrote it`,
-        `a check through the daemon that works past the bound`,
-        `a config fault in a run that owns nothing`,
-        `a config whose test root is a subdirectory that holds the tests`,
-        `a copy waiting on an unref'd timer`,
-        `a daemon pause that cannot engage`,
-        `a declaration fault: apiLessTypescript`,
-        `a declaration fault: missingSource`,
-        `a flaky owner's loop calls under the call budget`,
-        `a heavy test that reads the clock first`,
-        `a load failure beside a hang`,
-        `a module data mutant judged past nondeterministic plan tests`,
-        `a refused run beside the CLI's directory, under a name that extends it`,
-        `a second daemon check of the budget witness`,
-        `a spin after a short async read`,
-        `a start refuses a stale claim`,
-        `a stop as the CLI starts`,
-        `a stream log lost after its note, then completed`,
-        `a test edits the helper it read, during a check through the daemon`,
-        `an awaiting config in a package with no module type`,
-        `an edit sequence through the daemon`,
-        `an edit to data that only a copy spun alone reads`,
-        `two authored mutants`,
-        `two batches each read a capture row while its worker wrote it`,
-      ]),
-      // 434 s of measured weight (CI, scaled from Arclet r99-green-fixed by 1.58).
-      5: anyOf([
-        `a backstop cut ends the copies ahead of a later kill`,
-        `a check abandoned while a context warms in place of a cut one`,
-        `a config that --config names`,
-        `a copy waiting on a pipe it opened`,
-        `a daemon check with the default output directory`,
-        `a declaration fault: brokenVitest`,
-        `a declaration fault: configSyntax`,
-        `a failing owner under a config that --config names`,
-        `a failing owner under its parent's config`,
-        `a heavy test that reads the clock after its work`,
-        `a kill past the work budget in a later owner`,
-        `a later owner's test listed first beside an earlier owner's hang`,
-        `a package with no config`,
-        `a run with eleven contexts`,
-        `a stale authored mutant and a reformat`,
-        `a start refuses an unreadable claim`,
-        `a stream log lost after its note, then stopped, unsupervised`,
-        `a stream log that cannot be written`,
-        `an authored mutant whose owner spins`,
-        `an edit during a check through the daemon`,
-        `an edit sequence over the witness module, the second half`,
-        `an edit to data a test reads through fs (promise)`,
-        `an unchanged check through the daemon under a config's pre plugin`,
-        `every outcome class, the warm stop`,
-        `a failing law beside its file's passing laws`,
-        `a failing law in a file that owns no function prints no replay`,
-        `a failing afterAll in a file that owns no function prints no replay`,
-        `a heavy failing law at the start of its file, beside a passing law`,
-        `a failing beforeAll around a law`,
-        `a failing afterAll around a law that calls production`,
-        `a failing law that spins under a mutant before a passing law`,
-        `module data that only the failing owner's passing pair judges`,
-        `a failing law's spin beside a clocked spin in another file is blocked`,
-        `a failing law's spin in one owner file blocks a passing kill in another`,
-      ]),
-    },
+    // Every name is checked against the listed tests (partitionErrors).
+    exactNames: true,
+    // Packed from the durations CI measured (scripts/ci-durations.json),
+    // by scripts/pack-shards-from-ci.mjs.
+    shards: packed('oracle-gaps-fixed-seed'),
   },
   // The end-to-end gap oracle's random units, which every pull request runs
   // (maintainer decision CI-1; v21.2 P4, R26): each run draws a fresh
