@@ -144,15 +144,25 @@ names (that pair holds a fix), or when fix^ is a root commit (no fix^^). A
 bug that flips here flips without its fix: noise.
 
 **The run cache.** Each oracle run's record is kept under a key of the oracle
-files and their contents, the runner's settings, the tree's version and the
-run (the exploration seed, or the replayed failure). The same command again
-runs nothing; a changed oracle file, setting or seed runs again. A run
-stopped by the time limit, or whose vitest crashed, is not kept; a snapshot
-built again runs everything again. The judge keeps its own verdicts, so
-the same flips are not asked twice.
+files and their contents, the runner's settings, the tree as built (its commit
+and its build's folder, so a changed `treeSetup` runs again) and the run (the
+exploration seed, or the replayed failure). The same command again runs
+nothing; a changed oracle file, setting or seed runs again. A run is not kept
+when it was stopped by a time limit, when its vitest ended without its final
+report, or when an error outside any test came with it (that error belongs to
+the whole batch); a snapshot built again runs everything again. The judge
+keeps its own verdicts, so the same flips are not asked twice.
 
-**Time limit.** One oracle test may run `--timeout-s`; a batch of runs ends
-at its limit, and its own workers are stopped. A run that hit the limit, or
+**Replays.** A failure is replayed by the lines the framework printed for it:
+its seed, path, property and unit, and its `-t` test pattern, which selects
+that one test through any suites around it. The runner drops the `ORACLE_`
+variables of its own environment, so a job runs with its own selection only.
+
+**Time limits.** One oracle test may run `--timeout-s`. A batch of runs stops
+only when no test has ended for `--timeout-s` plus 60 seconds, so a long batch
+that keeps making progress runs to its end; its own workers are then stopped.
+A job whose oracle files all ended keeps its result even when its batch was
+stopped (that result is not kept in the cache); a job that had not ended, or
 whose files failed to load, is reported as unable to run.
 
 ## Laws

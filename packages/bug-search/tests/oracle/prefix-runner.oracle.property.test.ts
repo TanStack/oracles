@@ -31,8 +31,13 @@
  * integration run: the decisions themselves are judged in
  * `prefix-run.oracle.property.test.ts`.
  *
+ * The scenario also runs the oracle inside a suite with names a shell must
+ * quote, a batch that runs past every old total limit with each test inside
+ * its own, and a batch stopped at its stall limit with one job finished, all
+ * with ORACLE_ variables set in the runner's own environment.
+ *
  * Limits: one scenario; each vitest start takes seconds, so it is one
- * enumerated history in two batches. It runs from a folder holding a vitest
+ * enumerated history in a few batches. It runs from a folder holding a vitest
  * config that throws when read, so it needs a process pool that can change
  * folder (vitest's forks pool; the gap check's `--pool forks`).
  */
@@ -88,6 +93,28 @@ const ORACLE = [
   ``,
 ].join(`\n`)
 const ORACLE_PATH = `test/clamp.oracle.property.test.ts`
+// The same oracle inside a suite, with names a shell must quote and a pattern must escape: a replay must select its
+// test through the suite (vitest names it 'the lib (v2) > lib's clamp > ...').
+const NESTED = ORACLE.replace(
+  `import { clamp } from '../src/clamp.mjs'`,
+  `import { describe } from 'vitest'\nimport { clamp } from '../src/clamp.mjs'\ndescribe("the lib (v2)", () => {`,
+)
+  .replace(`id: 'lib.clamp'`, `id: "lib's clamp"`)
+  .replace(`name: 'far below'`, `name: "far below's"`)
+  .replace(/\}\)\n$/, `})\n})\n`)
+// Twenty-five tests of 0.2 s each: past the old total limit (2 s × (1 + 1)), each test far inside its own 2 s.
+const LONG = [
+  `import { test } from 'vitest'`,
+  `for (let i = 0; i < 25; i++) test('step ' + i, () => new Promise((resolve) => setTimeout(resolve, 200)))`,
+  ``,
+].join(`\n`)
+// Variables the framework reads, set in the runner's own environment: a job runs with its own selection only.
+const INHERITED = {
+  ORACLE_PATH: `0:0`,
+  ORACLE_PROPERTY: `another.law`,
+  ORACLE_UNIT: `random seed: generated`,
+  ORACLE_RUNS_MULTIPLIER: `1`,
+}
 
 function library(root: string, name: string, source: string) {
   const dir = join(root, name)
@@ -126,8 +153,8 @@ async function drive(
     await Promise.race([
       bench(root, observe),
       new Promise((_, reject) =>
-        AbortSignal.timeout(30_000).addEventListener(`abort`, () =>
-          reject(new Error(`the bench run passed the driver's 30 s bound`)),
+        AbortSignal.timeout(90_000).addEventListener(`abort`, () =>
+          reject(new Error(`the bench run passed the driver's 90 s bound`)),
         ),
       ),
     ])
@@ -153,12 +180,19 @@ async function bench(
   )
   const cwd = process.cwd()
   process.chdir(hostile)
+  const saved = Object.fromEntries(
+    Object.keys(INHERITED).map((k) => [k, process.env[k]]),
+  )
+  Object.assign(process.env, INHERITED)
   try {
     await benchHere(root, observe)
     // The folder it runs from: nothing written there, not even vitest's results cache.
     observe(`where it ran`, readdirSync(hostile).sort())
   } finally {
     process.chdir(cwd)
+    for (const [k, v] of Object.entries(saved))
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
   }
 }
 
@@ -170,6 +204,12 @@ async function benchHere(
     const buggy = library(root, `buggy`, BUGGY)
     const correct = library(root, `correct`, CORRECT)
     const partial = library(root, `partial`, PARTIAL)
+    // A library whose module never finishes loading.
+    const hanging = library(
+      root,
+      `hanging`,
+      `await new Promise(() => {})\n${CORRECT}`,
+    )
     const before = [digest(buggy), digest(correct), digest(partial)]
     const oracle = (name: string, text: string) => {
       mkdirSync(join(root, name, `test`), { recursive: true })
@@ -177,6 +217,8 @@ async function benchHere(
       return join(root, name)
     }
     const good = oracle(`oracle`, ORACLE)
+    const nested = oracle(`nested`, NESTED)
+    const long = oracle(`long`, LONG)
     const broken = oracle(
       `broken`,
       `import { nothing } from './missing.mjs'\nnothing()\n`,
@@ -198,10 +240,12 @@ async function benchHere(
       `killer`,
       `import { test } from 'vitest'\ntest('kills', () => { process.kill(process.ppid, 'SIGKILL') })\n`,
     )
+    // A batch stops once no test has ended for its stall limit: --timeout-s plus a margin (60 s unless given).
     const batch = (
       oracleRoot: string,
       jobs: Array<OracleJob>,
       timeoutSec = 60,
+      stallMarginSec?: number,
     ) =>
       runOracles({
         jobs,
@@ -209,12 +253,28 @@ async function benchHere(
         oracleFiles: [ORACLE_PATH],
         timeoutSec,
         scratchRoot: join(root, `scratch`, `nested`),
+        ...(stallMarginSec === undefined ? {} : { stallMarginSec }),
       })
-    const [found, failed, strayed, hung, slowed, killed] = await Promise.all([
+    const [
+      found,
+      failed,
+      strayed,
+      hung,
+      slowed,
+      killed,
+      foundNested,
+      longRan,
+      stalled,
+    ] = await Promise.all([
       batch(good, [{ id: `explore`, tree: buggy, ...exploreEnv(11) }]),
       batch(broken, [{ id: `broken oracle`, tree: buggy, ...exploreEnv(11) }]),
       batch(stray, [{ id: `stray error`, tree: buggy, ...exploreEnv(11) }]),
-      batch(hangs, [{ id: `hangs`, tree: buggy, ...exploreEnv(11) }], 0.25),
+      batch(
+        hangs,
+        [{ id: `hangs`, tree: buggy, ...exploreEnv(11) }],
+        0.25,
+        0.25,
+      ),
       // Seven jobs, so the batch's limit (0.5 s × 8) is well past each test's own 0.5 s.
       batch(
         slow,
@@ -226,6 +286,19 @@ async function benchHere(
         0.5,
       ),
       batch(killer, [{ id: `killer`, tree: buggy, ...exploreEnv(11) }]),
+      batch(nested, [{ id: `explore nested`, tree: buggy, ...exploreEnv(11) }]),
+      batch(long, [{ id: `long`, tree: buggy, ...exploreEnv(11) }], 2),
+      // One job finishes; the other's library never ends its import, so the batch is stopped at its stall limit (10 s
+      // after the last test ended). The finished job keeps its result, uncached; the other ran out of time.
+      batch(
+        good,
+        [
+          { id: `finished`, tree: buggy, ...exploreEnv(11) },
+          { id: `stalled`, tree: hanging, ...exploreEnv(11) },
+        ],
+        0.25,
+        10,
+      ),
     ])
     const why = (r: RunRecord | undefined) => {
       const e = r ? exploration(r) : undefined
@@ -236,7 +309,13 @@ async function benchHere(
       broken:
         why(failed.get(`broken oracle`)).startsWith(`load failed`) &&
         why(failed.get(`broken oracle`)).includes(`missing.mjs`),
-      stray: why(strayed.get(`stray error`)).includes(`unhandled: stray`),
+      // An error outside any test makes the run couldn't-run, and it is not kept: it depends on its batch.
+      stray: [
+        why(strayed.get(`stray error`)).includes(`unhandled: stray`),
+        strayed.get(`stray error`)
+          ? cacheable(strayed.get(`stray error`)!)
+          : true,
+      ],
       hangs: [
         why(hung.get(`hangs`)),
         hung.get(`hangs`) ? cacheable(hung.get(`hangs`)!) : true,
@@ -253,6 +332,24 @@ async function benchHere(
           `no record: vitest ended without one for this job (exit -9)`,
         ),
         killed.get(`killer`) ? cacheable(killed.get(`killer`)!) : true,
+      ],
+    })
+    // A batch longer than every old total limit, each test inside its own, runs to the end and is kept.
+    observe(`long`, [
+      why(longRan.get(`long`)),
+      longRan.get(`long`) ? cacheable(longRan.get(`long`)!) : false,
+    ])
+    // In a stopped batch, the finished job keeps its result but is not kept; the stalled one ran out of time.
+    const done = stalled.get(`finished`)
+    const doneEx = done ? exploration(done) : undefined
+    observe(`stalled`, {
+      finished: [
+        doneEx && `failures` in doneEx ? doneEx.failures.length > 0 : why(done),
+        done ? cacheable(done) : true,
+      ],
+      stalled: [
+        why(stalled.get(`stalled`)),
+        stalled.get(`stalled`) ? cacheable(stalled.get(`stalled`)!) : true,
       ],
     })
     const ex = exploration(found.get(`explore`)!)
@@ -312,6 +409,34 @@ async function benchHere(
         })),
       )
     }
+    // The nested oracle: its failures replay through their suite, by their quoted names.
+    const exN = exploration(foundNested.get(`explore nested`)!)
+    if (`failures` in exN) {
+      const jobs = exN.failures.flatMap((f, i) =>
+        (
+          [
+            [`buggy`, buggy],
+            [`correct`, correct],
+            [`partial`, partial],
+          ] as const
+        ).map(([name, tree]) => ({
+          id: `${i} on ${name}`,
+          tree,
+          ...replayEnv(f.replay),
+        })),
+      )
+      const replayed = await batch(nested, jobs)
+      observe(
+        `nested replay`,
+        exN.failures.map((f, i) => ({
+          property: f.property,
+          byPath: f.replay.seed !== undefined,
+          buggy: replayResult(replayed.get(`${i} on buggy`)!),
+          correct: replayResult(replayed.get(`${i} on correct`)!),
+          partial: replayResult(replayed.get(`${i} on partial`)!),
+        })),
+      )
+    } else observe(`nested replay`, exN)
     observe(
       `trees`,
       [digest(buggy), digest(correct), digest(partial)].map(
@@ -360,14 +485,14 @@ const sortJson = (xs: ReadonlyArray<unknown>) =>
 oracleProperty({
   id: `bug-search.prefix.runner`,
   law: {
-    statement: `For every bench run, runOracles runs each job on its own version, and leaves no scratch folder and no vitest worker behind: a failure found on the buggy version carries its law, shrunk history and values, and replays as a failure there and as a pass on the correct version (by seed and path for a campaign, by name for a fixed history); an oracle file that does not load, an error outside any test, a run whose vitest ends without a report, and a run past its time limit make the job couldn't-run with that reason, and neither a timed-out nor a crashed run is cached; and no tree changes, and nothing is written in the folder it runs from.`,
-    authority: `The runner laws (bug-search.prefix.layout, .failures, .couldnt-run, .replay), end to end. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23: one scratch folder per version; confirm by exact replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: every batch leaves no scratch folder and no vitest worker behind.`,
+    statement: `For every bench run, runOracles runs each job on its own version with its own selection only (whatever ORACLE_ variables the runner inherits), and leaves no scratch folder and no vitest worker behind: a failure found on the buggy version carries its law, shrunk history and values, and replays as a failure there and as a pass on the correct version (by seed and path for a campaign, by name for a fixed history, through any suite and whatever its names hold); an oracle file that does not load and an error outside any test make the job couldn't-run with that reason, and the batch stops only when no test has ended for its stall limit (--timeout-s plus a margin); a job whose oracle files all ended keeps its result even when its vitest then ends without a report, and a job that did not is couldn't-run (time limit when stopped, no record when vitest crashed); a run with an error outside any test, a timed-out run and one whose vitest ended without a report are not cached; and no tree changes, and nothing is written in the folder it runs from.`,
+    authority: `The runner laws (bug-search.prefix.layout, .failures, .couldnt-run, .replay), end to end. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23: one scratch folder per version; confirm by exact replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: every batch leaves no scratch folder and no vitest worker behind. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a batch stops only at a stall limit, not a total limit; in a batch whose vitest ends without its report, a job whose oracle files all ended keeps its result for the run, uncached; a run with an error outside any test is not cached.`,
     limits: `One scenario on one small library.`,
   },
   owns: [`src/prefix/run.ts#runOracles`, `src/prefix/run.ts#recordOf`],
   histories: { enumerated: scenarios },
   label: (s) => s,
-  timeout: 120_000,
+  timeout: 180_000,
   model: (s: string) => s,
   driver: drive,
   check: (_s, trace) => {
@@ -386,10 +511,15 @@ oracleProperty({
       differs(`kept`, `couldn't run`, seen(trace, `kept`), true) ??
       differs(`couldn't run`, `couldn't run`, seen(trace, `couldn't run`), {
         broken: true,
-        stray: true,
+        stray: [true, false],
         hangs: [`time limit`, false],
         slow: [`time limit`, false, true],
         killer: [true, false],
+      }) ??
+      differs(`long`, `stall`, seen(trace, `long`), [`ran`, true]) ??
+      differs(`stalled`, `stall`, seen(trace, `stalled`), {
+        finished: [true, false],
+        stalled: [`time limit`, false],
       }) ??
       differs(
         `exploration`,
@@ -410,6 +540,29 @@ oracleProperty({
         sortJson([
           { byPath: true, buggy: `fail`, correct: `pass`, partial: `fail` },
           { byPath: false, buggy: `fail`, correct: `pass`, partial: `pass` },
+        ]),
+      ) ??
+      differs(
+        `nested replay`,
+        `replay`,
+        sortJson(
+          (seen(trace, `nested replay`) as Array<unknown> | undefined) ?? [],
+        ),
+        sortJson([
+          {
+            property: `lib's clamp`,
+            byPath: true,
+            buggy: `fail`,
+            correct: `pass`,
+            partial: `fail`,
+          },
+          {
+            property: `lib's clamp`,
+            byPath: false,
+            buggy: `fail`,
+            correct: `pass`,
+            partial: `pass`,
+          },
         ]),
       ) ??
       pass

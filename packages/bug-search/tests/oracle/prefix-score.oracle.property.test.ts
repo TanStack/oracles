@@ -143,6 +143,7 @@ const failure = (i: number): Failure => ({
     path: `${i}`,
     property: `p${LAW[i]}`,
     unit: `random seed: generated`,
+    test: `^p${LAW[i]}(?: | > )random seed: generated$`,
   },
 })
 const key = (i: number) => failureKey(failure(i))

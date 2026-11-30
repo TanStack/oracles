@@ -19,7 +19,10 @@ export interface RunResult {
 
 export interface CaptureOptions {
   cwd?: string
+  /** The whole run's limit, of any length. */
   timeoutMs?: number
+  /** The longest the command may write nothing on stdout or stderr. */
+  idleMs?: number
   env?: NodeJS.ProcessEnv
   /** Bytes written to standard input; otherwise standard input is empty. */
   input?: string
@@ -41,6 +44,22 @@ function killGroup(pid: number): void {
 /** Decoded as Python's text mode decodes it: lossy UTF-8, universal newlines. */
 function textOf(chunks: ReadonlyArray<Buffer>): string {
   return universalNewlines(decodeLossy(Buffer.concat(chunks)))
+}
+
+/** The longest delay one Node timer holds; a longer one fires at once. */
+const MAX_DELAY = 2 ** 31 - 1
+
+/** Calls `fire` after `ms`, of any length: a delay past one timer's waits in steps. */
+function after(ms: number, fire: () => void): () => void {
+  let t: NodeJS.Timeout
+  const arm = (left: number) => {
+    t = setTimeout(
+      () => (left > MAX_DELAY ? arm(left - MAX_DELAY) : fire()),
+      Math.min(left, MAX_DELAY),
+    )
+  }
+  arm(ms)
+  return () => clearTimeout(t)
 }
 
 let guarded = false
@@ -67,8 +86,9 @@ function guardExit(): void {
  * Runs a command and captures its output, decoded as Python's
  * `subprocess.run(..., text=True, errors='replace')` decodes it. With a
  * timeout, the whole run (exit and the closing of both pipes, as Python's
- * `communicate` waits for both) must end in time, or the process group is
- * killed and `timedOut` is set.
+ * `communicate` waits for both) must end in time; with an idle limit, the
+ * command must write within it, again after each write. Otherwise the
+ * process group is killed and `timedOut` is set.
  */
 export function runCapture(
   command: string,
@@ -85,17 +105,42 @@ export function runCapture(
     })
     const out: Array<Buffer> = []
     const err: Array<Buffer> = []
-    let timer: NodeJS.Timeout | undefined
     // A command that cannot start has no pid, and killGroup of NaN is a no-op.
     const pid = child.pid as number
     live.add(pid)
+    let stopTimer = () => {}
+    let stopIdle = () => {}
+    let ended = false
     const done = (result: RunResult) => {
-      clearTimeout(timer)
+      ended = true
+      stopTimer()
+      stopIdle()
       live.delete(pid)
       resolve(result)
     }
-    child.stdout!.on(`data`, (b: Buffer) => out.push(b))
-    child.stderr!.on(`data`, (b: Buffer) => err.push(b))
+    const kill = () => {
+      killGroup(pid)
+      done({
+        code: -9,
+        stdout: textOf(out),
+        stderr: textOf(err),
+        timedOut: true,
+      })
+    }
+    // Output that lands after the run ended arms nothing: its group is never signalled again.
+    const idle = () => {
+      if (ended || options.idleMs === undefined) return
+      stopIdle()
+      stopIdle = after(options.idleMs, kill)
+    }
+    child.stdout!.on(`data`, (b: Buffer) => {
+      out.push(b)
+      idle()
+    })
+    child.stderr!.on(`data`, (b: Buffer) => {
+      err.push(b)
+      idle()
+    })
     child.stdin?.on(`error`, () => {})
     child.on(`error`, (e) => {
       done({ code: 127, stdout: ``, stderr: String(e), timedOut: false })
@@ -109,15 +154,8 @@ export function runCapture(
       })
     })
     if (options.timeoutMs !== undefined)
-      timer = setTimeout(() => {
-        killGroup(pid)
-        done({
-          code: -9,
-          stdout: textOf(out),
-          stderr: textOf(err),
-          timedOut: true,
-        })
-      }, options.timeoutMs)
+      stopTimer = after(options.timeoutMs, kill)
+    idle()
     child.stdin?.end(options.input ?? ``)
   })
 }

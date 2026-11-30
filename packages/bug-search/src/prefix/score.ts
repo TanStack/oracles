@@ -11,10 +11,12 @@
 /** How to run one failure's history again: the framework's replay selection. */
 export interface Replay {
   property: string
-  unit: string
-  /** A campaign's failure: its seed and path. A fixed history has neither, and reruns by name. */
+  /** vitest's test-name pattern that selects the failing test alone: the one the framework printed for it. */
+  test: string
+  /** A campaign's failure: its seed, path and unit. A fixed history has none, and reruns by its pattern. */
   seed?: number
   path?: string
+  unit?: string
 }
 
 /** One law violation: the property (one law) and its shrunk history. */

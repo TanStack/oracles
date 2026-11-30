@@ -76,19 +76,23 @@ export interface ErrorRecord {
 }
 
 export interface TestRecord {
-  /** The full test name: `<property> > <unit>`. */
+  /** The full test name: `<property> > <unit>`, inside its suites. */
   test: string
+  /** Its suites' names and its own, outermost first: the full name joins them with ` > `, so only these keep their bounds. */
+  names: Array<string>
   state: `passed` | `failed` | `skipped` | `pending`
   errors: Array<ErrorRecord>
 }
 
 export interface RunRecord {
-  /** The time limit stopped the run. */
+  /** A time limit stopped the job before it ended: a test's own, or the batch's stall limit. */
   timedOut: boolean
-  /** vitest ended without a report, and no time limit stopped it. */
-  crashed: boolean
-  /** Test files that failed to load, and errors outside any test. */
+  /** vitest reported the run's end, so its errors outside any test are known. */
+  reported: boolean
+  /** Test files that failed to load. */
   loadErrors: Array<string>
+  /** Errors outside any test: they belong to the batch, so every job in it has them. */
+  unhandled: Array<string>
   tests: Array<TestRecord>
 }
 
@@ -101,6 +105,7 @@ const violationOf = (e: ErrorRecord): ErrorRecord | undefined =>
 function couldNotRun(r: RunRecord): string | undefined {
   if (r.timedOut) return `time limit`
   if (r.loadErrors.length) return `load failed: ${r.loadErrors.join(`; `)}`
+  if (r.unhandled.length) return `unhandled: ${r.unhandled.join(`; `)}`
   for (const t of r.tests)
     if (t.state === `failed` && !t.errors.some((e) => violationOf(e)))
       return `${t.test}: ${t.errors.map((e) => e.name).join(`, `) || `failed with no error`}`
@@ -113,15 +118,49 @@ const line = (text: string, prefix: string) =>
     .find((l) => l.startsWith(prefix))
     ?.slice(prefix.length)
 
-const REPLAY =
-  /^Replay: ORACLE_SEED=(-?\d+) ORACLE_PATH=(\S+) ORACLE_PROPERTY='[^']*' ORACLE_UNIT='([^']*)'/m
+/** The words of a POSIX shell command, as the framework prints one: bare text, `\x` escapes and single-quoted parts (`'\''` is a quote). */
+const shellWords = (text: string): Array<string> =>
+  (text.match(/(?:'[^']*'|\\.|[^\s'\\])+/g) ?? []).map((w) =>
+    w.replace(
+      /'([^']*)'|\\(.)/g,
+      (_, quoted?: string, escaped?: string) => quoted ?? escaped!,
+    ),
+  )
 
-/** The replay a failed campaign prints, or a rerun of the test by name. */
-function replayOf(test: string, e: ErrorRecord, property: string): Replay {
-  const m = REPLAY.exec(e.message)
-  return m
-    ? { property, unit: m[3]!, seed: Number(m[1]), path: m[2]! }
-    : { property, unit: test.slice(property.length + ` > `.length) }
+/** The `NAME=value` words of a printed command, by name. */
+function printedVariables(text: string) {
+  const words = shellWords(text)
+  return (name: string) =>
+    words.find((w) => w.startsWith(`${name}=`))?.slice(name.length + 1)
+}
+
+/** vitest's name filter for a test: its names, escaped, joined by a space (vitest 4) or ` > ` (5), as the framework prints it. */
+const namePattern = (names: ReadonlyArray<string>) =>
+  `^${names
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`))
+    .join(`(?: | > )`)}$`
+
+/**
+ * A failure's replay: the failing test's own name pattern, and for a campaign's failure the seed, path and unit its
+ * Replay line prints (the framework prints all three).
+ */
+function replayOf(
+  t: TestRecord,
+  errors: ReadonlyArray<ErrorRecord>,
+  property: string,
+): Replay {
+  const replay = errors
+    .map((e) => line(e.message, `Replay: `))
+    .find((l) => l !== undefined)
+  if (replay === undefined) return { property, test: namePattern(t.names) }
+  const value = printedVariables(replay)
+  return {
+    property,
+    test: namePattern(t.names),
+    seed: Number(value(`ORACLE_SEED`)),
+    path: value(`ORACLE_PATH`)!,
+    unit: value(`ORACLE_UNIT`),
+  }
 }
 
 /** What an exploration found: its distinct law violations, or why it couldn't run. */
@@ -141,7 +180,7 @@ export function exploration(r: RunRecord): Exploration {
         history,
         expected: v.expected ?? ``,
         actual: v.actual ?? ``,
-        replay: replayOf(t.test, e, property),
+        replay: replayOf(t, [e, v], property),
       })
     }
   return { failures: [...found.values()] }
@@ -169,7 +208,7 @@ export function exploreEnv(seed: number): { env: Record<string, string> } {
   }
 }
 
-/** A replay: the framework's selection when the failure has a seed and path, and its test by name. */
+/** A replay: the framework's selection when the failure has a seed and path, and its test by its own pattern. */
 export function replayEnv(r: Replay): {
   env: Record<string, string>
   test: string
@@ -182,9 +221,9 @@ export function replayEnv(r: Replay): {
             ORACLE_SEED: String(r.seed),
             ORACLE_PATH: r.path!,
             ORACLE_PROPERTY: r.property,
-            ORACLE_UNIT: r.unit,
+            ORACLE_UNIT: r.unit!,
           },
-    test: `${r.property} > ${r.unit}`,
+    test: r.test,
   }
 }
 
@@ -194,7 +233,7 @@ export function replayEnv(r: Replay): {
  * The run-record cache's key of a job: the oracle files and their contents,
  * the runner's settings, the snapshot build its trees were made from (the
  * snapshot's seal, new with each build), the version of the job's tree (its
- * folder's name: a commit, or the snapshot) and what the job runs (its environment, which
+ * commit, or the snapshot, in its build's folder, whose hash covers the snapshot's path, seal and treeSetup) and what the job runs (its environment, which
  * holds the run multiplier, and its selected test). Never its id, which only
  * names it within one command.
  */
@@ -215,7 +254,7 @@ export function cacheKey(
         sorted,
         settings,
         snapshot,
-        basename(job.tree),
+        [basename(dirname(job.tree)), basename(job.tree)],
         job.env,
         job.test,
       ]),
@@ -223,8 +262,12 @@ export function cacheKey(
     .digest(`hex`)
 }
 
-/** A run stopped by the time limit, or whose vitest crashed, is not kept: a later run may finish. */
-export const cacheable = (r: RunRecord): boolean => !r.timedOut && !r.crashed
+/**
+ * A run is kept only when it ended within its limits, vitest reported the run's end, and no error outside any test
+ * came with it: a later run may finish, and an outside error depends on the jobs that shared its batch.
+ */
+export const cacheable = (r: RunRecord): boolean =>
+  !r.timedOut && r.reported && r.unhandled.length === 0
 
 // ---------- the wiring ----------
 
@@ -232,20 +275,16 @@ const require = createRequire(import.meta.url)
 const packageDir = (name: string) =>
   dirname(require.resolve(`${name}/package.json`))
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
-/** vitest's name filter for `<property> > <unit>`: it joins suite and test names with a space. */
-const testPattern = (test: string) => {
-  const [property, ...unit] = test.split(` > `)
-  return `^${escape(property!)}(?: | > )${escape(unit.join(` > `))}$`
-}
-
-/** One run of the oracle files: a version, its environment, and a test to run alone (a replay). */
+/** One run of the oracle files: a version, its environment, and a test pattern to run alone (a replay). */
 export interface OracleJob {
   id: string
   tree: string
   env: Record<string, string>
   test?: string
 }
+
+/** Seconds past --timeout-s that a batch may go with no test ending before it is stopped. */
+export const STALL_MARGIN_SEC = 60
 
 export interface RunOraclesOptions {
   jobs: ReadonlyArray<OracleJob>
@@ -254,6 +293,8 @@ export interface RunOraclesOptions {
   oracleFiles: ReadonlyArray<string>
   /** Seconds one test may run. */
   timeoutSec: number
+  /** The batch stops once no test has ended for timeoutSec plus this (STALL_MARGIN_SEC). */
+  stallMarginSec?: number
   /** Where scratch folders go. */
   scratchRoot: string
 }
@@ -286,26 +327,37 @@ export interface ModuleData {
   errors: ReadonlyArray<{ message?: unknown }>
   tests: ReadonlyArray<{
     fullName: string
+    names: ReadonlyArray<string>
     state: string
     errors?: ReadonlyArray<ErrorLike>
   }>
 }
 
-/** Each job's record (by project name) from the batch's test modules. */
+type JobRecord = Pick<RunRecord, `tests` | `loadErrors` | `unhandled`> & {
+  modules: number
+}
+/** Each job's record (by project name) from the batch's test modules: what they hold, and how many ended. */
 export function recordOf(
   modules: ReadonlyArray<ModuleData>,
   unhandled: ReadonlyArray<{ message?: unknown }>,
-): Record<string, Pick<RunRecord, `tests` | `loadErrors`>> {
-  const byProject: Record<string, Pick<RunRecord, `tests` | `loadErrors`>> = {}
+): Record<string, JobRecord> {
+  const byProject: Record<string, JobRecord> = {}
   const of = (name: string) =>
-    (byProject[name] ??= { tests: [], loadErrors: [] })
+    (byProject[name] ??= {
+      tests: [],
+      loadErrors: [],
+      unhandled: [],
+      modules: 0,
+    })
   for (const m of modules) {
     const p = of(m.project)
+    p.modules++
     for (const e of m.errors)
       p.loadErrors.push(`${m.moduleId}: ${String(e.message)}`)
     for (const t of m.tests)
       p.tests.push({
         test: t.fullName,
+        names: [...t.names],
         state: t.state as TestRecord[`state`],
         errors: (t.errors ?? []).map(errorRecord),
       })
@@ -313,30 +365,33 @@ export function recordOf(
   // An error outside any test belongs to no one job: every job that ran couldn't run.
   for (const e of unhandled)
     for (const p of Object.values(byProject))
-      p.loadErrors.push(`unhandled: ${String(e.message)}`)
+      p.unhandled.push(String(e.message))
   return byProject
 }
 
-// The batch's vitest config. Its reporter writes the test modules as plain data when the run ends, so a batch stopped
-// at its limit has no records file. `config` holds the projects; `out`, the records file.
+// The batch's vitest config. Its reporter appends each test module, as plain data, to the records file when the module
+// ends, and the run's end with every module and the errors outside any test; it prints a line for each test that
+// ends, which is the activity the stall limit watches. `config` holds the projects; `out`, the records file.
 const configText = (
   projects: unknown,
   out: string,
-) => `import { writeFileSync } from 'node:fs'
+) => `import { appendFileSync } from 'node:fs'
 const err = (e) => e && { name: e.name, message: e.message, expected: e.expected, actual: e.actual, cause: err(e.cause) }
+const names = (t) => { const out = []; for (let at = t; at && at.type !== 'module'; at = at.parent) out.unshift(at.name); return out }
+const data = (m) => ({
+  moduleId: m.moduleId,
+  project: m.project.name,
+  errors: m.errors().map((e) => ({ message: e.message })),
+  tests: [...m.children.allTests()].map((t) => ({ fullName: t.fullName, names: names(t), state: t.result().state, errors: (t.result().errors ?? []).map(err) })),
+})
+const add = (record) => appendFileSync(${JSON.stringify(out)}, JSON.stringify(record) + '\\n')
 export default {
   test: {
     projects: ${JSON.stringify(projects)},
     reporters: [{
-      onTestRunEnd: (modules, unhandled) => writeFileSync(${JSON.stringify(out)}, JSON.stringify({
-        modules: modules.map((m) => ({
-          moduleId: m.moduleId,
-          project: m.project.name,
-          errors: m.errors().map((e) => ({ message: e.message })),
-          tests: [...m.children.allTests()].map((t) => ({ fullName: t.fullName, state: t.result().state, errors: (t.result().errors ?? []).map(err) })),
-        })),
-        unhandled: unhandled.map((e) => ({ message: e.message })),
-      })),
+      onTestCaseResult: () => process.stdout.write('test ended\\n'),
+      onTestModuleEnd: (m) => { add({ module: data(m) }); process.stdout.write('module ended\\n') },
+      onTestRunEnd: (modules, unhandled) => add({ end: { modules: modules.map(data), unhandled: unhandled.map((e) => ({ message: e.message })) } }),
     }],
   },
 }
@@ -376,49 +431,74 @@ export async function runOracles(
           include: plan.copies,
           env: job.env,
           testTimeout: o.timeoutSec * 1000,
-          ...(job.test ? { testNamePattern: testPattern(job.test) } : {}),
+          ...(job.test ? { testNamePattern: job.test } : {}),
         },
       }
     })
     const config = join(batch, `vitest.config.mjs`)
     const out = join(batch, `records.json`)
     writeFileSync(config, configText(projects, out))
-    // The whole batch may take each job's limit and one more; past that, every job without a record timed out.
+    // The batch stops once no test has ended for its stall limit; a job whose modules had not all ended by then
+    // timed out. The jobs see only their own selection: the framework's variables the runner inherits are dropped.
     // vitest keeps its results cache in its working directory: the batch's folder, so nothing lands where the command runs.
     const ran = await runCapture(
       process.execPath,
       [join(packageDir(`vitest`), `vitest.mjs`), `run`, `--config`, config],
       {
         cwd: batch,
-        timeoutMs: o.timeoutSec * 1000 * (o.jobs.length + 1),
+        env: Object.fromEntries(
+          Object.entries(process.env).filter(([k]) => !k.startsWith(`ORACLE_`)),
+        ),
+        idleMs: (o.timeoutSec + (o.stallMarginSec ?? STALL_MARGIN_SEC)) * 1000,
       },
     )
-    const data = existsSync(out)
-      ? (JSON.parse(readFileSync(out, `utf8`)) as {
-          modules: Array<ModuleData>
-          unhandled: Array<{ message?: unknown }>
-        })
-      : undefined
-    const records = data ? recordOf(data.modules, data.unhandled) : {}
+    const lines = existsSync(out)
+      ? readFileSync(out, `utf8`)
+          .split(`\n`)
+          .filter(Boolean)
+          .map(
+            (l) =>
+              JSON.parse(l) as
+                | { module: ModuleData }
+                | {
+                    end: {
+                      modules: Array<ModuleData>
+                      unhandled: Array<{ message?: unknown }>
+                    }
+                  },
+          )
+      : []
+    const end = lines.flatMap((l) => (`end` in l ? [l.end] : []))[0]
+    const records = end
+      ? recordOf(end.modules, end.unhandled)
+      : recordOf(
+          lines.flatMap((l) => (`module` in l ? [l.module] : [])),
+          [],
+        )
+    const files = new Set(o.oracleFiles).size
     return new Map(
       o.jobs.map((job) => {
+        // A job's record stands once all its oracle files ended, whether vitest then reported the run's end or not.
         const r = records[job.id]
-        const timedOut = r
+        const ended =
+          r !== undefined && (end !== undefined || r.modules === files)
+        const timedOut = ended
           ? r.tests.some((t) => t.errors.some((e) => TIMED_OUT.test(e.message)))
           : ran.timedOut
         return [
           job.id,
           {
             timedOut,
-            crashed: !r && !timedOut,
-            loadErrors: r
+            reported: end !== undefined,
+            loadErrors: ended
               ? r.loadErrors
               : timedOut
                 ? []
                 : [
                     `no record: vitest ended without one for this job (exit ${ran.code})`,
                   ],
-            tests: r ? r.tests : [],
+            unhandled: ended ? r.unhandled : [],
+            tests: ended ? r.tests : [],
           },
         ]
       }),

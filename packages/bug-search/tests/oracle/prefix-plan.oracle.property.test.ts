@@ -109,6 +109,7 @@ const failure = (i: number): Failure => ({
   replay: {
     property: `lib.law-${i % 2}`,
     unit: `random seed: generated`,
+    test: `^lib\\.law-${i % 2}(?: | > )random seed: generated$`,
     seed: 3,
     path: `${i}`,
   },
