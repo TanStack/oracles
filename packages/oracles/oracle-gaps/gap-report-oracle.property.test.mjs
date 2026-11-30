@@ -983,6 +983,14 @@ function runCli(dir, files, how = {}) {
  * directory, `.oracle-gaps-<pid>/` (its capture setup and Vitest configs,
  * which resolve the package's modules from there), is its own too.
  */
+const signalIsAlive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
 const strays = (dir, before, own, running = false) =>
   filesUnder(dir).filter(
     (file) =>
@@ -1306,11 +1314,31 @@ async function stoppedRun(
         await sleep(10)
       // The run's group first, as the kill mode does: no process of the run cleans up.
       process.kill(-Number(readFileSync(leaderFile, `utf8`)), `SIGKILL`)
-    } else child.kill(`SIGKILL`)
+    } else {
+      // The supervisor dies; its child ends on its own, so the driver waits for
+      // that child's exit (an event, not a time) before it counts survivors.
+      child.kill(`SIGKILL`)
+      const leaderFile = `${startedPath}.child`
+      for (
+        let waited = 0;
+        !existsSync(leaderFile) && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+      const runChild = Number(readFileSync(leaderFile, `utf8`))
+      for (
+        let waited = 0;
+        signalIsAlive(runChild) && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+    }
     writeFileSync(join(pids, `ask-release`), ``)
   } else if (!abort) {
-    if (win) writeFileSync(stopFile, ``)
-    else if (refusedFirst) {
+    // The supervisor's stop: a signal on POSIX, the test stop file on win32.
+    const stopSupervisor = () =>
+      win ? writeFileSync(stopFile, ``) : child.kill(signal)
+    if (refusedFirst) {
       // The service dies alone, and the stop comes once the run's refusal is
       // on stdout, so the ending began before the supervisor received the stop.
       process.kill(Number(readFileSync(join(pids, `warming`), `utf8`)), signal)
@@ -1320,12 +1348,12 @@ async function stoppedRun(
         waited += 10
       )
         await sleep(10)
-      child.kill(signal)
+      stopSupervisor()
     } else if (serviceFirst) {
       // The supervisor records the stop (its marker), and its forward to the
       // child is held; then the group's service gets the same signal and dies.
       // Its death reaches the child before the forward does.
-      child.kill(signal)
+      stopSupervisor()
       for (
         let waited = 0;
         !existsSync(join(pids, `stop-recorded`)) && !exited && waited < 30_000;
@@ -1333,7 +1361,8 @@ async function stoppedRun(
       )
         await sleep(10)
       process.kill(Number(readFileSync(join(pids, `warming`), `utf8`)), signal)
-    } else child.kill(signal)
+    } else if (win) writeFileSync(stopFile, ``)
+    else child.kill(signal)
   }
   // The `after` stop is sent while the exit is held, and the `note` stop while
   // the run is held at its note; each hold is released now.
@@ -6718,6 +6747,11 @@ const changedValues = [
 // at load` (see there).
 const loadOnlyAbsent = `a plain read in place of ?. on an object absent only at load set up an error`
 const required = [
+  // The warm stops whose config service dies (#139): a forced kill of the
+  // service and the held forward both run on win32 too (the stop is the test
+  // stop file there), so these are required on every platform.
+  `a stop that ends the config's service before the run`,
+  `a stop after the config's service refused the run`,
   // Reached only by their own constructed histories (#139, see there).
   `a child killed while its ending awaits its answer`,
   `a supervisor killed while its child awaits its answer`,
@@ -7057,16 +7091,6 @@ const posixStops =
   process.platform === `win32`
     ? []
     : [`a run stopped by SIGTERM while a worker spun`]
-// The warm stops whose config service dies of a signal (#139): win32 cannot
-// deliver the signal that kills the service, so these states are POSIX only,
-// and so are their constructed histories (register "Platform-scoped reach").
-const posixWarmStops =
-  process.platform === `win32`
-    ? []
-    : [
-        `a stop that ends the config's service before the run`,
-        `a stop after the config's service refused the run`,
-      ]
 // The run whose process aborts is declared on every platform (platform-scoped
 // reach: the state is required everywhere, and a platform's witness reaches it).
 // On POSIX the witness is the test's SIGABRT. The win32 witness (process.abort
@@ -7102,12 +7126,9 @@ const stopsSecond = [
   `a stop signal while the config warms`,
   `a run whose process aborted`,
 ]
-const witnessed = [
-  ...required,
-  ...posixStops,
-  ...posixWarmStops,
-  ...everyStops,
-].filter((s) => !separate.includes(s) && !constructedOnly.includes(s))
+const witnessed = [...required, ...posixStops, ...everyStops].filter(
+  (s) => !separate.includes(s) && !constructedOnly.includes(s),
+)
 // Every state of `witnessed` that the stop runs of either half do not own.
 const witnessedRest = witnessed.filter(
   (state) => !stopsFirst.includes(state) && !stopsSecond.includes(state),
@@ -7280,7 +7301,7 @@ oracleProperty({
       histories,
       Number(process.env.GAP_E2E_SHRINKS ?? 6),
     ),
-    states: [...required, ...posixStops, ...posixWarmStops, ...everyStops],
+    states: [...required, ...posixStops, ...everyStops],
     measured: [
       ...staticStates,
       `extra work in a generated function`,
@@ -10688,77 +10709,73 @@ oracleProperty({
           tests: [{ ...judging(`b`, `fixed seed`, 1), flaky: true, fn: 0 }],
         }),
       },
-      ...(process.platform === `win32`
-        ? []
-        : [
-            {
-              // #139: the warm stop's service dies of the same stop, and the
-              // supervisor has recorded that stop before the child begins its ending
-              // (the driver holds the supervisor's forward until then). The law: a
-              // stop counts once the supervisor receives it, so the run ends stopped,
-              // with one done stopped line on each stream and no refusal (register
-              // M 2026-11-30, "The supervisor's stop wins"). Appended at the end of
-              // the list.
-              name: `a stop that reaches the config's service before the run`,
-              enters: [`a stop that ends the config's service before the run`],
-              build: (generated) => ({
-                ...generated,
-                functions: [[{ kind: `push`, quote: `'` }]],
-                containers: [],
-                overloads: [],
-                owners: [`a`],
-                library: [],
-                libraryOwners: [],
-                runes: [],
-                wholeFile: `none`,
-                witness: false,
-                stopWitness: true,
-                tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
-                authored: null,
-                fault: `none`,
-                stability: `none`,
-                steps: null,
-                ordinary: false,
-                budget: `two`,
-                hookStops: true,
-                stopRuns: [
-                  { signal: `SIGINT`, pool: `threads`, when: `warmService` },
-                ],
-              }),
-            },
-            {
-              // #139, the negative case: the config's service dies of its own, the
-              // run refuses, and the stop reaches the supervisor only after the
-              // refusal began. The refusal stands (P10): a refusal followed by a stop
-              // is still a refusal. Appended at the end of the list.
-              name: `a stop after the config's service refused the run`,
-              enters: [`a stop after the config's service refused the run`],
-              build: (generated) => ({
-                ...generated,
-                functions: [[{ kind: `push`, quote: `'` }]],
-                containers: [],
-                overloads: [],
-                owners: [`a`],
-                library: [],
-                libraryOwners: [],
-                runes: [],
-                wholeFile: `none`,
-                witness: false,
-                stopWitness: true,
-                tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
-                authored: null,
-                fault: `none`,
-                stability: `none`,
-                steps: null,
-                ordinary: false,
-                budget: `two`,
-                hookStops: true,
-                stopRuns: [
-                  { signal: `SIGINT`, pool: `threads`, when: `warmRefused` },
-                ],
-              }),
-            },
-          ]),
+      {
+        // #139: the warm stop's service dies of the same stop, and the
+        // supervisor has recorded that stop before the child begins its ending
+        // (the driver holds the supervisor's forward until then). The law: a
+        // stop counts once the supervisor receives it, so the run ends stopped,
+        // with one done stopped line on each stream and no refusal (register
+        // M 2026-11-30, "The supervisor's stop wins"). Appended at the end of
+        // the list.
+        name: `a stop that reaches the config's service before the run`,
+        enters: [`a stop that ends the config's service before the run`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `warmService` },
+          ],
+        }),
+      },
+      {
+        // #139, the negative case: the config's service dies of its own, the
+        // run refuses, and the stop reaches the supervisor only after the
+        // refusal began. The refusal stands (P10): a refusal followed by a stop
+        // is still a refusal. Appended at the end of the list.
+        name: `a stop after the config's service refused the run`,
+        enters: [`a stop after the config's service refused the run`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `warmRefused` },
+          ],
+        }),
+      },
       {
         // #139: the supervisor holds its answer to the run's ending while the driver kills the run's child (its own SIGKILL). The run's exit is an error, one done line on each stream, exit 3.
         name: `a child killed while its ending awaits its answer`,
@@ -10787,7 +10804,9 @@ oracleProperty({
         }),
       },
       {
-        // #139: the supervisor dies while its child awaits the answer. The child ends its own run (stdout and exit), as it did before the ask. Its stderr has no reader (limit).
+        // #139: the supervisor dies while its child awaits its answer. The child has no
+        // supervisor left, so it writes its own ending (stdout and exit). Open: its
+        // processes outlive it, and its stderr has no reader (see the PR's limits).
         name: `a supervisor killed while its child awaits its answer`,
         enters: [`a supervisor killed while its child awaits its answer`],
         build: (generated) => ({

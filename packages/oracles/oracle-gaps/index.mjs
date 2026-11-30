@@ -195,6 +195,10 @@ let streamLog
 // Whether this run has asked its supervisor for its ending (askEnding). Once it
 // has, a stop is the supervisor's to answer, so this process ignores it.
 let endingAsked = false
+// The run's one ask, and whether an ending has claimed the run (endWith, or the
+// run's own end): a run writes exactly one ending.
+let asking
+let endingClaimed = false
 const logPathOf = (out) => join(out, `stream.log`)
 /** Appends `text` to the stream log at `path`; a failure is the refusal that ends the run. */
 const appendLog = (path, text) => {
@@ -422,10 +426,12 @@ function superviseRun(out, pkg) {
   let stopped
   // How the run ended: its exit code, or the signal that ended it.
   let ended
-  // Whether the run said that it writes its ending (a message it sends
-  // before it writes): then its done line is the last on each stream, and it
-  // ends with its own code, whatever stop reaches it.
+  // Whether the supervisor answered the run's ask with an ending that stands
+  // (the child writes it, and a stop it receives is no longer cut in), and
+  // whether the child has written its ending and says so (`written`), which
+  // makes its done line the last on each stream: it then ends with its own code.
   let ending = false
+  let written = false
   // Whether the run's stderr, which the CLI passes on, said that V8 ran out
   // of memory.
   let outOfMemory = false
@@ -451,7 +457,7 @@ function superviseRun(out, pkg) {
       // An abort or a kill of the child skips its own cleanup, and the CLI
       // outlives it, so a supervised run leaves no session directory.
       if (child) removeSession(pkg, child.pid)
-      if (ending)
+      if (written)
         return process.exit(
           ended?.code ?? 128 + constants.signals[ended?.signal ?? stopped],
         )
@@ -545,12 +551,16 @@ function superviseRun(out, pkg) {
   // received answers the ask with that stop, and the child ends with it; any
   // other ask is answered as an ending that stands (P10, M 2026-11-30).
   child.on(`message`, (message) => {
+    if (message === `written`) return (written = true)
     if (message !== `ending`) return
     testPause(`ask`)
+    // A send to a child that has gone fails in its callback, not as an error on
+    // this process: the child's exit then decides the line (decide).
+    const answer = (reply) => child.send(reply, () => {})
     if (stopped === undefined) {
       ending = true
-      child.send({ ending: true })
-    } else child.send({ stopped })
+      answer({ ending: true })
+    } else answer({ stopped })
     if (heldForward !== undefined) signalTree(child.pid, heldForward)
   })
   // The run's stderr, passed on as it comes, written to the stream log as it is
@@ -708,10 +718,15 @@ let ended = false
  */
 function askEnding() {
   endingAsked = true
-  if (process.send === undefined) return Promise.resolve(undefined)
-  return new Promise((resolve) => {
+  asking ??= new Promise((resolve) => {
+    if (process.send === undefined) return resolve(undefined)
+    // With no supervisor left to answer (the channel closed, or the send
+    // fails), the ending stands: this run writes it, as it did before the ask.
+    process.once(`disconnect`, () => resolve(undefined))
     process.once(`message`, (answer) => resolve(answer.stopped))
-    process.send(`ending`)
+    process.send(`ending`, (error) => {
+      if (error) resolve(undefined)
+    })
     // A test-only fault while the ask waits (ORACLE_GAPS_TEST_ASK_FAULT names a
     // marker the fault writes first).
     const fault = process.env.ORACLE_GAPS_TEST_ASK_FAULT
@@ -722,10 +737,17 @@ function askEnding() {
       })
     }
   })
+  return asking
+}
+/** Exits once the child's ending is written: the supervisor reads the exit as the run's. */
+function exitWritten(code) {
+  if (process.send === undefined || !process.connected)
+    return exitWhenFlushed(code)
+  process.send(`written`, () => exitWhenFlushed(code))
 }
 function endWith(error, out) {
-  if (ended) return
-  ended = true
+  if (endingClaimed) return
+  endingClaimed = true
   void askEnding().then((stopped) => {
     if (stopped !== undefined)
       return process.exit(128 + constants.signals[stopped])
@@ -736,7 +758,7 @@ function endWith(error, out) {
       // The log cannot take the ending, which writeStream wrote to stderr first.
     }
     process.stdout.write(`${ending.done}\n`)
-    exitWhenFlushed(ending.exitCode)
+    exitWritten(ending.exitCode)
   })
 }
 
@@ -829,6 +851,9 @@ async function run() {
         options,
       )
       const stopped = await askEnding()
+      // An error that claimed the run while it asked is its ending, not this one.
+      if (endingClaimed) return
+      endingClaimed = true
       if (stopped !== undefined)
         return process.exit(128 + constants.signals[stopped])
       // The summary ends with the done line (report.mjs), which ends stderr
@@ -836,7 +861,7 @@ async function run() {
       console.log(summary)
       writeStream(`${summary.split(`\n`).at(-1)}\n`)
     }
-    exitWhenFlushed(0)
+    exitWritten(0)
   } catch (error) {
     endWith(error, options?.out)
   }

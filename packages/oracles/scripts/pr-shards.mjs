@@ -848,8 +848,9 @@ export const partitions = {
       ]),
       2: anyOf(['every outcome class']),
       3: anyOf(['a declaration fault: noTypescript']),
-      // The two warm stops by a service's death run on POSIX only: on
-      // Windows they are skipped, so they sit beside the warm stop.
+      // The warm stops whose config service dies, and the ask-window witnesses
+      // (#139), run on every platform: each stop is a forced kill or a held
+      // forward, which win32 can do through the test stop file.
       4: anyOf([
         'every outcome class, the warm stop',
         "a stop that reaches the config's service before the run",
