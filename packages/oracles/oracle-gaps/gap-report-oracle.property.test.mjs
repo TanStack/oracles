@@ -1077,7 +1077,15 @@ async function stoppedRun(
   // driver's preload, below).
   const atSpawn = when === `spawn`
   const after = when === `after`
-  const warm = when === `warm`
+  // `warmService` (#139, constructed only) is a warm stop whose supervisor
+  // receives the stop first: the warm probe's service dies of the stop, and the
+  // supervisor's forward to the child is held until the child begins its ending.
+  const serviceFirst = when === `warmService`
+  // `warmRefused` (#139, constructed only): the service dies of its own, not of
+  // the stop; the run's refusal begins; only then does the stop reach the
+  // supervisor, and the refusal stands (register M 2026-11-30).
+  const refusedFirst = when === `warmRefused`
+  const warm = when === `warm` || serviceFirst || refusedFirst
   // `note` (constructed only): the run is held right after its note line
   // (ORACLE_GAPS_TEST_PAUSE_AT=note), the driver sends the stop, and then
   // releases the hold, so the stop is taken before the check starts any process.
@@ -1154,7 +1162,13 @@ async function stoppedRun(
           ORACLE_GAPS_TEST_HOLD_UNTIL: join(pids, `after-release`),
         }
       : warm
-        ? { ...base, ORACLE_GAPS_TEST_WARM_PROBE: join(pids, `warming`) }
+        ? {
+            ...base,
+            ORACLE_GAPS_TEST_WARM_PROBE: join(pids, `warming`),
+            ...(serviceFirst
+              ? { ORACLE_GAPS_TEST_HOLD_FORWARD: join(pids, `stop-recorded`) }
+              : {}),
+          }
         : abort
           ? { ...base, ORACLE_GAPS_TEST_ABORT_AT: `check` }
           : { ...base, GAP_STOP_DIR: pids }),
@@ -1249,7 +1263,30 @@ async function stoppedRun(
     child.kill(`SIGKILL`)
   } else if (!abort) {
     if (win) writeFileSync(stopFile, ``)
-    else child.kill(signal)
+    else if (refusedFirst) {
+      // The service dies alone, and the stop comes once the run's refusal is
+      // on stdout, so the ending began before the supervisor received the stop.
+      process.kill(Number(readFileSync(join(pids, `warming`), `utf8`)), signal)
+      for (
+        let waited = 0;
+        !stdout.includes(`oracle-gaps: done`) && !exited && waited < 60_000;
+        waited += 10
+      )
+        await sleep(10)
+      child.kill(signal)
+    } else if (serviceFirst) {
+      // The supervisor records the stop (its marker), and its forward to the
+      // child is held; then the group's service gets the same signal and dies.
+      // Its death reaches the child before the forward does.
+      child.kill(signal)
+      for (
+        let waited = 0;
+        !existsSync(join(pids, `stop-recorded`)) && !exited && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+      process.kill(Number(readFileSync(join(pids, `warming`), `utf8`)), signal)
+    } else child.kill(signal)
   }
   // The `after` stop is sent while the exit is held, and the `note` stop while
   // the run is held at its note; each hold is released now.
@@ -3789,6 +3826,14 @@ async function driver(plan, observe) {
           states.add(`a stop signal while the config warms`)
           continue
         }
+        if (stop.when === `warmService`) {
+          states.add(`a stop that ends the config's service before the run`)
+          continue
+        }
+        if (stop.when === `warmRefused`) {
+          states.add(`a stop after the config's service refused the run`)
+          continue
+        }
         // The unsupervised run writes its own stopped line (stopNow): every
         // run on win32, and the constructed unsupervised history on POSIX.
         if (stop.when === `note`) {
@@ -5247,13 +5292,19 @@ function check(plan, observations, expected) {
     const owedEnd =
       value.when === `after`
         ? `oracle-gaps: done completed`
-        : value.when === `abort`
-          ? process.platform === `win32`
-            ? // win32 has no signal that ends a process: the exit code names the abort.
-              `oracle-gaps: done error, the run's process exited with code `
-            : `oracle-gaps: done error, the run's process exited with SIGABRT`
-          : `oracle-gaps: done stopped (${value.signal})`
-    if (value.spun && value.when === `warm` && value.refused)
+        : value.when === `warmRefused`
+          ? `oracle-gaps: done refused`
+          : value.when === `abort`
+            ? process.platform === `win32`
+              ? // win32 has no signal that ends a process: the exit code names the abort.
+                `oracle-gaps: done error, the run's process exited with code `
+              : `oracle-gaps: done error, the run's process exited with SIGABRT`
+            : `oracle-gaps: done stopped (${value.signal})`
+    if (
+      value.spun &&
+      (value.when === `warm` || value.when === `warmService`) &&
+      value.refused
+    )
       return violation(
         `stopped`,
         `the run stopped while its config warmed reported a refusal`,
@@ -6926,6 +6977,16 @@ const posixStops =
   process.platform === `win32`
     ? []
     : [`a run stopped by SIGTERM while a worker spun`]
+// The warm stops whose config service dies of a signal (#139): win32 cannot
+// deliver the signal that kills the service, so these states are POSIX only,
+// and so are their constructed histories (register "Platform-scoped reach").
+const posixWarmStops =
+  process.platform === `win32`
+    ? []
+    : [
+        `a stop that ends the config's service before the run`,
+        `a stop after the config's service refused the run`,
+      ]
 // The run whose process aborts is declared on every platform (platform-scoped
 // reach: the state is required everywhere, and a platform's witness reaches it).
 // On POSIX the witness is the test's SIGABRT. The win32 witness (process.abort
@@ -6961,9 +7022,12 @@ const stopsSecond = [
   `a stop signal while the config warms`,
   `a run whose process aborted`,
 ]
-const witnessed = [...required, ...posixStops, ...everyStops].filter(
-  (s) => !separate.includes(s) && !constructedOnly.includes(s),
-)
+const witnessed = [
+  ...required,
+  ...posixStops,
+  ...posixWarmStops,
+  ...everyStops,
+].filter((s) => !separate.includes(s) && !constructedOnly.includes(s))
 // Every state of `witnessed` that the stop runs of either half do not own.
 const witnessedRest = witnessed.filter(
   (state) => !stopsFirst.includes(state) && !stopsSecond.includes(state),
@@ -7136,7 +7200,7 @@ oracleProperty({
       histories,
       Number(process.env.GAP_E2E_SHRINKS ?? 6),
     ),
-    states: [...required, ...posixStops, ...everyStops],
+    states: [...required, ...posixStops, ...posixWarmStops, ...everyStops],
     measured: [
       ...staticStates,
       `extra work in a generated function`,
@@ -10544,6 +10608,77 @@ oracleProperty({
           tests: [{ ...judging(`b`, `fixed seed`, 1), flaky: true, fn: 0 }],
         }),
       },
+      ...(process.platform === `win32`
+        ? []
+        : [
+            {
+              // #139: the warm stop's service dies of the same stop, and the
+              // supervisor has recorded that stop before the child begins its ending
+              // (the driver holds the supervisor's forward until then). The law: a
+              // stop counts once the supervisor receives it, so the run ends stopped,
+              // with one done stopped line on each stream and no refusal (register
+              // M 2026-11-30, "The supervisor's stop wins"). Appended at the end of
+              // the list.
+              name: `a stop that reaches the config's service before the run`,
+              enters: [`a stop that ends the config's service before the run`],
+              build: (generated) => ({
+                ...generated,
+                functions: [[{ kind: `push`, quote: `'` }]],
+                containers: [],
+                overloads: [],
+                owners: [`a`],
+                library: [],
+                libraryOwners: [],
+                runes: [],
+                wholeFile: `none`,
+                witness: false,
+                stopWitness: true,
+                tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+                authored: null,
+                fault: `none`,
+                stability: `none`,
+                steps: null,
+                ordinary: false,
+                budget: `two`,
+                hookStops: true,
+                stopRuns: [
+                  { signal: `SIGINT`, pool: `threads`, when: `warmService` },
+                ],
+              }),
+            },
+            {
+              // #139, the negative case: the config's service dies of its own, the
+              // run refuses, and the stop reaches the supervisor only after the
+              // refusal began. The refusal stands (P10): a refusal followed by a stop
+              // is still a refusal. Appended at the end of the list.
+              name: `a stop after the config's service refused the run`,
+              enters: [`a stop after the config's service refused the run`],
+              build: (generated) => ({
+                ...generated,
+                functions: [[{ kind: `push`, quote: `'` }]],
+                containers: [],
+                overloads: [],
+                owners: [`a`],
+                library: [],
+                libraryOwners: [],
+                runes: [],
+                wholeFile: `none`,
+                witness: false,
+                stopWitness: true,
+                tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+                authored: null,
+                fault: `none`,
+                stability: `none`,
+                steps: null,
+                ordinary: false,
+                budget: `two`,
+                hookStops: true,
+                stopRuns: [
+                  { signal: `SIGINT`, pool: `threads`, when: `warmRefused` },
+                ],
+              }),
+            },
+          ]),
     ]),
   },
   resolve: resolveHistory,

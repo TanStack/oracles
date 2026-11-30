@@ -475,13 +475,23 @@ function superviseRun(out, pkg) {
     child.once(`close`, decide)
     setTimeout(decide, 2000).unref()
   }
+  // A test-only hold (ORACLE_GAPS_TEST_HOLD_FORWARD, #139): a stop recorded
+  // before the child's ending is not forwarded to the child until the child's
+  // ending begins. The file it names is written when the stop is recorded.
+  let heldForward
   const stop = (signal) => {
     if (stopped) return
     stopped = signal
     if (child === undefined) return finish()
-    // On win32 a child that has written its ending is not stopped (taskkill
-    // would cut the ending short; on POSIX the child ignores the signal itself).
-    if (!ending || process.platform !== `win32`) signalTree(child.pid, signal)
+    const hold = process.env.ORACLE_GAPS_TEST_HOLD_FORWARD
+    if (hold !== undefined && !ending) {
+      writeFileSync(hold, ``)
+      heldForward = signal
+    } else if (!ending || process.platform !== `win32`) {
+      // On win32 a child that has written its ending is not stopped (taskkill
+      // would cut the ending short; on POSIX the child ignores the signal itself).
+      signalTree(child.pid, signal)
+    }
     const deadline = Date.now() + STOP_GRACE_MS
     const poll = setInterval(() => {
       if (
@@ -530,7 +540,9 @@ function superviseRun(out, pkg) {
       `${child.pid}\n`,
     )
   child.on(`message`, (message) => {
-    if (message === `ending`) ending = true
+    if (message !== `ending`) return
+    ending = true
+    if (heldForward !== undefined) signalTree(child.pid, heldForward)
   })
   // The run's stderr, passed on as it comes, written to the stream log as it is
   // (V8's own lines included, which the run does not write itself), and read

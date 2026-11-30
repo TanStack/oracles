@@ -375,6 +375,12 @@ export const shards = {
     `fixed seed 20261105: module data that only the failing owner's passing pair judges`,
     `random seed: module data that only the failing owner's passing pair judges`,
     `determinism: constructed history: module data that only the failing owner's passing pair judges`,
+    `fixed seed 20261105: a stop that reaches the config's service before the run`,
+    `random seed: a stop that reaches the config's service before the run`,
+    `determinism: constructed history: a stop that reaches the config's service before the run`,
+    `fixed seed 20261105: a stop after the config's service refused the run`,
+    `random seed: a stop after the config's service refused the run`,
+    `determinism: constructed history: a stop after the config's service refused the run`,
     // The filed history of a stale authored mutant's fourth base (about 12 s).
     `fixed history: a filed base whose owner reads an absent object through ?.`,
     `determinism: fixed history: a filed base whose owner reads an absent object through ?.`,
