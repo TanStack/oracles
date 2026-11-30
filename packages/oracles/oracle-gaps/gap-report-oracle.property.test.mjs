@@ -1097,6 +1097,15 @@ async function stoppedRun(
   // coordinator's decision of 2026-11-12 on P10).
   const abort = when === `abort`
   const kill = when === `kill`
+  // The ending's ask (#139, constructed only). The supervisor holds its answer
+  // at the `ask` pause (ORACLE_GAPS_TEST_PAUSE_AT) until the driver releases it,
+  // so the driver can kill the run's child (`askKill`), kill the supervisor
+  // (`askSupervisorKill`), or raise a test fault in the child while its ask
+  // waits (`askFault`, which also makes the ending an internal error).
+  const askKill = when === `askKill`
+  const askSupervisorKill = when === `askSupervisorKill`
+  const askFault = when === `askFault`
+  const atAsk = askKill || askSupervisorKill || askFault
   writeFixture(dir, files)
   const before = new Set(filesUnder(dir))
   const pids = mkdtempSync(join(realpathSync(tmpdir()), `gap-stop-`))
@@ -1141,7 +1150,19 @@ async function stoppedRun(
   const heldPath = join(pids, `held`)
   const preload = preStart ? writePreload(pids, heldPath) : undefined
   const env = {
-    ...(atSpawn || kill ? { ORACLE_GAPS_TEST_STARTED: startedPath } : {}),
+    ...(atSpawn || kill || atAsk
+      ? { ORACLE_GAPS_TEST_STARTED: startedPath }
+      : {}),
+    ...(atAsk
+      ? {
+          ORACLE_GAPS_TEST_PAUSE_AT: `ask`,
+          ORACLE_GAPS_TEST_PAUSE_MARKER: join(pids, `at-ask`),
+          ORACLE_GAPS_TEST_PAUSE_UNTIL: join(pids, `ask-release`),
+          ...(askFault
+            ? { ORACLE_GAPS_TEST_ASK_FAULT: join(pids, `fault`) }
+            : {}),
+        }
+      : {}),
     // The constructed witness holds the CLI after its marker until the CLI has
     // kept the stop the driver sends on seeing the marker (or, on win32, until
     // the test stop file exists), so the stop lands during the CLI's loads,
@@ -1208,7 +1229,9 @@ async function stoppedRun(
         ? !existsSync(join(pids, `warming`))
         : atNote
           ? !existsSync(join(pids, `at-note`))
-          : readdirSync(pids).length < 2) &&
+          : atAsk
+            ? !existsSync(join(pids, `at-ask`))
+            : readdirSync(pids).length < 2) &&
     waited < 120_000;
     waited += 50
   )
@@ -1228,7 +1251,9 @@ async function stoppedRun(
           ? existsSync(join(pids, `warming`)) && !exited
           : atNote
             ? existsSync(join(pids, `at-note`)) && !exited
-            : readdirSync(pids).length >= 2
+            : atAsk
+              ? existsSync(join(pids, `at-ask`)) && !exited
+              : readdirSync(pids).length >= 2
   const strayWhileRunning = strays(
     dir,
     before,
@@ -1261,6 +1286,28 @@ async function stoppedRun(
         // The group has ended.
       }
     child.kill(`SIGKILL`)
+  } else if (atAsk) {
+    // The supervisor holds its answer; the driver ends the run's parts, then
+    // releases the hold, so the answer meets the state the driver made.
+    if (askFault)
+      for (
+        let waited = 0;
+        !existsSync(join(pids, `fault`)) && !exited && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+    else if (askKill) {
+      const leaderFile = `${startedPath}.child`
+      for (
+        let waited = 0;
+        !existsSync(leaderFile) && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+      // The run's group first, as the kill mode does: no process of the run cleans up.
+      process.kill(-Number(readFileSync(leaderFile, `utf8`)), `SIGKILL`)
+    } else child.kill(`SIGKILL`)
+    writeFileSync(join(pids, `ask-release`), ``)
   } else if (!abort) {
     if (win) writeFileSync(stopFile, ``)
     else if (refusedFirst) {
@@ -3834,6 +3881,20 @@ async function driver(plan, observe) {
           states.add(`a stop after the config's service refused the run`)
           continue
         }
+        if (stop.when === `askKill`) {
+          states.add(`a child killed while its ending awaits its answer`)
+          continue
+        }
+        if (stop.when === `askSupervisorKill`) {
+          states.add(`a supervisor killed while its child awaits its answer`)
+          continue
+        }
+        if (stop.when === `askFault`) {
+          states.add(
+            `an internal error while the run's ending awaits its answer`,
+          )
+          continue
+        }
         // The unsupervised run writes its own stopped line (stopNow): every
         // run on win32, and the constructed unsupervised history on POSIX.
         if (stop.when === `note`) {
@@ -5281,6 +5342,17 @@ function check(plan, observations, expected) {
     // A CLI killed with SIGKILL runs no code after it, so it owes no line
     // (L1); law 10 still judges what it left.
     if (value.when === `kill`) continue
+    // A supervisor killed mid-ask cannot relay its child's stderr, so the
+    // witness judges the child's stdout alone (see the history's limits).
+    if (value.when === `askSupervisorKill`) {
+      if (!value.stdoutStream.last.startsWith(`oracle-gaps: done completed`))
+        return violation(
+          `stopped`,
+          `the child of a killed supervisor ended with ${JSON.stringify(value.stdoutStream.last)}`,
+          `greppable stream`,
+        )
+      continue
+    }
     const ends = value.spun ? endsBreach(value) : undefined
     if (ends)
       return violation(
@@ -5294,12 +5366,16 @@ function check(plan, observations, expected) {
         ? `oracle-gaps: done completed`
         : value.when === `warmRefused`
           ? `oracle-gaps: done refused`
-          : value.when === `abort`
-            ? process.platform === `win32`
-              ? // win32 has no signal that ends a process: the exit code names the abort.
-                `oracle-gaps: done error, the run's process exited with code `
-              : `oracle-gaps: done error, the run's process exited with SIGABRT`
-            : `oracle-gaps: done stopped (${value.signal})`
+          : value.when === `askKill`
+            ? `oracle-gaps: done error, the run's process exited with SIGKILL`
+            : value.when === `askFault`
+              ? `oracle-gaps: done error, log `
+              : value.when === `abort`
+                ? process.platform === `win32`
+                  ? // win32 has no signal that ends a process: the exit code names the abort.
+                    `oracle-gaps: done error, the run's process exited with code `
+                  : `oracle-gaps: done error, the run's process exited with SIGABRT`
+                : `oracle-gaps: done stopped (${value.signal})`
     if (
       value.spun &&
       (value.when === `warm` || value.when === `warmService`) &&
@@ -6642,6 +6718,10 @@ const changedValues = [
 // at load` (see there).
 const loadOnlyAbsent = `a plain read in place of ?. on an object absent only at load set up an error`
 const required = [
+  // Reached only by their own constructed histories (#139, see there).
+  `a child killed while its ending awaits its answer`,
+  `a supervisor killed while its child awaits its answer`,
+  `an internal error while the run's ending awaits its answer`,
   // Reached only by its own constructed history (see there): no generated
   // history kills the CLI.
   `a run after a killed CLI that left its own session`,
@@ -10679,6 +10759,89 @@ oracleProperty({
               }),
             },
           ]),
+      {
+        // #139: the supervisor holds its answer to the run's ending while the driver kills the run's child (its own SIGKILL). The run's exit is an error, one done line on each stream, exit 3.
+        name: `a child killed while its ending awaits its answer`,
+        enters: [`a child killed while its ending awaits its answer`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [{ signal: `SIGINT`, pool: `threads`, when: `askKill` }],
+        }),
+      },
+      {
+        // #139: the supervisor dies while its child awaits the answer. The child ends its own run (stdout and exit), as it did before the ask. Its stderr has no reader (limit).
+        name: `a supervisor killed while its child awaits its answer`,
+        enters: [`a supervisor killed while its child awaits its answer`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `askSupervisorKill` },
+          ],
+        }),
+      },
+      {
+        // #139: an internal error (a test fault) arrives while the run's ending awaits its answer. One ending: the error's, one done error line on each stream.
+        name: `an internal error while the run's ending awaits its answer`,
+        enters: [`an internal error while the run's ending awaits its answer`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [{ signal: `SIGINT`, pool: `threads`, when: `askFault` }],
+        }),
+      },
     ]),
   },
   resolve: resolveHistory,

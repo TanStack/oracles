@@ -546,6 +546,7 @@ function superviseRun(out, pkg) {
   // other ask is answered as an ending that stands (P10, M 2026-11-30).
   child.on(`message`, (message) => {
     if (message !== `ending`) return
+    testPause(`ask`)
     if (stopped === undefined) {
       ending = true
       child.send({ ending: true })
@@ -711,6 +712,15 @@ function askEnding() {
   return new Promise((resolve) => {
     process.once(`message`, (answer) => resolve(answer.stopped))
     process.send(`ending`)
+    // A test-only fault while the ask waits (ORACLE_GAPS_TEST_ASK_FAULT names a
+    // marker the fault writes first).
+    const fault = process.env.ORACLE_GAPS_TEST_ASK_FAULT
+    if (fault !== undefined) {
+      writeFileSync(fault, ``)
+      setImmediate(() => {
+        throw new Error(`a test fault while the ending awaits its answer`)
+      })
+    }
   })
 }
 function endWith(error, out) {

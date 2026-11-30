@@ -854,6 +854,9 @@ export const partitions = {
         'every outcome class, the warm stop',
         "a stop that reaches the config's service before the run",
         "a stop after the config's service refused the run",
+        'a child killed while its ending awaits its answer',
+        'a supervisor killed while its child awaits its answer',
+        "an internal error while the run's ending awaits its answer",
       ]),
       5: anyOf([
         'an edit sequence through the daemon',
