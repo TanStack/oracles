@@ -8602,6 +8602,10 @@ oracleProperty({
           ],
           // File a writes to the console, so the run captures it.
           consoleOutput: true,
+          // A drawn `spinData` makes file b's verdict test spin where it would
+          // judge, so owner b's kills cannot happen; the other histories that
+          // need those kills pin the field the same way.
+          spinData: false,
           // An --out of its own, so its cold run names its stream log to the
           // slow kill's hold, and the run enters "a heartbeat named a busy
           // mutant" on every base (#84).
