@@ -4556,6 +4556,38 @@ async function driver(plan, observe) {
     // A flaky test's later part spins past the call budget: its calls count
     // toward the copy's budget (M, "An excluded test still runs"), so the cut
     // by count is a gap, `indeterminate` (register C 2026-11-24).
+    // A spinData copy whose own loop passes its call budget is cut in that
+    // loop, before its spin and before the spinThrows timer, so the cut is
+    // unclocked and kills (C 2026-11-29, "A cut is clocked only by what
+    // happened before it"). The loop is 40,000 calls: past the budget whether
+    // a call makes three or four site evaluations.
+    if (
+      plan.history.spinData &&
+      plan.history.spinThrows &&
+      plan.history.tests.some(
+        (t) => t.file === `b` && t.judges && !t.flaky && t.loops >= 40_000,
+      ) &&
+      cli.report?.results?.some(
+        (r) => r.outcome === `killed` && r.laws?.includes(`bounded work`),
+      )
+    )
+      states.add(
+        `a spinning copy's loop passes the call budget before its spinThrows timer`,
+      )
+    // A spinData copy whose loop is short spins after its spinThrows timer, so
+    // the timer comes before the cut and clocks it: the mutant is indeterminate
+    // (C 2026-11-29).
+    if (
+      plan.history.spinData &&
+      plan.history.spinThrows &&
+      plan.history.tests.some(
+        (t) => t.file === `b` && t.judges && !t.flaky && t.loops === 0,
+      ) &&
+      cli.report?.results?.some((r) => r.class === `indeterminate`)
+    )
+      states.add(
+        `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
+      )
     if (
       plan.tests.some((t) => t.flaky && t.loops > 0 && t.then) &&
       cli.mutants.some(
@@ -7484,6 +7516,8 @@ const required = [
   // failing law that hangs with no timer is cut as no progress, and blocks the
   // mutant by that law.
   `a failing law's no-progress cut blocks the mutant`,
+  `a spinning copy's loop passes the call budget before its spinThrows timer`,
+  `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
   // The warm stops whose config service dies (#139): a forced kill of the
   // service and the held forward both run on win32 too (the stop is the test
   // stop file there), so these are required on every platform.
@@ -14144,6 +14178,11 @@ oracleProperty({
           hangMs: null,
           slowStart: false,
           witness: false,
+          // A drawn `spinData` makes file b's verdict test spin where it would
+          // judge, so b's copy never reaches its kill and the history loses the
+          // state it builds (as for "edit lazy changed the cold result": the
+          // random base drew it for seed -44091856).
+          spinData: false,
         }),
       },
       // Appended at the end of the list (BLK-4 of the #99 merge gate). A judging
@@ -14249,6 +14288,64 @@ oracleProperty({
           consoleOutput: false,
           overlap: false,
           warmReplaced: false,
+        }),
+      },
+      // Appended at the end of the list (BLK of the spinData cut). A spinning
+      // copy's own loop passes the call budget before its spin, so its cut is
+      // inside the loop, before the spinThrows timer. The cut is unclocked and
+      // kills by bounded work (C 2026-11-29). The base fields that would move
+      // the loop's calls or add a clock are pinned, as the one-owner histories
+      // pin them.
+      {
+        name: `a spinning copy's loop passes the call budget before its spinThrows timer`,
+        enters: [
+          `a spinning copy's loop passes the call budget before its spinThrows timer`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`b`, `fixed seed`, 7, { loops: 40_000 }), fn: 0 },
+          ]),
+          owners: [`b`],
+          heavy: 0,
+          budget: `two`,
+          contexts: 1,
+          steps: null,
+          hangMs: null,
+          slowStart: false,
+          witness: false,
+          lazyGate: false,
+          fsRead: `statDir`,
+          siblingDir: false,
+          spinData: true,
+          spinThrows: true,
+        }),
+      },
+      // Appended at the end of the list (BLK of the spinData cut). The same
+      // timer, with the loop short, so the spin's own cut comes after the
+      // timer: the timer clocks the cut, and the mutant is indeterminate (C
+      // 2026-11-29). It keeps the clock's other side reached.
+      {
+        name: `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
+        enters: [
+          `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`b`, `fixed seed`, 7, { loops: 0 }), fn: 0 },
+          ]),
+          owners: [`b`],
+          heavy: 0,
+          budget: `two`,
+          contexts: 1,
+          steps: null,
+          hangMs: null,
+          slowStart: false,
+          witness: false,
+          lazyGate: false,
+          fsRead: `statDir`,
+          siblingDir: false,
+          spinData: true,
+          spinThrows: true,
         }),
       },
     ]),

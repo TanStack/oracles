@@ -146,6 +146,8 @@
     "an excluded owner's calls are not charged to the work budget",
     "a verdict after a clocked count cut's budget throw does not kill",
     "a copy at 99% of its call budget finishes, not a backstop gap",
-    "a failing law's no-progress cut blocks the mutant"
+    "a failing law's no-progress cut blocks the mutant",
+    "a spinning copy's loop passes the call budget before its spinThrows timer",
+    "a spinThrows timer before a spinning copy's cut keeps the cut indeterminate"
   ]
 }
