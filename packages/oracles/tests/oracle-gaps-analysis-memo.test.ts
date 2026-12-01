@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
 import ts from 'typescript-for-tanstack-oracles'
 import { analyze } from '../oracle-gaps/analysis.mjs'
@@ -52,7 +52,7 @@ const ownersOf = (pkg: string, source: string) => {
     [join(pkg, `tests/entry.oracle.test.ts`)],
   )
   return [...owned.at(source, `export function `.length + 1).owners].map(
-    (owner: string) => owner.split(`/`).pop(),
+    (owner: string) => basename(owner),
   )
 }
 
