@@ -42,3 +42,18 @@ Under the hook, each check's `results.json` also counts, in `evidence.ran`, the 
 `ORACLE_GAPS_TEST_PAUSE_AT=ask` is a point of the same pause hook (`ORACLE_GAPS_TEST_PAUSE_MARKER` and `ORACLE_GAPS_TEST_PAUSE_UNTIL`). The supervisor pauses when it receives a child's ask for its ending, before it answers, so a test can kill the child, or the supervisor, while the ask is unanswered. The e2e oracle uses it for the three ask histories (#139).
 
 `ORACLE_GAPS_TEST_ASK_FAULT` (a file path, unset in normal use) makes a supervised child raise an internal error while its ask for its ending waits. The child writes the file first, then raises the error, so a test sees the fault before it releases the ask (#139).
+
+`ORACLE_GAPS_TEST_ENDING_FAULT` (a file path, unset in normal use) makes a supervised child's write of its ending throw once the supervisor has answered the ask with an ending that stands. The child writes the file first. A claimed ending that cannot be written exits without `written`, so the supervisor writes the one done line of its exit (exit 3). The e2e oracle uses it with `ORACLE_GAPS_TEST_ASK_FAULT` (#139).
+
+`ORACLE_GAPS_TEST_PAUSE_AT=answered` is a point of the pause hook in the child. The child holds after the supervisor answers its ask with an ending that stands, before it writes that ending, so a test can send a stop in that window and release the hold after the stop's grace has passed (#139).
+
+`ORACLE_GAPS_TEST_EXIT_MARK` (a file path, unset in normal use) makes a supervised child write the file when its process exits on its own. A child killed with its group never does, so a test reads an orphan's exit from the file (#139).
+
+The rest of the hooks are older, and each is inert unless its variable is set:
+
+- `ORACLE_GAPS_TEST_STARTED` (a file path): the CLI writes it as its first statement, before any project module loads. A supervisor also writes `<path>.child` with its child's pid.
+- `ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED` (any value): the CLI holds after its started marker until it has kept a stop, or until `ORACLE_GAPS_TEST_STOP` exists on win32. A hold with no stop within 60 s fails loudly.
+- `ORACLE_GAPS_TEST_PAUSE_AT=note` and `ORACLE_GAPS_TEST_PAUSE_AT=child` pause at the run's note line, and in a supervised child before its check starts (its watchdog stays armed, since the hold keeps the event loop running).
+- `ORACLE_GAPS_TEST_STOP` (a file path, win32): once the file exists, the stop is taken as a SIGINT would be. win32 has no signal to send to a process, so the stop file stands for one.
+- `ORACLE_GAPS_TEST_UNSUPERVISED` (any value): runs a check without its supervisor, the path that a run took on win32 before the supervisor covered it.
+- `ORACLE_GAPS_TEST_HOLD_UNTIL` (a file path): after its done line, the process keeps its exit until the file exists. The hold fails loudly after 60 s and leaves `<path>.unreleased` behind.

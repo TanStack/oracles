@@ -488,18 +488,17 @@ function superviseRun(out, pkg) {
   // ending begins. The file it names is written when the stop is recorded.
   let heldForward
   const stop = (signal) => {
-    if (stopped) return
+    // Once the supervisor has answered `ending`, a stop neither replaces that
+    // ending nor cuts it short: the ending stands (P10), and the exit below
+    // waits for the child to end on its own (register M and C 2026-11-30).
+    if (stopped || ending) return
     stopped = signal
     if (child === undefined) return finish()
     const hold = process.env.ORACLE_GAPS_TEST_HOLD_FORWARD
-    if (hold !== undefined && !ending) {
+    if (hold !== undefined) {
       writeFileSync(hold, ``)
       heldForward = signal
-    } else if (!ending || process.platform !== `win32`) {
-      // On win32 a child that has written its ending is not stopped (taskkill
-      // would cut the ending short; on POSIX the child ignores the signal itself).
-      signalTree(child.pid, signal)
-    }
+    } else signalTree(child.pid, signal)
     const deadline = Date.now() + STOP_GRACE_MS
     const poll = setInterval(() => {
       if (
@@ -704,9 +703,6 @@ async function checkThroughDaemon(options) {
   return reply.stdout
 }
 
-// The run's ending, once: its refusal or error is written to its output
-// directory and stdout and stderr, and the process exits with its code.
-let ended = false
 /**
  * Asks the supervisor whether the run's ending may stand (P10, register M
  * 2026-11-30, "The supervisor's stop wins"). It answers with the stop it has
@@ -721,9 +717,10 @@ function askEnding() {
   asking ??= new Promise((resolve) => {
     if (process.send === undefined) return resolve(undefined)
     // With no supervisor left to answer (the channel closed, or the send
-    // fails), this run is an orphan: its supervisor's watchdog (watchSupervisor)
-    // would kill its group, and no line is written. The group is killed here,
-    // as that watchdog does; an answer that came first disarms it.
+    // fails), this run is an orphan, and no line is written. The group is killed
+    // here: watchSupervisor is a timer that does not keep the process alive, so
+    // an orphan with nothing else running would exit by itself. An answer that
+    // came first disarms this kill.
     const orphaned = () => signalTree(process.pid, `SIGKILL`)
     process.once(`disconnect`, orphaned)
     process.once(`message`, (answer) => {
@@ -755,7 +752,11 @@ function exitWritten(code) {
   process.send(`written`, () => exitWhenFlushed(code))
 }
 function endWith(error, out) {
-  if (endingClaimed) return
+  // A further error once the ending is claimed cannot write another ending. The
+  // process exits without `written`, so the supervisor writes the one done line
+  // of its exit and exits 3 (decide). Left alone, the child would hold its IPC
+  // channel open and never end.
+  if (endingClaimed) return process.exit(3)
   endingClaimed = true
   void askEnding().then((stopped) => {
     if (stopped !== undefined)
@@ -880,7 +881,12 @@ async function run() {
       // The summary ends with the done line (report.mjs), which ends stderr
       // too.
       console.log(summary)
-      writeStream(`${summary.split(`\n`).at(-1)}\n`)
+      try {
+        writeStream(`${summary.split(`\n`).at(-1)}\n`)
+      } catch {
+        // The log cannot take the done line, which writeStream wrote to stderr
+        // first: the run's own ending stands, as endWith keeps it.
+      }
     }
     exitWritten(0)
   } catch (error) {
