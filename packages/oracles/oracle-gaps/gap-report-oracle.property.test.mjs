@@ -14118,6 +14118,11 @@ oracleProperty({
           hangMs: null,
           slowStart: false,
           witness: false,
+          // A drawn `spinData` makes file b's verdict test spin where it would
+          // judge, so b's copy never reaches its kill and the history loses the
+          // state it builds (as for "edit lazy changed the cold result": the
+          // random base drew it for seed -44091856).
+          spinData: false,
         }),
       },
       // Appended at the end of the list (BLK-4 of the #99 merge gate). A judging
