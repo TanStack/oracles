@@ -39,9 +39,9 @@ const suite = `oracle-gaps.report > `
 // Each partition of pr-shards.mjs: the name prefix its tests share, and the
 // shard count it has today (its floor).
 const partitions = {
-  'oracle-gaps-fixed-seed': { select: `fixed seed 20261105: `, floor: 5 },
-  'oracle-gaps-random': { select: `random seed: `, floor: 6 },
-  'oracle-gaps-determinism': { select: `determinism: `, floor: 10 },
+  'oracle-gaps-fixed-seed': { select: `fixed seed 20261105: `, floor: 6 },
+  'oracle-gaps-random': { select: `random seed: `, floor: 7 },
+  'oracle-gaps-determinism': { select: `determinism: `, floor: 11 },
   'oracle-gaps-fixed-seed-windows': {
     select: `fixed seed 20261105: `,
     floor: 11,

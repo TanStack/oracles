@@ -763,7 +763,9 @@ export default async (env) => {
       [`-e`, `setInterval(() => {}, 1000)`],
       { stdio: `ignore` },
     )
-    writeFileSync(marker, ``)
+    // The service's pid is the marker's text: a test that stops the service
+    // by name (#139) reads it.
+    writeFileSync(marker, String(service.pid))
     await new Promise((resolve) => service.on(`exit`, resolve))
     throw new Error(`The service was stopped`)
   }
