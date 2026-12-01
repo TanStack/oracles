@@ -146,37 +146,52 @@ const SLOW_WAITS = [SLOW_MS, 16_000]
 // non-wait work, which are milliseconds in a fixture. The derivation of the
 // production base is check.mjs `limitFor`.
 const BACKSTOP_FLOOR_MS = 10_000
-// The longest legal wait of one test, in real milliseconds: a slow test's wait
-// (SLOW_MS where it waits on a heartbeat), a timer it waits on, and the I/O
-// it waits on (a child process or a pipe read, SLOW_MS at most, as w_iowait).
-// A `runner` or `runnerTimer` wait is the runner's, not the test's, and a
-// PAST_HORIZON wait is not legal, so neither is counted.
+// The time one run of a test waits, in real milliseconds, where its output
+// differs: a slow test's wait (SLOW_MS where it waits on a heartbeat), a timer
+// it waits on, and the I/O it waits on (a child process or a pipe read, SLOW_MS
+// at most, as w_iowait). A `runner` or `runnerTimer` wait is the runner's, not
+// the test's, and a PAST_HORIZON wait is not legal, so neither is counted.
+const waitPerRunOf = (test) =>
+  (test.slow ? (test.slowMs ?? SLOW_MS) : 0) +
+  (test.ioWait || test.pendingIo === `test` || test.pendingIo === `short`
+    ? SLOW_MS
+    : 0) +
+  (test.timerWait?.waitMs ?? 0)
+// A test's legal wait (M 2026-11-23, "Backstops are fine, set high"; C
+// 2026-11-30): each of its runs waits once per campaign part (`partsOf`), and a
+// property's runs are the ones the model judges (`propertyRunsOf`), of which a
+// run with a non-positive `n` waits nothing. Its waits add up, so a property
+// that waits 3 s in each of its 17 positive runs waits 51 s, not 3 s.
 const legalWaitOf = (test) =>
-  Math.max(
-    test.slow ? (test.slowMs ?? SLOW_MS) : 0,
-    test.ioWait || test.pendingIo === `test` || test.pendingIo === `short`
-      ? SLOW_MS
-      : 0,
-    test.timerWait?.waitMs ?? 0,
-  )
+  waitPerRunOf(test) *
+  partsOf(test).length *
+  propertyRunsOf(test).filter((n) => n === undefined || n > 0).length
+// A copy runs every test of its file, so its legal wait is the sum over the
+// file's tests, and the history's is the largest file's.
+const legalCopyWaitOf = (history) => {
+  const byFile = new Map()
+  for (const test of history.tests)
+    byFile.set(test.file, (byFile.get(test.file) ?? 0) + legalWaitOf(test))
+  return Math.max(0, ...byFile.values())
+}
 /**
  * A history's backstop, `--hang-limit` (M 2026-11-23, "Backstops are fine, set
  * high"; check.mjs `limitFor` adds three times a legal copy's maximum time, C
  * 2026-11-30). Only a witness that sets it (`hangMs`) runs the derived limit.
- * It is three times the history's longest legal wait, and at least the floor.
- * Then every legal wait is due inside a copy's idle horizon, so no legal copy
- * reaches the backstop, and a mutant hang that keeps a test-owned timer alive
- * ends here, as a gap, at a cost of this one history's limit. SLOW_MS is the
- * witness module's longest wait (its child processes and holds). A history's
- * own explicit `hangMs` (a constructed backstop, or the drawn 40 s) replaces it.
+ * It is three times the most time a legal copy can wait (`legalCopyWaitOf`),
+ * and at least the floor. Then every legal wait is due inside a copy's idle
+ * horizon or inside the limit, so no legal copy reaches the backstop, and a
+ * mutant hang that keeps a test-owned timer alive ends here, as a gap, at a
+ * cost of this one history's limit. SLOW_MS is the witness module's longest
+ * wait (its child processes and holds). A history's own explicit `hangMs` (a
+ * constructed backstop, or the drawn 40 s) replaces it. The fixture passes the
+ * Vitest per-test limit above this backstop when it exceeds 60 s (the
+ * `--test-timeout` remedy, M 2026-11-30, "Vitest's per-test limit stays 65 s").
  */
 export function backstopOf(history) {
   return (
     history.hangMs ??
-    Math.max(
-      BACKSTOP_FLOOR_MS,
-      3 * Math.max(SLOW_MS, ...history.tests.map(legalWaitOf)),
-    )
+    Math.max(BACKSTOP_FLOOR_MS, 3 * Math.max(SLOW_MS, legalCopyWaitOf(history)))
   )
 }
 // The `pendingIo: 'test'` and `'short'` witnesses' child (run with `node -e`,

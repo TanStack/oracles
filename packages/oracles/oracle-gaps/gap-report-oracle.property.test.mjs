@@ -721,6 +721,12 @@ function cliArgs(
     ...(budget === `one` ? [`--first-limit`, `1000`] : []),
     `--hang-limit`,
     String(hangMs),
+    // Vitest's per-test limit stays at its 65 s default (M 2026-11-30, "Vitest's
+    // per-test limit stays 65 s by default"), and a heavy test raises it. A
+    // history whose backstop is past that limit (a property that waits in each
+    // of its runs, `backstopOf`) raises it to just above the backstop, so Vitest
+    // cuts no legal copy before the backstop does (5 s of margin).
+    ...(hangMs > 60_000 ? [`--test-timeout`, String(hangMs + 5_000)] : []),
   ]
   if (out !== undefined) args.push(`--out`, path(out))
   if (only !== undefined) args.push(`--only`, only.join(`,`))
