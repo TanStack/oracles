@@ -178,6 +178,8 @@ function inspectTree(
   const files: Array<[string, string]> = []
   const writable: Array<string> = []
   const real = realpathSync(dir)
+  // The tree's own folder counts too: a reader who can write there can add a file.
+  if (statSync(real).mode & 0o222) writable.push(`.`)
   const walk = (d: string, inNm: boolean) => {
     for (const name of readdirSync(d)) {
       const p = join(d, name)
@@ -438,8 +440,11 @@ interface TreeHist {
   nm: boolean
   /** Which commit each request asks for, in order. */
   requests: Array<`c1` | `c2` | `c3`>
-  /** `gated`: a second reader looks while the tree is still being built; `two`: two builders ask at once. */
-  mode?: `gated` | `two`
+  /**
+   * `gated`: a second reader looks while the tree is still being built; `two`: two builders ask at once; `lost`: the
+   * folder a served tree resolves to is deleted (a cache cleaned by hand) before the next request.
+   */
+  mode?: `gated` | `two` | `lost`
   state: Array<string>
 }
 
@@ -478,6 +483,13 @@ const contentHistories: Array<TreeHist> = [
     nm: true,
     requests: [`c3`],
     state: [`a tracked node_modules`, `a workspace package the commit lacks`],
+  },
+  {
+    name: `a tree asked for again after its folder was deleted`,
+    nm: true,
+    requests: [`c1`, `c1`],
+    mode: `lost`,
+    state: [`a tree whose folder was deleted`],
   },
 ]
 const wholeHistories: Array<TreeHist> = [
@@ -568,6 +580,8 @@ async function driveContent(
     for (const [i, r] of h.requests.entries()) {
       const dir = await trees.tree(s.repo, s[r])
       observe(`tree ${i}`, inspectTree(dir!, s.repo.snap))
+      // The folder the tree resolves to goes; its published path stays, now leading nowhere.
+      if (h.mode === `lost`) release(realpathSync(dir!))
     }
   } finally {
     release(root)
@@ -579,7 +593,7 @@ oracleProperty({
   law: {
     statement: `For every commit of a finished snapshot, its tree is that commit's archive, read-only, and every path under the snapshot's node_modules folders (its own, and one in any folder the tree has) resolves in the tree as in the snapshot, except that a link into the snapshot's own source (outside every node_modules folder) resolves to the same path in the tree.`,
     authority: `README.md, Runtime state (\`<cache>/trees/<name>-<hash>/<sha>\`: git archive of a commit, node_modules linked from the snapshot) and Sealed snapshots and trees (a tree is built only from a finished snapshot; read-only once built). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a tree's node_modules matches the snapshot's, except that a link that resolves into the snapshot's own source (a workspace package) resolves to the same path in the tree; the same holds in nested node_modules folders (packages/*/node_modules).`,
-    limits: `Three commits, one symlink, a nested file, an execute bit, one commit that tracks a node_modules file and has no packages; thirteen node_modules paths, as the fixture's setup makes them.`,
+    limits: `Three commits, one symlink, a nested file, an execute bit, one commit that tracks a node_modules file and has no packages; thirteen node_modules paths, as the fixture's setup makes them; one tree asked for again after the folder it resolved to was deleted.`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
   histories: { enumerated: contentHistories, states: CONTENT_STATES },
@@ -695,6 +709,10 @@ interface Layout {
   tree: Record<Pkg, boolean>
   /** The second tree: of the same build, or after a rebuild that adds the root link `node_modules/r` to packages/a. */
   again: `same build` | `rebuilt`
+  /** The snapshot's root node_modules is a link to a real folder, `.nm` (a setup that links its dependencies in). */
+  rootLinked: boolean
+  /** The tree's commit makes packages/a a link to packages/b, so its packages/a is no folder of the tree's own. */
+  alias: boolean
 }
 const depEntries = fc.option(
   fc.array(
@@ -711,6 +729,8 @@ const layoutArb: fc.Arbitrary<Layout> = fc.record({
   nested: fc.record({ a: depEntries, b: depEntries, c: depEntries }),
   tree: fc.record({ a: fc.boolean(), b: fc.boolean(), c: fc.boolean() }),
   again: fc.constantFrom(`same build` as const, `rebuilt` as const),
+  rootLinked: fc.boolean(),
+  alias: fc.boolean(),
 })
 
 /**
@@ -822,11 +842,69 @@ const secondPlaced = (l: Layout): Array<Placed> => [
   ...(l.again === `rebuilt` ? [REBUILT] : []),
 ]
 
-/** The tree's commit: its source file and the packages it has. */
+/** The tree's commit: its source file and the packages it has (packages/a is a link, not a file, under `alias`). */
 const treeFiles = (l: Layout): Array<string> => [
   `src/index.ts`,
-  ...PKGS.filter((x) => l.tree[x]).map((x) => `packages/${x}/index.js`),
+  ...PKGS.filter((x) => l.tree[x] && !(l.alias && x === `a`)).map(
+    (x) => `packages/${x}/index.js`,
+  ),
 ]
+/** A path of the tree as its commit resolves it: under `alias`, packages/a is packages/b. */
+const canonical = (l: Layout, p: string): string =>
+  l.alias && (p === `packages/a` || p.startsWith(`packages/a/`))
+    ? `packages/b${p.slice(`packages/a`.length)}`
+    : p
+/** Where a snapshot path is, by its real location: under `rootLinked`, the root node_modules is `.nm`. */
+const realAt = (l: Layout, at: string): string =>
+  l.rootLinked && (at === `node_modules` || at.startsWith(`node_modules/`))
+    ? `.nm${at.slice(`node_modules`.length)}`
+    : at
+/**
+ * Where each placed path resolves in a tree of the layout: `resolution`, with the root node_modules at its real
+ * folder, and, under `alias`, a path through packages/a read as the same path through packages/b (whose own
+ * node_modules entries the tree then reaches, or nothing).
+ */
+function treeResolutions(
+  l: Layout,
+  entries: Array<Placed>,
+): Record<string, string> {
+  const files = holds(treeFiles(l))
+  const has = (p: string) => files(canonical(l, p))
+  const byProbe = new Map(entries.map((e) => [e.probe, e.at]))
+  const resolve1 = (probe: string, at: string): string => {
+    // The snapshot's root itself (a folder on the way to a root link's path): the tree's root.
+    if (at === ``) return `<tree>`
+    const r = resolution(probe, at, has)
+    if (r.startsWith(`<snap>/`)) return `<snap>/${realAt(l, r.slice(7))}`
+    if (r.startsWith(`<tree>/`)) {
+      const p = canonical(l, r.slice(7))
+      return has(p) ? `<tree>/${p}` : `missing`
+    }
+    return r
+  }
+  return Object.fromEntries(
+    entries.map((e) => {
+      const c = canonical(l, e.probe)
+      if (c === e.probe) return [e.probe, resolve1(e.probe, e.at)]
+      // A path through the aliased folder: the tree's packages/b holds it, if b's own node_modules does, as one of b's
+      // paths or a folder on the way to one (where it resolves: the same prefix of that path's target).
+      // packages/a leads nowhere when the commit has no packages/b.
+      if (!files(`packages/b`)) return [e.probe, `missing`]
+      const exact = byProbe.get(c)
+      if (exact !== undefined) return [e.probe, resolve1(c, exact)]
+      for (const [probe, at] of byProbe) {
+        const rest = probe.slice(c.length)
+        const whole = `/${at}`
+        if (probe.startsWith(`${c}/`) && whole.endsWith(rest))
+          return [
+            e.probe,
+            resolve1(c, whole.slice(1, whole.length - rest.length)),
+          ]
+      }
+      return [e.probe, `missing`]
+    }),
+  )
+}
 
 function depsReached(l: Layout): Array<string> {
   const out = new Set<string>()
@@ -837,6 +915,9 @@ function depsReached(l: Layout): Array<string> {
   for (const x of PKGS)
     if (l.nested[x] !== null && !l.tree[x])
       out.add(`a nested folder the tree lacks`)
+  if (l.rootLinked && l.root?.length) out.add(`a symlinked node_modules`)
+  if (l.alias && l.nested.a !== null && l.nested.b !== null && l.tree.b)
+    out.add(`a package the commit makes a link`)
   for (const [f, , entries] of depFolders(l)) {
     const parent = posix.dirname(f)
     if (!entries?.length || (parent !== `.` && !has(parent))) continue
@@ -868,6 +949,8 @@ const DEPS_CONSTRUCTED: Array<{ name: string; layout: Layout }> = [
       nested: noNested,
       tree: allPkgs,
       again: `same build`,
+      rootLinked: false,
+      alias: false,
     },
   },
   {
@@ -877,6 +960,8 @@ const DEPS_CONSTRUCTED: Array<{ name: string; layout: Layout }> = [
       nested: noNested,
       tree: { a: true, b: false, c: true },
       again: `same build`,
+      rootLinked: false,
+      alias: false,
     },
   },
   {
@@ -886,6 +971,8 @@ const DEPS_CONSTRUCTED: Array<{ name: string; layout: Layout }> = [
       nested: { a: null, b: null, c: [{ kind: `workspace`, pkg: `a` }] },
       tree: { a: true, b: true, c: false },
       again: `same build`,
+      rootLinked: false,
+      alias: false,
     },
   },
   {
@@ -899,6 +986,8 @@ const DEPS_CONSTRUCTED: Array<{ name: string; layout: Layout }> = [
       nested: noNested,
       tree: allPkgs,
       again: `same build`,
+      rootLinked: false,
+      alias: false,
     },
   },
   {
@@ -908,6 +997,8 @@ const DEPS_CONSTRUCTED: Array<{ name: string; layout: Layout }> = [
       nested: noNested,
       tree: { a: true, b: true, c: false },
       again: `same build`,
+      rootLinked: false,
+      alias: false,
     },
   },
 ]
@@ -919,11 +1010,52 @@ DEPS_CONSTRUCTED.push(
       nested: noNested,
       tree: allPkgs,
       again: `same build`,
+      rootLinked: false,
+      alias: false,
     },
   },
   {
     name: `a rebuilt snapshot`,
-    layout: { root: null, nested: noNested, tree: allPkgs, again: `rebuilt` },
+    layout: {
+      root: null,
+      nested: noNested,
+      tree: allPkgs,
+      again: `rebuilt`,
+      rootLinked: false,
+      alias: false,
+    },
+  },
+  {
+    // A setup that links node_modules to a folder of its own: the tree still gets every dependency (C113).
+    name: `a symlinked node_modules`,
+    layout: {
+      root: [
+        { kind: `dep`, pkg: `a` },
+        { kind: `link to a dep`, pkg: `a` },
+        { kind: `workspace`, pkg: `b` },
+      ],
+      nested: noNested,
+      tree: allPkgs,
+      again: `same build`,
+      rootLinked: true,
+      alias: false,
+    },
+  },
+  {
+    // The commit makes packages/a a link to packages/b: a's node_modules is no folder of the tree's own (C114).
+    name: `a package the commit makes a link`,
+    layout: {
+      root: [{ kind: `workspace`, pkg: `a` }],
+      nested: {
+        a: [{ kind: `dep`, pkg: `a` }],
+        b: [{ kind: `dep`, pkg: `b` }],
+        c: null,
+      },
+      tree: allPkgs,
+      again: `same build`,
+      rootLinked: false,
+      alias: true,
+    },
   },
 )
 const DEPS_STATES = DEPS_CONSTRUCTED.map((c) => c.name)
@@ -937,6 +1069,8 @@ function resolvedIn(tree: string, snap: string, path: string): string {
     return `missing`
   }
   const [t, s] = [realpathSync(tree), realpathSync(snap)]
+  if (at === t) return `<tree>`
+  if (at === s) return `<snap>`
   return at.startsWith(`${t}/`)
     ? `<tree>/${at.slice(t.length + 1)}`
     : at.startsWith(`${s}/`)
@@ -949,7 +1083,7 @@ oracleProperty({
   law: {
     statement: `For every snapshot's node_modules folders, linkDeps gives a tree paths that resolve as in the snapshot, except that a link into the snapshot's own source (outside every node_modules folder) resolves to the same path in the tree; a node_modules folder inside a folder the tree lacks is left out.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a tree's node_modules matches the snapshot's, except that a link that resolves into the snapshot's own source (a workspace package) resolves to the same path in the tree; the same holds in nested node_modules folders (packages/*/node_modules).`,
-    limits: `A root node_modules and three packages' own; up to four entries per folder, of eleven shapes; the tree's commit has the snapshot's source file and a subset of its packages; two trees per history, the second of the same build or of a rebuild that adds one workspace link.`,
+    limits: `A root node_modules (a folder, or a link to one) and three packages' own; up to four entries per folder, of eleven shapes; the tree's commit has the snapshot's source file and a subset of its packages, and may make packages/a a link to packages/b; two trees per history, the second of the same build or of a rebuild that adds one workspace link.`,
   },
   owns: [`src/trees.ts#linkDeps`, `src/trees.ts#snapshotDeps`],
   work: { ratio: 1 },
@@ -964,14 +1098,10 @@ oracleProperty({
       build: (): Layout => c.layout,
     })),
   },
-  model: (l: Layout) => {
-    const has = holds(treeFiles(l))
-    const of = (entries: Array<Placed>) =>
-      Object.fromEntries(
-        entries.map((e) => [e.probe, resolution(e.probe, e.at, has)]),
-      )
-    return { first: of(placed(l)), second: of(secondPlaced(l)) }
-  },
+  model: (l: Layout) => ({
+    first: treeResolutions(l, placed(l)),
+    second: treeResolutions(l, secondPlaced(l)),
+  }),
   reached: depsReached,
   driver: (l: Layout, observe) => {
     mkdirSync(SCRATCH, { recursive: true })
@@ -989,6 +1119,15 @@ oracleProperty({
       for (const p of treeFiles(l)) {
         write(tree, p)
         write(tree2, p)
+      }
+      if (l.alias)
+        for (const t of [tree, tree2]) {
+          mkdirSync(join(t, `packages`), { recursive: true })
+          symlinkSync(`b`, join(t, `packages`, `a`))
+        }
+      if (l.rootLinked && l.root !== null) {
+        mkdirSync(join(snap, `.nm`))
+        symlinkSync(`.nm`, join(snap, `node_modules`))
       }
       // Each folder the layout names exists, also with no entries.
       for (const [f, , entries] of depFolders(l))
@@ -1080,8 +1219,15 @@ async function driveWhole(
       if (h.mode === `gated`) {
         const first = new TreeCache({ root: troot, log: () => {} })
         const pending = first.tree(repo, sha)
-        // Wait until the tree setup is running, then look at the tree root.
-        while (!existsSync(started)) await new Promise((r) => setTimeout(r, 5))
+        // Wait until the tree setup is running, or the build has ended (a build that fails first ends the wait; its
+        // error is seen when it is awaited below), then look at the tree root.
+        const build = { settled: false }
+        pending.then(
+          () => (build.settled = true),
+          () => (build.settled = true),
+        )
+        while (!existsSync(started) && !build.settled)
+          await new Promise((r) => setTimeout(r, 5))
         observe(`visible while built`, treeNames(troot))
         writeFileSync(gate, ``)
         const dir = await pending
@@ -1188,7 +1334,9 @@ oracleProperty({
 // ---------- current ----------
 
 /** One event of a snapshot's life: rebuild it with new output, make it unfinished, remove it, or ask for a tree. */
-// `vanish`: the snapshot's folder is removed and its marker kept, so it is not finished either.
+// `vanish`: the snapshot's folder is removed and its marker kept, so it is not finished either. `across`: a tree is
+// asked for while the snapshot is rebuilt with the other output: during its build (after its tree setup copied the
+// old output), or, when the tree is already built, right after it is served. A refused request rebuilds nothing.
 const EVENTS = [
   `snap-1`,
   `snap-2`,
@@ -1196,6 +1344,7 @@ const EVENTS = [
   `unfinish`,
   `remove`,
   `vanish`,
+  `across`,
 ] as const
 type Event = (typeof EVENTS)[number]
 interface CurrentHist {
@@ -1222,6 +1371,14 @@ const CONSTRUCTED = [
     name: `a tree after the snapshot folder vanished`,
     events: [`snap-1`, `tree`, `vanish`, `tree`] as Array<Event>,
   },
+  {
+    name: `a tree built while the snapshot is rebuilt`,
+    events: [`snap-1`, `across`, `tree`] as Array<Event>,
+  },
+  {
+    name: `a built tree served before a rebuild`,
+    events: [`snap-1`, `tree`, `across`, `tree`] as Array<Event>,
+  },
 ]
 const CURRENT_STATES = CONSTRUCTED.map((c) => c.name)
 
@@ -1238,6 +1395,8 @@ function currentModel(
     gen?: string
     seal?: number
   }> = []
+  // The builds whose tree of the commit is already built: a request then serves that tree, without building.
+  const built = new Set<number>()
   for (const [at, ev] of h.events.entries()) {
     if (ev === `snap-1` || ev === `snap-2`) {
       finished = true
@@ -1245,8 +1404,22 @@ function currentModel(
       seal += 1
     } else if (ev === `unfinish`) finished = false
     else if (ev === `remove` || ev === `vanish`) finished = false
-    else if (finished) out.push({ at, refused: false, gen: variant, seal })
-    else out.push({ at, refused: true })
+    else if (!finished) out.push({ at, refused: true })
+    else if (ev === `tree` || built.has(seal)) {
+      out.push({ at, refused: false, gen: variant, seal })
+      built.add(seal)
+      // The rebuild comes after the tree is served.
+      if (ev === `across`) {
+        variant = variant === `v1` ? `v2` : `v1`
+        seal += 1
+      }
+    } else {
+      // A build the rebuild overtakes: the tree served is the new build's.
+      variant = variant === `v1` ? `v2` : `v1`
+      seal += 1
+      out.push({ at, refused: false, gen: variant, seal })
+      built.add(seal)
+    }
   }
   return out
 }
@@ -1257,13 +1430,40 @@ function currentReached(h: CurrentHist): Array<string> {
   const out: Array<string> = []
   if (served.some((m, j) => served.slice(0, j).some((p) => p.gen !== m.gen)))
     out.push(`a tree after a rebuild with new output`)
-  if (e.some((ev, i) => ev === `remove` && e.slice(i + 1).includes(`tree`)))
-    out.push(`a tree after the snapshot is removed`)
-  if (e.some((ev, i) => ev === `unfinish` && e.slice(i + 1).includes(`tree`)))
-    out.push(`a tree while the snapshot is unfinished`)
-  if (e.some((ev, i) => ev === `vanish` && e.slice(i + 1).includes(`tree`)))
-    out.push(`a tree after the snapshot folder vanished`)
-  return out
+  // An event's state is entered by a request that comes after it and before the next rebuild, which undoes it.
+  const before = (event: Event) =>
+    e.some((ev, i) => {
+      if (ev !== event) return false
+      const rest = e.slice(i + 1)
+      const rebuild = rest.findIndex((x) => x === `snap-1` || x === `snap-2`)
+      return (rebuild < 0 ? rest : rest.slice(0, rebuild)).includes(`tree`)
+    })
+  if (before(`remove`)) out.push(`a tree after the snapshot is removed`)
+  if (before(`unfinish`)) out.push(`a tree while the snapshot is unfinished`)
+  if (before(`vanish`)) out.push(`a tree after the snapshot folder vanished`)
+  // An `across` served with the new output was overtaken during its build; one served with the old, after it.
+  const gens = new Map(currentModel(h).map((m) => [m.at, m]))
+  const priorGen = (at: number) => {
+    let g = ``
+    for (const [i, ev] of e.entries()) {
+      if (i >= at) break
+      if (ev === `snap-1`) g = `v1`
+      else if (ev === `snap-2`) g = `v2`
+      else if (ev === `across` && !gens.get(i)?.refused)
+        g = g === `v1` ? `v2` : `v1`
+    }
+    return g
+  }
+  for (const [i, ev] of e.entries()) {
+    const m = gens.get(i)
+    if (ev !== `across` || !m || m.refused) continue
+    out.push(
+      m.gen === priorGen(i)
+        ? `a built tree served before a rebuild`
+        : `a tree built while the snapshot is rebuilt`,
+    )
+  }
+  return [...new Set(out)]
 }
 
 async function driveCurrent(
@@ -1273,6 +1473,10 @@ async function driveCurrent(
   const root = scratch()
   // The trees served so far, by directory: an event records which earlier one it shares, not the path.
   const served: Array<string> = []
+  // The tree setup copies the snapshot's output, says it has, and waits at a gate that is open except during `across`.
+  const gate = join(root, `gate`)
+  const started = join(root, `started`)
+  writeFileSync(gate, ``)
   try {
     const up = upstream(root)
     const cache = join(root, `cache`)
@@ -1288,13 +1492,31 @@ async function driveCurrent(
           `echo ${v} > gen.txt`,
           `mkdir -p node_modules/dep && echo ${v} > node_modules/dep/index.txt`,
         ],
-        [`cp "$SNAP/gen.txt" tree-gen.txt`],
+        [
+          `cp "$SNAP/gen.txt" tree-gen.txt; : > '${started}'; while [ ! -e '${gate}' ]; do sleep 0.02; done`,
+        ],
       )
     const trees = new TreeCache({ root: troot, log: () => {} })
-    let current = repo(`v1`)
+    let variant = `v1`
+    let current = repo(variant)
+    // What a reader of a served tree finds: the output its setup copied, and its dependency (a link into the snapshot).
+    const look = (dir: string) => {
+      const gen = readFileSync(join(dir, `tree-gen.txt`), `utf8`).trim()
+      let nm: string | null = null
+      try {
+        nm = readFileSync(
+          join(dir, `node_modules`, `dep`, `index.txt`),
+          `utf8`,
+        ).trim()
+      } catch {
+        nm = null
+      }
+      return { gen, nm }
+    }
     for (const [i, ev] of h.events.entries()) {
       if (ev === `snap-1` || ev === `snap-2`) {
-        current = repo(ev === `snap-1` ? `v1` : `v2`)
+        variant = ev === `snap-1` ? `v1` : `v2`
+        current = repo(variant)
         await snapshotRepo(current, { cache, force: true, log: () => {} })
       } else if (ev === `unfinish`) rmSync(done, { force: true })
       else if (ev === `remove` || ev === `vanish`) {
@@ -1303,17 +1525,38 @@ async function driveCurrent(
         if (ev === `remove`) rmSync(done, { force: true })
       } else {
         try {
-          const dir = await trees.tree(current, up.c1)
-          const gen = readFileSync(join(dir!, `tree-gen.txt`), `utf8`).trim()
-          let nm: string | null = null
-          try {
-            nm = readFileSync(
-              join(dir!, `node_modules`, `dep`, `index.txt`),
-              `utf8`,
-            ).trim()
-          } catch {
-            nm = null
+          if (ev === `across`) {
+            rmSync(gate)
+            rmSync(started, { force: true })
           }
+          const pending = trees.tree(current, up.c1)
+          // A tree served before the rebuild is read when it is served, as a reader then would.
+          let read: { gen: string; nm: string | null } | undefined
+          if (ev === `across`)
+            try {
+              const build = { settled: false, served: false }
+              pending.then(
+                () => ((build.settled = true), (build.served = true)),
+                () => (build.settled = true),
+              )
+              while (!existsSync(started) && !build.settled)
+                await new Promise((r) => setTimeout(r, 5))
+              if (build.served) read = look((await pending)!)
+              // A refused request rebuilds nothing; a building or served one sees the snapshot rebuilt.
+              if (existsSync(started) || build.served) {
+                variant = variant === `v1` ? `v2` : `v1`
+                current = repo(variant)
+                await snapshotRepo(current, {
+                  cache,
+                  force: true,
+                  log: () => {},
+                })
+              }
+            } finally {
+              writeFileSync(gate, ``)
+            }
+          const dir = await pending
+          const { gen, nm } = read ?? look(dir!)
           let pathId = served.indexOf(dir!)
           if (pathId < 0) pathId = served.push(dir!) - 1
           observe(`event ${i}`, { served: true, pathId, gen, nm })
@@ -1335,8 +1578,8 @@ oracleProperty({
   id: `bench-trees.current`,
   law: {
     statement: `For every tree served, its snapshot is finished, and the tree was built from that snapshot as it is now: a rebuilt snapshot gets new trees, so a tree of an earlier build is never served after a rebuild.`,
-    authority: `README.md, Trees and their node_modules ("A tree is built only from a finished snapshot": a manifest repo's snap.done.json must exist before any tree of it is built or used).`,
-    limits: `One commit; the snapshot's output is one file and one node_modules file, which a tree-setup command copies. Rebuilds use a new output each time, so the two builds differ.`,
+    authority: `README.md, Trees and their node_modules ("A tree is built only from a finished snapshot": a manifest repo's snap.done.json must exist before any tree of it is built or used). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: concurrent snapshot runs on one repo are supported; a tree reader takes no lock, so a tree built while its snapshot is rebuilt is not served for the new build.`,
+    limits: `One commit; the snapshot's output is one file and one node_modules file, which a tree-setup command copies. Rebuilds use a new output each time, so the two builds differ. A rebuild during a tree's build comes after its tree setup copied the snapshot's output; one after a built tree is served comes once it is read.`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
   histories: {
@@ -1754,6 +1997,7 @@ const failureKinds = [
   `git archive`,
   `a tree-setup command`,
   `a file at the tree's path`,
+  `a tree-setup command that removes its own tree`,
 ] as const
 
 oracleProperty({
@@ -1761,7 +2005,7 @@ oracleProperty({
   law: {
     statement: `For every tree that fails to build, the error names the commit and what failed (git archive, or the tree-setup command), carries the underlying tool's own message (git's error, or the command's exit and the end of its output), and no part of the tree is left in the cache.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: every failure names what failed and includes the underlying tool's message.`,
-    limits: `An archive that fails because the clone lost an object of the commit, a tree-setup command that exits 3 after printing, and a file that already holds the tree's path (the rename's own error, which names the path).`,
+    limits: `An archive that fails because the clone lost an object of the commit, a tree-setup command that exits 3 after printing (also one that first removes its own tree), and a file that already holds the tree's path (the link's own error, which names the path).`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
   histories: { enumerated: [...failureKinds] },
@@ -1772,6 +2016,8 @@ oracleProperty({
     try {
       const s = await snapshotOf(root, { nm: true })
       let said = SAID
+      // The archive probe: git's own words, from a command that must fail (an empty message is in every error).
+      let probe: { failed: boolean; said: boolean } | null = null
       if (k === `git archive`) {
         // The clone loses a blob that only c2 holds; git's own words for archiving c2 then, from the same command.
         const blob = git(s.repo.full, [`rev-parse`, `${s.c2}:new/dir/file.txt`])
@@ -1779,7 +2025,7 @@ oracleProperty({
           join(s.repo.full, `.git`, `objects`, blob.slice(0, 2), blob.slice(2)),
           { force: true },
         )
-        said = spawnSync(
+        const r = spawnSync(
           `git`,
           [
             `-C`,
@@ -1791,8 +2037,11 @@ oracleProperty({
             s.c2,
           ],
           { encoding: `utf8` },
-        ).stderr.trim()
+        )
+        said = r.stderr.trim()
+        probe = { failed: r.status !== 0, said: said !== `` }
       }
+      observe(`probe`, probe)
       // What may stay under the tree root: the repo's folder, c1's tree (its path, and the folder that path resolves
       // to) and the file at c2's path.
       let kept: (p: string) => boolean = () => false
@@ -1812,7 +2061,15 @@ oracleProperty({
       const repo =
         k === `a tree-setup command`
           ? { ...s.repo, treeSetup: [`${SAYS}; exit 3`], setupTimeoutSec: 10 }
-          : s.repo
+          : k === `a tree-setup command that removes its own tree`
+            ? {
+                ...s.repo,
+                treeSetup: [
+                  `chmod -R u+w "$TREE"; rm -rf "$TREE"; ${SAYS}; exit 3`,
+                ],
+                setupTimeoutSec: 10,
+              }
+            : s.repo
       try {
         await new TreeCache({ root: s.troot, log: () => {} }).tree(repo, s.c2)
         observe(`error`, null)
@@ -1838,7 +2095,14 @@ oracleProperty({
                 `${SAYS}; exit 3`,
                 SAID,
               ]
-            : [s.c2],
+            : k === `a tree-setup command that removes its own tree`
+              ? [
+                  `tree setup failed in ${s.c2}`,
+                  `exit 3`,
+                  `rm -rf "$TREE"; ${SAYS}; exit 3`,
+                  SAID,
+                ]
+              : [s.c2],
       )
       // Nothing of the failed build is left: no temporary folder, and (for a failed archive or setup) no tree at all.
       observe(
@@ -1849,9 +2113,16 @@ oracleProperty({
       release(root)
     }
   }),
-  check: (_k, trace) => {
+  check: (k, trace) => {
     const t = noThrow(trace, `failure`)
     if (t) return t
+    const probe = differs(
+      `probe`,
+      `failure`,
+      seen(trace, `probe`),
+      k === `git archive` ? { failed: true, said: true } : null,
+    )
+    if (probe) return probe
     const error = (seen(trace, `error`) as string | null) ?? ``
     const missing = (seen(trace, `owed`) as Array<string>).filter(
       (x) => !error.includes(x),

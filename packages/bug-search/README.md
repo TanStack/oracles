@@ -118,12 +118,16 @@ on a mismatch they stop and name the changed, added and removed files.
 
 A tree is built only from a finished snapshot. It is a `git archive` of the
 commit with the snapshot's `node_modules` folders linked in (the root one, and
-one in any folder the tree has, such as `packages/a/node_modules`),
+one in any folder the tree has as a folder of its own, such as
+`packages/a/node_modules`; a `node_modules` that is a link to a folder counts),
 read-only once built. A link of the snapshot's `node_modules` into its own
 source, such as a workspace package (`node_modules/a -> ../packages/a`),
 points at the same path in the tree, so code that imports `a` by name runs
 the tree's `packages/a`. A tree is built in a folder of its own, where its
 `treeSetup` runs with `$TREE` naming it, and published by a link at `<sha>`.
+A link whose folder is gone (deleted by hand) is replaced by the next build.
+A tree built while its snapshot is rebuilt (`snapshot --force` at the same
+time) is not served: the tree is built again for the new build.
 
 ## prefix
 

@@ -19,9 +19,11 @@
  */
 import { createHash } from 'node:crypto'
 import {
+  lstatSync,
   mkdirSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
 } from 'node:fs'
@@ -50,6 +52,15 @@ export interface TreeCacheOptions {
 }
 
 let buildCounter = 0
+
+/** The entry at a path, a link not followed, or undefined when there is none. */
+function entryAt(path: string) {
+  try {
+    return lstatSync(path)
+  } catch {
+    return undefined
+  }
+}
 
 /** The seal of the repo's finished snapshot. A tree is built only from one, and served only while it holds. */
 function finishedSeal(repo: Repo): string {
@@ -147,11 +158,17 @@ export function depsPlan(
   return plan
 }
 
-/** The snapshot's node_modules folders and its workspace links (see `SnapshotDeps`), read from disk. */
+/**
+ * The snapshot's node_modules folders and its workspace links (see `SnapshotDeps`), read from disk. A node_modules
+ * that is a link to a folder (a setup that links its dependencies in) is a node_modules folder too, and where it
+ * resolves is inside it, not the snapshot's own source. Only real folders are walked, so a link loop is not.
+ */
 function scanDeps(snap: string): SnapshotDeps {
   const real = realpathSync(snap)
   const deps: SnapshotDeps = { folders: [], workspace: [] }
   const rel = (p: string) => relative(real, p).split(sep).join(`/`)
+  const homes: Array<string> = []
+  const links: Array<readonly [string, string]> = []
   const walkDeps = (dir: string) => {
     for (const e of readdirSync(join(snap, dir), { withFileTypes: true })) {
       const p = `${dir}/${e.name}`
@@ -163,25 +180,31 @@ function scanDeps(snap: string): SnapshotDeps {
         } catch {
           continue
         }
-        // The snapshot's root counts too: a package's link to itself (`node_modules/<root> -> ..`).
-        const inside = to === real || to.startsWith(`${real}${sep}`)
-        if (inside && !rel(to).split(`/`).includes(`node_modules`))
-          deps.workspace.push([p, rel(to)])
+        links.push([p, to])
       }
     }
   }
   const walk = (dir: string) => {
     for (const e of readdirSync(join(snap, dir), { withFileTypes: true })) {
-      if (!e.isDirectory()) continue
       const p = dir ? `${dir}/${e.name}` : e.name
-      if (e.name !== `node_modules`) walk(p)
-      else {
+      if (e.name === `node_modules` && isDir(join(snap, p))) {
         deps.folders.push(p)
+        homes.push(realpathSync(join(snap, p)))
         walkDeps(p)
-      }
+      } else if (e.isDirectory()) walk(p)
     }
   }
   walk(``)
+  const within = (to: string, home: string) =>
+    to === home || to.startsWith(`${home}${sep}`)
+  for (const [p, to] of links)
+    // The snapshot's root counts too: a package's link to itself (`node_modules/<root> -> ..`).
+    if (
+      within(to, real) &&
+      !rel(to).split(`/`).includes(`node_modules`) &&
+      !homes.some((h) => within(to, h))
+    )
+      deps.workspace.push([p, rel(to)])
   return deps
 }
 
@@ -204,11 +227,15 @@ export function snapshotDeps(snap: string, seal: string): SnapshotDeps {
  * tree (see `depsPlan`); a node_modules folder the commit tracks gives way.
  */
 export function linkDeps(snap: string, tree: string, deps: SnapshotDeps): void {
-  const plan = depsPlan(
-    deps,
-    (d) => readdirSync(join(snap, d)),
-    (d) => isDir(join(tree, d)),
-  )
+  // A folder of the tree's own: every step from the tree's root a real folder, not a link the commit archived.
+  const own = (d: string) =>
+    d
+      .split(`/`)
+      .every(
+        (_, i, parts) =>
+          entryAt(join(tree, ...parts.slice(0, i + 1)))?.isDirectory() === true,
+      )
+  const plan = depsPlan(deps, (d) => readdirSync(join(snap, d)), own)
   for (const f of plan.folders)
     rmSync(join(tree, f), { recursive: true, force: true })
   for (const f of plan.whole) symlinkSync(join(snap, f), join(tree, f))
@@ -227,15 +254,22 @@ export class TreeCache implements TreeSource {
   /**
    * The tree at `rev`: refused unless the snapshot is finished; null when
    * `rev` names no commit; served when built for the snapshot as it is now,
-   * else built.
+   * else built. The snapshot can be rebuilt while this runs (a concurrent
+   * `snapshot --force` takes no tree's lock): its seal is read again before a
+   * tree is served, and a moved seal starts over under the new one (a tree
+   * built for the old seal stays in that seal's folder, which is never served
+   * again).
    */
   async tree(repo: Repo, rev: string): Promise<string | null> {
-    const seal = finishedSeal(repo)
-    const sha = await revParse(repo.full, rev)
-    if (!sha) return null
-    const dir = join(treeRepoDir(this.o.root, repo, seal), sha)
-    if (isDir(dir)) return dir
-    return this.build(repo, sha, dir, seal)
+    for (;;) {
+      const seal = finishedSeal(repo)
+      const sha = await revParse(repo.full, rev)
+      if (!sha) return null
+      const dir = join(treeRepoDir(this.o.root, repo, seal), sha)
+      if (!isDir(dir)) await this.build(repo, sha, dir, seal)
+      // Served only while its build is the snapshot's: a rebuild during the build (or the lookup) starts over.
+      if (finishedSeal(repo) === seal) return dir
+    }
   }
 
   private async build(
@@ -243,7 +277,7 @@ export class TreeCache implements TreeSource {
     sha: string,
     dir: string,
     seal: string,
-  ): Promise<string> {
+  ): Promise<void> {
     mkdirSync(dirname(dir), { recursive: true })
     const home = `${dir}.b-${process.pid}-${++buildCounter}`
     mkdirSync(home)
@@ -266,11 +300,14 @@ export class TreeCache implements TreeSource {
       try {
         symlinkSync(home, dir)
       } catch (e) {
-        // Another builder published the same tree first.
-        if (!isDir(dir)) throw e
-        remove(home)
+        // Another builder published the same tree first: serve its tree.
+        if (isDir(dir)) remove(home)
+        // A link left with no tree behind it (its folder deleted): this build takes its place, at once.
+        else if (lstatSync(dir).isSymbolicLink()) {
+          symlinkSync(home, `${home}.link`)
+          renameSync(`${home}.link`, dir)
+        } else throw e
       }
-      return dir
     } catch (e) {
       remove(home)
       throw e
@@ -278,8 +315,9 @@ export class TreeCache implements TreeSource {
   }
 }
 
-/** Removes a build's folder, read-only or not. */
+/** Removes a build's folder, read-only or not; one already gone (a tree setup that removed it) is left so. */
 function remove(path: string): void {
+  if (!entryAt(path)) return
   makeWritable(path)
   rmSync(path, { recursive: true })
 }
