@@ -210,7 +210,10 @@ whatever the names hold, unless two tests' names join the same. The runner
 drops the `ORACLE_` variables of its own environment, so a job runs with its
 own selection only.
 
-**Time limits.** One oracle test may run `--timeout-s`. A batch of runs stops
+**Time limits.** One oracle test may run `--timeout-s`. Today that holds for
+plain vitest tests only: an `oracleProperty` unit keeps its own limit (120 s
+unless the property sets one) until the framework lets a runner cap it
+(TanStack/oracles#317); the stall limit below still stops its batch. A batch of runs stops
 only when no test has ended for `--timeout-s` plus 60 seconds, so a long batch
 that keeps making progress runs to its end, and output alone (a stalled import
 that keeps printing) keeps no batch alive; its own workers are then stopped.
