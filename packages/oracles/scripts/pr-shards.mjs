@@ -509,6 +509,7 @@ export const partitions = {
         `a .cjs config that calls require`,
         `a config whose plugin loads test files with a sync read`,
         `a config whose test root is above the package`,
+        `a copy at 99% of its call budget finishes, not a backstop gap`,
         `a copy beside the runner's pending timer`,
         `a copy waiting on a timer`,
         `a daemon check with the default output directory, unsupervised`,

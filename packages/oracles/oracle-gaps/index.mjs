@@ -90,7 +90,8 @@
 //     [--first-limit <ms>]    (retired: checked and noted, no effect)
 //     [--mutant-limit <ms>]   (retired: checked and noted, no effect)
 //     [--test-timeout <ms>]   (Vitest's per-test limit, also bounding hooks
-//                              and teardown; default 65000)
+//                              and teardown; past it a copy is a gap, so raise
+//                              it for heavy tests; default 65000)
 //     [--sample <n>]          (a fixed-seed sample of n mutants per source;
 //                              the report marks the run as partial)
 //     [--contexts <n>]        (warm contexts, one worker each; default

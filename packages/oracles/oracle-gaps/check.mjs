@@ -138,11 +138,6 @@ function earlyVerdictsOf(capture, belongs = () => true) {
 // in one test before it counts as a loop that never ends. A file's budget is
 // a hundred times the most calls any of its unmutated tests made, if more.
 const CALL_FLOOR = 100_000
-// The backstop's per-site allowance, in ms: the worst measured cost of one counted
-// site evaluation on CI's slowest runner (63 ns, Windows, 2026-11-23; the B2
-// per-call diagnostic) times a margin of 3, rounded up. It prices the call budget's
-// work above CALL_FLOOR (see `limitFor`).
-const SITE_BACKSTOP_MS = 0.0002
 // The least work (site evaluations) a mutant's copies may do together: the
 // larger of this and ten times their owner files' unmutated work (`workBudgetOf`).
 // It is the call floor: two copies that each stay inside their own call budget
@@ -2167,23 +2162,26 @@ export default async (env) => {
     // detect anything, and it may read source text that instrumentation
     // changes. Each file's unmutated duration sets a mutant run's time limit.
     const fileSeconds = new Map()
-    // A copy's wall-clock backstop reports a gap and never decides a kill, and no
-    // legal copy reaches it (M, 2026-11-23, "Backstops are fine, set high"). Its
-    // derivation (B2): the base, `--hang-limit` (args.mjs BACKSTOP_BASE_MS, 60 s),
-    // is the fixed allowance for a copy's start and its non-site waits, three times
-    // the longest legal wait the suite draws (16 s), rounded up. The file's unmutated
-    // seconds add three each, as a copy replays the file's waits and work. Its call
-    // budget above CALL_FLOOR adds SITE_BACKSTOP_MS per site, measured on CI. At
-    // CALL_FLOOR that term is 20 ms, so the base is the whole backstop for a
-    // small file. Its budget is computed before any copy runs (`callBudgetFor`).
     // The most mutation-helper calls a file's unmutated tests made (filled once
     // the baseline has run, below): the call budget is a hundred times this.
     const mostCalls = new Map()
+    const callBudgetFor = (file) =>
+      Math.max(CALL_FLOOR, 100 * (mostCalls.get(file) ?? 0))
+    // A copy's wall-clock backstop reports a gap and never decides a kill, and no
+    // legal copy reaches it (M, 2026-11-23, "Backstops are fine, set high"). Its
+    // limit is the base, `--hang-limit` (args.mjs BACKSTOP_BASE_MS, 60 s), plus
+    // three times the most time a legal copy can take: the file's unmutated seconds
+    // scaled by the copy's call budget over its unmutated calls, with the calls
+    // floored at CALL_FLOOR (C 2026-11-30, "The backstop's margin is 3x over the
+    // legal maximum"). The floor bounds the scale at 100 for a file with few calls,
+    // whose time is mostly test overhead; a copy whose calls cost much more than the
+    // file's measured per-call time becomes a gap. Mutant copies have this one
+    // backstop. Vitest's per-test limit stays at its default (M 2026-11-30).
     const limitFor = (file) =>
       options.hangLimit +
-      3000 * (fileSeconds.get(file) ?? 10) +
-      SITE_BACKSTOP_MS *
-        Math.max(0, 100 * (mostCalls.get(file) ?? 0) - CALL_FLOOR)
+      3000 *
+        (fileSeconds.get(file) ?? 10) *
+        (callBudgetFor(file) / Math.max(mostCalls.get(file) ?? 0, CALL_FLOOR))
     // A mutant's work budget (maintainer disposition G1, option A): the larger of
     // WORK_FLOOR and ten times its owner files' unmutated work, in site
     // evaluations, each file counted by its most-working unmutated test.
@@ -2499,8 +2497,6 @@ export default async (env) => {
             fileOf(key),
             Math.max(mostCalls.get(fileOf(key)) ?? 0, row.calls ?? 0),
           )
-    const callBudgetFor = (file) =>
-      Math.max(CALL_FLOOR, 100 * (mostCalls.get(file) ?? 0))
     // Count-only kills (M, 2026-11-16; v21.1 R19a): a spin kills only when the
     // count that decided it could not follow the clock at all, that is, when
     // its test's unmutated runs agreed, read no clock and made equal counts

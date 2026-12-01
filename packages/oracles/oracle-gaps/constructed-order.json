@@ -127,6 +127,7 @@
     "a flaky test's verdict before a no-progress cut kills nothing",
     "a judging test's verdict before a backstop cut kills",
     "a judging test's verdict before a clocked count cut kills",
-    "a non-judging property test's later run spins into bounded work"
+    "a non-judging property test's later run spins into bounded work",
+    "a copy at 99% of its call budget finishes, not a backstop gap"
   ]
 }

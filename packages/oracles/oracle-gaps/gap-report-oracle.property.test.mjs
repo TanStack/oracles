@@ -144,8 +144,8 @@
  *    an outcome (deterministic cuts, option A, 2026-11-14): a copy runs to its
  *    end, or is cut by its call count (a spin past its call budget), by its
  *    state (no progress: idle, with no timer due in its horizon), or by the
- *    backstop (`--hang-limit`, 60 s by default, plus 3 s per second of its
- *    file's unmutated time), which reports a gap. A spin or no-progress cut
+ *    backstop (`--hang-limit`, 60 s by default, plus three times a legal copy's
+ *    maximum time, C 2026-11-30), which reports a gap. A spin or no-progress cut
  *    ends only its own copy, charged nothing, and the next owner's copy still
  *    runs; a backstop cut ends the mutant's later copies. A kill in another
  *    owner still decides (a kill outranks a timeout), and failing that the
@@ -3761,6 +3761,15 @@ async function driver(plan, observe) {
       states.add(
         `a heavy clocked test's copy past the call floor killed by its law`,
       )
+    // A copy at 99% of its call budget that does its work (`callWork`) and
+    // finishes: it survives, and is not a backstop gap (C 2026-11-30).
+    if (
+      plan.history.tests.some((t) => t.callWork > 0 && t.loops > 0) &&
+      cli.report?.results?.some((r) => r.outcome === `survived`)
+    )
+      states.add(
+        `a copy at 99% of its call budget finishes, not a backstop gap`,
+      )
     // Two owners that each make 30,000 extra calls, the first of them clocked:
     // only the second's count is charged, which stays inside the work budget,
     // so the mutant is judged by its owners' laws, and neither judges.
@@ -7152,6 +7161,9 @@ const required = [
   `a mutant that changes a value only at load killed`,
   `a module data mutant judged past nondeterministic plan tests`,
   `a module data mutant whose owner file holds no plan test`,
+  // Reached only by its own constructed history: a copy at 99% of its call
+  // budget with real work per call, which the backstop must not cut (C 2026-11-30).
+  `a copy at 99% of its call budget finishes, not a backstop gap`,
   `a mutant that changes no value judged without a run`,
   `a boolean flip killed`,
   `a value-position call killed`,
@@ -7394,6 +7406,9 @@ const separate = [
   `a hang in a file whose test did a short read killed by no progress`,
   `a spin after a short async read is indeterminate`,
   `an authored mutant killed by its spin`,
+  // Reached only by its own constructed history: a copy at 99% of its call
+  // budget with real work per call, which the backstop must not cut (C 2026-11-30).
+  `a copy at 99% of its call budget finishes, not a backstop gap`,
   // The config and contexts states have constructed histories of their own.
   `a config that --config names ran`,
   ...Object.values(testRootStates),
@@ -7465,6 +7480,9 @@ const constructedOnly = [
   `a probe branch's work under a generated test's bound judged nothing`,
   `a module data mutant judged past nondeterministic plan tests`,
   `a module data mutant whose owner file holds no plan test`,
+  // Only its own constructed history sets the fixed CPU work per call
+  // (`callWork`), which the generator never draws (C 2026-11-30).
+  `a copy at 99% of its call budget finishes, not a backstop gap`,
 ]
 // The stop-specific states of `every outcome class`, split between its two halves.
 // The SIGTERM state is declared on POSIX only (posixStops), so only there is it named.
@@ -13196,6 +13214,40 @@ oracleProperty({
           hangMs: null,
           heavy: 10000,
         }),
+      },
+      // A legal copy that works near its call budget (M 2026-11-23, "Backstops are
+      // fine, set high"; C 2026-11-30, "The backstop's margin is 3x"). The owner's
+      // unmutated run makes HEAVY_CALLS calls of `until`, about 110,000 sites (so
+      // its budget is 100 times that, G6). Where its output differs, the copy makes
+      // 98 times HEAVY_CALLS more calls, so it does 99% of its call budget. Each
+      // call also costs `callWork` of CPU in the test's own code, so the copy
+      // takes seconds and the unmutated run takes real time too (the baseline
+      // measures it). Its hang limit is 500 ms, which the old formula (base, plus
+      // 3 s per second of the file, plus 0.2 us per budgeted site) cuts, but the
+      // copy is legal: it must finish and survive, not time out. The test judges
+      // nothing.
+      {
+        name: `a copy at 99% of its call budget finishes, not a backstop gap`,
+        enters: [
+          `a copy at 99% of its call budget finishes, not a backstop gap`,
+        ],
+        build: (generated) => {
+          const history = soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              loops: 980_000,
+              callWork: 20_000,
+            },
+          ])
+          return {
+            ...history,
+            functions: [[{ kind: `until`, quote: `'` }]],
+            heavy: HEAVY_CALLS,
+            hangMs: 500,
+          }
+        },
       },
       // A failing law in file a, which owns no function: file b owns the one
       // function and judges its mutant, so a's failing law is no owner's

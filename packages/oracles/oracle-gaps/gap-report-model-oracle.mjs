@@ -131,7 +131,8 @@ const TOP_LOOP = `<module>@..gen`
 const caseless = existsSync(fileURLToPath(import.meta.url).toUpperCase())
 // The backstop base that the driver passes (`--hang-limit`), the production
 // default (args.mjs BACKSTOP_BASE_MS, derived at check.mjs `limitFor`): a copy
-// that runs past it, plus three seconds per second of its file's time, is cut.
+// that runs past it, plus three times the most time a legal copy can take (C
+// 2026-11-30: the file's time scaled by its call budget over its calls), is cut.
 // No legal history ends at it (M, 2026-11-23, "Backstops are fine, set high").
 const FULL_LIMIT_MS = 60000
 // How long a slow test waits, in real milliseconds, where its output differs.
@@ -160,7 +161,8 @@ const legalWaitOf = (test) =>
   )
 /**
  * A history's backstop, `--hang-limit` (M 2026-11-23, "Backstops are fine, set
- * high"; check.mjs `limitFor` adds three seconds per second of the file's time).
+ * high"; check.mjs `limitFor` adds three times a legal copy's maximum time, C
+ * 2026-11-30). Only a witness that sets it (`hangMs`) runs the derived limit.
  * It is three times the history's longest legal wait, and at least the floor.
  * Then every legal wait is due inside a copy's idle horizon, so no legal copy
  * reaches the backstop, and a mutant hang that keeps a test-owned timer alive
@@ -547,6 +549,11 @@ const testCase = fc.record({
   // would shift every later field's draws and the fixed seed's histories, a
   // change that needs its own maintainer decision.
   caughtVerdict: fc.constant(false),
+  // Fixed CPU work per call (`callWork`, `perCall`): time a call costs with no
+  // instrumented site, so a constructed copy can take real time near its call
+  // budget (C 2026-11-30). It reads no clock. Only a constructed history sets
+  // it, so it is a constant, as `caughtVerdict` is.
+  callWork: fc.constant(0),
 })
 // Law 9's edits. Each content edit changes what some evidence depends on:
 // a test file, a source statement, the source's line numbers, an owns list,
@@ -1350,13 +1357,16 @@ const takenBack = (t) => ({
   // A constructed test may leave a drawn field out, or set a wait the draw
   // does not hold (#131's 10 s wait): it holds the neutral value.
   slowMs: SLOW_WAITS.includes(t.slowMs) ? t.slowMs : SLOW_MS,
-  loops: t.loops ?? 0,
+  // A constructed loop count the draw does not hold (the copy's 980,000 calls
+  // of the budget witness, C 2026-11-30) holds the neutral value.
+  loops: [0, 19_999, 30_000].includes(t.loops ?? 0) ? (t.loops ?? 0) : 0,
   pulse: t.pulse ?? false,
   timerWait: t.timerWait
     ? { waitMs: t.timerWait.waitMs, unref: t.timerWait.unref === true }
     : null,
   pendingIo: null,
   caughtVerdict: false,
+  callWork: 0,
 })
 // The neutral value of each constructed-only field: a drawn record holds it,
 // and the take-back maps a constructed history back to it.
@@ -5136,6 +5146,15 @@ const waitsIn = (plan, t) =>
 // production on its own input, once per run (a test.prop runs its body many
 // times, and the shared-state witness calls it only after another test, so
 // neither is heavy).
+// One call of a test's `callWork` (C 2026-11-30 "The backstop's margin"): a
+// counted loop of fixed iterations, in the test's own code, which the mutation
+// helper does not instrument, so a call costs time and adds no site. Its sum
+// is stored on globalThis so the loop is not optimised away. A test with no
+// `callWork` emits its call unchanged.
+const perCall = (t, call) =>
+  t.callWork > 0
+    ? `{ let w = 0; for (let j = 0; j < ${t.callWork}; j += 1) w = (w + j) | 0; Reflect.set(globalThis, '__oracleWork', w); ${call} }`
+    : call
 const heavyIn = (t) =>
   Boolean(t.heavy) && !t.judgesShared && !t.readsShared && !t.asProp
 
@@ -6385,7 +6404,7 @@ function oracleTestFile(plan, file) {
         // A heavy test's calls before its own (`heavy`), in every run.
         ...(heavyIn(t)
           ? [
-              `    for (let h${i} = 0; h${i} < ${t.heavy}; h${i} += 1) ${callFor(t.fn)}(${part.input}, [])`,
+              `    for (let h${i} = 0; h${i} < ${t.heavy}; h${i} += 1) ${perCall(t, `${callFor(t.fn)}(${part.input}, [])`)}`,
             ]
           : []),
         `    const ${out}: Array<string> = []`,
@@ -6458,7 +6477,7 @@ function oracleTestFile(plan, file) {
         // counts it.
         ...(t.loops
           ? [
-              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) for (let k${i} = 0; k${i} < ${t.loops}; k${i} += 1) ${callFor(t.fn)}(${part.input}, [])`,
+              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) for (let k${i} = 0; k${i} < ${t.loops}; k${i} += 1) ${perCall(t, `${callFor(t.fn)}(${part.input}, [])`)}`,
             ]
           : []),
         // A test that reads the clock only after its work (`after`), in every

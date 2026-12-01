@@ -42,10 +42,11 @@ const DRAWS = 500
 // drawn, and their draws shifted the later fields' lines (recorded anew). A
 // test's record hashes without the constructed fields, and each one is
 // recorded as its own line after the others, with its neutral value checked.
-const CONSTRUCTED_TEST_FIELDS = [`pendingIo`, `caughtVerdict`]
+const CONSTRUCTED_TEST_FIELDS = [`pendingIo`, `caughtVerdict`, `callWork`]
 const NEUTRAL_TEST_VALUES: Record<string, unknown> = {
   pendingIo: null,
   caughtVerdict: false,
+  callWork: 0,
 }
 type Sample = Record<string, unknown>
 
