@@ -10,13 +10,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { realPathOf } from './paths.mjs'
+import { realPathOf, writeWhole } from './paths.mjs'
 import { join } from 'node:path'
 
 // A package's key: its real path, which names the repository checkout too.
@@ -71,79 +69,28 @@ export function memoryStore() {
 
 // SQLite, built into Node since 22.13 and 23.4 (`node:sqlite`). On an older
 // Node the daemon keeps its units in files instead (`fileStore`).
-let sqlite
-try {
-  sqlite = await import(`node:sqlite`)
-} catch {
-  sqlite = undefined
-}
+const sqlite = await import(`node:sqlite`).catch(() => undefined)
 // How long an unused unit is kept before a flush prunes it: a unit no check
 // looked up for two weeks is from a CLI, config, or seed that has gone.
 const KEEP_MS = 14 * 24 * 60 * 60_000
 
 /**
- * A store in `<dir>/evidence.sqlite`: one row per unit id, holding the id's
- * versions as JSON and when a check last used it. One JSON file for the
- * whole store failed once it passed V8's string limit of about 512 MB,
- * which a package with one large oracle file reaches in two checks (issue
- * #179): a unit keeps every capture row of its run, about 4 MB for a file of
- * 800 tests. A unit is read when a check first looks it up and kept in
- * memory from then on, so a daemon that starts reads nothing it is not
- * asked for. `put` changes a unit in memory and marks it; `flush` writes the
- * marked units and the use times in one transaction, and prunes the units
- * no check used for KEEP_MS, so the store does not grow without bound. The
- * daemon flushes after each check and on close. A database that does not
- * open (a store the OS cleaned half-way) is removed and started again: the
- * store is a cache, never the record. The earlier single file,
- * `evidence.json`, is removed when found: its units were keyed by a CLI
- * whose code this change replaced, so none would be reused. Without
- * `node:sqlite`, the store is one JSON file per unit (`fileStore`).
+ * The cache every backend shares: units by id, read from the backend when a
+ * check first looks them up and kept in memory from then on, so a daemon that
+ * starts reads nothing it is not asked for. `put` changes a unit in memory
+ * and marks it; `flush` gives the backend the marked units and the ids a
+ * check used since the last flush (found in memory or loaded), so the
+ * backend can keep use times for pruning; `close` flushes, then releases the
+ * backend whatever the flush did, so a daemon that cannot write its last
+ * check still releases its lock.
  */
-export async function diskStore(dir) {
-  mkdirSync(dir, { recursive: true })
-  rmSync(join(dir, `evidence.json`), { force: true })
-  if (!sqlite) return fileStore(dir)
-  const file = join(dir, `evidence.sqlite`)
-  const open = () => {
-    const db = new sqlite.DatabaseSync(file)
-    db.exec(`PRAGMA journal_mode = WAL`)
-    db.exec(`PRAGMA synchronous = NORMAL`)
-    db.exec(
-      `CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY, variants TEXT NOT NULL, used_at INTEGER NOT NULL)`,
-    )
-    return db
-  }
-  let db
-  try {
-    db = open()
-  } catch {
-    for (const suffix of [``, `-wal`, `-shm`])
-      rmSync(`${file}${suffix}`, { force: true })
-    db = open()
-  }
-  const select = db.prepare(`SELECT variants FROM units WHERE id = ?`)
-  const upsert = db.prepare(
-    `INSERT INTO units (id, variants, used_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET variants = excluded.variants, used_at = excluded.used_at`,
-  )
-  const touch = db.prepare(`UPDATE units SET used_at = ? WHERE id = ?`)
-  const prune = db.prepare(`DELETE FROM units WHERE used_at < ?`)
+function cachedStore({ load, save, release = () => {} }) {
   const rows = new Map()
   const dirty = new Set()
-  // The ids a check looked up and found, whose use time the flush records.
   const used = new Set()
   const read = (id) => {
-    if (rows.has(id)) return rows.get(id)
-    let row
-    try {
-      const found = select.get(id)
-      row =
-        found === undefined
-          ? undefined
-          : { id, variants: JSON.parse(found.variants) }
-    } catch {
-      row = undefined
-    }
-    rows.set(id, row)
+    if (!rows.has(id)) rows.set(id, load(id))
+    const row = rows.get(id)
     if (row) used.add(id)
     return row
   }
@@ -155,71 +102,154 @@ export async function diskStore(dir) {
     },
     async flush() {
       if (dirty.size === 0 && used.size === 0) return
-      const now = Date.now()
-      db.exec(`BEGIN`)
-      try {
-        for (const id of dirty)
-          upsert.run(id, JSON.stringify(rows.get(id).variants), now)
-        for (const id of used) if (!dirty.has(id)) touch.run(now, id)
-        prune.run(now - KEEP_MS)
-        db.exec(`COMMIT`)
-      } catch (error) {
-        db.exec(`ROLLBACK`)
-        throw error
-      }
+      save(
+        [...dirty].map((id) => rows.get(id)),
+        [...used].filter((id) => !dirty.has(id)),
+      )
       dirty.clear()
       used.clear()
     },
     async close() {
-      await this.flush()
-      db.close()
+      try {
+        await this.flush()
+      } finally {
+        release()
+      }
     },
   }
 }
 
 /**
- * The store on a Node without `node:sqlite`: one file per unit id under
- * `<dir>/evidence/`, each holding the id's versions, read on first lookup
- * and written whole, through a temporary file and a rename, when marked.
+ * A store in `<dir>/evidence.sqlite`: one row per unit id, holding when a
+ * check last used it and its versions as JSON. One JSON file for the whole
+ * store failed once it passed V8's string limit of about 512 MB, which a
+ * package with one large oracle file reaches in two checks (issue #179): a
+ * unit keeps every capture row of its run, about 4 MB for a file of 800
+ * tests. A flush is one transaction: the changed units, the use times of the
+ * reused ones, the deletion of every unit no check used for `keepMs`, and a
+ * vacuum of the pages they freed, so the store does not grow without bound. The store is a cache, never the
+ * record: a file that is not a database, or is corrupt, is removed and
+ * started again, and a state directory the OS cleaned while the store was
+ * open is made again at the next flush (an open handle would otherwise write
+ * to an unlinked file). Any other error is the environment's and is thrown.
+ * The earlier single file, `evidence.json`, is removed when found: its units
+ * were keyed by a CLI whose code this change replaced, so none would be
+ * reused. Without `node:sqlite`, the store is one JSON file per unit
+ * (`fileStore`). `keepMs` and `now` are knobs for the store's own test.
  */
-function fileStore(dir) {
+export async function diskStore(
+  dir,
+  { keepMs = KEEP_MS, now = Date.now } = {},
+) {
+  mkdirSync(dir, { recursive: true })
+  rmSync(join(dir, `evidence.json`), { force: true })
+  if (!sqlite) return fileStore(dir)
+  const file = join(dir, `evidence.sqlite`)
+  // SQLite's result codes for a file that is not a database, or is corrupt.
+  const NOT_A_DATABASE = [11, 26]
+  const open = () => {
+    const db = new sqlite.DatabaseSync(file)
+    try {
+      db.exec(`PRAGMA journal_mode = WAL`)
+      db.exec(`PRAGMA synchronous = NORMAL`)
+      // Set before the first table, so a replaced unit's pages are returned
+      // to the file by the vacuum step of each flush.
+      db.exec(`PRAGMA auto_vacuum = INCREMENTAL`)
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY, used_at INTEGER NOT NULL, variants TEXT NOT NULL)`,
+      )
+      db.exec(`CREATE INDEX IF NOT EXISTS units_used_at ON units (used_at)`)
+    } catch (error) {
+      db.close()
+      throw error
+    }
+    return db
+  }
+  let db
+  let statements
+  const start = () => {
+    try {
+      db = open()
+    } catch (error) {
+      if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
+      for (const suffix of [``, `-wal`, `-shm`])
+        rmSync(`${file}${suffix}`, { force: true })
+      db = open()
+    }
+    statements = {
+      select: db.prepare(`SELECT variants FROM units WHERE id = ?`),
+      upsert: db.prepare(
+        `INSERT OR REPLACE INTO units (id, used_at, variants) VALUES (?, ?, ?)`,
+      ),
+      touch: db.prepare(`UPDATE units SET used_at = ? WHERE id = ?`),
+      prune: db.prepare(`DELETE FROM units WHERE used_at < ?`),
+    }
+  }
+  start()
+  return cachedStore({
+    load(id) {
+      try {
+        const found = statements.select.get(id)
+        return found === undefined
+          ? undefined
+          : { id, variants: JSON.parse(found.variants) }
+      } catch {
+        return undefined
+      }
+    },
+    save(changed, reused) {
+      if (!existsSync(file)) {
+        db.close()
+        mkdirSync(dir, { recursive: true })
+        start()
+      }
+      const at = now()
+      db.exec(`BEGIN`)
+      try {
+        for (const row of changed)
+          statements.upsert.run(row.id, at, JSON.stringify(row.variants))
+        for (const id of reused) statements.touch.run(at, id)
+        statements.prune.run(at - keepMs)
+        db.exec(`COMMIT`)
+      } catch (error) {
+        db.exec(`ROLLBACK`)
+        throw error
+      }
+      // The pages that replaced and pruned units left free go back to the
+      // file system, so the store does not grow with every check.
+      db.exec(`PRAGMA incremental_vacuum`)
+    },
+    release: () => db.close(),
+  })
+}
+
+/** A unit file's row, or undefined for one that is missing or does not parse. */
+const readUnit = (path) => {
+  try {
+    return JSON.parse(readFileSync(path, `utf8`))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The store on a Node without `node:sqlite`: one file per unit id under
+ * `<dir>/evidence/`, each holding the id's versions and written whole
+ * (paths.mjs). It prunes nothing: the OS cleans the temp directory that
+ * holds it. Exported for the store's own test; the daemon opens `diskStore`.
+ */
+export function fileStore(dir) {
   const units = join(dir, `evidence`)
   mkdirSync(units, { recursive: true })
   const fileOf = (id) => join(units, `${id}.json`)
-  const rows = new Map()
-  const dirty = new Set()
-  const read = (id) => {
-    if (rows.has(id)) return rows.get(id)
-    let row
-    try {
-      row = JSON.parse(readFileSync(fileOf(id), `utf8`))
-    } catch {
-      row = undefined
-    }
-    rows.set(id, row)
-    return row
-  }
-  return {
-    get: read,
-    put(id, variant) {
-      rows.set(id, { id, variants: withVersion(read(id), variant) })
-      dirty.add(id)
-    },
-    async flush() {
-      if (dirty.size === 0) return
+  return cachedStore({
+    load: (id) => readUnit(fileOf(id)),
+    save(changed) {
       // The OS may have cleaned the temp directory that holds the store.
       mkdirSync(units, { recursive: true })
-      for (const id of dirty) {
-        const temporary = `${fileOf(id)}.${process.pid}.tmp`
-        writeFileSync(temporary, JSON.stringify(rows.get(id)))
-        renameSync(temporary, fileOf(id))
-      }
-      dirty.clear()
+      for (const row of changed) writeWhole(fileOf(row.id), JSON.stringify(row))
     },
-    async close() {
-      await this.flush()
-    },
-  }
+  })
 }
 
 /**
@@ -244,11 +274,5 @@ export function storedUnits(dir) {
   if (!existsSync(units)) return []
   return readdirSync(units)
     .filter((name) => name.endsWith(`.json`))
-    .flatMap((name) => {
-      try {
-        return [JSON.parse(readFileSync(join(units, name), `utf8`))]
-      } catch {
-        return []
-      }
-    })
+    .flatMap((name) => readUnit(join(units, name)) ?? [])
 }

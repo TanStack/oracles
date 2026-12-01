@@ -6,7 +6,7 @@
 // oracle checks it in-process.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { packagePath } from './args.mjs'
 import { posix, relativeWithin } from './paths.mjs'
 import { Refusal } from './ending.mjs'
@@ -20,23 +20,24 @@ import { instrument } from './schemata.mjs'
  */
 export const isRunnerCopy = (path) => basename(path).startsWith(`.oracle-gaps-`)
 
-// One compiler host per TypeScript copy. Every file it parses is kept with
-// the text it parsed: the declarations under node_modules, such as the
-// standard library's, for good, and a package's own file until its text
-// changes. A later program then reuses the parsed and bound file instead of
-// parsing it again, which makes each later program several times faster to
-// build; through the daemon, a check after an edit parses only the files the
-// edit touched. The last program of each package is kept too (`programs`),
-// so TypeScript can reuse its structure where the imports are unchanged.
+// One compiler host per TypeScript copy, and the last analysis of each
+// package. The host keeps every file it parsed: the declarations under
+// node_modules, such as the standard library's, until the package's
+// dependencies change, and a package's own file until its text changes or
+// a program no longer holds it. A later program then reuses the parsed and
+// bound file instead of parsing it again, which makes each later program
+// several times faster to build; through the daemon, a check after an edit
+// parses only the files the edit touched. The last analysis keeps the
+// package's program, for TypeScript to reuse its structure from, and the
+// ownership read from it, with the key of what it was read from: the `owns`
+// declarations, the text of every package file in the program, and the
+// package's manifest and lockfile. Resolving the reference trees through the
+// type checker is the analysis's cost (27 s on TanStack DB's `db` package,
+// where the program itself builds in 0.3 s), and an edit to a test file
+// changes none of those inputs. The ownership closes over its program, so
+// one program per package stays in memory, never two.
 const hosts = new WeakMap()
-const programs = new WeakMap()
-// The last ownership of each package, with the key of what it was read
-// from: the `owns` declarations and the text of every package file in the
-// program. Resolving the reference trees through the type checker is the
-// analysis's cost (27 s on TanStack DB's `db` package, where the program
-// itself builds in 0.3 s), and an edit to a test file changes none of its
-// inputs: only the production sources and the declarations do.
-const ownerships = new WeakMap()
+const analyses = new WeakMap()
 const compilerOptions = (ts) => ({
   target: ts.ScriptTarget.ESNext,
   module: ts.ModuleKind.ESNext,
@@ -46,54 +47,88 @@ const compilerOptions = (ts) => ({
   skipLibCheck: true,
   types: [],
 })
+const inDependencies = (name) => name.includes(`/node_modules/`)
 function hostFor(ts) {
   if (!hosts.has(ts)) {
     const base = ts.createCompilerHost(compilerOptions(ts))
     const kept = new Map()
     hosts.set(ts, {
       ...base,
+      kept,
       getSourceFile(name, language, onError, fresh) {
+        // A dependency's file is kept as parsed; a package's file is parsed
+        // again only when its text changed.
+        const text = inDependencies(name) ? undefined : base.readFile(name)
         const known = kept.get(name)
-        if (name.includes(`/node_modules/`)) {
-          if (known) return known.file
-        } else {
-          // A file of the package is parsed again only when its text changed.
-          const text = base.readFile(name)
-          if (known && known.text === text) return known.file
-          const file = base.getSourceFile(name, language, onError, fresh)
-          kept.set(name, { text, file })
-          return file
-        }
+        if (known && (text === undefined || known.text === text))
+          return known.file
         const file = base.getSourceFile(name, language, onError, fresh)
-        kept.set(name, { file })
+        kept.set(name, { text, file })
         return file
       },
     })
   }
   return hosts.get(ts)
 }
-/** The last program built over a package, for TypeScript to reuse from. */
-function programsFor(ts) {
-  if (!programs.has(ts)) programs.set(ts, new Map())
-  return programs.get(ts)
+/** The lockfile that pins the package's dependencies, if any. */
+function lockfileOf(pkg) {
+  for (let dir = pkg; ; dir = dirname(dir)) {
+    for (const name of [`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`])
+      if (existsSync(join(dir, name))) return join(dir, name)
+    if (dirname(dir) === dir) return undefined
+  }
+}
+const textOf = (path) => {
+  try {
+    return readFileSync(path, `utf8`)
+  } catch {
+    return ``
+  }
 }
 /**
- * The ownership read from `program` and `declarations`, or the last one of
- * the package when it was read from the same declarations and the same text
- * of every file in the program outside node_modules.
+ * The program over `roots` and the ownership read from it and
+ * `declarations`, or the package's last ownership when it was read from the
+ * same declarations, the same text of every program file outside
+ * node_modules, and the same manifest and lockfile. A changed manifest or
+ * lockfile also drops the host's kept dependency files, so the next program
+ * reads the installed dependencies again.
  */
-function ownershipOf(ts, program, pkg, declarations) {
-  if (!ownerships.has(ts)) ownerships.set(ts, new Map())
+function analysisOf(ts, pkg, roots, declarations) {
+  if (!analyses.has(ts)) analyses.set(ts, new Map())
+  const host = hostFor(ts)
+  const last = analyses.get(ts).get(pkg)
+  const lockfile = lockfileOf(pkg)
+  const dependencies = createHash(`sha1`)
+    .update(textOf(join(pkg, `package.json`)))
+    .update(`\0`)
+    .update(lockfile ? textOf(lockfile) : ``)
+    .digest(`hex`)
+  if (last && last.dependencies !== dependencies)
+    for (const name of host.kept.keys())
+      if (inDependencies(name)) host.kept.delete(name)
+  const program = ts.createProgram(
+    roots,
+    compilerOptions(ts),
+    host,
+    last?.program,
+  )
+  // A package file the program no longer holds (renamed, deleted) leaves
+  // the host's memory.
+  const held = new Set(program.getSourceFiles().map((file) => file.fileName))
+  for (const name of host.kept.keys())
+    if (!inDependencies(name) && !held.has(name)) host.kept.delete(name)
   const hash = createHash(`sha1`)
+  hash.update(dependencies)
   hash.update(JSON.stringify([...declarations].sort()))
   for (const file of program.getSourceFiles())
-    if (!file.fileName.includes(`/node_modules/`))
-      hash.update(`\0${file.fileName}\0${file.text}`)
+    if (!inDependencies(file.fileName)) {
+      hash.update(`\0${file.fileName}\0`)
+      hash.update(file.text)
+    }
   const key = hash.digest(`hex`)
-  const known = ownerships.get(ts).get(pkg)
-  if (known?.key === key) return known.owned
-  const owned = ownership(ts, program, pkg, declarations)
-  ownerships.get(ts).set(pkg, { key, owned })
+  const owned =
+    last?.key === key ? last.owned : ownership(ts, program, pkg, declarations)
+  analyses.get(ts).set(pkg, { program, owned, key, dependencies })
   return owned
 }
 
@@ -164,7 +199,9 @@ export function analyze(ts, pkg, sources, testFiles) {
   // A function's owners are the oracle files whose `owns` reference trees
   // contain it; only their tests judge its mutants. The type checker reads
   // the package from the sources and the files owns names.
-  const program = ts.createProgram(
+  const owned = analysisOf(
+    ts,
+    pkg,
     [
       ...new Set([
         ...sources,
@@ -173,12 +210,8 @@ export function analyze(ts, pkg, sources, testFiles) {
           .map((entry) => splitEntry(entry)[0]),
       ]),
     ].map((source) => posix(join(pkg, source))),
-    compilerOptions(ts),
-    hostFor(ts),
-    programsFor(ts).get(pkg),
+    declarations,
   )
-  programsFor(ts).set(pkg, program)
-  const owned = ownershipOf(ts, program, pkg, declarations)
   // A bad entry is named before the run's lack of an owner, which it can
   // cause: the entry is what the author must fix.
   for (const [file, entries] of declarations)

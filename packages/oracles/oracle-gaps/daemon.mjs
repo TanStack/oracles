@@ -535,7 +535,13 @@ async function serve(pkg) {
     closing = true
     clearInterval(watch)
     await session?.close()
-    await store?.close()
+    // A store that cannot write its last check (a full disk) is no reason to
+    // keep the lock: the next daemon starts cold.
+    await store?.close().catch((error) => {
+      console.error(
+        `oracle-gaps: note the evidence store did not close: ${error?.message ?? error}`,
+      )
+    })
     if (readText(lock) === token) {
       removeSocket(socket)
       rmSync(lock, { force: true })
