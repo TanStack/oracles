@@ -516,10 +516,10 @@ oracleProperty({
 
 // ---------- setup ----------
 
-/** The stand-in `pnpm`: `install --mode=<fresh|stale|none|done>` writes the marker (fresh, or dated 2010), or not, and hangs; `done` writes it and exits. */
+/** The stand-in `pnpm` (and `npm`): `--mode=<fresh|stale|none|done>` (fresh when absent) writes the marker (fresh, or dated 2010), or not, and hangs; `done` writes it and exits. Whatever its subcommand. */
 const FAKE_PNPM = [
   `#!/bin/sh`,
-  `mode=none`,
+  `mode=fresh`,
   `for a in "$@"; do case $a in --mode=*) mode=\${a#--mode=};; esac; done`,
   `mark() { mkdir -p node_modules && echo x > node_modules/.modules.yaml; }`,
   `case $mode in`,
@@ -541,6 +541,12 @@ const SETUP_CMD: Record<string, { text: string; passes: boolean }> = {
   pnpmFresh: { text: `pnpm install --mode=fresh`, passes: true },
   pnpmStale: { text: `pnpm install --mode=stale`, passes: false },
   pnpmNone: { text: `pnpm install --mode=none`, passes: false },
+  // `pnpm i` is a pnpm install too.
+  pnpmI: { text: `pnpm i`, passes: true },
+  // pnpm, but no install: its marker does not make a hang a success.
+  pnpmRun: { text: `pnpm run --mode=fresh`, passes: false },
+  // A lone install by another package manager.
+  npmLone: { text: `npm install`, passes: false },
   // The install ends; the command then hangs in what comes after it: that is no pnpm install that did not exit.
   pnpmThenHang: {
     text: `pnpm install --mode=done && sleep 30`,
@@ -623,6 +629,21 @@ const setupHistories: Array<SetupHistory> = [
     commands: [`ok`, `ok`],
   },
   {
+    name: `manifest limit, pnpm i writes its marker then hangs`,
+    limit: `manifest`,
+    commands: [`pnpmI`],
+  },
+  {
+    name: `manifest limit, a pnpm command that is no install`,
+    limit: `manifest`,
+    commands: [`pnpmRun`],
+  },
+  {
+    name: `manifest limit, a lone npm install with a marker`,
+    limit: `manifest`,
+    commands: [`npmLone`],
+  },
+  {
     name: `manifest limit, a hang after a pnpm install that ended`,
     limit: `manifest`,
     commands: [`pnpmThenHang`],
@@ -671,7 +692,11 @@ const setupStates = [
 // The stand-in pnpm is a script of its own: it gets a second to write its marker, so that a loaded machine does not
 // decide the outcome; the shell stand-ins keep 0.2 seconds.
 const usesPnpm = (h: SetupHistory) =>
-  h.commands.some((c) => SETUP_CMD[c]!.text.startsWith(`pnpm `))
+  h.commands.some(
+    (c) =>
+      /^n?pnpm /.test(SETUP_CMD[c]!.text) ||
+      SETUP_CMD[c]!.text.startsWith(`npm `),
+  )
 const limitOf = (h: SetupHistory): string =>
   h.limit === `default` ? `900` : usesPnpm(h) ? `1` : LIMIT
 
@@ -689,11 +714,14 @@ function setupReached(h: SetupHistory): Array<string> {
         c === `pnpmNone` ||
         c === `pnpmThenHang` ||
         c === `pnpmNamed` ||
+        c === `pnpmI` ||
+        c === `pnpmRun` ||
+        c === `npmLone` ||
         c === `npmFresh`,
     )
   )
     out.push(`a command that passes its limit`)
-  if (h.commands.includes(`pnpmFresh`))
+  if (h.commands.includes(`pnpmFresh`) || h.commands.includes(`pnpmI`))
     out.push(`a pnpm install that writes its marker and does not exit`)
   if (h.commands.includes(`pnpmStale`))
     out.push(`a pnpm install whose marker is older than its start`)
@@ -742,7 +770,7 @@ oracleProperty({
     const failing = h.commands.findIndex((c) => !SETUP_CMD[c]!.passes)
     // A pnpm install that wrote its marker and did not exit warns, when the setup gets that far.
     const ran = failing < 0 ? h.commands : h.commands.slice(0, failing)
-    const warned = ran.includes(`pnpmFresh`)
+    const warned = ran.includes(`pnpmFresh`) || ran.includes(`pnpmI`)
     // A snapshot is finished only once sealed (README: the marker holds the sealed digest; a finished snapshot is
     // read-only): a seal that fails leaves it unfinished, with an error that names the seal.
     if (failing < 0 && h.commands.includes(`unsealable`))
@@ -765,6 +793,7 @@ oracleProperty({
       const bin = join(root, `bin`)
       mkdirSync(bin)
       writeFileSync(join(bin, `pnpm`), FAKE_PNPM, { mode: 0o755 })
+      writeFileSync(join(bin, `npm`), FAKE_PNPM, { mode: 0o755 })
       process.env.PATH = `${bin}:${savedPath ?? ``}`
       if (h.limit === `env`)
         process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC = limitOf(h)
