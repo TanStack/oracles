@@ -716,23 +716,16 @@ function askEnding() {
   endingAsked = true
   asking ??= new Promise((resolve) => {
     if (process.send === undefined) return resolve(undefined)
-    // With no supervisor left to answer (the channel closed, or the send
-    // fails), this run is an orphan, and no line is written. The group is killed
-    // here: watchSupervisor is a timer that does not keep the process alive, so
-    // an orphan with nothing else running would exit by itself. An answer that
-    // came first disarms this kill.
-    const orphaned = () => signalTree(process.pid, `SIGKILL`)
-    process.once(`disconnect`, orphaned)
+    // With no supervisor left to answer (the channel closed, or the send fails),
+    // this run is an orphan: watchSupervisor kills its group within its tick,
+    // and no line is written. A failed send therefore needs no handling here.
     process.once(`message`, (answer) => {
-      process.off(`disconnect`, orphaned)
       // A test-only hold (ORACLE_GAPS_TEST_PAUSE_AT=answered): the ending that the
       // supervisor answered is held before it is written.
       if (answer.stopped === undefined) testPause(`answered`)
       resolve(answer.stopped)
     })
-    process.send(`ending`, (error) => {
-      if (error) orphaned()
-    })
+    process.send(`ending`, () => {})
     // A test-only fault while the ask waits (ORACLE_GAPS_TEST_ASK_FAULT names a
     // marker the fault writes first).
     const fault = process.env.ORACLE_GAPS_TEST_ASK_FAULT

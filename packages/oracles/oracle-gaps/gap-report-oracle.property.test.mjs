@@ -11140,8 +11140,8 @@ oracleProperty({
       {
         // #139: the supervisor dies while its child awaits its answer, and the check left
         // no process of its own (no stop witness spins). The orphan must end by its
-        // group's kill: watchSupervisor's, or the kill that the lost answer triggers. A
-        // child that exits by itself, with no kill, is one the kill missed
+        // group's kill, which watchSupervisor sends within its tick. A child that exits
+        // by itself, with no kill, is one the watchdog missed
         // (ORACLE_GAPS_TEST_EXIT_MARK).
         name: `a supervisor killed while its child, with no process left, awaits its answer`,
         enters: [
