@@ -1,6 +1,6 @@
 # The benchmark
 
-The benchmark has 26 repos, with 600 answer-key classes: 20 train repos (416 classes) and 6 test repos (184 classes). Each repo is a snapshot of a JavaScript or TypeScript library at a cutoff commit, plus an answer key of the real bug fixes that the maintainers made after the cutoff. Each class has a repro that exits 1 on the snapshot and on the parent of its fix, and 0 on the fix commit. Every repo in [`bench/`](../bench/) has a `manifest.json` that rebuilds its snapshot from the upstream git URL. To add a repo, see [adding-a-benchmark.md](./adding-a-benchmark.md).
+The bench has 70 repos, each with a manifest in [`bench/`](../bench/). This page describes the first 26, with 600 answer-key classes: 21 train repos (431 classes) and 5 test repos (169 classes). The other 44 are not described here yet. Each repo is a snapshot of a JavaScript or TypeScript library at a cutoff commit, plus an answer key of the real bug fixes that the maintainers made after the cutoff. Each class has a repro that exits 1 on the snapshot and on the parent of its fix, and 0 on the fix commit. Every repo in [`bench/`](../bench/) has a `manifest.json` that rebuilds its snapshot from the upstream git URL. To add a repo, see [adding-a-benchmark.md](./adding-a-benchmark.md).
 
 Use the train split to tune the workers and their briefs. Keep the test split for the final measurement.
 
@@ -33,11 +33,11 @@ Use the train split to tune the workers and their briefs. Keep the test split fo
 | [marked](../bench/marked/)             | markedjs/marked           | test  | parser             |      76 | -                      | -                       | 2026-07-09  |
 | [mobx](../bench/mobx/)                 | mobxjs/mobx               | test  | reactive-store     |      18 | M10                    | -                       | 2026-08-02  |
 | [node-cron](../bench/node-cron/)       | node-cron/node-cron       | test  | scheduler          |      21 | -                      | -                       | 2026-07-02  |
-| [p-map](../bench/p-map/)               | sindresorhus/p-map        | test  | async-concurrency  |      15 | -                      | -                       | 2026-07-20  |
+| [p-map](../bench/p-map/)               | sindresorhus/p-map        | train | async-concurrency  |      15 | -                      | -                       | 2026-07-20  |
 | [query-string](../bench/query-string/) | sindresorhus/query-string | test  | parser             |      34 | -                      | -                       | 2026-08-06  |
 | [rou3](../bench/rou3/)                 | h3js/rou3                 | test  | router             |      20 | -                      | -                       | 2026-07-02  |
 
-In total, 11 classes are weak and 10 are contaminated. Report scores both with and without these classes.
+In these 26 repos, 11 classes are weak and 10 are contaminated; across all 70 manifests, 42 are weak and 10 contaminated. Report scores both with and without these classes.
 
 The 9 TanStack repos (charts, devtools, highlight, hotkeys, intent, markdown, pacer, redact, virtual) and the 12 other repos from the same batch were built with the current process. The 5 older repos (emittery, nanostores, p-queue, query-string, rou3) come from earlier keys. Their repros were ported to the current repro convention with the same tests; see their `NOTES.md`. The cutoffs of emittery (2025-06-20) and nanostores (2026-04-30) are before 2026-07-01, so their snapshot code can be in training data. Their classes with fixes authored before 2026-07-01 are marked contaminated.
 

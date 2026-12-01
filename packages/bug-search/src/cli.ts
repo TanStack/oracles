@@ -226,7 +226,7 @@ export async function run(
   sys: {
     stdout: { write: (s: string) => unknown }
     stderr: { write: (s: string) => unknown }
-    exit: (code: number) => void
+    exitCode?: number | string | null
   },
 ): Promise<void> {
   const io = {
@@ -241,5 +241,6 @@ export async function run(
     io.log(`bug-search: ${(e as Error).message}`)
     code = 1
   }
-  sys.exit(code)
+  // The exit code, not an exit: the process ends once its output is written (a pipe takes its writes later).
+  sys.exitCode = code
 }

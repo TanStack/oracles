@@ -11,12 +11,12 @@ This package is not published. The answer keys are not in this repository.
 Run from this directory with `node src/bin.ts <command>` (Node 22.18 or later
 runs the TypeScript directly), or `pnpm bug-search <command>`.
 
-| Command                              | What it does                                                                                  |
-| ------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `snapshot NAME... [--force]`         | Clones the manifest URL, archives the cutoff into `snap/`, runs the setup commands, seals it. |
-| `verify NAME...`                     | Checks a key: each repro exits 1 on the snapshot and on `<fix>^`, and 0 on `<fix>`.           |
-| `prefix NAME --oracle DIR [options]` | Which of NAME's known bugs the oracle files under DIR catch (below).                          |
-| `help`, `-h`, `--help`               | The usage.                                                                                    |
+| Command                              | What it does                                                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `snapshot NAME... [--force]`         | Clones the manifest URL, archives the cutoff into `snap/`, runs the setup commands, seals it.              |
+| `verify NAME...`                     | Checks a key: each repro exits 1 on the snapshot, and for some listed fix, 1 on `<fix>^` and 0 on `<fix>`. |
+| `prefix NAME --oracle DIR [options]` | Which of NAME's known bugs the oracle files under DIR catch (below).                                       |
+| `help`, `-h`, `--help`               | The usage.                                                                                                 |
 
 Every command takes `--bench DIR` (the manifests; default `bench/`),
 `--cache DIR` and `--keys DIR`. Each command accepts only its own options;
@@ -217,7 +217,7 @@ snapshot and its trees (`bench-snapshot`, `bench-seal`, `bench-trees`,
 `bench-live`), processes and repros (`proc`, `repro`, `verify`), the judge
 (`judge`), the prefix plan, runner and scorer (`prefix-plan`, `prefix-run`,
 `prefix-runner`, `prefix-score`), and the commands end to end (`cli`,
-`cli-cache`). Run them with `pnpm test`.
+`cli-cache`). Run them with `pnpm test`, which builds `@tanstack/oracles` first (the oracle files load it from its `dist/`).
 
 The gap check judges whether the laws notice a change to the code they own,
 with one config per area (`tests/oracle/vitest.*.gaps.config.ts`). From the

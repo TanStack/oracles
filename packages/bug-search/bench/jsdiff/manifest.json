@@ -8,7 +8,7 @@
   "hint": " (the source is TypeScript: run scripts with `node --import <root>/node_modules/tsx/dist/esm/index.mjs`, importing `<root>/src/index.ts`)",
   "tsx": true,
   "setup": [
-    "npm install --no-save --no-package-lock --ignore-scripts --omit=dev tsx@4.21.0"
+    "npm install --no-save --no-package-lock --ignore-scripts --omit=dev --before=2026-11-15T10:22:09Z tsx@4.21.0"
   ],
   "weak": [],
   "contaminated": []

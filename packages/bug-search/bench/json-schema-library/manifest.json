@@ -8,7 +8,7 @@
   "hint": " (the source is TypeScript with `src/...` imports resolved through tsconfig baseUrl: run scripts from the tree root with `node --import <root>/node_modules/tsx/dist/loader.mjs`, importing `<root>/src/compileSchema.ts` and `<root>/src/draft2020.ts`)",
   "tsx": true,
   "setup": [
-    "npm pkg set dependencies.fast-uri=^4.2.3",
+    "npm pkg set dependencies.fast-uri=4.2.3",
     "pnpm install --no-frozen-lockfile --ignore-scripts"
   ],
   "weak": [],

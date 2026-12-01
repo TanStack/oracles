@@ -164,10 +164,28 @@ async function usage(b: Bench, observe: Observe) {
     })
     return { code: r.status, stderr: r.stderr.trim().split(`\n`).at(-1) }
   }
+  // An error line past a pipe's 64 KB buffer: the process must not end before all of it is written.
+  const longName = `x`.repeat(100_000)
+  const long = binary([
+    `verify`,
+    longName,
+    `--bench`,
+    join(b.root, `bench`),
+    `--keys`,
+    join(b.root, `keys`),
+    `--cache`,
+    b.cache,
+  ])
   observe(`binary`, {
     help: binary([`--help`]).code,
     unknown: binary([`nope`]).code,
     noRepo: binary([`verify`]),
+    long: {
+      code: long.code,
+      whole:
+        long.stderr ===
+        `bug-search: unknown repo "${longName}" (known: held, lib)`,
+    },
   })
   observe(`ran nothing`, {
     snapshot: existsSync(join(b.cache, `repos`)),
@@ -530,6 +548,7 @@ oracleProperty({
         help: 0,
         unknown: 2,
         noRepo: { code: 1, stderr: `bug-search: verify takes repo names` },
+        long: { code: 1, whole: true },
       }) ??
       differs(`ran nothing`, `usage`, at(trace, `ran nothing`), {
         snapshot: false,

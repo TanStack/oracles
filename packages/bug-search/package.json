@@ -12,7 +12,7 @@
   "scripts": {
     "bug-search": "node ./src/bin.ts",
     "lint": "eslint src tests vitest.config.ts --fix",
-    "test": "vitest --run --maxWorkers=2",
+    "test": "pnpm --filter @tanstack/oracles build && vitest --run --maxWorkers=2",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

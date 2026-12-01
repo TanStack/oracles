@@ -134,7 +134,7 @@ export interface Bench {
   prefix: (...args: Array<string>) => Promise<Run>
 }
 
-function make(root: string): Bench {
+function make(root: string, stop: { now: boolean }): Bench {
   const lib = join(root, `lib-src`)
   mkdirSync(join(lib, `src`), { recursive: true })
   git(root, `init`, `-q`, `-b`, `main`, lib)
@@ -232,15 +232,15 @@ function make(root: string): Bench {
       ? readFileSync(loads, `utf8`).split(`\n`).filter(Boolean).length
       : 0
   const call = async (args: Array<string>, withDirs = true): Promise<Run> => {
+    // A scenario past its budget starts no more commands: its fixture is about to go.
+    if (stop.now)
+      throw new Error(`the scenario is stopped: it passed its budget`)
     let text = ``
-    let code = -1
     const sink = { write: (t: string) => (text += t) }
     const before = loaded()
-    await run(withDirs ? [...args, ...dirs] : args, {
-      stdout: sink,
-      stderr: sink,
-      exit: (c) => (code = c),
-    })
+    const sys: Parameters<typeof run>[1] = { stdout: sink, stderr: sink }
+    await run(withDirs ? [...args, ...dirs] : args, sys)
+    const code = typeof sys.exitCode === `number` ? sys.exitCode : -1
     const out = text.split(root).join(`<root>`).split(`\n`)
     if (out.at(-1) === ``) out.pop()
     return { code, out, loads: loaded() - before }
@@ -280,9 +280,11 @@ export async function withBench(
   writeFileSync(join(bin, `pnpm`), FAKE_PNPM, { mode: 0o755 })
   const savedPath = process.env.PATH
   process.env.PATH = `${bin}:${savedPath ?? ``}`
+  const stop = { now: false }
+  const running = scenario(make(root, stop))
   try {
     await Promise.race([
-      scenario(make(root)),
+      running,
       new Promise((_, reject) =>
         AbortSignal.timeout(BUDGET_MS).addEventListener(`abort`, () =>
           reject(
@@ -294,6 +296,14 @@ export async function withBench(
   } catch (e) {
     observe(`threw`, e instanceof Error ? `${e.name}: ${e.message}` : String(e))
   } finally {
+    // The scenario stops before its fixture is removed: no new command, and the one running ends (bounded).
+    stop.now = true
+    await Promise.race([
+      running.catch(() => undefined),
+      new Promise((done) =>
+        AbortSignal.timeout(BUDGET_MS).addEventListener(`abort`, done),
+      ),
+    ])
     process.env.PATH = savedPath
     execFileSync(`chmod`, [`-R`, `u+w`, root])
     rmSync(root, { recursive: true, force: true })

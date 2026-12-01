@@ -1,5 +1,5 @@
-// The oracle files alone, for the gap check (`--config
-// tests/oracle/vitest.oracle.config.ts`). The package's own config also runs
+// The prefix oracle files alone, for the gap check (`--config
+// tests/oracle/vitest.prefix.gaps.config.ts`). The package's own config also runs
 // them with the rest of the suite.
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'

@@ -9,7 +9,7 @@
   "tsx": true,
   "setup": [
     "YARN_NPM_REGISTRY_SERVER=\"${NPM_CONFIG_REGISTRY:-https://registry.yarnpkg.com}\" YARN_ENABLE_SCRIPTS=0 YARN_ENABLE_TELEMETRY=0 node .yarn/releases/yarn-4.17.0.cjs install --immutable --mode=skip-build",
-    "npm pkg set devDependencies.tsx=4.23.15 dependencies.@treecrdt/auth=0.1.2 dependencies.@treecrdt/discovery=0.1.0 dependencies.@treecrdt/interface=0.2.0 dependencies.@treecrdt/riblt-wasm=0.1.0 dependencies.@treecrdt/sync=0.1.2 dependencies.@treecrdt/sync-protocol=0.1.2 dependencies.@treecrdt/sync-server-core=0.1.2 dependencies.@treecrdt/sync-sqlite=0.1.2 dependencies.@treecrdt/wa-sqlite=0.4.2 dependencies.pixi.js=^8.21.0 dependencies.@pixi/react=^8.0.5 dependencies.@capacitor/device=^8.0.3 dependencies.@capacitor/share=^8.0.3 dependencies.@tauri-apps/api=^2.12.4",
+    "npm pkg set devDependencies.tsx=4.23.15 dependencies.@treecrdt/auth=0.1.2 dependencies.@treecrdt/discovery=0.1.0 dependencies.@treecrdt/interface=0.2.0 dependencies.@treecrdt/riblt-wasm=0.1.0 dependencies.@treecrdt/sync=0.1.2 dependencies.@treecrdt/sync-protocol=0.1.2 dependencies.@treecrdt/sync-server-core=0.1.2 dependencies.@treecrdt/sync-sqlite=0.1.2 dependencies.@treecrdt/wa-sqlite=0.4.2 'dependencies[pixi.js]=^8.21.0' dependencies.@pixi/react=^8.0.5 dependencies.@capacitor/device=^8.0.3 dependencies.@capacitor/share=^8.0.3 dependencies.@tauri-apps/api=^2.12.4",
     "YARN_NPM_REGISTRY_SERVER=\"${NPM_CONFIG_REGISTRY:-https://registry.yarnpkg.com}\" YARN_ENABLE_SCRIPTS=0 YARN_ENABLE_TELEMETRY=0 node .yarn/releases/yarn-4.17.0.cjs install --mode=skip-build",
     "PATH=\"$PWD/node_modules/.bin:$PATH\" node scripts/build-styles.mjs --force",
     "mkdir -p node_modules/.em-styled && cp -r styled-system node_modules/.em-styled/",
