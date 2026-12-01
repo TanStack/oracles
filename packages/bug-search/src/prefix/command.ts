@@ -212,21 +212,9 @@ async function askIn(
  * the later runs execute nor the key their records are kept under.
  */
 export async function prefixScore(o: PrefixOptions): Promise<PrefixResult> {
-  const stage = join(o.cacheRoot, `staged`, randomUUID())
-  try {
-    for (const f of o.oracleFiles) {
-      mkdirSync(dirname(join(stage, f)), { recursive: true })
-      copyFileSync(join(o.oracleRoot, f), join(stage, f))
-    }
-    return await scoreWith({ ...o, oracleRoot: stage })
-  } finally {
-    rmSync(stage, { recursive: true })
-  }
-}
-
-async function scoreWith(o: PrefixOptions): Promise<PrefixResult> {
   const { repo } = o
-  // Everything runs on the snapshot and its clone; the runs are kept under its build's seal.
+  // Everything runs on the snapshot and its clone; the runs are kept under its build's seal. A refusal comes before
+  // anything is written, the staged copies included.
   const done = readSnapDone(repo)
   if (!done)
     throw new Error(
@@ -234,7 +222,23 @@ async function scoreWith(o: PrefixOptions): Promise<PrefixResult> {
     )
   // A snapshot changed since its seal is not the cutoff: refuse it, naming what changed.
   assertSnapshotIntact(repo)
-  const { seal } = done
+  const stage = join(o.cacheRoot, `staged`, randomUUID())
+  try {
+    for (const f of o.oracleFiles) {
+      mkdirSync(dirname(join(stage, f)), { recursive: true })
+      copyFileSync(join(o.oracleRoot, f), join(stage, f))
+    }
+    return await scoreWith({ ...o, oracleRoot: stage }, done.seal)
+  } finally {
+    rmSync(stage, { recursive: true })
+  }
+}
+
+async function scoreWith(
+  o: PrefixOptions,
+  seal: string,
+): Promise<PrefixResult> {
+  const { repo } = o
   const parsed = readKey(repo.key)
   const order = await o.commits(repo.full, parsed)
   const kc = await keyClasses(repo, order, o.trees, parsed)
