@@ -1517,8 +1517,8 @@ async function stoppedRun(
     // The signal the CLI took: the hook's SIGINT on win32.
     signal: kill ? `SIGKILL` : win ? `SIGINT` : signal,
     ...startMarks,
-    stdoutShapeLength: shapeOf(stdout).length,
-    stderrShapeLength: shapeOf(stderr).length,
+    stdoutShapeLength: shapeOf(stdout, scratchNames).length,
+    stderrShapeLength: shapeOf(stderr, scratchNames).length,
     // Whether each stream is empty, exactly: a relation, not a length.
     stdoutEmpty: stdout.length === 0,
     stderrEmpty: stderr.length === 0,
@@ -2309,19 +2309,26 @@ function streamLogOf(out, stderr, stdout, name) {
 }
 
 // The shape of a stream's text for the determinism tests: the text without its
-// heartbeat lines, and with each duration written as `<s>`. A busy line is a
+// heartbeat lines, and with each number written as `<n>`. A busy line is a
 // heartbeat (law 11), written once per interval of a copy's wall clock, and a
-// progress line's durations are clock readings. Under load one run of a history
+// line's numbers (durations in s or ms, pids, counts of time-driven events) can
+// be clock readings. Under load one run of a history
 // writes more of them than its twin, and the driver records relations rather
 // than clock readings (src/oracle-property.ts, determinism). This length does
 // not judge beats: the stream law (streamOf) still judges each line it keeps, and
 // a line the CLI adds or drops still changes the shape. A stop before the CLI
 // starts is judged by the exact emptiness of its streams (stdoutEmpty).
-function shapeOf(text) {
-  return text
+function shapeOf(text, scratchNames) {
+  // The scratch paths first (a temporary directory's name is random), as the
+  // other observations name them (`<package>`, `<out>`, `<cli>`).
+  // The longest path first, since one may contain another.
+  const named = [...scratchNames]
+    .sort(([a], [b]) => b.length - a.length)
+    .reduce((shown, [path, name]) => shown.split(path).join(name), text)
+  return named
     .split(`\n`)
     .filter((line) => !line.startsWith(`oracle-gaps: busy `))
-    .map((line) => line.replace(/\d+(?:\.\d+)?s\b/g, `<s>`))
+    .map((line) => line.replace(/\d+(?:\.\d+)?/g, `<n>`))
     .join(`\n`)
 }
 
