@@ -61,7 +61,9 @@ function hostFor(ts) {
         // again only when its text changed.
         const text = inDependencies(name) ? undefined : base.readFile(name)
         const known = kept.get(name)
-        if (known && (text === undefined || known.text === text))
+        // A package file that is gone reads as undefined, which no kept text
+        // equals unless it was already gone: a deleted file is not served.
+        if (known && (inDependencies(name) || known.text === text))
           return known.file
         const file = base.getSourceFile(name, language, onError, fresh)
         // The text the tree was parsed from, should the file change between

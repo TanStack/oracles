@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -103,10 +104,21 @@ describe.each(backends)(`evidence store (%s)`, (name, open) => {
   })
 })
 
-describe(`evidence store (sqlite) size`, () => {
-  test(`replacing a unit's versions does not grow the file with every flush`, async () => {
+/** The bytes a store holds on disk: its database, or its unit files. */
+const storeBytes = (dir: string) =>
+  existsSync(join(dir, `evidence.sqlite`))
+    ? statSync(join(dir, `evidence.sqlite`)).size
+    : readdirSync(join(dir, `evidence`))
+        .filter((name) => name.endsWith(`.json`))
+        .reduce(
+          (sum, name) => sum + statSync(join(dir, `evidence`, name)).size,
+          0,
+        )
+
+describe.each(backends)(`evidence store (%s) size`, (name, open) => {
+  test(`replacing a unit's versions does not grow the store with every flush`, async () => {
     const dir = scratch()
-    const store = await diskStore(dir)
+    const store = await open(dir)
     const half = 512 * 1024
     const big = (n: number) => ({
       inputs: [[`/pkg/a.ts`, `${n}`]] as Array<[string, string]>,
@@ -117,12 +129,13 @@ describe(`evidence store (sqlite) size`, () => {
       store.put(`a`, big(n))
       await store.flush()
     }
-    // The close checkpoints the write-ahead log into the file and removes it.
+    // The close checkpoints the database's write-ahead log into the file and
+    // removes it, so the file alone is the store.
     await store.close()
     expect(existsSync(join(dir, `evidence.sqlite-wal`))).toBe(false)
-    // Four versions of half a megabyte, with room for SQLite's pages; the
-    // eight replaced versions must not have stayed in the file.
-    expect(statSync(join(dir, `evidence.sqlite`)).size).toBeLessThan(6 * half)
+    // Four versions of half a megabyte, with room for the backend's framing;
+    // the eight replaced versions must not have stayed in the store.
+    expect(storeBytes(dir)).toBeLessThan(6 * half)
   })
 })
 
@@ -145,5 +158,26 @@ describe.each(backends)(`evidence store (%s) pruning`, (name, open) => {
     const ids = storedUnits(dir).map((row: { id: string }) => row.id)
     expect(ids).toContain(`used`)
     expect(ids).not.toContain(`stale`)
+  })
+
+  test(`a unit reused from memory after its stored copy was pruned is written back`, async () => {
+    const dir = scratch()
+    let clock = 1_000_000
+    const store = await open(dir, { keepMs: 100, now: () => clock })
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    // Checks that do not use `a` for longer than the keep window prune it.
+    clock += 200
+    store.put(`b`, variant(`1`, 2))
+    await store.flush()
+    expect(storedUnits(dir).map((row: { id: string }) => row.id)).toEqual([`b`])
+    // A later check finds `a` in memory and reuses it.
+    expect(store.get(`a`)).toBeDefined()
+    await store.close()
+    expect(
+      storedUnits(dir)
+        .map((row: { id: string }) => row.id)
+        .sort(),
+    ).toEqual([`a`, `b`])
   })
 })

@@ -94,11 +94,12 @@ const KEEP_MS = 14 * 24 * 60 * 60_000
  * The cache every backend shares: units by id, read from the backend when a
  * check first looks them up and kept in memory from then on, so a daemon that
  * starts reads nothing it is not asked for. `put` changes a unit in memory
- * and marks it; `flush` gives the backend the marked units and the ids a
- * check used since the last flush (found in memory or loaded), so the
- * backend can keep use times for pruning; `close` flushes, then releases the
- * backend whatever the flush did, so a daemon that cannot write its last
- * check still releases its lock.
+ * and marks it; `flush` gives the backend the marked units and the units a
+ * check reused since the last flush (found in memory or loaded), so the
+ * backend can keep use times for pruning and write back a reused unit it no
+ * longer holds; `close` flushes, then releases the backend whatever the
+ * flush did, so a daemon that cannot write its last check still releases
+ * its lock.
  */
 function cachedStore({ load, save, release = () => {} }) {
   const rows = new Map()
@@ -120,7 +121,7 @@ function cachedStore({ load, save, release = () => {} }) {
       if (dirty.size === 0 && used.size === 0) return
       save(
         [...dirty].map((id) => rows.get(id)),
-        [...used].filter((id) => !dirty.has(id)),
+        [...used].filter((id) => !dirty.has(id)).map((id) => rows.get(id)),
       )
       dirty.clear()
       used.clear()
@@ -216,16 +217,23 @@ export async function diskStore(
     },
     save(changed, reused) {
       if (!existsSync(file)) {
-        db.close()
+        // The old handle closes once the new store is open, so a directory
+        // that cannot be made again leaves a store that the next flush retries.
+        const previous = db
         mkdirSync(dir, { recursive: true })
         start()
+        previous.close()
       }
       const at = now()
       db.exec(`BEGIN`)
       try {
         for (const row of changed)
           statements.upsert.run(row.id, at, JSON.stringify(row.variants))
-        for (const id of reused) statements.touch.run(at, id)
+        // A reused unit whose row is gone (pruned while unused in memory, or
+        // a store made again) is written back, so a restart finds it.
+        for (const row of reused)
+          if (statements.touch.run(at, row.id).changes === 0)
+            statements.upsert.run(row.id, at, JSON.stringify(row.variants))
         statements.prune.run(at - keepMs)
         db.exec(`COMMIT`)
       } catch (error) {
@@ -279,7 +287,13 @@ export function fileStore(dir, { keepMs = KEEP_MS, now = Date.now } = {}) {
         writeWhole(fileOf(row.id), JSON.stringify(row))
         touch(fileOf(row.id), at)
       }
-      for (const id of reused) touch(fileOf(id), at)
+      // A reused unit whose file is gone is written back, as the database
+      // backend writes back a reused unit whose row is gone.
+      for (const row of reused) {
+        if (!existsSync(fileOf(row.id)))
+          writeWhole(fileOf(row.id), JSON.stringify(row))
+        touch(fileOf(row.id), at)
+      }
       for (const name of readdirSync(units)) {
         if (!name.endsWith(`.json`)) continue
         let stat
