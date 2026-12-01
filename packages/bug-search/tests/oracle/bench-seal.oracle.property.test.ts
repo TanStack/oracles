@@ -582,6 +582,7 @@ interface IntactPlan {
     | `strip the digest`
     | `strip the seal`
     | `strip the content hash`
+    | `write null`
 }
 const WIDE: Entries = Array.from(
   { length: 25 },
@@ -654,6 +655,14 @@ const intactHistories: Array<IntactPlan> = [
     tags: [`an unfinished snapshot`],
     then: `strip the seal`,
   },
+  // A marker that parses but holds no object (null) is as unfinished as one cut off.
+  {
+    name: `the marker holds null`,
+    from: base,
+    after: base,
+    tags: [`an unfinished snapshot`],
+    then: `write null`,
+  },
   {
     name: `the marker has no content hash`,
     from: base,
@@ -707,6 +716,7 @@ oracleProperty({
       const marker = join(dirname(repo.snap), `snap.done.json`)
       if (h.then === `remove the snapshot`) release(repo.snap)
       else if (h.then === `remove the marker`) rmSync(marker)
+      else if (h.then === `write null`) writeFileSync(marker, `null`)
       else if (h.then !== undefined) {
         const gone = {
           'strip the digest': [`files`, `contentHash`],
