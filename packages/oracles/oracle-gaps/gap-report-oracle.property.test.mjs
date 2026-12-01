@@ -4177,6 +4177,27 @@ async function driver(plan, observe) {
       states.add(
         `a kill past the work budget in a later owner is a bounded-work kill`,
       )
+    // Owner a's verdict kills the mutant before owner b's copy, which would pass
+    // the work budget, runs. The first kill decides, and no later copy runs (C
+    // 2026-11-14, "Deterministic cuts, outcome rule" (1); v21.2 C-38 (1)), so the
+    // kill is by the behavioral law, not by bounded work.
+    if (
+      plan.history.tests.some(
+        (t) => t.file === `a` && t.judges && t.judgeBy === `verdict`,
+      ) &&
+      plan.history.tests.some(
+        (t) => t.file === `b` && !t.judges && t.loops === 30_000,
+      ) &&
+      cli.report?.results?.some(
+        (r) =>
+          r.outcome === `killed` &&
+          r.laws?.length > 0 &&
+          !r.laws.includes(`bounded work`),
+      )
+    )
+      states.add(
+        `an earlier owner's kill decides before a later owner's copy passes the work budget`,
+      )
     if (
       plan.rejectBatch > 0 &&
       retention.some(
@@ -7738,6 +7759,10 @@ const required = [
   `a copy waiting on a timer killed`,
   `a copy waiting on an unref'd timer killed`,
   `a kill past the work budget in a later owner is a bounded-work kill`,
+  // Reached only by its own constructed history (see there): owner a's kill
+  // decides the mutant before owner b's copy, which would pass the work budget,
+  // runs (C 2026-11-14, "Deterministic cuts, outcome rule" (1); v21.2 C-38 (1)).
+  `an earlier owner's kill decides before a later owner's copy passes the work budget`,
   `a backstop cut ends the copies ahead of a later kill`,
   `a copy waiting on I/O it opened killed`,
   `a copy beside the runner's pending write cut as no progress`,
@@ -14573,6 +14598,30 @@ oracleProperty({
           witness: false,
           steps: null,
           contexts: 1,
+        }),
+      },
+      // Owner a's verdict kills the mutant first, so owner b's copy never runs,
+      // though its 30,000 extra calls would pass the work budget. The first kill
+      // decides (C 2026-11-14, "Deterministic cuts, outcome rule" (1); v21.2
+      // C-38 (1)), so the mutant is killed by a behavioral law and no
+      // bounded-work verdict is owed. Under the mutant's copies b's work is
+      // charged only if b runs.
+      {
+        name: `a behavioral kill decides before a later owner's copy passes the work budget`,
+        enters: [
+          `an earlier owner's kill decides before a later owner's copy passes the work budget`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            {
+              ...judging(`b`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              loops: 30_000,
+            },
+          ]),
+          owners: [`both`],
         }),
       },
     ]),
