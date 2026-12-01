@@ -1128,12 +1128,17 @@ async function stoppedRun(
   // waits (`askFault`, which also makes the ending an internal error).
   const askKill = when === `askKill`
   const askSupervisorKill = when === `askSupervisorKill`
+  // `askSupervisorKillBare` (#139, constructed only): the same kill, with no stop
+  // witness spinning in the check (GAP_STOP_DIR unset), so the child leaves no
+  // process of its own, and nothing keeps its event loop alive but its channel.
+  const bare = when === `askSupervisorKillBare`
+  const supervisorKill = askSupervisorKill || bare
   const askFault = when === `askFault`
   // `askEndingFault` (#139, constructed only): askFault, and the ending's own
   // write then fails once its answer has come (ORACLE_GAPS_TEST_ENDING_FAULT).
   const endingFault = when === `askEndingFault`
   const askFaulted = askFault || endingFault
-  const atAsk = askKill || askSupervisorKill || askFaulted
+  const atAsk = askKill || supervisorKill || askFaulted
   // `answered` (#139, constructed only): the child holds after the supervisor
   // answers its ask with an ending that stands, before it writes the ending
   // (ORACLE_GAPS_TEST_PAUSE_AT=answered). `writtenHeld` (constructed only): the
@@ -1205,7 +1210,7 @@ async function stoppedRun(
             ? { ORACLE_GAPS_TEST_ENDING_FAULT: join(pids, `ending-fault`) }
             : {}),
           // The orphan's exit mark: the child writes it only when it ends on its own.
-          ...(askSupervisorKill
+          ...(supervisorKill
             ? { ORACLE_GAPS_TEST_EXIT_MARK: join(pids, `child-exit`) }
             : {}),
         }
@@ -1246,7 +1251,7 @@ async function stoppedRun(
           }
         : abort
           ? { ...base, ORACLE_GAPS_TEST_ABORT_AT: `check` }
-          : { ...base, GAP_STOP_DIR: pids }),
+          : { ...base, ...(bare ? {} : { GAP_STOP_DIR: pids }) }),
   }
   if (win) env.ORACLE_GAPS_TEST_STOP = stopFile
   const child = spawn(
@@ -4002,6 +4007,12 @@ async function driver(plan, observe) {
           states.add(`a supervisor killed while its child awaits its answer`)
           continue
         }
+        if (stop.when === `askSupervisorKillBare`) {
+          states.add(
+            `a supervisor killed while its child, with no process left, awaits its answer`,
+          )
+          continue
+        }
         if (stop.when === `askFault`) {
           states.add(
             `an internal error while the run's ending awaits its answer`,
@@ -5476,7 +5487,10 @@ function check(plan, observations, expected) {
     // the child owes no line on either stream, is not alive, leaves no process
     // behind (law 10, judged above), and did not end on its own: a child that
     // exits by itself after its supervisor is gone was not killed.
-    if (value.when === `askSupervisorKill`) {
+    if (
+      value.when === `askSupervisorKill` ||
+      value.when === `askSupervisorKillBare`
+    ) {
       const lined = [value.stream.last, value.stdoutStream.last].filter(
         (line) => line.startsWith(`oracle-gaps: done`),
       )
@@ -6902,6 +6916,7 @@ const required = [
   // Reached only by their own constructed histories (#139, see there).
   `a child killed while its ending awaits its answer`,
   `a supervisor killed while its child awaits its answer`,
+  `a supervisor killed while its child, with no process left, awaits its answer`,
   `an internal error while the run's ending awaits its answer`,
   `a stop after the run's ending is answered, before it is written`,
   `a stop after the run's ending is written, while its exit is held`,
@@ -7152,6 +7167,7 @@ const ownHistoryStates = [
   `a stop after the config's service refused the run`,
   `a child killed while its ending awaits its answer`,
   `a supervisor killed while its child awaits its answer`,
+  `a supervisor killed while its child, with no process left, awaits its answer`,
   `an internal error while the run's ending awaits its answer`,
   `a stop after the run's ending is answered, before it is written`,
   `a stop after the run's ending is written, while its exit is held`,
@@ -11118,6 +11134,45 @@ oracleProperty({
           hookStops: true,
           stopRuns: [
             { signal: `SIGINT`, pool: `threads`, when: `askEndingFault` },
+          ],
+        }),
+      },
+      {
+        // #139: the supervisor dies while its child awaits its answer, and the check left
+        // no process of its own (no stop witness spins). The orphan must end by its
+        // group's kill: watchSupervisor's, or the kill that the lost answer triggers. A
+        // child that exits by itself, with no kill, is one the kill missed
+        // (ORACLE_GAPS_TEST_EXIT_MARK).
+        name: `a supervisor killed while its child, with no process left, awaits its answer`,
+        enters: [
+          `a supervisor killed while its child, with no process left, awaits its answer`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            {
+              signal: `SIGINT`,
+              pool: `threads`,
+              when: `askSupervisorKillBare`,
+            },
           ],
         }),
       },

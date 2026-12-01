@@ -399,6 +399,9 @@ export const shards = {
     `fixed seed 20261105: an internal error after the run's ending is answered`,
     `random seed: an internal error after the run's ending is answered`,
     `determinism: constructed history: an internal error after the run's ending is answered`,
+    `fixed seed 20261105: a supervisor killed while its child, with no process left, awaits its answer`,
+    `random seed: a supervisor killed while its child, with no process left, awaits its answer`,
+    `determinism: constructed history: a supervisor killed while its child, with no process left, awaits its answer`,
     // The filed history of a stale authored mutant's fourth base (about 12 s).
     `fixed history: a filed base whose owner reads an absent object through ?.`,
     `determinism: fixed history: a filed base whose owner reads an absent object through ?.`,
