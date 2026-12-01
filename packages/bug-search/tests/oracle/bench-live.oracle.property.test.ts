@@ -125,8 +125,9 @@ interface Hist {
   viaSnapshot?: true
   /** The full build runs with the clone's own config set (CLONE_CONFIG). */
   cloneConfig?: true
-  /** After the snapshot command built the chain, it runs again on a manifest with no live fixes. */
-  dropped?: true
+  /** After the chain was built, the manifest drops its live fixes: the snapshot runs again without them (`snapshot`),
+   * or buildLive gets the same base with an empty list (`empty list`). */
+  dropped?: `snapshot` | `empty list`
   state: Array<string>
 }
 
@@ -176,8 +177,17 @@ const histories: Array<Hist> = [
       { id: `N2`, file: `b` },
     ],
     viaSnapshot: true,
-    dropped: true,
+    dropped: `snapshot`,
     state: [`the snapshot command`, `dropped live fixes`],
+  },
+  {
+    name: `a live list emptied after its chain was built`,
+    fixes: [
+      { id: `N1`, file: `a` },
+      { id: `N2`, file: `b` },
+    ],
+    dropped: `empty list`,
+    state: [`dropped live fixes`],
   },
   // No fixes: nothing is built, and no live ref is set.
   { name: `an empty list`, fixes: [], state: [`an empty list`] },
@@ -350,6 +360,7 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
     `GIT_CONFIG_COUNT`,
     `GIT_CONFIG_KEY_0`,
     `GIT_CONFIG_VALUE_0`,
+    `GIT_DIR`,
     `LIVE_ORACLE_LOG`,
     `LIVE_ORACLE_GIT`,
   ] as const
@@ -396,7 +407,7 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
     // Another commit encoding writes an extra header, so a build that reads this config gets other shas.
     writeFileSync(
       join(home, `.gitconfig`),
-      `[user]\n\tname = intruder\n\temail = intruder@invalid\n[commit]\n\tgpgsign = true\n[i18n]\n\tcommitEncoding = ISO-8859-1\n`,
+      `[user]\n\tname = intruder\n\temail = intruder@invalid\n[commit]\n\tgpgsign = true\n[i18n]\n\tcommitEncoding = ISO-8859-1\n[broken\n`,
     )
 
     const list = (relPaths: boolean, n = h.fixes.length): Array<LivePatch> =>
@@ -404,24 +415,39 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
         const abs = patches.get(f.id)!
         return { id: f.id, file: relPaths ? relative(process.cwd(), abs) : abs }
       })
+    // The polluted environment, around buildLive alone (the oracle's own git reads the environment too): another
+    // author, date and home (whose global config also has a malformed line, which a git that reads it refuses), a
+    // config given by the environment (another commit encoding), and an inherited GIT_DIR (as in a git hook) that
+    // names a folder that is no repository.
+    const POLLUTED = {
+      HOME: home,
+      GIT_AUTHOR_NAME: `intruder`,
+      GIT_AUTHOR_DATE: `2001-01-01T00:00:00Z`,
+      GIT_CONFIG_COUNT: `1`,
+      GIT_CONFIG_KEY_0: `i18n.commitEncoding`,
+      GIT_CONFIG_VALUE_0: `ISO-8859-1`,
+      GIT_DIR: join(root, `not-a-repository`),
+    } as const
+    const polluting = async <T>(run: () => Promise<T>): Promise<T> => {
+      Object.assign(process.env, POLLUTED)
+      try {
+        return await run()
+      } finally {
+        for (const k of Object.keys(POLLUTED) as Array<keyof typeof POLLUTED>)
+          restore(k, env[k])
+      }
+    }
     const build = async (
       patchList: Array<LivePatch>,
       polluted: boolean,
     ): Promise<Array<string> | { threw: string }> => {
-      if (polluted) {
-        process.env.HOME = home
-        process.env.GIT_AUTHOR_NAME = `intruder`
-        process.env.GIT_AUTHOR_DATE = `2001-01-01T00:00:00Z`
-        // A config given by the environment: another commit encoding writes an extra header, so another sha.
-        process.env.GIT_CONFIG_COUNT = `1`
-        process.env.GIT_CONFIG_KEY_0 = `i18n.commitEncoding`
-        process.env.GIT_CONFIG_VALUE_0 = `ISO-8859-1`
-        // The clone's own config: a whitespace policy that rewrites a trailing-space line, a looser match, and
-        // another commit encoding; each would change a sha.
+      // The clone's own config: a whitespace policy that rewrites a trailing-space line, a looser match, and another
+      // commit encoding; each would change a sha.
+      if (polluted)
         for (const [k, v] of CLONE_CONFIG) git(full, [`config`, k, v])
-      }
       try {
-        await buildLive(full, { base, patches: patchList })
+        const run = () => buildLive(full, { base, patches: patchList })
+        await (polluted ? polluting(run) : run())
         // The chain the build left: the live ref's commits after the base.
         return patchList.length
           ? git(full, [`rev-list`, `--reverse`, `${base}..${LIVE_REF}`])
@@ -431,15 +457,6 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
       } catch (e) {
         return { threw: (e as Error).message }
       } finally {
-        for (const k of [
-          `HOME`,
-          `GIT_AUTHOR_NAME`,
-          `GIT_AUTHOR_DATE`,
-          `GIT_CONFIG_COUNT`,
-          `GIT_CONFIG_KEY_0`,
-          `GIT_CONFIG_VALUE_0`,
-        ] as const)
-          restore(k, env[k])
         if (polluted)
           for (const [k] of CLONE_CONFIG) git(full, [`config`, `--unset`, k])
       }
@@ -494,6 +511,12 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
           }
         })()
       : await (async () => {
+          if (h.dropped === `empty list`) {
+            const chain = await build(list(false), false)
+            // The emptied list is built under the polluted environment too, so removing the ref is judged there.
+            await polluting(() => buildLive(full, { base, patches: [] }))
+            return chain
+          }
           if (!h.cloneConfig) return build(list(false), false)
           for (const [k, v] of CLONE_CONFIG) git(full, [`config`, k, v])
           try {
@@ -694,7 +717,7 @@ oracleProperty({
       ? null
       : h.fixes.map((f, k) => ({ id: f.id, files: expectedFiles(h.fixes, k) })),
     // A manifest that dropped its fixes leaves no live ref, and the clone lists the base alone.
-    dropped: h.dropped === true,
+    dropped: h.dropped !== undefined,
   }),
   reached: (h) => h.state,
   driver: (h, observe) => observe_(h, { chain: true }, observe),
@@ -777,7 +800,7 @@ oracleProperty({
   law: {
     statement: `For every live-fix list, the commit shas depend only on the base, the patches and their order, with identity and date fixed: the same list gives the same shas with absolute or relative patch paths and under any environment or git config, a prefix of the list gives the prefix's shas, and every commit carries the fixed identity, date and message.`,
     authority: `PKG/docs/adding-a-benchmark.md, Live fixes, step 5 and its note: every live commit has the same author, committer and date (bug-search <bug-search@invalid>, 2026-11-14T00:00:00Z) and the message \`live fix <ID>\`, and no user or system git configuration takes part.`,
-    limits: `The polluted environment sets another author, another date, a global config that asks for a signature, and in the clone's own config a whitespace policy that rewrites a trailing-space line, a looser hunk match and another commit encoding; the prefixes are the lists' own first fixes.`,
+    limits: `The polluted environment sets another author, another date, a global config that asks for a signature (with a malformed line), an inherited GIT_DIR that names no repository, and in the clone's own config a whitespace policy that rewrites a trailing-space line, a looser hunk match and another commit encoding; the prefixes are the lists' own first fixes.`,
   },
   owns: [`src/live.ts#buildLive`],
   histories: sourceOf(builds),

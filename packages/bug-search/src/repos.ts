@@ -217,7 +217,8 @@ function loadOne(
     base: m.live.base,
     patches: m.live.fixes.map((id) => {
       const patch = join(keys, `live`, `${id}.patch`)
-      if (statSync(patch, { throwIfNoEntry: false })?.isFile() !== true)
+      // A missing patch fails with stat's own error, which names the file.
+      if (!statSync(patch).isFile())
         fail(patch, `live fix ${id} has no patch file`)
       return { id, file: patch }
     }),
