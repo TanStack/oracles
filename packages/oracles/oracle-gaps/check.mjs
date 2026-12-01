@@ -1417,13 +1417,13 @@ export default async (env) => {
           spin: spun.has(copies[current]),
         }
       }
+      const rows = rowsOf(false)
+      copySpans(rows)
       // Errors outside any test cannot be attributed to one copy, so the
       // caller runs those items alone.
       if ((result.unhandledErrors ?? []).length > 0)
         return { units: [], unattributed: true }
-      const rows = rowsOf(false)
       span(`run`, started, { file: `batch`, items: items.length })
-      copySpans(rows)
       return {
         units: items.map((item, i) => {
           const copy = copies[i]

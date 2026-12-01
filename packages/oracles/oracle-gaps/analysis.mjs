@@ -28,8 +28,8 @@ export const isRunnerCopy = (path) => basename(path).startsWith(`.oracle-gaps-`)
 // bound file instead of parsing it again, which makes each later program
 // several times faster to build; through the daemon, a check after an edit
 // parses only the files the edit touched. The last analysis keeps the
-// package's program, for TypeScript to reuse its structure from, and the
-// ownership read from it, with the key of what it was read from: the `owns`
+// package's program, which its ownership closes over, and the ownership
+// read from it, with the key of what it was read from: the `owns`
 // declarations, the text of every package file in the program, and the
 // package's manifest and lockfile. Resolving the reference trees through the
 // type checker is the analysis's cost (27 s on TanStack DB's `db` package,
@@ -106,9 +106,12 @@ function manifestsOf(pkg, file) {
  * node_modules, and the same resolution inputs: the lockfile and every
  * manifest that scopes a program file, whose `imports` and `exports` decide
  * which file an import reaches. A changed resolution input also drops the
- * host's kept dependency files and builds the program afresh rather than
- * from the last one, which TypeScript would otherwise reuse the old
- * resolutions of (this host has no invalidation hook).
+ * host's kept dependency files. Every program is built afresh, never from
+ * the last one: TypeScript would reuse the last program's module
+ * resolutions for an unchanged file (this host has no invalidation hook),
+ * so a new file that changes what an import reaches would go unseen. The
+ * build itself costs little (0.3 s on TanStack DB's `db` package) once the
+ * host has the parsed files.
  */
 function analysisOf(ts, pkg, roots, declarations) {
   const host = hostFor(ts)
@@ -136,12 +139,7 @@ function analysisOf(ts, pkg, roots, declarations) {
   if (last && !sameResolution)
     for (const name of host.kept.keys())
       if (inDependencies(name)) host.kept.delete(name)
-  const program = ts.createProgram(
-    roots,
-    compilerOptions(ts),
-    host,
-    sameResolution ? last.program : undefined,
-  )
+  const program = ts.createProgram(roots, compilerOptions(ts), host)
   // A package file the program no longer holds (renamed, deleted) leaves
   // the host's memory.
   const held = new Set(program.getSourceFiles().map((file) => file.fileName))
