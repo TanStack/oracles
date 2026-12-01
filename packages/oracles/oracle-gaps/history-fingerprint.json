@@ -92,7 +92,8 @@
     ["tests.pendingIo", "02f66613e9490d15"],
     ["tests.caughtVerdict", "04378653193a64e7"],
     ["tests.flakyHang", "04378653193a64e7"],
-    ["tests.catchesBudget", "04378653193a64e7"]
+    ["tests.catchesBudget", "04378653193a64e7"],
+    ["tests.callWork", "4bc867dd43aad13c"]
   ],
   "histories": [
     ["functions", "66c0e9c56951c377"],
@@ -187,6 +188,7 @@
     ["tests.pendingIo", "02f66613e9490d15"],
     ["tests.caughtVerdict", "04378653193a64e7"],
     ["tests.flakyHang", "04378653193a64e7"],
-    ["tests.catchesBudget", "04378653193a64e7"]
+    ["tests.catchesBudget", "04378653193a64e7"],
+    ["tests.callWork", "4bc867dd43aad13c"]
   ]
 }

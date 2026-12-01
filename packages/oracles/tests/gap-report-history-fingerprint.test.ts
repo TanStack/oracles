@@ -47,12 +47,14 @@ const CONSTRUCTED_TEST_FIELDS = [
   `caughtVerdict`,
   `flakyHang`,
   `catchesBudget`,
+  `callWork`,
 ]
 const NEUTRAL_TEST_VALUES: Record<string, unknown> = {
   pendingIo: null,
   caughtVerdict: false,
   flakyHang: false,
   catchesBudget: false,
+  callWork: 0,
 }
 type Sample = Record<string, unknown>
 

@@ -47,8 +47,10 @@ export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts,...>
   oracle-gaps --help
 
 Defaults: --env-prefix ORACLE; --test-timeout 65000 (Vitest's per-test limit,
-in ms); --hang-limit 60000 (the base of each copy's backstop, in ms, plus 3 s
-per second of its file's unmutated time); --contexts the machine's parallelism
+in ms; a mutant copy whose test runs past it is a gap, never a kill, so a heavy
+test should raise it); --hang-limit 60000 (the base of each copy's backstop, in
+ms, plus three times the most time a legal copy can take, from the file's
+unmutated time and its call budget); --contexts the machine's parallelism
 minus 2, at most 16; --pool threads (forks when a package has a native
 addon); --sample and --only off; --out a directory under the package's state.
 Retired: --first-limit and --mutant-limit are checked and print a note, and
@@ -234,9 +236,9 @@ function optionsOf(args, cwd) {
     sample: args.sample ? Number(args.sample) : undefined,
     // A mutant can make a test hang. Oracles that run in milliseconds do not
     // need Vitest's default limits, which would make each hang cost seconds.
-    // Vitest's per-test limit, above the copies' backstop (`hangLimit` plus
-    // five seconds, so a copy that waits for its backstop is cut by it first).
-    testTimeout: Number(args[`test-timeout`] ?? BACKSTOP_BASE_MS + 5000),
+    // Vitest's per-test limit stays at its default (M 2026-11-30): a copy whose
+    // test runs past it is cut by Vitest and is a gap, never a kill.
+    testTimeout: Number(args[`test-timeout`] ?? 65_000),
     // The base of each mutant run's backstop time limit, in milliseconds; the
     // limit adds three times the file's unmutated duration (see limitFor). A
     // backstop reports a gap and never decides a kill (deterministic cuts,
