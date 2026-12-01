@@ -130,7 +130,10 @@ one in any folder the tree has as a folder of its own, such as
 read-only once built. A link of the snapshot's `node_modules` into its own
 source, such as a workspace package (`node_modules/a -> ../packages/a`),
 points at the same path in the tree, so code that imports `a` by name runs
-the tree's `packages/a`. A tree is built in a folder of its own, where its
+the tree's `packages/a`. That holds for direct imports: a third-party package
+that itself imports `a` (through the pnpm store, or from a hoisted
+`node_modules`) still loads the snapshot's copy, since Node resolves a
+package's own dependencies from where its files live. A tree is built in a folder of its own, where its
 `treeSetup` runs with `$TREE` naming it, and published by a link at `<sha>`.
 A link whose folder is gone (deleted by hand) is replaced by the next build.
 A tree built while its snapshot is rebuilt (`snapshot --force` at the same
