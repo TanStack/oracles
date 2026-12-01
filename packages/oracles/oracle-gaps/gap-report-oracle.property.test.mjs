@@ -1354,11 +1354,17 @@ async function stoppedRun(
       ? Number(readFileSync(leaderFile, `utf8`))
       : 0
     if (leader > 0)
-      try {
-        process.kill(-leader, `SIGKILL`)
-      } catch {
-        // The group has ended.
-      }
+      if (win)
+        // win32 has no groups: taskkill ends the tree, as the supervisor does.
+        spawnSync(`taskkill`, [`/T`, `/F`, `/PID`, String(leader)], {
+          stdio: `ignore`,
+        })
+      else
+        try {
+          process.kill(-leader, `SIGKILL`)
+        } catch {
+          // The group has ended.
+        }
     child.kill(`SIGKILL`)
   } else if (atAsk) {
     // The supervisor holds its answer; the driver ends the run's parts, then
@@ -8290,6 +8296,10 @@ oracleProperty({
         build: (generated) => ({
           ...generated,
           witness: `capture`,
+          // A drawn `spinData` makes file b's verdict test spin where it would judge,
+          // so owner b's kills cannot happen; the other histories that need those kills
+          // pin the field the same way.
+          spinData: false,
           wholeFile: `none`,
           fault: `none`,
           authored: { stmt: 0, kind: `apply` },
