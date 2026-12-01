@@ -572,6 +572,7 @@ import {
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fc from 'fast-check'
 import { socketOf, stateDirOf } from './daemon.mjs'
+import { storedUnits } from './evidence.mjs'
 import { isWithin, posix, realPathOf } from './paths.mjs'
 import { oracleProperty, pass, violation } from '../src/oracle-property.ts'
 
@@ -2723,9 +2724,7 @@ const waitGone = async (pid) => {
  * evidence store (evidence.mjs), or none when it has stored nothing.
  */
 function storedInputs(dir) {
-  const file = join(stateDirOf(realpathSync(dir)), `evidence.json`)
-  if (!existsSync(file)) return []
-  return JSON.parse(readFileSync(file, `utf8`)).flatMap((row) =>
+  return storedUnits(stateDirOf(realpathSync(dir))).flatMap((row) =>
     row.variants.flatMap((variant) => variant.inputs.map(([path]) => path)),
   )
 }

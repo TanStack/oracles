@@ -1300,6 +1300,8 @@ export default async (env) => {
       // Each copy's closing row: the files of the modules it evaluated, and the
       // files it read with their hashes.
       const closings = new Map()
+      // Each copy's starting row, for the profile: when the copy began.
+      const startings = new Map()
       const rowsOf = (partial) => {
         const rows = new Map(copies.map((copy) => [copy, []]))
         closings.clear()
@@ -1312,6 +1314,7 @@ export default async (env) => {
                 posix(row.file ?? ``) === c,
             )
             if (copy && row.skipped) skipped.add(copy)
+            if (copy && row.started) startings.set(copy, row)
             if (copy && row.closed) closings.set(copy, row)
             if (copy && row.spin) {
               spun.add(copy)
@@ -1395,6 +1398,28 @@ export default async (env) => {
         return { units: [], unattributed: true }
       const rows = rowsOf(false)
       span(`run`, started, { file: `batch`, items: items.length })
+      // Each copy's own span (ORACLE_GAPS_PROFILE): from its starting row to
+      // its closing row, with the tests that ran in it.
+      if (profileFile)
+        copies.forEach((copy, i) => {
+          const begun = startings.get(copy)?.at
+          const ended = closings.get(copy)?.at
+          if (begun === undefined || ended === undefined) return
+          appendFileSync(
+            profileFile,
+            `${JSON.stringify({
+              kind: `copy`,
+              ms: ended - begun,
+              at: begun,
+              file: baseOf(items[i].file),
+              mutant: items[i].mutant ?? null,
+              label: items[i].label ?? `baseline`,
+              select: items[i].select?.length ?? null,
+              tests: rows.get(copy).filter((row) => !row.background).length,
+              skipped: skipped.has(copy),
+            })}\n`,
+          )
+        })
       return {
         units: items.map((item, i) => {
           const copy = copies[i]
