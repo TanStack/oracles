@@ -597,6 +597,7 @@ function killRecorded(pidsFile: string) {
 const LIMIT = {
   long: `a command that hangs under a limit past 2^31 ms`,
   writing: `a command that keeps writing past its idle limit`,
+  stderr: `a command that keeps writing on stderr past its idle limit`,
   silent: `a command that falls silent`,
 } as const
 
@@ -619,8 +620,8 @@ async function driveLimit(
   try {
     // A hang records its pids; the writer prints a line, marks it, and waits for the driver's ack before the next.
     const script =
-      s === LIMIT.writing
-        ? `i=0; while [ $i -lt 5 ]; do echo $i; : > '${at(`out`)}'$i; while [ ! -e '${at(`ack`)}'$i ]; do sleep 0.01; done; i=$((i+1)); done`
+      s === LIMIT.writing || s === LIMIT.stderr
+        ? `i=0; while [ $i -lt 5 ]; do echo $i${s === LIMIT.stderr ? ` >&2` : ``}; : > '${at(`out`)}'$i; while [ ! -e '${at(`ack`)}'$i ]; do sleep 0.01; done; i=$((i+1)); done`
         : `echo A; sleep 30 & echo "$$ $!" > '${at(`pids`)}'; : > '${at(`out`)}'0; wait`
     const run = runCapture(
       `sh`,
@@ -643,7 +644,7 @@ async function driveLimit(
       observe(`before the limit`, { started, settled })
       await vi.advanceTimersByTimeAsync(1)
     } else {
-      // Five lines, a step apart: two idle limits pass in all, never one without a line.
+      // Five lines, a step apart (on stdout, or all on stderr): two idle limits pass in all, never one without a line.
       let acked = started
       for (let i = 0; i < 5 && acked; i++) {
         await vi.advanceTimersByTimeAsync(STEP_MS)
@@ -656,7 +657,7 @@ async function driveLimit(
     const r = await bounded(run, BOUND_MS)
     release()
     observe(`result`, { code: r.code, stdout: r.stdout, timedOut: r.timedOut })
-    if (s !== LIMIT.writing) {
+    if (s === LIMIT.long || s === LIMIT.silent) {
       const pids = existsSync(at(`pids`))
         ? readFileSync(at(`pids`), `utf8`).trim().split(` `).map(Number)
         : []
@@ -674,7 +675,9 @@ async function driveLimit(
 const limitOwed = (s: string) =>
   s === LIMIT.writing
     ? { code: 0, stdout: `0\n1\n2\n3\n4\n`, timedOut: false }
-    : { code: -9, stdout: `A\n`, timedOut: true }
+    : s === LIMIT.stderr
+      ? { code: 0, stdout: ``, timedOut: false }
+      : { code: -9, stdout: `A\n`, timedOut: true }
 
 function checkLimit(
   s: string,
@@ -689,9 +692,9 @@ function checkLimit(
       settled: false,
     }) ??
     differs(`result`, law, seen(trace, `result`), o) ??
-    (s === LIMIT.writing
-      ? undefined
-      : differs(`stopped`, law, seen(trace, `stopped`), true)) ??
+    (s === LIMIT.long || s === LIMIT.silent
+      ? differs(`stopped`, law, seen(trace, `stopped`), true)
+      : undefined) ??
     pass
   )
 }
@@ -730,10 +733,10 @@ oracleProperty({
   law: {
     statement: `For every command run with an idle limit, runCapture kills its whole process group and reports T once the command has written nothing on stdout or stderr for that long, and never while it keeps writing, however long it runs.`,
     authority: `${DECIDED_IDLE}: a prefix batch stops only when no test has ended for --timeout-s plus a margin (a stall limit), not at a total limit; the batch's reporter writes a line for each test that ends, and runCapture's idle limit is that stall limit.`,
-    limits: `Two commands on a controlled clock: one that writes five lines 0.4 s apart under a 1 s idle limit (2 s in all), and one that writes once and falls silent.`,
+    limits: `Three commands on a controlled clock: two that write five lines 0.4 s apart under a 1 s idle limit (2 s in all), one on stdout and one on stderr, and one that writes once and falls silent.`,
   },
   owns: [`src/proc.ts#runCapture`],
-  histories: { enumerated: [LIMIT.writing, LIMIT.silent] },
+  histories: { enumerated: [LIMIT.writing, LIMIT.silent, LIMIT.stderr] },
   label: (s) => s,
   timeout: 30_000,
   model: limitOwed,
