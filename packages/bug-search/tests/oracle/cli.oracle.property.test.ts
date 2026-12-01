@@ -349,7 +349,7 @@ const placeboLine = (
   skipped: number,
   noGrandparent: number,
 ) =>
-  `placebo: bugs that flip without their fix: ${flipped} (from ${pairs} pairs; ${skipped} skipped: fix^ is another bug's fix; ${noGrandparent} without fix^^: fix^ is a root commit)`
+  `placebo: bugs that flip without their fix: ${flipped} (from ${pairs} pairs, 0 of which couldn't run; ${skipped} skipped: fix^ is another bug's fix; ${noGrandparent} without fix^^: fix^ is a root commit)`
 const UNUSABLE = `unusable B2: no fix sha found in the key line`
 
 oracleProperty({
