@@ -232,8 +232,10 @@ const CALL_FLOOR = 100_000
 // How often the CLI says which mutant a busy copy runs (its heartbeat): the
 // driver shortens it from 30 s (`ORACLE_GAPS_HEARTBEAT_MS`), so that a slow
 // test's wait of SLOW_MS passes it. A copy beats once its own run has lasted
-// an interval, and whether a run beats is a function of the history, not of
-// the machine's load, as the determinism tests require.
+// an interval measured on the wall clock, so the number of beats follows the
+// machine's load: a slower run of one history beats more often. The determinism
+// tests do not compare beat counts (shapeOf drops them, in
+// gap-report-oracle.property.test.mjs); the stream law judges each beat's shape.
 const HEARTBEAT_MS = 2000
 // The slow kill's hold (#84; v21.2 R57, the register's C entry "Determinism
 // under load covers witnesses too"). A wait of SLOW_MS spans the heartbeat

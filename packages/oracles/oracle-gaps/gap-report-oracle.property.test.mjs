@@ -1517,8 +1517,11 @@ async function stoppedRun(
     // The signal the CLI took: the hook's SIGINT on win32.
     signal: kill ? `SIGKILL` : win ? `SIGINT` : signal,
     ...startMarks,
-    stdoutLength: stdout.length,
-    stderrLength: stderr.length,
+    stdoutShapeLength: shapeOf(stdout).length,
+    stderrShapeLength: shapeOf(stderr).length,
+    // Whether each stream is empty, exactly: a relation, not a length.
+    stdoutEmpty: stdout.length === 0,
+    stderrEmpty: stderr.length === 0,
     pool,
     spun,
     ended,
@@ -2303,6 +2306,23 @@ function streamLogOf(out, stderr, stdout, name) {
       log !== undefined &&
       JSON.stringify(lines(log)) === JSON.stringify(lines(stderr)),
   }
+}
+
+// The shape of a stream's text for the determinism tests: the text without its
+// heartbeat lines, and with each duration written as `<s>`. A busy line is a
+// heartbeat (law 11), written once per interval of a copy's wall clock, and a
+// progress line's durations are clock readings. Under load one run of a history
+// writes more of them than its twin, and the driver records relations rather
+// than clock readings (src/oracle-property.ts, determinism). This length does
+// not judge beats: the stream law (streamOf) still judges each line it keeps, and
+// a line the CLI adds or drops still changes the shape. A stop before the CLI
+// starts is judged by the exact emptiness of its streams (stdoutEmpty).
+function shapeOf(text) {
+  return text
+    .split(`\n`)
+    .filter((line) => !line.startsWith(`oracle-gaps: busy `))
+    .map((line) => line.replace(/\d+(?:\.\d+)?s\b/g, `<s>`))
+    .join(`\n`)
 }
 
 function streamOf(lines, name) {
@@ -5984,8 +6004,8 @@ function check(plan, observations, expected) {
     // signal. Every other stop is outcome (b), judged below.
     if (value.spun && value.started === false) {
       if (
-        value.stdoutLength === 0 &&
-        value.stderrLength === 0 &&
+        value.stdoutEmpty &&
+        value.stderrEmpty &&
         !value.log.exists &&
         value.exit !== 0
       )
