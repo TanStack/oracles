@@ -46,6 +46,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -55,7 +56,6 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
-import { keyCommits } from '../../src/key.ts'
 import { digestSnapshot } from '../../src/seal.ts'
 import { verifyKey } from '../../src/verify.ts'
 import type { Observation } from '@tanstack/oracles'
@@ -143,6 +143,51 @@ const commit = (repo: string, file: string, text: string) => {
   return git(repo, `rev-parse`, `HEAD`)
 }
 
+/**
+ * One upstream and one pristine clone of it, built once per process and shared by every history: the fixes in HEAD's
+ * history (before the clone), then the fixes pushed to main after it, the fixes on side branches, and the commit
+ * pushed last. A history copies the pristine clone (files only, no git) and fetches from the shared upstream, which a
+ * fetch only reads. Fixed dates give the same shas in every process.
+ */
+interface Fixture {
+  up: string
+  pristine: string
+  head: Array<string>
+  pushed: Array<string>
+  side: Array<string>
+  latest: string
+  real: string
+}
+let shared: Fixture | undefined
+function fixture(): Fixture {
+  if (shared) return shared
+  const root = mkdtempSync(join(tmpdir(), `bench-fetch-fixture-`))
+  process.on(`exit`, () => rmSync(root, { recursive: true, force: true }))
+  const up = join(root, `upstream`)
+  mkdirSync(up)
+  git(root, `init`, `-q`, `-b`, `main`, up)
+  commit(up, `start.txt`, `start\n`)
+  const lines = [0, 1, 2]
+  const head = lines.map((i) => commit(up, `head${i}.txt`, `head fix ${i}\n`))
+  const pristine = join(root, `pristine`)
+  git(root, `clone`, `--no-checkout`, `--quiet`, up, pristine)
+  const pushed = lines.map((i) =>
+    commit(up, `pushed${i}.txt`, `pushed fix ${i}\n`),
+  )
+  const side = lines.map((i) => {
+    git(up, `checkout`, `-q`, `-b`, `side${i}`)
+    const sha = commit(up, `side${i}.txt`, `side fix ${i}\n`)
+    git(up, `checkout`, `-q`, `main`)
+    return sha
+  })
+  const latest = commit(up, `latest.txt`, `pushed last\n`)
+  const real = execFileSync(`sh`, [`-c`, `command -v git`], {
+    encoding: `utf8`,
+  }).trim()
+  shared = { up, pristine, head, pushed, side, latest, real }
+  return shared
+}
+
 async function drive(k: Key, observe: Observe): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), `bench-fetch-`))
   const saved = {
@@ -154,31 +199,23 @@ async function drive(k: Key, observe: Observe): Promise<void> {
     FETCH_SHIM_DIRS: process.env.FETCH_SHIM_DIRS,
   }
   try {
-    const up = join(root, `upstream`)
-    mkdirSync(up)
-    git(root, `init`, `-q`, `-b`, `main`, up)
-    commit(up, `start.txt`, `start\n`)
-    // The fixes in HEAD's history exist before the clone; the others come after it.
+    const f = fixture()
+    const { up, latest, real } = f
+    // Line i names fix i of its place; `nowhere` is a full sha that no commit has.
     const shas: Array<string> = k.places.map((p, i) =>
-      p === `head` ? commit(up, `fix${i}.txt`, `head fix ${i}\n`) : ``,
+      p === `nowhere` ? `${String(i).repeat(2)}${`f`.repeat(38)}` : f[p][i]!,
     )
     const full = join(root, `cache`, `repos`, `lib`, `full`)
     mkdirSync(dirname(full), { recursive: true })
-    git(root, `clone`, `--no-checkout`, `--quiet`, up, full)
-    k.places.forEach((p, i) => {
-      if (p === `pushed`)
-        shas[i] = commit(up, `fix${i}.txt`, `pushed fix ${i}\n`)
-      if (p === `side`) {
-        git(up, `checkout`, `-q`, `-b`, `side${i}`)
-        shas[i] = commit(up, `fix${i}.txt`, `side fix ${i}\n`)
-        git(up, `checkout`, `-q`, `main`)
-      }
-      // A full sha that no commit has.
-      if (p === `nowhere`) shas[i] = `${String(i).repeat(2)}${`f`.repeat(38)}`
-    })
-    const latest = commit(up, `latest.txt`, `pushed last\n`)
-    // An unreachable origin: the upstream folder is moved away, so its URL names nothing.
-    if (k.unreachable) execFileSync(`mv`, [up, `${up}-gone`])
+    cpSync(f.pristine, full, { recursive: true })
+    // An unreachable origin: this clone's origin names a folder that does not exist.
+    if (k.unreachable) {
+      const config = join(full, `.git`, `config`)
+      writeFileSync(
+        config,
+        readFileSync(config, `utf8`).replace(`url = ${up}`, `url = ${up}-gone`),
+      )
+    }
 
     // A sealed, empty snapshot, the key, and empty repro files: the trees and the exits are in memory.
     const snap = join(root, `cache`, `repos`, `lib`, `snap`)
@@ -230,9 +267,6 @@ async function drive(k: Key, observe: Observe): Promise<void> {
     mkdirSync(bin)
     const log = join(root, `fetch-log`)
     writeFileSync(log, ``)
-    const real = execFileSync(`sh`, [`-c`, `command -v git`], {
-      encoding: `utf8`,
-    }).trim()
     writeFileSync(
       join(bin, `git`),
       [
@@ -262,19 +296,27 @@ async function drive(k: Key, observe: Observe): Promise<void> {
       at: string,
     ): Promise<ExitStatus> =>
       Promise.resolve(basename(at).endsWith(`-after`) ? 0 : 1)
+    // verify finds the commits as production does; a warning goes to stderr, where the driver reads it.
     const warnings: Array<string> = []
-    await verifyKey(repo, {
-      // The run's commits with its warnings caught: production gives them to stderr.
-      commits: (f, parsed) => keyCommits(f, parsed, (w) => warnings.push(w)),
-      trees: {
-        tree: (_r, rev) =>
-          Promise.resolve(
-            rev.endsWith(`^`) ? `${rev.slice(0, -1)}-before` : `${rev}-after`,
-          ),
-      },
-      runRepro,
-      print: (l) => rows.push(l),
-    })
+    const write = process.stderr.write.bind(process.stderr)
+    process.stderr.write = (chunk: string | Uint8Array) => {
+      warnings.push(String(chunk).trimEnd())
+      return true
+    }
+    try {
+      await verifyKey(repo, {
+        trees: {
+          tree: (_r, rev) =>
+            Promise.resolve(
+              rev.endsWith(`^`) ? `${rev.slice(0, -1)}-before` : `${rev}-after`,
+            ),
+        },
+        runRepro,
+        print: (l) => rows.push(l),
+      })
+    } finally {
+      process.stderr.write = write
+    }
     // A bug's row: OK, or FAIL with its reason (an OK row's exits are bug-search.verify.verdict's), in id order (the
     // order of the rows is bug-search.verify.concurrency's).
     observe(

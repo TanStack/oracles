@@ -82,7 +82,14 @@ async function gitOk(
 
 /** Removes the live chain's ref, when the clone has it: a manifest without live fixes leaves no chain to list. */
 export async function clearLive(full: string): Promise<void> {
-  await gitOk(full, [`update-ref`, `-d`, LIVE_REF], isolatedEnv())
+  const env = isolatedEnv()
+  // Read first: deleting a ref that is not there still writes to the clone, and an up-to-date snapshot writes nothing.
+  const has = await runCapture(
+    `git`,
+    [`-C`, full, `rev-parse`, `--verify`, `--quiet`, LIVE_REF],
+    { env },
+  )
+  if (has.code === 0) await gitOk(full, [`update-ref`, `-d`, LIVE_REF], env)
 }
 
 /** The commit message of a live fix. */
