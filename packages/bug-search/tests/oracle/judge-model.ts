@@ -418,6 +418,8 @@ export interface RunExpect {
   hits: Array<{ path: string; learnedIn: number }>
   /** Requests asked again after an earlier run left them unanswered. */
   again: Array<string>
+  /** The judge pairs the run writes: one per batch (batchSize present requests, in order) that asks. */
+  pairs: number
 }
 
 const byPath = (a: [string, unknown], b: [string, unknown]) =>
@@ -441,6 +443,7 @@ export function predictCache(plan: CachePlan): Array<RunExpect> {
       missing: 0,
       hits: [],
       again: [],
+      pairs: 0,
     }
     const learned: Array<[string, Value]> = []
     const left: Array<string> = []
@@ -475,6 +478,12 @@ export function predictCache(plan: CachePlan): Array<RunExpect> {
     }
     for (const k of left) open.add(k)
     out.asked.sort(byJson)
+    // A batch asks when one of its requests is not a hit; a batch whose requests are all hits writes nothing.
+    const present = run.items.filter((it) => it.present).map((it) => it.path)
+    const hit = new Set(out.hits.map((h) => h.path))
+    for (let b = 0; b < present.length; b += plan.batchSize)
+      if (present.slice(b, b + plan.batchSize).some((p) => !hit.has(p)))
+        out.pairs++
     out.views.sort(byJson)
     out.verdict.sort(byPath)
     out.again.sort()

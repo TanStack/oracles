@@ -15,7 +15,7 @@
  * call, earlier or running at the same time, replaces the verdicts another
  * wrote or reads its request.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
   readFileSync,
@@ -256,15 +256,12 @@ function writeJson(path: string, value: unknown): void {
   writeFileSync(path, JSON.stringify(value, null, 1))
 }
 
-let pairCounter = 0
-
 /**
- * A pair id that no other batch has: the time, this process and a counter.
- * Two batches of one call differ in the counter, two prefix runs at once in
- * their process, and a later run in its time; so no call writes or reads
- * another's pair.
+ * A pair id that no other batch has: a random UUID. Two batches of one call,
+ * two prefix runs at once, and a later run all draw their own, so no call
+ * writes or reads another's pair.
  */
-const pairId = () => `${Date.now()}-${process.pid}-${++pairCounter}`
+const pairId = () => randomUUID()
 
 export async function judgeItems(
   repo: string,
@@ -280,9 +277,10 @@ export async function judgeItems(
     )
   if (!items.length) return { verdict: {}, missing: 0 }
   const cache = loadJudgeCache(repoDir)
-  const chunks: Array<Array<PendingItem>> = []
-  for (let b = 0; b < items.length; b += o.batchSize)
-    chunks.push(items.slice(b, b + o.batchSize))
+  const chunks = Array.from(
+    { length: Math.ceil(items.length / o.batchSize) },
+    (_, i) => items.slice(i * o.batchSize, (i + 1) * o.batchSize),
+  )
   const parts = await mapPool(chunks, o.parallel, async (chunk) => {
     const payload = chunk.map((it) => judgeEntry(it, keyLines))
     const got: Record<string, unknown> = {}

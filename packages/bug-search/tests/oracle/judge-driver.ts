@@ -12,6 +12,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -64,9 +65,10 @@ export async function driveBatches(h: BatchH, observe: Observe): Promise<void> {
   const home = process.cwd()
   try {
     const sub = join(dir, `repros`, `famA`)
-    mkdirSync(sub, { recursive: true })
+    // A call with no requests may come before its judge folder exists (prefix makes it only for a request).
+    if (h.requests > 0) mkdirSync(sub, { recursive: true })
     // A relative request is named from the working directory, the run directory.
-    if (h.relative) process.chdir(dir)
+    if (h.relative && h.requests > 0) process.chdir(dir)
     const paths = range(h.requests).map((i) =>
       h.relative ? `${i}` : join(sub, `${i + 1}.txt`),
     )
@@ -211,11 +213,16 @@ export async function driveCache(
         [`K1`, run.keyLines.K1],
         [`K2`, run.keyLines.K2],
       ])
+      const pairsIn = () =>
+        readdirSync(here).filter((f) => f.startsWith(`judge-in-`)).length
+      const before = pairsIn()
       const got = await judgeItems(`r`, here, items, keyLines, judge, {
         batchSize: plan.batchSize,
         parallel: 2,
         attempts: 2,
       })
+      // The pairs this run wrote: a batch that asks nothing writes none.
+      observe(`pairs:${r}`, pairsIn() - before)
       observe(`asked:${r}`, [...asked].sort(byJson))
       observe(`view:${r}`, [...views].sort(byJson))
       observe(

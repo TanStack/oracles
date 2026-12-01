@@ -332,7 +332,8 @@ function checkCache(
         `judge_missing`,
         seen(trace, `missing:${r}`),
         e.missing,
-      )
+      ) ??
+      differs(`pairs:${r}`, `work bound`, seen(trace, `pairs:${r}`), e.pairs)
     if (v) return v
   }
   return pass
