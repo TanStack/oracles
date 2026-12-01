@@ -468,6 +468,32 @@ const routes = [
   `probe calibration`,
   `determinism`,
 ]
+// The drawn values of `callWork`, a counted loop of this many iterations per
+// call (see `perCall`). The small one costs about 2 µs a call and may follow a
+// loop; the large one, about 20 µs, is drawn only where the test makes no loop
+// calls (`gateCuts`), so its calls are its heavy calls (10,000) and a few more.
+const CALL_WORK_SMALL = 2000
+const CALL_WORK_LARGE = 20000
+// A flag drawn true one time in sixteen.
+const oneInSixteen = fc.oneof(
+  { weight: 15, arbitrary: fc.constant(false) },
+  { weight: 1, arbitrary: fc.constant(true) },
+)
+// Gates the drawn cut fields to the tests that can use them: a flaky test's
+// own hang (`flakyHang`, read by `hangsIn`), and a judging test's caught
+// verdict and caught budget throw. A test that judges nothing has no verdict
+// to catch, and a non-flaky test's hang is the grammar's own (`hangs`).
+// The unmapper is the identity: a gated test is a value the drawn record can
+// hold, so a shrink takes it back as it is.
+const withCuts = (arbitrary) => arbitrary.map(gateCuts, (t) => t)
+const gateCuts = (t) => ({
+  ...t,
+  flakyHang: t.flaky && t.flakyHang,
+  catchesBudget: t.judges && t.catchesBudget,
+  caughtVerdict: t.judges && t.caughtVerdict,
+  callWork:
+    t.loops && t.callWork > CALL_WORK_SMALL ? CALL_WORK_SMALL : t.callWork,
+})
 const testCase = fc.record({
   file: fc.constantFrom(`a`, `b`, `c`),
   route: fc.constantFrom(...routes),
@@ -559,26 +585,30 @@ const testCase = fc.record({
   // hook, so it stays a constant that only constructed histories set (the
   // hook exception of "Randomness wins").
   pendingIo: fc.constant(null),
-  // A judging test's caught verdict (`caughtVerdict`, the emitter's), which
-  // only a constructed history sets: a constant, so no draw moves. Drawing it
-  // would shift every later field's draws and the fixed seed's histories, a
-  // change that needs its own maintainer decision.
-  caughtVerdict: fc.constant(false),
-  // A flaky test that hangs where its output differs (`flakyHang`, constructed
-  // only): an excluded test's built-in cut, which ends its copy as a gap (C
-  // 2026-11-24, "Every built-in cut by an excluded test ends the copy as a
-  // gap"). A constant, so no draw moves.
-  flakyHang: fc.constant(false),
+  // The deterministic-cuts fields that change what runs are drawn (M,
+  // 2026-11-16, "Randomness wins"), appended last, and gated once the record
+  // is drawn (`gateCuts`). A judging test's caught verdict (`caughtVerdict`,
+  // the emitter's): a verdict before a cut still kills (C 2026-11-24).
+  caughtVerdict: oneInSixteen,
+  // A flaky test that hangs where its output differs (`flakyHang`): an
+  // excluded test's built-in cut, which ends its copy as a gap (C 2026-11-24,
+  // "Every built-in cut by an excluded test ends the copy as a gap").
+  flakyHang: oneInSixteen,
   // A judging test that catches the call budget's throw and then records its
-  // verdict (`catchesBudget`, constructed only): the verdict comes after the
-  // spin row, so it is not before the cut (C 2026-11-24, "A verdict before a
-  // cut still kills"). A constant, so no draw moves.
-  catchesBudget: fc.constant(false),
+  // verdict (`catchesBudget`): the verdict comes after the spin row, so it is
+  // not before the cut (C 2026-11-24, "A verdict before a cut still kills").
+  catchesBudget: oneInSixteen,
   // Fixed CPU work per call (`callWork`, `perCall`): time a call costs with no
-  // instrumented site, so a constructed copy can take real time near its call
-  // budget (C 2026-11-30). It reads no clock. Only a constructed history sets
-  // it, so it is a constant, as `caughtVerdict` is.
-  callWork: fc.constant(0),
+  // instrumented site, so a copy can take real time near its call budget (C
+  // 2026-11-30). It reads no clock. A drawn value keeps a generated test far
+  // inside the backstop: the large value is only where the test has no loop,
+  // so it makes its heavy calls (10,000) and a few more, about 0.2 s a run. The
+  // draws are one in sixteen non-zero (`CALL_WORK_SMALL` or `CALL_WORK_LARGE`).
+  callWork: fc.oneof(
+    { weight: 30, arbitrary: fc.constant(0) },
+    { weight: 1, arbitrary: fc.constant(CALL_WORK_SMALL) },
+    { weight: 1, arbitrary: fc.constant(CALL_WORK_LARGE) },
+  ),
 })
 // Law 9's edits. Each content edit changes what some evidence depends on:
 // a test file, a source statement, the source's line numbers, an owns list,
@@ -724,7 +754,7 @@ const drawn = fc.record({
   ownsSpelling: fc.constantFrom(`plain`, `plain`, `dot`, `redundant`),
   wholeFile: fc.constantFrom(`none`, `none`, `none`, `a`, `b`),
   template: fc.boolean(),
-  tests: fc.array(testCase, { minLength: 1, maxLength: 5 }),
+  tests: fc.array(withCuts(testCase), { minLength: 1, maxLength: 5 }),
   // The witness module: all of it, or only the functions whose outcomes
   // need real test runs (see `captureWitness`).
   // The budget witness alone (`budget`) makes two copies of about 90,000
@@ -1397,10 +1427,12 @@ const takenBack = (t) => ({
     ? { waitMs: t.timerWait.waitMs, unref: t.timerWait.unref === true }
     : null,
   pendingIo: null,
-  caughtVerdict: false,
-  flakyHang: false,
-  catchesBudget: false,
-  callWork: 0,
+  // The drawn cut fields come back as drawn (M, 2026-11-16): a constructed
+  // value is read as it is, with no constant mapping.
+  caughtVerdict: t.caughtVerdict ?? false,
+  flakyHang: t.flakyHang ?? false,
+  catchesBudget: t.catchesBudget ?? false,
+  callWork: t.callWork ?? 0,
 })
 // The neutral value of each constructed-only field: a drawn record holds it,
 // and the take-back maps a constructed history back to it.
@@ -5035,8 +5067,8 @@ function runsOfTests(plan, tests, sites, active) {
         // A test that hangs where another would judge never ends. Without a
         // `pulse` it goes idle (no progress); with one, its timer keeps it busy,
         // so only the backstop cuts it (a wall-clock cut).
-        // A flaky test hangs only in a constructed history (`flakyHang`): a
-        // drawn one's later parts still run, and their calls and timers count
+        // A flaky test hangs where its output differs only when it draws
+        // `flakyHang` (gated to flaky tests): its later parts still run, and their calls and timers count
         // toward the copy's budget and idle (M, "An excluded test still runs").
         if (changed && hangsIn(t))
           return {
@@ -5236,9 +5268,8 @@ function filesRun(runs) {
   return ran
 }
 
-// Whether a test hangs where its output differs. The drawn grammar never
-// hangs a flaky test (the model leaves flaky tests out); `flakyHang` lets a
-// constructed history hang one, to witness an excluded test's built-in cut.
+// Whether a test hangs where its output differs. A flaky test hangs only when
+// it draws `flakyHang` (C 2026-11-24): an excluded test's built-in cut.
 const hangsIn = (t) => Boolean(t.hangs) && (!t.flaky || Boolean(t.flakyHang))
 // The built-in law that each cut by count or by state fails (M, 2026-11-16,
 // "Spin, no progress and the work budget are kills", restoring v21.1 K1 and
@@ -6547,7 +6578,7 @@ function oracleTestFile(plan, file) {
         // Where its output differs, a test that calls the function `loops`
         // more times: each call is work the copy does, and the work budget
         // counts it.
-        // `catchesBudget` (constructed only) catches the call budget's throw, so
+        // `catchesBudget` (a judging test) catches the call budget's throw, so
         // the test goes on to its verdict below.
         ...(t.loops
           ? [
@@ -6642,8 +6673,7 @@ function oracleTestFile(plan, file) {
               `    }`,
             ]
           : []),
-        // A flaky test hangs only when a constructed history sets `flakyHang` (the
-        // model's `hangsIn`). A `pulse` hang keeps a repeating timer due inside
+        // A flaky test hangs only when it draws `flakyHang` (the model's `hangsIn`). A `pulse` hang keeps a repeating timer due inside
         // its horizon, so the copy is never idle, and it never finishes: only the
         // backstop cuts it.
         ...(hangsIn(t)
