@@ -189,22 +189,27 @@ oracleProperty({
         rmSync(gate)
         rmSync(started)
       }
-      if (k === `a lock left by a run that died`) {
-        // A run that died holding the lock: its pid names no process now.
-        const dead = spawnSync(`true`).pid
+      if (
+        k === `a lock left by a run that died` ||
+        k === `a lock naming this process that no run of it holds`
+      ) {
+        // A run that died holding the lock: its pid names no process now, or names this one (a pid comes back after a
+        // while), which holds no such lock.
+        const stale =
+          k === `a lock left by a run that died`
+            ? spawnSync(`true`).pid
+            : process.pid
         mkdirSync(dirname(lock), { recursive: true })
-        writeFileSync(lock, String(dead))
-        const only = await Promise.allSettled([
-          bounded(snapshotRepo(repo, { cache, log })),
-        ])
-        observe(`outcomes`, only.map(outcomeOf))
-      } else if (k === `a lock naming this process that no run of it holds`) {
-        // An earlier run that died with this pid (a pid comes back after a while): this process holds no such lock.
-        mkdirSync(dirname(lock), { recursive: true })
-        writeFileSync(lock, String(process.pid))
-        const only = await Promise.allSettled([
-          bounded(snapshotRepo(repo, { cache, log })),
-        ])
+        writeFileSync(lock, String(stale))
+        const run = bounded(snapshotRepo(repo, { cache, log }))
+        // A run that waits instead (the check rejects it) goes on once the driver removes the lock.
+        const settled = run.then(
+          () => {},
+          () => {},
+        )
+        await Promise.race([said, settled])
+        rmSync(lock, { force: true })
+        const only = await Promise.allSettled([run])
         observe(`outcomes`, only.map(outcomeOf))
       } else if (k === `a lock held by another user's live run`) {
         // A live process of another user (pid 1, the system's first): this one may not signal it, but it lives.

@@ -71,8 +71,8 @@ function alive(pid: number): boolean {
   }
 }
 
-/** The snapshot locks this process holds: one naming this process that it does not hold is a dead run's (a pid comes back). */
-const held = new Set<string>()
+/** What this process writes in a lock it takes: one with this pid and other text is a dead run's (a pid comes back). */
+const MARK = `${process.pid} ${randomBytes(8).toString(`hex`)}`
 
 /**
  * Takes the repo's snapshot lock: creates the lock file with this process's
@@ -89,23 +89,20 @@ async function lockRepo(
   let told = false
   for (;;) {
     try {
-      writeFileSync(lock, String(process.pid), { flag: `wx` })
-      held.add(lock)
-      return () => {
-        held.delete(lock)
-        rmSync(lock)
-      }
+      writeFileSync(lock, MARK, { flag: `wx` })
+      return () => rmSync(lock)
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== `EEXIST`)
         throw new Error(
           `${name}: cannot take the snapshot lock ${lock}: ${(e as Error).message}`,
         )
     }
-    // A lock whose holder is gone (a run that died, or one of this pid that this process does not hold) is taken over.
+    // A lock whose holder is gone (a run that died, or one of this pid without this process's mark) is taken over.
     // One still being written reads as pid 0, which names this process's own group, so it counts as held. Every pass
     // waits once, so the next try comes on a timer.
-    const holder = Number(readFileSync(lock, `utf8`))
-    const gone = holder === process.pid ? !held.has(lock) : !alive(holder)
+    const text = readFileSync(lock, `utf8`)
+    const holder = Number(text.split(` `)[0])
+    const gone = holder === process.pid ? text !== MARK : !alive(holder)
     if (gone) rmSync(lock, { force: true })
     else if (!told) {
       log(`${name}: waiting for another snapshot run (pid ${holder}) to end`)
