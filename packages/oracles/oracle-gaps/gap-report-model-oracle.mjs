@@ -5960,11 +5960,13 @@ function model(plan) {
   // The owner files whose failing law spins under an operator mutant, and
   // where it sits: its call spins, or, repeating its call (`failingLawSpins`,
   // with one call), the mutant changed that call's output without a throw.
-  // It still runs ("An excluded test still runs", 2026-11-23).
-  const lawSpinsAt = (site) => {
-    if (lawTarget === undefined || !lawReached.has(site.id)) return new Map()
+  // It still runs ("An excluded test still runs", 2026-11-23). The same cut
+  // holds for an authored mutant (`active.authored`), whose patch the law's
+  // output shows when the law reaches its statement (C 2026-11-24).
+  const lawSpinsUnder = (fnId, active) => {
+    if (lawTarget === undefined) return new Map()
     const base = interpret(plan, lawTarget, 7, sites)
-    const mutated = interpret(plan, lawTarget, 7, sites, { site: site.id })
+    const mutated = interpret(plan, lawTarget, 7, sites, active)
     const changed =
       plan.failingLawCalls === `once` &&
       !mutated.threw &&
@@ -5977,12 +5979,16 @@ function model(plan) {
     const work = mutated.spun ? Infinity : SPIN_BOUND * mutated.work
     return new Map(
       spins || hang
-        ? [...owners(site.fnId)]
+        ? [...owners(fnId)]
             .filter((file) => holdsFailingLaw(plan, file) && runsTests(file))
             .map((file) => [file, { at: plan.failingLawAt, work, hang }])
         : [],
     )
   }
+  const lawSpinsAt = (site) =>
+    lawReached.has(site.id)
+      ? lawSpinsUnder(site.fnId, { site: site.id })
+      : new Map()
   // Whether a deterministic passing owner test judges an operator mutant:
   // one of the plan's that reached it, or, for code that ran at load, one
   // of an owner file that loads (main's rule for code run at load). A
@@ -6174,33 +6180,32 @@ function model(plan) {
   })
   // Each authored mutant is judged alone, against the original source with
   // only its own edit.
-  const authoredAll = plan.authoredList.map((a) => ({
-    id: a.id,
-    key: `${SOURCE}#authored:${a.id}`,
-    // An authored mutant's copy counts calls only, with no value changes
-    // recorded, so a survivor is not-judged (a changed observation) or
-    // not-observed (the patch changed the code).
-    kind: !a.applies
-      ? `does-not-apply`
-      : owners(a.fn).size === 0
-        ? `unowned`
-        : ((kind) =>
-            blockedOr(a.fn, kind === `survived` ? `not-observed` : kind))(
-            judgedKind(
-              ownerTests(a.fn),
-              { authored: a.label },
-              {
-                budgeted: false,
-              },
+  const authoredAll = plan.authoredList.map((a) => {
+    const options = {
+      budgeted: false,
+      lawSpins: lawSpinsUnder(a.fn, { authored: a.label }),
+    }
+    return {
+      id: a.id,
+      key: `${SOURCE}#authored:${a.id}`,
+      // An authored mutant's copy counts calls only, with no value changes
+      // recorded, so a survivor is not-judged (a changed observation) or
+      // not-observed (the patch changed the code).
+      kind: !a.applies
+        ? `does-not-apply`
+        : owners(a.fn).size === 0
+          ? `unowned`
+          : ((kind) =>
+              blockedOr(a.fn, kind === `survived` ? `not-observed` : kind))(
+              judgedKind(ownerTests(a.fn), { authored: a.label }, options),
             ),
-          ),
-    line: a.applies ? a.line : undefined,
-    cause:
-      a.applies && owners(a.fn).size > 0
-        ? detailOf(ownerTests(a.fn), { authored: a.label }, { budgeted: false })
-            .cause
-        : undefined,
-  }))
+      line: a.applies ? a.line : undefined,
+      cause:
+        a.applies && owners(a.fn).size > 0
+          ? detailOf(ownerTests(a.fn), { authored: a.label }, options).cause
+          : undefined,
+    }
+  })
   const authored = authoredAll[0]?.kind
   const isGap = (kind) =>
     kind !== undefined && ![`killed`, `unowned`].includes(kind)

@@ -2847,7 +2847,9 @@ export default async (env) => {
         counted: counted.code,
         result,
         owners,
-        targets: [...owners].filter((file) => fileSpecs.has(file)),
+        // Sorted by path, the order the copies are judged in (as operator
+        // mutants' owners are).
+        targets: [...owners].filter((file) => fileSpecs.has(file)).sort(),
       })
     }
     // Each owner file of each authored mutant is its own item, taken by any
@@ -2855,7 +2857,7 @@ export default async (env) => {
     // owner then waits beside the others, not before them; a kill in any
     // owner decides the mutant (a kill outranks a timeout).
     const authoredItems = authoredJobs.flatMap((job) =>
-      job.targets.map((file) => ({ job, file })),
+      job.targets.map((file, index) => ({ job, file, index })),
     )
     for (const job of authoredJobs) job.units = []
     await eachSlot(async (context, index) => {
@@ -2866,7 +2868,7 @@ export default async (env) => {
         item;
         item = authoredItems.shift()
       ) {
-        const { job, file } = item
+        const { job, file, index: target } = item
         serve[slot.index] = new Map([[job.path, job.counted]])
         invalidateChanged([job.path], slot.context)
         const [got] = await unitsBatch(slot, [
@@ -2886,23 +2888,30 @@ export default async (env) => {
             ignore: ignoredIn(file),
           },
         ])
-        // In the order the contexts finish: the classification lists
-        // the tests and laws in report order (classify.mjs
-        // `inReportOrder`), so they are listed alike in every run (law 9).
-        // A spin judges only by a count that cannot follow the clock.
-        job.units.push(countOnly(got))
+        // Kept in the owner files' order, so that a failing law's cut is met
+        // before a later owner's kill (judged below). The classification lists
+        // the tests and laws in report order (classify.mjs `inReportOrder`), so
+        // they are listed alike in every run (law 9). A spin judges only by a
+        // count that cannot follow the clock.
+        job.units[target] = countOnly(got)
         serve[slot.index] = undefined
         invalidateChanged([job.path], slot.context)
       }
     })
-    for (const job of authoredJobs)
+    for (const job of authoredJobs) {
+      // A failing law's cut ends the copies after it, as it does an operator
+      // mutant's (C 2026-11-23, "Count-cut label precedence", step 1): a kill
+      // in a later owner's copy does not decide, while one before it did.
+      const cut = job.units.findIndex(lawCut)
+      const units = cut < 0 ? job.units : job.units.slice(0, cut + 1)
       Object.assign(
         job.result,
         blockedOr(
-          judgeAuthored(job.units, baseline),
-          blockersOf(job.owners, first),
+          judgeAuthored(units, baseline),
+          blockersOf(job.owners, first, undefined, baseline, units),
         ),
       )
+    }
     endPhase(`authored mutants`, { mutants: authored.length })
     // Every authored gap is streamed once, judged or not (a stale `find` is
     // judged by nothing). Keys were numbered by keyAndSelect (operator
