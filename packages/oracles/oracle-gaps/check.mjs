@@ -570,8 +570,15 @@ export default async (env) => {
     // (workspaceBundles). A copy of a test file is not resolved here, so
     // Vite keeps the absolute path that Vitest imports it by, and \`load\`
     // serves it.
-    resolveId(source) {
-      return globalThis.__oracleGapsBundles?.get(source)
+    resolveId(source, importer) {
+      const bundle = globalThis.__oracleGapsBundles?.get(source)
+      if (bundle !== undefined) return bundle
+      // A copy exists only in memory, so Vite would resolve its bare imports
+      // from the config root (its basedir falls back to the root when the
+      // importer is not on disk). It resolves them from the test file the copy
+      // stands for, as that file's own run does (issue #312).
+      const origin = importer && globalThis.__oracleGapsOrigins?.get(posix(importer))
+      return origin === undefined ? undefined : this.resolve(source, origin, { skipSelf: true })
     },
     // Each module this context transforms, so a run is stored under the
     // text its context served, not under an edit that lands later in the
@@ -614,6 +621,8 @@ export default async (env) => {
   globalThis.__oracleGapsLoads = []
   // The text of each copy of a test file that a batch runs, by its path.
   globalThis.__oracleGapsCopies = new Map()
+  // The test file that each copy stands for, by the copy's path (issue #312).
+  globalThis.__oracleGapsOrigins = new Map()
   serveCopies()
   // Vitest resolves test-file filters and parts of its project setup against
   // the working directory, so the runner works from the package directory.
@@ -1247,6 +1256,7 @@ export default async (env) => {
         ),
       )
       globalThis.__oracleGapsCopies.set(copy, readFileSync(item.file, `utf8`))
+      globalThis.__oracleGapsOrigins.set(copy, item.file)
       return copy
     })
     // A test-only hook (ORACLE_GAPS_TEST_TORN_ROWS, a directory): this batch's
@@ -1587,7 +1597,10 @@ export default async (env) => {
         }),
       }
     } finally {
-      for (const copy of copies) globalThis.__oracleGapsCopies.delete(copy)
+      for (const copy of copies) {
+        globalThis.__oracleGapsCopies.delete(copy)
+        globalThis.__oracleGapsOrigins.delete(copy)
+      }
       // A run cut off by a hang is still running: its worker may still send
       // updates, so its state is not touched here. Its context is replaced
       // by the caller (replace), which closes it and drops its state.
