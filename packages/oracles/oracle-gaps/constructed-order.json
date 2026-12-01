@@ -151,6 +151,7 @@
     "a spinThrows timer before a spinning copy's cut keeps the cut indeterminate",
     "a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap",
     "an authored mutant's failing-law no-progress cut blocks it",
-    "an authored mutant's failing-law spin cut blocks it"
+    "an authored mutant's failing-law spin cut blocks it",
+    "a behavioral kill decides before a later owner's copy passes the work budget"
   ]
 }

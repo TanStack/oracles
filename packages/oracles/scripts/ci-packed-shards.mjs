@@ -4,6 +4,7 @@ export const packedShards = {
   'oracle-gaps-fixed-seed': {
     1: [
       'a backstop cut ends the copies ahead of a later kill',
+      "a behavioral kill decides before a later owner's copy passes the work budget",
       'a clocked copy that spins',
       'a config whose test root holds no test file',
       'a daemon start slower than the bound',
@@ -171,6 +172,7 @@ export const packedShards = {
   'oracle-gaps-random': {
     1: [
       'a ?. read of an object absent only at load',
+      "a behavioral kill decides before a later owner's copy passes the work budget",
       'a check through the daemon that works past the bound',
       'a child killed while its ending awaits its answer',
       'a copy at 99% of its call budget finishes, not a backstop gap',
@@ -463,6 +465,7 @@ export const packedShards = {
     ],
     11: [
       'constructed history: a .ts config in a package with no module type that calls require',
+      "constructed history: a behavioral kill decides before a later owner's copy passes the work budget",
       'constructed history: a config whose plugin loads test files with a sync read',
       'constructed history: a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap',
       "constructed history: a copy beside the runner's pending write",
@@ -603,6 +606,7 @@ export const packedShards = {
     ],
     6: [
       'a batch whose run rejects',
+      "a behavioral kill decides before a later owner's copy passes the work budget",
       'a child killed while its ending awaits its answer',
       'a config fault in a run that owns nothing',
       'a config whose test root is a subdirectory that holds the tests',

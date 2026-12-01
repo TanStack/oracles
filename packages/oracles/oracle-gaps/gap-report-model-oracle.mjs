@@ -5253,10 +5253,9 @@ const heavyIn = (t) =>
   Boolean(t.heavy) && !t.judgesShared && !t.readsShared && !t.asProp
 
 // A kill: a behavioral verdict on a reproducible route.
-const killsIn = (r) =>
-  r.verdicts.some(
-    (v) => v.route === `reproducible` && v.law !== `reach agreement`,
-  )
+const killVerdict = (v) =>
+  v.route === `reproducible` && v.law !== `reach agreement`
+const killsIn = (r) => r.verdicts.some(killVerdict)
 
 /**
  * The runs that each owner file runs under a mutant, file by file in path
@@ -5392,6 +5391,7 @@ function judge(
     let work = 0
     const callBudget = Math.max(CALL_FLOOR, 100 * mostBefore(file))
     let builtIn
+    let killed = false
     let countGap
     for (const r of runs.filter((x) => x.t.file === file)) {
       if (r.slowed) slowed.set(file, r.t.slowMs ?? SLOW_MS)
@@ -5427,19 +5427,20 @@ function judge(
         }
       if (r.hang || spun) {
         hung.add(file)
-        early.push(
-          ...(spun
-            ? r.verdicts.filter(
-                (v) => v.atWork !== undefined && v.atWork <= callBudget,
-              )
-            : r.verdicts),
-        )
+        const kept = spun
+          ? r.verdicts.filter(
+              (v) => v.atWork !== undefined && v.atWork <= callBudget,
+            )
+          : r.verdicts
+        early.push(...kept)
+        killed ||= kept.some(killVerdict)
         ended = true
         break
       }
       // Only a count that does not depend on time is charged to the budget.
       work += r.rowClocked ? 0 : r.work
       if (killsIn(r)) {
+        killed = true
         ended = true
         break
       }
@@ -5454,11 +5455,12 @@ function judge(
     }
     if (countGap) {
       gapCause ??= countGap
+      if (killed) break
       continue
     }
     if (builtIn) {
       builtIns.push(builtIn)
-      if (builtIn.route === `reproducible`) break
+      if (builtIn.route === `reproducible` || killed) break
       continue
     }
     if (budgeted && spent + work > workBudget) {
@@ -5470,6 +5472,11 @@ function judge(
     }
     spent += work
     counted.add(file)
+    // The first kill decides, and no later copy runs (C 2026-11-14, "Deterministic
+    // cuts, outcome rule" (1); v21.2 C-38 (1); the CLI stops at a kill, M
+    // 2026-11-06). A later owner's copy never charges the work budget or labels
+    // the kill by bounded work.
+    if (killed) break
   }
   const live = [
     ...runs.filter((r) => counted.has(r.t.file) && !hung.has(r.t.file)),
