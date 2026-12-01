@@ -5504,15 +5504,23 @@ function model(plan) {
         : `forks`,
     mutants,
     // Law 16: the keys of the mutants on lines changed since the commit that
-    // `--diff-base` names, operator and authored. An authored mutant that
-    // does not apply has no line.
+    // `--diff-base` names, operator and authored, by each mutant's line. An
+    // authored mutant that does not apply has no line, and is not among them.
     changedKeys:
       plan.diffBase &&
       ((changed) =>
         [...mutants, ...authoredAll.map((a) => ({ ...a, source: SOURCE }))]
-          .filter((m) => changed[m.source].includes(m.line))
+          .filter(
+            (m) => m.line !== undefined && changed[m.source].includes(m.line),
+          )
           .map((m) => m.key)
           .sort())(diffBaseOf(plan, fixtureFiles(plan)).changed),
+    // Law 16: the authored mutants that do not apply, which a run with
+    // `--diff-base` reports on every run (they have no line to judge).
+    diffReported: authoredAll
+      .filter((a) => a.kind === `does-not-apply`)
+      .map((a) => a.key)
+      .sort(),
     authored,
     authoredAll,
     authoredLine: authoredAll[0]?.line,

@@ -432,7 +432,9 @@
  *    only the mutants, operator and authored, whose line changed since the
  *    commit `<rev>` names: each is marked `inDiff: true` in results.json and
  *    judged as the run without the option judges it, and no other mutant is
- *    in the report. A line has changed when its source holds it and the
+ *    in the report, except an authored mutant that does not apply: it has no
+ *    line, so every run with the option reports it as `does-not-apply` (law 5,
+ *    where that outcome is a gap), and judges nothing. A line has changed when its source holds it and the
  *    commit's file does not hold it at that place, and every line of a
  *    source the commit lacks, which git does not track, has changed: `git
  *    diff` leaves an untracked file out, and a new file is new code. The run
@@ -444,7 +446,8 @@
  *    package a repository whose one commit holds the sources with every
  *    `stride`-th line that occurs once in its file replaced by a comment,
  *    so those lines, and no others, differ (diffBaseOf); with `untracked`,
- *    the commit lacks the source under test.
+ *    the commit lacks the source under test. Status: proposed; the maintainer
+ *    has not adopted this law (it changes what `--diff-base` promised before).
  *
  * Authority: the maintainer's decisions in the gap-check design runs v11, v14,
  * and v19 (2026-11-04 and 2026-11-05; the design notes are kept by the project
@@ -3986,6 +3989,44 @@ async function driver(plan, observe) {
         )
         if (run.exit === 0 && marks.size === 2)
           states.add(`a run with --diff-base on changed and unchanged lines`)
+        // Both marks in one function, so a selector keyed on the function
+        // (not the line) would show a mark the line rule does not give.
+        const byFunction = new Map()
+        for (const m of cli.mutants.filter((m) => !m.authored))
+          byFunction.set(
+            m.function,
+            new Set([
+              ...(byFunction.get(m.function) ?? []),
+              changed[m.source].includes(m.line),
+            ]),
+          )
+        if (
+          run.exit === 0 &&
+          [...byFunction.values()].some((set) => set.size === 2)
+        )
+          states.add(
+            `a run with --diff-base on changed and unchanged lines of one function`,
+          )
+        // An authored mutant that does not apply is reported on every run.
+        const authoredOf = cli.mutants.filter((m) => m.authored)
+        if (
+          run.exit === 0 &&
+          authoredOf.some((m) => (m.class ?? m.outcome) === `does-not-apply`)
+        )
+          states.add(
+            `a run with --diff-base and an authored mutant that does not apply`,
+          )
+        // An authored mutant that applies on a changed line.
+        const applied = authoredOf.filter(
+          (m) => (m.class ?? m.outcome) !== `does-not-apply`,
+        )
+        if (
+          run.exit === 0 &&
+          applied.some((m) => changed[m.source ?? SOURCE]?.includes(m.line))
+        )
+          states.add(
+            `a run with --diff-base and an authored mutant on a changed line`,
+          )
         if (run.exit === 0 && plan.diffBase.untracked)
           states.add(`a run with --diff-base and an untracked source`)
       } finally {
@@ -6229,6 +6270,8 @@ function diffBaseBreach(cli, observations, expected) {
       `completion`,
     )
   const changed = new Set(expected.changedKeys)
+  // A does-not-apply authored mutant has no line, and every run reports it.
+  const reported = new Set([...changed, ...expected.diffReported])
   const unmarked = run.mutants.find((m) => m.inDiff !== changed.has(m.key))
   if (unmarked)
     return violation(
@@ -6238,7 +6281,7 @@ function diffBaseBreach(cli, observations, expected) {
     )
   const judged = (mutants) =>
     mutants.map((m) => `${m.key} ${m.class ?? m.outcome ?? m.kind}`).sort()
-  const owed = judged(cli.mutants.filter((m) => changed.has(m.key)))
+  const owed = judged(cli.mutants.filter((m) => reported.has(m.key)))
   const diffed = judged(run.mutants)
   if (JSON.stringify(diffed) !== JSON.stringify(owed))
     return violation(
@@ -6269,7 +6312,7 @@ function diffBaseBreach(cli, observations, expected) {
       `the run with --diff-base's summary.md does not say: ${said}`,
       `diff base`,
     )
-  if (!run.inputs?.includes(`a partial run`))
+  if (!run.inputs?.includes(`a partial run (--only, --sample, or --diff-base)`))
     return violation(
       `diff base`,
       `the run with --diff-base's results.json does not say that it is a partial run: ${run.inputs}`,
@@ -6441,6 +6484,87 @@ const corruptDiffBase = (change) => (trace) => {
   if (change(value) === undefined) return undefined
   return trace.map((o, i) => (i === index ? { ...o, value } : o))
 }
+// Law 16's kept and marked mutants: what each wrong run drops or marks.
+calibrations.push(
+  {
+    name: `a run with --diff-base drops a does-not-apply mutant`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an authored mutant that does not apply`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const index = value.mutants.findIndex((m) => m.kind === `does-not-apply`)
+      if (index < 0) return undefined
+      value.mutants.splice(index, 1)
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base drops an authored mutant on a changed line`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an authored mutant on a changed line`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const index = value.mutants.findIndex((m) => m.authored && m.inDiff)
+      if (index < 0) return undefined
+      value.mutants.splice(index, 1)
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base unmarks an authored mutant on a changed line`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an authored mutant on a changed line`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const marked = value.mutants.find((m) => m.authored && m.inDiff)
+      if (!marked) return undefined
+      marked.inDiff = false
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base marks an unchanged line of a function with a changed one`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base on changed and unchanged lines`,
+    },
+    // A function-granular selector judges and marks every mutant of a
+    // function that has a changed line: this wrong run adds one such mutant
+    // on an unchanged line, marked changed.
+    corrupt: (trace) => {
+      const cli = trace.find((o) => o.checkpoint === `cli`)?.value
+      return corruptDiffBase((value) => {
+        const judged = new Set(value.mutants.map((m) => m.key))
+        // The run's own mutants name no function, so the CLI's do.
+        const functionOf = new Map(
+          (cli?.mutants ?? []).map((m) => [m.key, m.function]),
+        )
+        const changedFunctions = new Set(
+          value.mutants
+            .filter((m) => !m.authored)
+            .map((m) => functionOf.get(m.key)),
+        )
+        const other = cli?.mutants.find(
+          (m) =>
+            !m.authored &&
+            !judged.has(m.key) &&
+            changedFunctions.has(m.function),
+        )
+        if (!other) return undefined
+        value.mutants.push({
+          key: other.key,
+          authored: false,
+          inDiff: true,
+          kind: other.class ?? other.outcome,
+        })
+        return value
+      })(trace)
+    },
+  },
+)
 calibrations.push(
   {
     name: `a run with --diff-base marks a mutant of an untracked source unchanged`,
@@ -7230,6 +7354,9 @@ const loadOnlyAbsent = `a plain read in place of ?. on an object absent only at 
 const diffBaseStates = [
   `a run with --diff-base on changed and unchanged lines`,
   `a run with --diff-base and an untracked source`,
+  `a run with --diff-base on changed and unchanged lines of one function`,
+  `a run with --diff-base and an authored mutant that does not apply`,
+  `a run with --diff-base and an authored mutant on a changed line`,
 ]
 const required = [
   // The warm stops whose config service dies (#139): a forced kill of the
@@ -11558,6 +11685,17 @@ oracleProperty({
           { stmt: 0, kind: `apply` },
         ],
         [diffBaseStates[1], { stride: 3, untracked: true }, null],
+        [diffBaseStates[2], { stride: 2, untracked: false }, null],
+        [
+          diffBaseStates[3],
+          { stride: 2, untracked: false },
+          { stmt: 0, kind: `stale` },
+        ],
+        [
+          diffBaseStates[4],
+          { stride: 1, untracked: false },
+          { stmt: 0, kind: `apply` },
+        ],
       ].map(([state, diffBase, authored]) => ({
         name: state.replace(`a run with`, `a check with`),
         enters: [state],

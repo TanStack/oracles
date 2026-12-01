@@ -1,6 +1,10 @@
 // One gap check over a package, cold or through the daemon (index.mjs,
 // daemon.mjs).
 //
+// With `--diff-base <rev>`, the mutant phase judges only the mutants on lines
+// changed since `<rev>` (law 16 of the end-to-end oracle, which states the
+// rule); the run is partial, and says so (report.mjs `diffNote`).
+//
 // The evidence of a check is a set of units. A unit is one Vitest run of one
 // test file under one mutant spec: an unmutated pass, an operator mutant, or
 // an authored patch. Its result is plain data, the outcomes of its tests,
@@ -2161,10 +2165,18 @@ export default async (env) => {
         mutant.inDiff = inDiff(mutant.source, mutant.line)
       const all = queue.length + chosen.length
       queue = queue.filter((mutant) => mutant.inDiff)
-      chosen = chosen.filter(({ mutant, patched }) =>
-        inDiff(mutant.source, patched?.line),
+      // An authored mutant that does not apply has no line, and every run
+      // reports it (law 16: it runs nothing, and it is a gap under law 5).
+      chosen = chosen.filter(
+        ({ mutant, patched }) =>
+          patched === undefined || inDiff(mutant.source, patched.line),
       )
-      judgedOnly = diffNote(options.diffBase, queue.length + chosen.length, all)
+      judgedOnly = diffNote(
+        options.diffBase,
+        queue.length +
+          chosen.filter(({ patched }) => patched !== undefined).length,
+        all,
+      )
       log(streamLine(`note`, judgedOnly))
     }
     // With --only, the baseline runs only the owners of the selected mutants

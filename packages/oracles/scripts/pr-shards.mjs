@@ -910,6 +910,9 @@ export const partitions = {
         "module data that only the failing owner's passing pair judges",
         'a check with --diff-base on changed and unchanged lines',
         'a check with --diff-base and an untracked source',
+        'a check with --diff-base on changed and unchanged lines of one function',
+        'a check with --diff-base and an authored mutant that does not apply',
+        'a check with --diff-base and an authored mutant on a changed line',
       ]),
       8: anyOf([
         'a declaration fault: brokenVitest',
