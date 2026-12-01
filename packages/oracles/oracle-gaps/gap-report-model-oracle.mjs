@@ -1432,7 +1432,11 @@ const takenBack = (t) => ({
   caughtVerdict: t.caughtVerdict ?? false,
   flakyHang: t.flakyHang ?? false,
   catchesBudget: t.catchesBudget ?? false,
-  callWork: t.callWork ?? 0,
+  // A constructed copy's `callWork` the draw does not hold (the witness's
+  // time per call, C 2026-11-30) holds the neutral value, as `loops` does.
+  callWork: [0, CALL_WORK_SMALL, CALL_WORK_LARGE].includes(t.callWork ?? 0)
+    ? (t.callWork ?? 0)
+    : 0,
 })
 // The neutral value of each constructed-only field: a drawn record holds it,
 // and the take-back maps a constructed history back to it.
@@ -1511,6 +1515,11 @@ const histories = drawn.map(
       /** @type {{ steps: unknown[] | null, stopRuns: Array<{ when: string }> } & Record<string, unknown>} */ ({
         ...drawnValue,
         hangMs: hangMs === 40_000 ? hangMs : null,
+        // A constructed heavy count the draw does not hold (the 1,000 to 100,000
+        // site witness, C 2026-11-30) holds the neutral value.
+        heavy: [0, HEAVY_CALLS].includes(drawnValue.heavy)
+          ? drawnValue.heavy
+          : 0,
         tests: tests.map(takenBack),
       })
     // Take-back into the drawn language: a disarmed pause (pauseEngages false,

@@ -148,6 +148,7 @@
     "a copy at 99% of its call budget finishes, not a backstop gap",
     "a failing law's no-progress cut blocks the mutant",
     "a spinning copy's loop passes the call budget before its spinThrows timer",
-    "a spinThrows timer before a spinning copy's cut keeps the cut indeterminate"
+    "a spinThrows timer before a spinning copy's cut keeps the cut indeterminate",
+    "a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap"
   ]
 }
