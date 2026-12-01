@@ -311,6 +311,17 @@ function checkPlacebo(p: Plan, trace: ReadonlyArray<Observation>) {
   return differs(`placebo`, `placebo`, seen(trace, `placebo`), owed) ?? pass
 }
 
+/** Whether a line of `text` that starts with `label` (any case) holds `value` and not `other`. */
+const labeled = (text: string, label: string, value: string, other: string) =>
+  text
+    .split(`\n`)
+    .some(
+      (l) =>
+        l.toLowerCase().startsWith(label) &&
+        l.includes(value) &&
+        !l.includes(other),
+    )
+
 function checkText(p: Plan, trace: ReadonlyArray<Observation>) {
   const got = seen(trace, `texts`)
   if (!Array.isArray(got))
@@ -353,9 +364,15 @@ function checkText(p: Plan, trace: ReadonlyArray<Observation>) {
       differs(
         `texts`,
         `judge text`,
-        [property, history, f.expected, f.actual].every((x) =>
-          t.text.includes(x),
-        ),
+        [property, history].every((x) => t.text.includes(x)),
+        true,
+      ) ??
+      // Each value under its own label: the expected value on a line named expected, the actual on one named actual.
+      differs(
+        `texts`,
+        `judge text`,
+        labeled(t.text, `expected`, f.expected, f.actual) &&
+          labeled(t.text, `actual`, f.actual, f.expected),
         true,
       ) ??
       // The finding line the judge reads names the law and the start of the history.
@@ -573,6 +590,42 @@ oracleProperty({
   driver: drive,
   check: checkText,
   calibrations: [
+    {
+      // Both values are there, under each other's label: the judge reads the reported behavior as the required one.
+      name: `the judge is shown expected and actual swapped`,
+      law: `judge text`,
+      history: { constructed: states[4]! },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `texts`
+            ? {
+                ...o,
+                value: (o.value as Array<{ text: string }>).map((t) => ({
+                  ...t,
+                  text: t.text
+                    .split(`\n`)
+                    .map((l) =>
+                      l
+                        .replace(/^(Expected: )(.*)$/, `$1@@`)
+                        .replace(
+                          /^(Actual \(before the fix\): )(.*)$/,
+                          (_m, a: string) =>
+                            `${a}${
+                              (t.text.match(/^Expected: (.*)$/m) ?? [])[1] ?? ``
+                            }`,
+                        ),
+                    )
+                    .join(`\n`)
+                    .replace(
+                      `@@`,
+                      (t.text.match(/^Actual \(before the fix\): (.*)$/m) ??
+                        [])[1] ?? ``,
+                    ),
+                })),
+              }
+            : o,
+        ),
+    },
     {
       name: `the judge is shown every bug`,
       law: `judge text`,

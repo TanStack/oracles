@@ -107,7 +107,8 @@ Everything the runner writes goes under the cache: `--cache`, else
                                       commit, node_modules from the snapshot (the hash covers the snapshot's
                                       path, its seal and treeSetup)
 <cache>/prefix/<name>/runs/<key>.json     one oracle run's record
-<cache>/prefix/judge/<name>/          the judge's request files and verdicts
+<cache>/prefix/judge/<name>/          the judge's verdicts; each run's request files in runs/<id>/, removed when it ends
+<cache>/prefix/staged/                each command's copies of the oracle files, removed when it ends
 <cache>/prefix/scratch/               each batch's scratch folders, removed when it ends
 <cache>/tmp/repro/                    each repro's TMPDIR
 ```
@@ -160,7 +161,9 @@ answer is counted as unanswered.
 **Placebo.** With `--placebo` the same rules run on (fix^^, fix^), a pair
 without the fix. A pair is skipped and counted when its fix^ is a fix the key
 names (that pair holds a fix), or when fix^ is a root commit (no fix^^). A
-bug that flips here flips without its fix: noise.
+bug that flips here flips without its fix: noise. A pair whose runs couldn't
+run is counted apart (the placebo line's `N of which couldn't run`): it is
+neither noise nor skipped.
 
 **The run cache.** Each oracle run's record is kept under a key of the oracle
 files and their contents, the runner's settings, the tree as built (its commit
@@ -172,7 +175,11 @@ report, or when an error outside any test came with it (that error belongs to
 the whole batch); a snapshot built again runs everything again. The judge
 keeps its own verdicts, so the same flips are not asked twice. Two `prefix`
 runs on one repo may run at once: each judge batch names a pair of its own,
-so neither reads the other's request or replaces its verdicts.
+and each run writes its requests in a folder of its own, so neither reads the
+other's request or replaces its verdicts. A command runs the oracle files as
+they were when it began (it copies them once), so a file edited while it runs
+is run by the next command. A record that a crash left torn is no record: its
+run runs again.
 
 **The judge.** Its verdicts are kept per repo in `<cache>/prefix/judge/<name>/`,
 as `judge-in-<id>.json` and `judge-out-<id>.json` pairs (the id is a random

@@ -83,6 +83,8 @@ export interface PrefixScore {
   judgeMissing: number
   placebo?: {
     pairs: number
+    /** Pairs whose runs couldn't run: neither noise nor skipped. */
+    couldNotRun: number
     confounded: number
     noGrandparent: number
     flipped: Array<string>
@@ -106,6 +108,14 @@ function found(e: Exploration): Map<string, Failure> {
     : new Map()
 }
 
+/** Whether a run couldn't run: its exploration, or a replay of a failure it found. */
+const couldNotRun = (explore: Exploration, before: Replays, after: Replays) =>
+  `couldNotRun` in explore ||
+  [...found(explore).keys()].some(
+    (k) =>
+      typeof before.get(k) === `object` || typeof after.get(k) === `object`,
+  )
+
 /** The failures of a run that fail on `before` and pass on `after`. */
 function flipsOf(
   explore: Exploration,
@@ -119,11 +129,24 @@ function flipsOf(
   )
 }
 
+/** A failure's evidence: two fixes can find one failure with different values. */
+const evidence = (f: Failure) =>
+  JSON.stringify([f.expected, f.actual, f.replay])
+
+/**
+ * A bug's stable flips, one per failure in key order. When several fixes flip
+ * the same failure, its evidence is the first in sorted `evidence` order, so
+ * the judge sees the same request whatever order the fixes arrive in.
+ */
 function bugFlips(bug: BugRuns): Array<Failure> {
-  const all = new Map<string, Failure>()
+  const all = new Map<string, Map<string, Failure>>()
   for (const f of bug.fixes)
-    for (const [k, x] of flipsOf(f.explore, f.snapshot, f.fix)) all.set(k, x)
-  return [...all.keys()].sort().map((k) => all.get(k)!)
+    for (const [k, x] of flipsOf(f.explore, f.snapshot, f.fix))
+      all.set(k, (all.get(k) ?? new Map()).set(evidence(x), x))
+  return [...all.keys()].sort().map((k) => {
+    const byEvidence = all.get(k)!
+    return byEvidence.get([...byEvidence.keys()].sort()[0]!)!
+  })
 }
 
 /** The bugs in id order (ids are distinct). */
@@ -191,14 +214,8 @@ export function score(
       flips,
       judged: answers.length,
       confirmed,
-      couldNotRun: bug.fixes.some(
-        (f) =>
-          `couldNotRun` in f.explore ||
-          [...found(f.explore).keys()].some(
-            (k) =>
-              typeof f.snapshot.get(k) === `object` ||
-              typeof f.fix.get(k) === `object`,
-          ),
+      couldNotRun: bug.fixes.some((f) =>
+        couldNotRun(f.explore, f.snapshot, f.fix),
       ),
       stillFailOnFix: seen(`fix`, `fail`),
       notOnSnapshot: seen(`snapshot`, `pass`),
@@ -211,6 +228,10 @@ export function score(
   const real = pairs.flatMap(({ bug, p }) =>
     typeof p === `string` ? [] : [{ bug, p }],
   )
+  // A pair that couldn't run is counted apart: neither noise nor skipped.
+  const stopped = real.filter(({ p }) =>
+    couldNotRun(p.explore, p.snapshot, p.after),
+  )
   return {
     total: scored.length,
     caught: scored.filter((b) => b.caught).map((b) => b.id),
@@ -221,13 +242,16 @@ export function score(
       ? {
           placebo: {
             pairs: real.length,
+            couldNotRun: stopped.length,
             confounded: pairs.filter(({ p }) => p === `confounded`).length,
             noGrandparent: pairs.filter(({ p }) => p === `no fix^^`).length,
             flipped: [
               ...new Set(
                 real
                   .filter(
-                    ({ p }) => flipsOf(p.explore, p.snapshot, p.after).size,
+                    ({ p }) =>
+                      !couldNotRun(p.explore, p.snapshot, p.after) &&
+                      flipsOf(p.explore, p.snapshot, p.after).size,
                   )
                   .map(({ bug }) => bug),
               ),
@@ -265,7 +289,7 @@ export function reportLines(
   )
   if (s.placebo)
     lines.push(
-      `placebo: bugs that flip without their fix: ${s.placebo.flipped.join(`,`) || `-`} (from ${s.placebo.pairs} pairs; ${s.placebo.confounded} skipped: fix^ is another bug's fix; ${s.placebo.noGrandparent} without fix^^: fix^ is a root commit)`,
+      `placebo: bugs that flip without their fix: ${s.placebo.flipped.join(`,`) || `-`} (from ${s.placebo.pairs} pairs, ${s.placebo.couldNotRun} of which couldn't run; ${s.placebo.confounded} skipped: fix^ is another bug's fix; ${s.placebo.noGrandparent} without fix^^: fix^ is a root commit)`,
     )
   return lines
 }

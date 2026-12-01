@@ -33,18 +33,22 @@
  * bug, the report gives the found failures that are not flips, those that
  * still fail on the fix and those that do not fail on the snapshot, and with
  * placebo on the same rule over (`fix^^`, `fix^`), skipping a pair whose
- * `fix^` is another bug's fix (noise). The quiet report holds counts and bug
+ * `fix^` is another bug's fix, and counting apart a pair that couldn't run,
+ * which is neither noise nor skipped (noise). The quiet report holds counts and bug
  * ids only, and refuses a repo outside train (quiet report). The score does
  * not depend on the order its runs arrive in (order). Scoring returns for
  * every set of runs (no throw).
  *
  * How the oracle knows. A history is a small bench: up to three bugs, each
  * with one or two fixes, a pool of seven failures that share properties and
- * histories in each combination, every replay outcome (fail, pass, couldn't
- * run), the judge's answer to each flip (yes, no, or no answer), and placebo
- * on or off. The model states each law over that bench. Which five flips go
- * to the judge is the scorer's choice, so the check accepts any five of the
- * flips and judges `caught` by the ones it chose. The order law is a
+ * histories in each combination (a fix may carry its own values for a
+ * failure, so two fixes can find one failure with different values), every
+ * replay outcome (fail, pass, couldn't run), the judge's answer to each flip
+ * (yes, no, or no answer), and placebo on or off. The model states each law
+ * over that bench. Which five flips go to the judge is the scorer's choice,
+ * so the check accepts any five of the flips, each with the values of a fix
+ * where it flipped, and judges `caught` by the ones it chose. The quiet
+ * report holds only its count, caught and placebo lines. The order law is a
  * relation: the driver scores the bench and a shuffled copy of it.
  *
  * Limits: at most three bugs and two fixes each; the judge's verdicts are
@@ -53,7 +57,6 @@
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import {
-  JUDGE_PER_BUG,
   failureKey,
   judgeRequests,
   reportLines,
@@ -69,6 +72,9 @@ import type {
   ReplayResult,
 } from '../../src/prefix/score.ts'
 
+/** The law's own limit: the judge sees at most five of a bug's stable flips (README, Caught). */
+const JUDGED = 5
+
 // ---------- the bench, as generated ----------
 
 type Outcome = `fail` | `pass` | `cnr`
@@ -80,7 +86,12 @@ type RunsH = {
   before: Array<Outcome>
   after: Array<Outcome>
 }
-type FixH = { runs: RunsH; placebo: `confounded` | `no fix^^` | RunsH }
+// `variant`: this fix's failures carry their own values (two fixes can find one failure with different values).
+type FixH = {
+  runs: RunsH
+  placebo: `confounded` | `no fix^^` | RunsH
+  variant: boolean
+}
 type BugH = { fixes: Array<FixH>; answers: Array<Answer> }
 type Bench = {
   bugs: Array<BugH>
@@ -112,6 +123,7 @@ const bench: fc.Arbitrary<Bench> = fc.record({
             fc.constant<`no fix^^`>(`no fix^^`),
             runsH,
           ),
+          variant: fc.boolean(),
         }),
         { minLength: 1, maxLength: 2 },
       ),
@@ -133,11 +145,11 @@ const bench: fc.Arbitrary<Bench> = fc.record({
 // have four, two and one failures: one law alone can fill the five the judge
 // is shown.
 const LAW = [0, 1, 0, 2, 0, 1, 0]
-const failure = (i: number): Failure => ({
+const failure = (i: number, variant = false): Failure => ({
   property: `p${LAW[i]}`,
   history: `{"h":${Math.floor(i / 2)}}`,
   expected: `"e${i}"`,
-  actual: `"a${i}"`,
+  actual: variant ? `"v${i}"` : `"a${i}"`,
   replay: {
     seed: 1,
     path: `${i}`,
@@ -154,13 +166,13 @@ const keyText = (b: number) => `SECRET-KEY-TEXT-${b}`
 
 const replay = (o: Outcome): ReplayResult =>
   o === `cnr` ? { couldNotRun: `replay failed` } : o
-const exploration = (r: RunsH): Exploration =>
+const exploration = (r: RunsH, variant = false): Exploration =>
   r.cnr
     ? { couldNotRun: `load failed` }
     : {
         failures: [...Array(POOL).keys()]
           .filter((i) => r.found[i])
-          .map(failure),
+          .map((i) => failure(i, variant)),
       }
 const replays = (r: RunsH, side: `before` | `after`) =>
   new Map(
@@ -169,7 +181,7 @@ const replays = (r: RunsH, side: `before` | `after`) =>
       .map((i) => [key(i), replay(r[side][i]!)] as const),
   )
 const fixRuns = (f: FixH, placebo: boolean): FixRuns => ({
-  explore: exploration(f.runs),
+  explore: exploration(f.runs, f.variant),
   snapshot: replays(f.runs, `before`),
   fix: replays(f.runs, `after`),
   ...(placebo
@@ -259,6 +271,8 @@ type Owed = {
   bugs: Array<{
     id: string
     flips: Array<string>
+    /** For each flip, the values it may be shown with: those of a fix where it flipped. */
+    values: Map<string, Array<string>>
     couldNotRun: boolean
     stillFailOnFix: number
     notOnSnapshot: number
@@ -266,6 +280,7 @@ type Owed = {
   judge: boolean
   placebo?: {
     pairs: number
+    couldNotRun: number
     confounded: number
     noGrandparent: number
     flipped: Array<string>
@@ -286,10 +301,27 @@ function owed(h: Bench): Owed {
   const real = h.bugs
     .flatMap((b) => b.fixes.map((f) => f.placebo))
     .filter((p): p is RunsH => typeof p === `object`)
+  // A pair whose runs couldn't run: its exploration, or a replay of a failure it found (as for a bug).
+  const pairCouldNotRun = (r: RunsH) =>
+    r.cnr ||
+    [...Array(POOL).keys()].some(
+      (i) => ran(r, i) && (r.before[i] === `cnr` || r.after[i] === `cnr`),
+    )
   return {
     bugs: h.bugs.map((b, n) => ({
       id: bugId(n),
       flips: flipsOf(b),
+      values: new Map(
+        [...Array(POOL).keys()].map((i) => [
+          key(i),
+          b.fixes
+            .filter((f) => flipIn(f.runs, i))
+            .map((f) => {
+              const x = failure(i, f.variant)
+              return JSON.stringify([x.expected, x.actual])
+            }),
+        ]),
+      ),
       couldNotRun: b.fixes.some(
         (f) =>
           f.runs.cnr ||
@@ -307,6 +339,7 @@ function owed(h: Bench): Owed {
       ? {
           placebo: {
             pairs: real.length,
+            couldNotRun: real.filter(pairCouldNotRun).length,
             confounded: h.bugs
               .flatMap((b) => b.fixes)
               .filter((f) => f.placebo === `confounded`).length,
@@ -316,9 +349,11 @@ function owed(h: Bench): Owed {
             flipped: h.bugs
               .map((b, n) => ({ b, n }))
               .filter(({ b }) =>
+                // A pair that couldn't run is neither noise nor skipped: it is counted apart.
                 b.fixes.some(
                   (f) =>
                     typeof f.placebo === `object` &&
+                    !pairCouldNotRun(f.placebo) &&
                     [...Array(POOL).keys()].some((i) =>
                       flipIn(f.placebo as RunsH, i),
                     ),
@@ -345,7 +380,12 @@ function drive(
     const result = score(bugs, verdictsOf(h, asked))
     observe(
       `asked`,
-      asked.map((r) => ({ bug: r.bug, key: failureKey(r.failure) })),
+      asked.map((r) => ({
+        bug: r.bug,
+        key: failureKey(r.failure),
+        expected: r.failure.expected,
+        actual: r.failure.actual,
+      })),
     )
     observe(`score`, plainScore(result))
     const again = shuffled(bugs, h.shuffle)
@@ -375,7 +415,7 @@ const plainScore = (s: PrefixScore) => JSON.parse(JSON.stringify(s)) as unknown
 // ---------- the checks ----------
 
 type Seen = {
-  asked?: Array<{ bug: string; key: string }>
+  asked?: Array<{ bug: string; key: string; expected: string; actual: string }>
   score?: PrefixScore
   shuffled?: unknown
   quiet?: Array<string> | { threw: string }
@@ -413,21 +453,31 @@ const checkCaught = (_h: Bench, trace: ReadonlyArray<Observation>, o: Owed) => {
   let missing = 0
   const caught: Array<string> = []
   for (const b of o.bugs) {
-    const asked = (s.asked ?? [])
-      .filter((r) => r.bug === b.id)
-      .map((r) => r.key)
+    const mine = (s.asked ?? []).filter((r) => r.bug === b.id)
+    const asked = mine.map((r) => r.key)
     const v =
       differs(
         `asked`,
         `caught`,
         asked.length,
-        Math.min(JUDGE_PER_BUG, b.flips.length),
+        Math.min(JUDGED, b.flips.length),
       ) ??
       differs(`asked`, `caught`, new Set(asked).size, asked.length) ??
       differs(
         `asked`,
         `caught`,
         asked.every((k) => b.flips.includes(k)),
+        true,
+      ) ??
+      // Each request carries the expected and actual values of a fix where its flip happened.
+      differs(
+        `asked`,
+        `caught`,
+        mine.every((r) =>
+          (b.values.get(r.key) ?? []).includes(
+            JSON.stringify([r.expected, r.actual]),
+          ),
+        ),
         true,
       )
     if (v) return v
@@ -469,7 +519,7 @@ const checkNoise = (_h: Bench, trace: ReadonlyArray<Observation>, o: Owed) => {
   const line = (r: Array<string> | { threw: string } | undefined) =>
     Array.isArray(r) ? r.find((l) => l.startsWith(`placebo:`)) : undefined
   const owedLine = o.placebo
-    ? `placebo: bugs that flip without their fix: ${o.placebo.flipped.join(`,`) || `-`} (from ${o.placebo.pairs} pairs; ${o.placebo.confounded} skipped: fix^ is another bug's fix; ${o.placebo.noGrandparent} without fix^^: fix^ is a root commit)`
+    ? `placebo: bugs that flip without their fix: ${o.placebo.flipped.join(`,`) || `-`} (from ${o.placebo.pairs} pairs, ${o.placebo.couldNotRun} of which couldn't run; ${o.placebo.confounded} skipped: fix^ is another bug's fix; ${o.placebo.noGrandparent} without fix^^: fix^ is a root commit)`
     : undefined
   return (
     differs(`score`, `noise`, s.score?.placebo, o.placebo) ??
@@ -507,7 +557,17 @@ const checkQuiet = (_h: Bench, trace: ReadonlyArray<Observation>, o: Owed) => {
     if (v) return v
   }
   const caught = s.score?.caught ?? []
+  // Every quiet line is a count line, the caught ids, or the placebo line: nothing else.
+  const permitted = [
+    /^oracle catches \d+\/\d+ bugs \((judge-confirmed stable flips, \d+ unanswered|stable flips, unjudged)\)$/,
+    /^caught (-|B\d+(,B\d+)*)$/,
+    /^placebo: bugs that flip without their fix: (-|B\d+(,B\d+)*) \(from \d+ pairs, \d+ of which couldn't run; \d+ skipped: fix\^ is another bug's fix; \d+ without fix\^\^: fix\^ is a root commit\)$/,
+  ]
+  const stray = Array.isArray(s.quiet)
+    ? s.quiet.filter((l) => !permitted.some((re) => re.test(l)))
+    : [`no quiet report`]
   return (
+    differs(`quiet`, `quiet report`, stray, []) ??
     differs(
       `quiet`,
       `quiet report`,
@@ -538,13 +598,22 @@ const checkOrder = (_h: Bench, trace: ReadonlyArray<Observation>) => {
   return differs(`shuffled`, `order`, s.shuffled, s.score) ?? pass
 }
 
-const checkReturns = (_h: Bench, trace: ReadonlyArray<Observation>) =>
-  differs(`threw`, `no throw`, seen(trace).threw, undefined) ?? pass
+const checkReturns = (h: Bench, trace: ReadonlyArray<Observation>) => {
+  const s = seen(trace)
+  return (
+    differs(`threw`, `no throw`, s.threw, undefined) ??
+    differs(`full`, `no throw`, Array.isArray(s.full), true) ??
+    (h.split === `train`
+      ? differs(`quiet`, `no throw`, Array.isArray(s.quiet), true)
+      : undefined) ??
+    pass
+  )
+}
 
 // ---------- states and histories ----------
 
-const reached = (h: Bench, _t: ReadonlyArray<Observation>, o: Owed) => [
-  ...(o.bugs.some((b) => b.flips.length > JUDGE_PER_BUG)
+const reached = (h: Bench, trace: ReadonlyArray<Observation>, o: Owed) => [
+  ...(o.bugs.some((b) => b.flips.length > JUDGED)
     ? [`more flips than the judge sees`]
     : []),
   ...(h.bugs.some((b) =>
@@ -564,8 +633,37 @@ const reached = (h: Bench, _t: ReadonlyArray<Observation>, o: Owed) => [
   h.bugs.some((b) => b.fixes.some((f) => f.placebo === `confounded`))
     ? [`a confounded placebo pair`]
     : []),
-  ...(h.judge && [...o.answers.values()].includes(`none`)
+  ...(h.placebo &&
+  h.bugs.some((b) =>
+    b.fixes.some(
+      (f) =>
+        typeof f.placebo === `object` &&
+        (f.placebo.cnr ||
+          [...Array(POOL).keys()].some(
+            (i) =>
+              ran(f.placebo as RunsH, i) &&
+              (f.placebo as RunsH).before[i] === `fail` &&
+              (f.placebo as RunsH).after[i] === `cnr`,
+          )),
+    ),
+  )
+    ? [`a placebo pair that couldn't run`]
+    : []),
+  ...(h.judge &&
+  (seen(trace).asked ?? []).some(
+    (r) => o.answers.get(`${r.bug}\u0000${r.key}`) === `none`,
+  )
     ? [`a judge that does not answer`]
+    : []),
+  ...(h.bugs.some((b) =>
+    [...Array(POOL).keys()].some(
+      (i) =>
+        b.fixes.filter((f) => flipIn(f.runs, i)).length > 1 &&
+        new Set(b.fixes.filter((f) => flipIn(f.runs, i)).map((f) => f.variant))
+          .size > 1,
+    ),
+  )
+    ? [`two fixes flip one failure with different values`]
     : []),
   ...(h.split === `test` ? [`quiet outside train`] : []),
 ]
@@ -589,7 +687,11 @@ const constructed = [
         {
           ...g.bugs[0]!,
           fixes: [
-            { runs: flipsEverywhere, placebo: g.bugs[0]!.fixes[0]!.placebo },
+            {
+              runs: flipsEverywhere,
+              placebo: g.bugs[0]!.fixes[0]!.placebo,
+              variant: false,
+            },
           ],
         },
         ...g.bugs.slice(1),
@@ -613,6 +715,7 @@ const constructed = [
                 after: all(`pass`),
               },
               placebo: g.bugs[0]!.fixes[0]!.placebo,
+              variant: false,
             },
           ],
         },
@@ -632,6 +735,7 @@ const constructed = [
             {
               runs: { ...g.bugs[0]!.fixes[0]!.runs, cnr: true },
               placebo: g.bugs[0]!.fixes[0]!.placebo,
+              variant: false,
             },
           ],
         },
@@ -648,20 +752,90 @@ const constructed = [
       bugs: [
         {
           ...g.bugs[0]!,
-          fixes: [{ runs: g.bugs[0]!.fixes[0]!.runs, placebo: `confounded` }],
+          fixes: [
+            {
+              runs: g.bugs[0]!.fixes[0]!.runs,
+              placebo: `confounded`,
+              variant: false,
+            },
+          ],
         },
         ...g.bugs.slice(1),
       ],
     }),
   },
   {
+    // A placebo pair with a flip whose other replay couldn't run: counted apart, neither noise nor skipped.
+    name: `a placebo pair that couldn't run`,
+    enters: [`a placebo pair that couldn't run`],
+    build: (g: Bench): Bench => ({
+      ...g,
+      placebo: true,
+      bugs: [
+        {
+          ...g.bugs[0]!,
+          fixes: [
+            {
+              runs: g.bugs[0]!.fixes[0]!.runs,
+              placebo: {
+                cnr: false,
+                found: allFound,
+                before: all(`fail`),
+                after: [`pass`, `cnr`, `pass`, `pass`, `pass`, `pass`, `pass`],
+              },
+              variant: false,
+            },
+          ],
+        },
+        ...g.bugs.slice(1),
+      ],
+    }),
+  },
+  {
+    // A bug with stable flips that the judge is asked about and does not answer.
     name: `a judge that does not answer`,
     enters: [`a judge that does not answer`],
     build: (g: Bench): Bench => ({
       ...g,
       judge: true,
       bugs: [
-        { ...g.bugs[0]!, answers: Array<Answer>(POOL).fill(`none`) },
+        {
+          fixes: [
+            {
+              runs: flipsEverywhere,
+              placebo: g.bugs[0]!.fixes[0]!.placebo,
+              variant: false,
+            },
+          ],
+          answers: Array<Answer>(POOL).fill(`none`),
+        },
+        ...g.bugs.slice(1),
+      ],
+    }),
+  },
+  {
+    // Two fixes of one bug flip the same failures, each with its own values: the judge's evidence must not follow
+    // the order the fixes arrive in.
+    name: `two fixes flip one failure with different values`,
+    enters: [`two fixes flip one failure with different values`],
+    build: (g: Bench): Bench => ({
+      ...g,
+      bugs: [
+        {
+          ...g.bugs[0]!,
+          fixes: [
+            {
+              runs: flipsEverywhere,
+              placebo: g.bugs[0]!.fixes[0]!.placebo,
+              variant: false,
+            },
+            {
+              runs: flipsEverywhere,
+              placebo: g.bugs[0]!.fixes[0]!.placebo,
+              variant: true,
+            },
+          ],
+        },
         ...g.bugs.slice(1),
       ],
     }),
@@ -734,22 +908,63 @@ oracleProperty({
       law: `caught`,
       history: { constructed: `more flips than the judge sees` },
       corrupt: (trace, plan) => {
-        const every = flipsOf(plan.bugs[0]!).map((k) => ({ bug: `B0`, key: k }))
+        const every = flipsOf(plan.bugs[0]!).map((k, i) => ({
+          bug: `B0`,
+          key: k,
+          ...valuesOf(i),
+        }))
         return trace.map((o) =>
           o.checkpoint === `asked` ? { ...o, value: every } : o,
         )
       },
     },
+    {
+      // A scorer that showed six would still pass a check that read its own limit: the law's limit is five.
+      name: `the judge sees six flips`,
+      law: `caught`,
+      history: { constructed: `more flips than the judge sees` },
+      corrupt: (trace, plan) => {
+        const six = flipsOf(plan.bugs[0]!)
+          .slice(0, 6)
+          .map((k, i) => ({ bug: `B0`, key: k, ...valuesOf(i) }))
+        return trace.map((o) =>
+          o.checkpoint === `asked` ? { ...o, value: six } : o,
+        )
+      },
+    },
+    {
+      name: `the judge is shown no values`,
+      law: `caught`,
+      history: { constructed: `more flips than the judge sees` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `asked`
+            ? {
+                ...o,
+                value: (o.value as NonNullable<Seen[`asked`]>).map((r) => ({
+                  ...r,
+                  expected: ``,
+                  actual: ``,
+                })),
+              }
+            : o,
+        ),
+    },
   ],
 })
 
+// The values failure i carries in a fix with no variant (the constructed history's).
+const valuesOf = (i: number) => ({
+  expected: failure(i).expected,
+  actual: failure(i).actual,
+})
 const propertyOf = (k: string) => (JSON.parse(k) as [string, string])[0]
 const checkSpread = (_h: Bench, trace: ReadonlyArray<Observation>, o: Owed) => {
   const s = seen(trace)
   if (s.threw !== undefined)
     return differs(`threw`, `no throw`, s.threw, undefined) ?? pass
   for (const b of o.bugs) {
-    if (b.flips.length <= JUDGE_PER_BUG) continue
+    if (b.flips.length <= JUDGED) continue
     const asked = (s.asked ?? [])
       .filter((r) => r.bug === b.id)
       .map((r) => propertyOf(r.key))
@@ -758,7 +973,7 @@ const checkSpread = (_h: Bench, trace: ReadonlyArray<Observation>, o: Owed) => {
       `asked`,
       `spread`,
       new Set(asked).size,
-      Math.min(JUDGE_PER_BUG, laws),
+      Math.min(JUDGED, laws),
     )
     if (v) return v
   }
@@ -791,6 +1006,7 @@ oracleProperty({
                 value: [0, 3, 6, 0, 3].map((i) => ({
                   bug: `B0`,
                   key: failureKey(failure(i)),
+                  ...valuesOf(i),
                 })),
               }
             : o,
@@ -802,8 +1018,8 @@ oracleProperty({
 oracleProperty({
   id: `bug-search.prefix.noise`,
   law: {
-    statement: `For every bug, the report gives the found failures that are not stable flips, those that still fail on the fix and those that do not fail on the snapshot; with placebo on, it applies the stable-flip rule to each (fix^^, fix^) pair, skipping and counting a pair whose fix^ is another bug's fix and a pair with no fix^^.`,
-    authority: `${README}, prefix: the report line per bug holds "failures not on the snapshot and failures that still fail on the fix"; Placebo: "With \`--placebo\` the same rules run on (fix^^, fix^), a pair without the fix. A pair is skipped and counted when its fix^ is a fix the key names (that pair holds a fix), or when fix^ is a root commit (no fix^^)." ${DECIDED}: the noise is the found failures that are not flips.`,
+    statement: `For every bug, the report gives the found failures that are not stable flips, those that still fail on the fix and those that do not fail on the snapshot; with placebo on, it applies the stable-flip rule to each (fix^^, fix^) pair, skipping and counting a pair whose fix^ is another bug's fix and a pair with no fix^^, and counting apart a pair whose runs couldn't run, which is neither noise nor skipped.`,
+    authority: `${README}, prefix: the report line per bug holds "failures not on the snapshot and failures that still fail on the fix"; Placebo: "With \`--placebo\` the same rules run on (fix^^, fix^), a pair without the fix. A pair is skipped and counted when its fix^ is a fix the key names (that pair holds a fix), or when fix^ is a root commit (no fix^^)." ${DECIDED}: the noise is the found failures that are not flips. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: the placebo line also counts the (fix^^, fix^) pairs whose runs couldn't run, as the main report counts bugs that couldn't run; such a pair is neither noise nor skipped.`,
     limits: `Whether a pair is confounded is given; finding it from the key's fixes is the command's. Bug ids are distinct (the key rejects a repeated id).`,
   },
   owns: [`src/prefix/score.ts`],
@@ -846,6 +1062,18 @@ oracleProperty({
   check: checkQuiet,
   calibrations: [
     {
+      name: `the quiet report carries a raw failure value`,
+      law: `quiet report`,
+      history: { constructed: `more flips than the judge sees` },
+      corrupt: (trace) => {
+        const quiet = seen(trace).quiet
+        if (!Array.isArray(quiet)) return undefined
+        return trace.map((o) =>
+          o.checkpoint === `quiet` ? { ...o, value: [...quiet, `"a3"`] } : o,
+        )
+      },
+    },
+    {
       name: `the quiet report carries a key line`,
       law: `quiet report`,
       history: { constructed: `more flips than the judge sees` },
@@ -876,6 +1104,19 @@ oracleProperty({
   driver: drive,
   check: checkOrder,
   calibrations: [
+    {
+      name: `the evidence follows the fix order`,
+      law: `order`,
+      history: {
+        constructed: `two fixes flip one failure with different values`,
+      },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `shuffled` && o.value !== null
+            ? { ...o, value: { ...(o.value as object), total: -1 } }
+            : o,
+        ),
+    },
     {
       name: `the shuffled bench scores differently`,
       law: `order`,
@@ -909,6 +1150,15 @@ oracleProperty({
       law: `no throw`,
       history: { constructed: `a run that couldn't run` },
       corrupt: (trace) => [...trace, { checkpoint: `threw`, value: `boom` }],
+    },
+    {
+      name: `the full report threw`,
+      law: `no throw`,
+      history: { constructed: `a run that couldn't run` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `full` ? { ...o, value: { threw: `boom` } } : o,
+        ),
     },
   ],
 })

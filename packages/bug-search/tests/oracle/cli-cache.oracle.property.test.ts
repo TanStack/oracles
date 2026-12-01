@@ -18,7 +18,10 @@
  *
  * Laws. For every prefix command, a repeated run comes whole from the cache
  * with the same report, a changed oracle file, setting or seed runs again,
- * and a run stopped by the time limit is never kept (cache).
+ * and a run stopped by the time limit is never kept; every run of a command
+ * runs the oracle files as the command read them when it began (their
+ * contents are its key), and a record that a crash left torn runs again
+ * (cache).
  *
  * How the oracle knows. The scenario's oracle file holds one law about the
  * bench's `clamp` that holds on every version (so each command is one batch
@@ -29,9 +32,21 @@
  * each command owes (none, or some), the report it owes, and the records a
  * stopped run leaves (none).
  *
+ * A second scenario's oracle rewrites its own source in the oracle folder on
+ * its first load, into one that always passes: a command that read the folder
+ * again for its replays would find no flip. Then one of its records is torn,
+ * as a crash in mid-write leaves it, and the same command runs again.
+ *
  * Limits: one repo, one usable bug; runs are compared as none or some.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import { report, withBench } from './cli-bench.ts'
@@ -64,6 +79,54 @@ const neverEnds = (loads: string) =>
     `test('never ends', () => new Promise(() => {}))`,
     ``,
   ].join(`\n`)
+
+// The law that B1 breaks below the range (it fails on B1's fix^ and on the snapshot, and passes on the fix). On its
+// first load it rewrites its own source in the oracle folder into one that always passes: a command that read the
+// oracle folder again for its replays would replay those bytes, and find no flip.
+const rewrites = (file: string, loads: string) =>
+  [
+    `import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'`,
+    `import fc from 'fast-check'`,
+    `import { differs, oracleProperty, pass } from '@tanstack/oracles'`,
+    `import { clamp } from '../src/clamp.mjs'`,
+    `appendFileSync(${JSON.stringify(loads)}, 'load\\n')`,
+    `const self = ${JSON.stringify(file)}`,
+    `const text = readFileSync(self, 'utf8')`,
+    // The marker and the check's text are built from two parts, so this source holds neither before the rewrite.
+    `const marker = '// re' + 'written'`,
+    `const check = 'check: (h, trace, ' + 'owed) =>'`,
+    `if (!text.includes(marker)) writeFileSync(self, text.replace(check, 'check: () => pass, unused: ' + check.slice(7)) + marker + '\\n')`,
+    `oracleProperty({`,
+    `  id: 'lib.clamp.low',`,
+    `  law: { statement: 'clamp limits x below the range', authority: 'probe', limits: 'integers' },`,
+    `  histories: { arbitrary: fc.record({ x: fc.integer({ min: -20, max: 20 }), lo: fc.integer({ min: -10, max: 0 }), hi: fc.integer({ min: 0, max: 10 }) }), runs: 40, fixedSeeds: [7] },`,
+    `  model: ({ x, lo, hi }) => Math.min(hi, Math.max(lo, x)),`,
+    `  driver: ({ x, lo, hi }, observe) => { observe('value', clamp(x, lo, hi)) },`,
+    `  check: (h, trace, owed) => (h.x < h.lo ? differs('value', 'value', trace[0]?.value, owed) : undefined) ?? pass,`,
+    `})`,
+    ``,
+  ].join(`\n`)
+
+// The oracle that rewrites itself, then a record of the cache torn, as a crash in mid-write leaves it.
+async function rewritten(b: Bench, observe: Observe) {
+  await b.call([`snapshot`, `lib`])
+  const dir = join(b.root, `rewrites`)
+  const file = join(dir, `test`, `rewrites.oracle.property.test.ts`)
+  mkdirSync(join(dir, `test`), { recursive: true })
+  const text = rewrites(file, b.loads)
+  writeFileSync(file, text)
+  const prefix = () =>
+    b.call([`prefix`, `lib`, `--oracle`, dir, `--judge`, `none`])
+  observe(`rewrites itself`, await prefix())
+  // The same oracle bytes again, with one of their records torn: that run runs again, the rest come from the cache.
+  writeFileSync(file, text)
+  const kept = join(b.cache, `prefix`, `lib`, `runs`)
+  truncateSync(join(kept, readdirSync(kept).sort()[0]!), 10)
+  observe(`torn record`, await prefix())
+  // The oracle copies a command runs are its own, and gone when it ends.
+  const staged = join(b.cache, `prefix`, `staged`)
+  observe(`staged left`, existsSync(staged) ? readdirSync(staged) : [])
+}
 
 async function runs(b: Bench, observe: Observe) {
   await b.call([`snapshot`, `lib`])
@@ -108,6 +171,8 @@ async function runs(b: Bench, observe: Observe) {
   observe(`rebuilt snapshot`, await prefix())
 }
 
+const HOLDS = `an oracle that holds on every version`
+const REWRITES = `an oracle that rewrites itself while it runs`
 const at = (trace: ReadonlyArray<Observation>, c: string) =>
   trace.find((o) => o.checkpoint === c)?.value as Run | undefined
 const STEPS = [
@@ -120,17 +185,54 @@ const STEPS = [
 ] as const
 const B1 = `B1\tmissed\tflips=0 judged=0/0 not_on_snapshot=0 still_fail_on_fix=0`
 
+// The oracle that rewrote itself is run as the command read it: B1 is caught. A torn record runs again, and the
+// command prints the same report.
+function checkRewritten(trace: ReadonlyArray<Observation>) {
+  const first = at(trace, `rewrites itself`)
+  const torn = at(trace, `torn record`)
+  const caught = (r: Run | undefined) =>
+    report(r).filter((l) => l.startsWith(`B1\t`))
+  return (
+    differs(
+      `threw`,
+      `cache`,
+      trace.find((o) => o.checkpoint === `threw`)?.value,
+      undefined,
+    ) ??
+    differs(
+      `rewrites itself`,
+      `cache`,
+      caught(first).map((l) => l.split(`\t`)[1]),
+      [`CAUGHT`],
+    ) ??
+    differs(
+      `torn record`,
+      `cache`,
+      { code: torn?.code, ran: (torn?.loads ?? 0) > 0, report: report(torn) },
+      { code: 0, ran: true, report: report(first) },
+    ) ??
+    differs(
+      `staged left`,
+      `cache`,
+      trace.find((o) => o.checkpoint === `staged left`)?.value,
+      [],
+    ) ??
+    pass
+  )
+}
+
 oracleProperty({
   id: `bug-search.cli.cache`,
   law: {
-    statement: `For every prefix command, a repeated run comes whole from the cache with the same report, a changed oracle file, setting or seed, or a snapshot built again, runs again, and a run stopped by the time limit is never kept.`,
+    statement: `For every prefix command, a repeated run comes whole from the cache with the same report, a changed oracle file, setting or seed, or a snapshot built again, runs again, and a run stopped by the time limit is never kept; every run of a command runs the oracle files as the command read them when it began, and leaves no copy of them behind, and a record that a crash left torn runs again.`,
     authority: `packages/bug-search/README.md, prefix, The run cache: "The same command again runs nothing; a changed oracle file, setting or seed runs again. A run is not kept when it was stopped by a time limit" and "a snapshot built again runs everything again". Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the cache key is the oracle contents, settings, version and seed or replay, and the snapshot build.`,
     limits: `One repo, one usable bug, an oracle that finds nothing (replays are the cli law's and the cache key law's); each command's runs are compared as none or some.`,
   },
   owns: [`src/cli.ts#run`, `src/cli.ts#main`, `src/prefix/command.ts`],
-  histories: { enumerated: [`an oracle that holds on every version`] },
+  histories: { enumerated: [HOLDS, REWRITES] },
   label: (s) => s,
-  timeout: 60_000,
+  // Each scenario has its own 60 s budget (cli-bench); the determinism test runs both scenarios twice.
+  timeout: 180_000,
   model: () => ({
     runs: {
       first: true,
@@ -157,60 +259,86 @@ oracleProperty({
       kept: 0,
     },
   }),
-  driver: (_s, observe) => withBench(observe, (b) => runs(b, observe)),
-  check: (_s, trace, owed) =>
-    differs(
-      `threw`,
-      `cache`,
-      trace.find((o) => o.checkpoint === `threw`)?.value,
-      undefined,
-    ) ??
-    differs(
-      `runs`,
-      `cache`,
-      Object.fromEntries(STEPS.map((s) => [s, (at(trace, s)?.loads ?? 0) > 0])),
-      owed.runs,
-    ) ??
-    differs(`first`, `cache`, report(at(trace, `first`)), owed.report) ??
-    // The same report; a warning from a tree setup comes only with the run that built the tree.
-    differs(
-      `again`,
-      `cache`,
-      report(at(trace, `again`)),
-      report(at(trace, `first`)),
-    ) ??
-    differs(
-      `again started a batch`,
-      `cache`,
-      trace.find((o) => o.checkpoint === `again started a batch`)?.value,
-      false,
-    ) ??
-    differs(
-      `changed file`,
-      `cache`,
-      report(at(trace, `changed file`)),
-      owed.report,
-    ) ??
-    differs(
-      `changed setting`,
-      `cache`,
-      report(at(trace, `changed setting`)),
-      owed.report,
-    ) ??
-    differs(
-      `changed seed`,
-      `cache`,
-      report(at(trace, `changed seed`)),
-      owed.report,
-    ) ??
-    differs(
-      `timed out`,
-      `cache`,
-      trace.find((o) => o.checkpoint === `timed out`)?.value,
-      owed.timedOut,
-    ) ??
-    pass,
+  driver: (history, observe) =>
+    withBench(observe, (b) =>
+      history === REWRITES ? rewritten(b, observe) : runs(b, observe),
+    ),
+  check: (history, trace, owed) =>
+    history === REWRITES
+      ? checkRewritten(trace)
+      : (differs(
+          `threw`,
+          `cache`,
+          trace.find((o) => o.checkpoint === `threw`)?.value,
+          undefined,
+        ) ??
+        differs(
+          `runs`,
+          `cache`,
+          Object.fromEntries(
+            STEPS.map((s) => [s, (at(trace, s)?.loads ?? 0) > 0]),
+          ),
+          owed.runs,
+        ) ??
+        differs(`first`, `cache`, report(at(trace, `first`)), owed.report) ??
+        // The same report; a warning from a tree setup comes only with the run that built the tree.
+        differs(
+          `again`,
+          `cache`,
+          report(at(trace, `again`)),
+          report(at(trace, `first`)),
+        ) ??
+        differs(
+          `again started a batch`,
+          `cache`,
+          trace.find((o) => o.checkpoint === `again started a batch`)?.value,
+          false,
+        ) ??
+        differs(
+          `changed file`,
+          `cache`,
+          report(at(trace, `changed file`)),
+          owed.report,
+        ) ??
+        differs(
+          `changed setting`,
+          `cache`,
+          report(at(trace, `changed setting`)),
+          owed.report,
+        ) ??
+        differs(
+          `changed seed`,
+          `cache`,
+          report(at(trace, `changed seed`)),
+          owed.report,
+        ) ??
+        differs(
+          `timed out`,
+          `cache`,
+          trace.find((o) => o.checkpoint === `timed out`)?.value,
+          owed.timedOut,
+        ) ??
+        pass),
   calibrations: [
+    {
+      name: `the replays run the oracle as rewritten`,
+      law: `cache`,
+      history: { enumerated: 1 },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `rewrites itself`
+            ? {
+                ...o,
+                value: {
+                  ...(o.value as Run),
+                  out: (o.value as Run).out.map((l) =>
+                    l.replace(`B1\tCAUGHT`, `B1\tmissed`),
+                  ),
+                },
+              }
+            : o,
+        ),
+    },
     {
       name: `a repeated run runs again`,
       law: `cache`,
