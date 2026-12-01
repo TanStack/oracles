@@ -41,7 +41,7 @@ const suite = `oracle-gaps.report > `
 const partitions = {
   'oracle-gaps-fixed-seed': { select: `fixed seed 20261105: `, floor: 6 },
   'oracle-gaps-random': { select: `random seed: `, floor: 7 },
-  'oracle-gaps-determinism': { select: `determinism: `, floor: 11 },
+  'oracle-gaps-determinism': { select: `determinism: `, floor: 14 },
   'oracle-gaps-fixed-seed-windows': {
     select: `fixed seed 20261105: `,
     floor: 11,
