@@ -858,6 +858,9 @@ export const partitions = {
         'a child killed while its ending awaits its answer',
         'a supervisor killed while its child awaits its answer',
         "an internal error while the run's ending awaits its answer",
+        "a stop after the run's ending is answered, before it is written",
+        "a stop after the run's ending is written, while its exit is held",
+        "an internal error after the run's ending is answered",
       ]),
       5: anyOf([
         'an edit sequence through the daemon',

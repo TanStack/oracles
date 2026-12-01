@@ -728,6 +728,9 @@ function askEnding() {
     process.once(`disconnect`, orphaned)
     process.once(`message`, (answer) => {
       process.off(`disconnect`, orphaned)
+      // A test-only hold (ORACLE_GAPS_TEST_PAUSE_AT=answered): the ending that the
+      // supervisor answered is held before it is written.
+      if (answer.stopped === undefined) testPause(`answered`)
       resolve(answer.stopped)
     })
     process.send(`ending`, (error) => {
@@ -757,6 +760,13 @@ function endWith(error, out) {
   void askEnding().then((stopped) => {
     if (stopped !== undefined)
       return process.exit(128 + constants.signals[stopped])
+    // A test-only fault after the answer (ORACLE_GAPS_TEST_ENDING_FAULT names a
+    // marker the fault writes first): the ending's write then throws, as a bug would.
+    const endingFault = process.env.ORACLE_GAPS_TEST_ENDING_FAULT
+    if (endingFault !== undefined) {
+      writeFileSync(endingFault, ``)
+      throw new Error(`a test fault after the ending is answered`)
+    }
     const ending = endRun(error, out)
     try {
       writeStream(ending.stderr)
@@ -814,6 +824,11 @@ async function run() {
     } catch (error) {
       return endWith(error, options?.out)
     }
+    // A test-only mark (ORACLE_GAPS_TEST_EXIT_MARK): the child writes it when its
+    // process exits on its own, which a child killed with its group never does.
+    const exitMark = process.env.ORACLE_GAPS_TEST_EXIT_MARK
+    if (exitMark !== undefined)
+      process.on(`exit`, () => writeFileSync(exitMark, ``))
     // A supervised child waits here, before it writes anything, so a test can
     // kill its supervisor while the child is silent (the watchdog's own case).
     await testPauseOnTimers(`child`)
