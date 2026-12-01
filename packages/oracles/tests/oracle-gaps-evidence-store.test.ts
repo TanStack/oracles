@@ -78,7 +78,14 @@ describe.each(backends)(`evidence store (%s)`, (name, open) => {
     let store = await open(dir)
     store.put(`a`, variant(`1`, 1))
     await store.flush()
-    rmSync(join(dir, `..`), { recursive: true, force: true })
+    // Windows refuses to remove an open database file, so the OS cannot
+    // clean the directory under an open store there, and the law holds
+    // trivially: the removal is left out where it is refused.
+    try {
+      rmSync(join(dir, `..`), { recursive: true, force: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== `EPERM`) throw error
+    }
     store.put(`b`, variant(`1`, 2))
     await store.close()
     expect(existsSync(dir)).toBe(true)

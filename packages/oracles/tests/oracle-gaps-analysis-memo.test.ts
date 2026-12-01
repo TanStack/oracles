@@ -2,18 +2,13 @@
 // package's ownership while its inputs are unchanged. Its inputs include what
 // each import resolves to: an edit that changes which file an import reaches,
 // with every program file's text unchanged, changes the owners.
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
 import ts from 'typescript-for-tanstack-oracles'
 import { analyze } from '../oracle-gaps/analysis.mjs'
+import { realPathOf } from '../oracle-gaps/paths.mjs'
 
 const dirs: Array<string> = []
 afterEach(() => {
@@ -23,7 +18,8 @@ afterEach(() => {
 
 /** A package whose owned `run` reaches `target` through a directory import. */
 function fixture(main: string) {
-  const pkg = realpathSync(mkdtempSync(join(tmpdir(), `gap-analysis-`)))
+  // The package's real path in forward slashes, as the CLI names a package.
+  const pkg = realPathOf(mkdtempSync(join(tmpdir(), `gap-analysis-`)))
   dirs.push(pkg)
   const write = (path: string, text: string) => {
     mkdirSync(join(pkg, path, `..`), { recursive: true })
