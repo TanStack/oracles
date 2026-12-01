@@ -14180,6 +14180,14 @@ oracleProperty({
             functions: [[{ kind: `until`, quote: `'` }]],
             heavy: HEAVY_CALLS,
             hangMs: 500,
+            // Pinned: a drawn `pair` adds the w_hangpair witness, which cuts this
+            // copy at the backstop (G6-B4), and a drawn steps list, witness
+            // module, slow start or extra context moves what the copy runs.
+            pair: false,
+            witness: false,
+            steps: null,
+            slowStart: false,
+            contexts: 1,
           }
         },
       },
