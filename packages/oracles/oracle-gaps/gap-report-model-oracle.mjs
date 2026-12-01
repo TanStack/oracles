@@ -5060,6 +5060,7 @@ function runsOfTests(plan, tests, sites, active) {
             marks,
             route,
             hang: true,
+            spinBranch: true,
             cut: 'count',
             verdicts: found,
             changed: true,
@@ -5344,7 +5345,15 @@ function judge(
       // run goes past it (the CLI's spin row; the budget is per test). An
       // authored mutant's copy counts calls too (issue #167), so it spins as
       // an operator copy does.
-      const spun = !r.hang && r.work > callBudget
+      // A spinData copy whose own loop already passed the call budget is cut in
+      // that loop, before its spin and before its spinThrows timer, so the cut
+      // is clocked only by what came before it (C 2026-11-29, "A cut is
+      // clocked only by what happened before it"). It is judged as any count
+      // cut that spins (`clockedAtCut`); a copy whose loop stayed within the
+      // budget is cut by its spin, after the timer.
+      const spun = r.hang
+        ? r.spinBranch === true && r.work > callBudget
+        : r.work > callBudget
       const byCount = spun || (r.hang && r.cut === `count`)
       if (r.hang && r.cut === `wall`) wallCut = true
       // A count that could depend on time kills nothing: a gap. A spun copy's
