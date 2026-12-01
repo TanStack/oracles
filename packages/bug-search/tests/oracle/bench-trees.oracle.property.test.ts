@@ -74,6 +74,7 @@ import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import { TreeCache, linkDeps, snapshotDeps } from '../../src/trees.ts'
 import { snapshotRepo } from '../../src/snapshot.ts'
+import { FAKE_PNPM } from './cli-bench.ts'
 import type { Repo } from '../../src/repos.ts'
 
 const SCRATCH =
@@ -1776,14 +1777,15 @@ const setupKinds: Array<SetupKind> = [
   `pnpm hang`,
   `changed`,
 ]
-const PNPM_HANG = `: pnpm install; mkdir -p node_modules && echo x > node_modules/.modules.yaml; sleep 30`
+// A lone pnpm install, run by the stand-in pnpm on PATH (FAKE_PNPM in cli-bench.ts): it writes its marker and hangs.
+const PNPM_HANG = `pnpm install --mode=fresh`
 
 oracleProperty({
   id: `bench-trees.setup`,
   law: {
     statement: `For every commit of a finished snapshot, its tree runs the manifest's treeSetup commands in the tree with $SNAP and $TREE set; a command that fails or passes its limit fails the tree, naming the command and the limit; a pnpm install that wrote its marker counts as done, with a warning that names the limit; and a changed treeSetup gets a new tree.`,
     authority: `README.md, Repos: \`treeSetup\` holds shell commands run in each fix-commit tree ($SNAP set), and \`setupTimeoutSec\` is the seconds one setup or treeSetup command may run. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the documented behaviors become laws.`,
-    limits: `One command per tree; limits of 0.2 s (a hang) and 10 s; the pnpm stand-in writes its marker by hand into a tree whose snapshot has no node_modules.`,
+    limits: `One command per tree; limits of 0.2 s (a hang), 1 s (the pnpm stand-in) and 10 s; the pnpm stand-in, a script on PATH, writes its marker by hand into a tree whose snapshot has no node_modules.`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
   histories: { enumerated: setupKinds },
@@ -1827,6 +1829,12 @@ oracleProperty({
   },
   driver: bounded(async (k: SetupKind, observe) => {
     const root = scratch()
+    // The stand-in pnpm is first on PATH: the tree setup is then a lone pnpm install.
+    const bin = join(root, `bin`)
+    mkdirSync(bin)
+    writeFileSync(join(bin, `pnpm`), FAKE_PNPM, { mode: 0o755 })
+    const savedPath = process.env.PATH
+    process.env.PATH = `${bin}:${savedPath ?? ``}`
     try {
       const s = await sharedSnapshot(root, k !== `pnpm hang`)
       const commands: Record<SetupKind, Array<string>> = {
@@ -1847,7 +1855,8 @@ oracleProperty({
       const repo = {
         ...s.repo,
         treeSetup: commands[k],
-        setupTimeoutSec: k === `times out` || k === `pnpm hang` ? 0.2 : 10,
+        // The stand-in pnpm is a script of its own: a second, so it writes its marker in time on a loaded machine.
+        setupTimeoutSec: k === `times out` ? 0.2 : k === `pnpm hang` ? 1 : 10,
       }
       const first = k === `changed` ? await trees.tree(repo, s.c2) : null
       const asked =
@@ -1880,7 +1889,7 @@ oracleProperty({
         if (k === `pnpm hang`)
           observe(
             `warned`,
-            logged.some((l) => l.includes(`pnpm did not exit within 0.2s`)),
+            logged.some((l) => l.includes(`pnpm did not exit within 1s`)),
           )
         if (k === `changed`) observe(`new path`, dir !== first)
       } catch (e) {
@@ -1888,6 +1897,7 @@ oracleProperty({
         observe(`left`, leftUnder(s.troot))
       }
     } finally {
+      process.env.PATH = savedPath
       release(root)
     }
   }),

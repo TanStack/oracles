@@ -81,11 +81,20 @@ const oracleText = (loads: string) =>
     `law('lib.clamp.value', () => true)`,
     ``,
   ].join(`\n`)
-// The marker is the stand-ins' first step, so it is written well inside the 1 s limit even under load.
-const PNPM_HANG = `mkdir -p node_modules && echo x > node_modules/.modules.yaml; : pnpm install; sleep 30`
-// Only the tree of B1's fix (the one commit with hang.txt) hangs, so one tree build waits out the limit. A tree's
-// node_modules links to the read-only snapshot's: the stand-in writes a folder of its own.
-const PNPM_TREE_HANG = `[ -e hang.txt ] || exit 0; rm -f node_modules; mkdir -p node_modules && echo x > node_modules/.modules.yaml; : pnpm install; sleep 30`
+/** The stand-in `pnpm` on PATH: `install --mode=fresh` writes the marker and hangs; `--mode=tree` does so only in a tree with hang.txt (a tree's node_modules links to the read-only snapshot's: it writes a folder of its own), and exits 0 elsewhere. The command is then a lone pnpm install, as the pnpm-hang rule asks. */
+export const FAKE_PNPM = [
+  `#!/bin/sh`,
+  `mode=fresh`,
+  `for a in "$@"; do case $a in --mode=*) mode=\${a#--mode=};; esac; done`,
+  `if [ "$mode" = tree ]; then [ -e hang.txt ] || exit 0; rm -f node_modules; fi`,
+  `mkdir -p node_modules && echo x > node_modules/.modules.yaml`,
+  `exec sleep 30`,
+  ``,
+].join(`\n`)
+// The marker is the stand-in's first step, so it is written well inside the 1 s limit even under load.
+const PNPM_HANG = `pnpm install --mode=fresh`
+// Only the tree of B1's fix (the one commit with hang.txt) hangs, so one tree build waits out the limit.
+const PNPM_TREE_HANG = `pnpm install --mode=tree`
 /** The warnings a pnpm stand-in gives, as the commands print them. */
 export const WARNED = {
   setup: `lib: setup: warning: pnpm did not exit within 1s`,
@@ -265,6 +274,12 @@ export async function withBench(
   scenario: (b: Bench) => Promise<void>,
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), `bug-search-cli-`))
+  // The stand-in pnpm is first on PATH for the scenario's setup commands.
+  const bin = join(root, `pnpm-bin`)
+  mkdirSync(bin)
+  writeFileSync(join(bin, `pnpm`), FAKE_PNPM, { mode: 0o755 })
+  const savedPath = process.env.PATH
+  process.env.PATH = `${bin}:${savedPath ?? ``}`
   try {
     await Promise.race([
       scenario(make(root)),
@@ -279,6 +294,7 @@ export async function withBench(
   } catch (e) {
     observe(`threw`, e instanceof Error ? `${e.name}: ${e.message}` : String(e))
   } finally {
+    process.env.PATH = savedPath
     execFileSync(`chmod`, [`-R`, `u+w`, root])
     rmSync(root, { recursive: true, force: true })
   }
