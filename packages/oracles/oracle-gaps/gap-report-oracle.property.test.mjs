@@ -13736,6 +13736,9 @@ oracleProperty({
               fn: 0,
             },
           ]),
+          // Pinned: a drawn `heavy` adds calls to every run and raises the call
+          // budget, so the loop would no longer pass it and the copy would not spin.
+          heavy: 0,
         }),
       },
       // Appended at the end of the list (C-6). The twin of the seed 61620462
@@ -14079,6 +14082,9 @@ oracleProperty({
               fn: 0,
             },
           ]),
+          // Pinned: a drawn `heavy` adds calls to every run and raises the call
+          // budget, so the loop would no longer pass it and the copy would not spin.
+          heavy: 0,
         }),
       },
       // Appended at the end of the list (BLK-2). Two owners: file a's excluded test
@@ -14138,6 +14144,9 @@ oracleProperty({
               fn: 0,
             },
           ]),
+          // Pinned: a drawn `heavy` adds calls to every run and raises the call
+          // budget, so the loop would no longer pass it and the copy would not spin.
+          heavy: 0,
         }),
       },
       // A legal copy that works near its call budget (M 2026-11-23, "Backstops are
