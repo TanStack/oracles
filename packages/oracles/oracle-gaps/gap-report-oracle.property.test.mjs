@@ -272,8 +272,10 @@
  *    connection resets), a check right after a session's failure was fixed
  *    (a fresh daemon, not the old error), and a check after a prebuilt
  *    addon was added into an existing build/Release or a scoped one into
- *    an existing scope directory each report
- *    what the cold run reports; once `--stop-daemon` returns, no daemon
+ *    an existing scope directory, and a check after the daemon's evidence
+ *    store was overwritten with garbage while the daemon held it (the
+ *    store is a cache: it starts over, and the check is no failure) each
+ *    report what the cold run reports; once `--stop-daemon` returns, no daemon
  *    process serves the package. The daemon runs one check at a time, so of
  *    two checks at once on one state, the one it runs second reuses every
  *    run the first stored and computes none that was not cut off (where no
@@ -573,6 +575,32 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import fc from 'fast-check'
 import { socketOf, stateDirOf } from './daemon.mjs'
 import { storedUnits } from './evidence.mjs'
+
+/**
+ * Overwrites every file of the daemon's evidence store under `stateDir` with
+ * bytes that are no database and no JSON, keeping each file's length: the
+ * SQLite database with its write-ahead log and shared memory, and the unit
+ * files of a store without node:sqlite. The daemon's open handle sees the
+ * garbage at its next write.
+ */
+const corruptStoreOf = (stateDir) => {
+  const files = [
+    `evidence.sqlite`,
+    `evidence.sqlite-wal`,
+    `evidence.sqlite-shm`,
+  ]
+    .map((name) => join(stateDir, name))
+    .concat(
+      existsSync(join(stateDir, `evidence`))
+        ? readdirSync(join(stateDir, `evidence`)).map((name) =>
+            join(stateDir, `evidence`, name),
+          )
+        : [],
+    )
+  for (const file of files)
+    if (existsSync(file))
+      writeFileSync(file, Buffer.alloc(statSync(file).size, 0xff))
+}
 import { isWithin, posix, realPathOf } from './paths.mjs'
 import { oracleProperty, pass, violation } from '../src/oracle-property.ts'
 
@@ -3045,6 +3073,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       fixSession: `a check after the session's failure was fixed`,
       otherInstall: `a check from another install of the CLI`,
       cleanState: `a check after the OS cleaned the daemon's state`,
+      corruptStore: `a check after the daemon's evidence store was corrupted`,
       recheck: plan.functions.some((fn) => fn.id === `w_slowpair`)
         ? `a second daemon check of the budget witness's state`
         : undefined,
@@ -3611,6 +3640,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         // The OS cleans its temp directory: the daemon's state goes, the
         // daemon itself may still run.
         rmSync(stateDirOf(realpathSync(dir)), { recursive: true, force: true })
+      } else if (step === `corruptStore`) {
+        // The daemon's evidence store is overwritten while the daemon holds
+        // it open: its database with the write-ahead log and shared memory
+        // beside it, or its unit files. The store is a cache, so the check
+        // reports what a cold run reports, and the store starts over.
+        corruptStoreOf(stateDirOf(realpathSync(dir)))
       } else if (step === `recheck`) {
         // Nothing changes: the daemon checks the same state again.
       } else if (step === `otherInstall`) {
@@ -6849,6 +6884,7 @@ const incrementalStates = [
   `two checks at once after a code change`,
   `a check from another install of the CLI`,
   `a check after the OS cleaned the daemon's state`,
+  `a check after the daemon's evidence store was corrupted`,
   `two checks started the daemon at once`,
   `the daemon ran from a path with a space and #`,
   `of two checks held in the daemon at once, one computed and the other reused`,
@@ -8520,6 +8556,9 @@ oracleProperty({
             // The OS cleans the daemon's state while the daemon runs, after
             // the restart's check reused evidence from disk.
             `cleanState`,
+            // The store the last check wrote is overwritten with garbage
+            // while the daemon holds it open.
+            `corruptStore`,
             // The daemon this check's CLI starts dies during the check.
             `dieMidCheck`,
             `crash`,

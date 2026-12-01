@@ -146,9 +146,10 @@ function cachedStore({ load, save, release = () => {} }) {
  * reused ones, the deletion of every unit no check used for `keepMs`, and a
  * vacuum of the pages they freed, so the store does not grow without bound. The store is a cache, never the
  * record: a file that is not a database, or is corrupt, is removed and
- * started again, and a state directory the OS cleaned while the store was
- * open is made again at the next flush (an open handle would otherwise write
- * to an unlinked file). Any other error is the environment's and is thrown.
+ * started again, when the store opens and when a flush finds it so, and a
+ * state directory the OS cleaned while the store was open is made again at
+ * the next flush (an open handle would otherwise write to an unlinked file).
+ * Any other error is the environment's and is thrown.
  * The earlier single file, `evidence.json`, is removed when found: its units
  * were keyed by a CLI whose code this change replaced, so none would be
  * reused. Without `node:sqlite`, the store is one JSON file per unit with
@@ -168,11 +169,14 @@ export async function diskStore(
   const open = () => {
     const db = new (sqlite().DatabaseSync)(file)
     try {
+      // Set first: the write-ahead log's first write fixes a new file's
+      // auto_vacuum at its value then (none), after which the vacuum step of
+      // each flush would free nothing (review of #314, F2). So the pragma
+      // comes before the journal mode and before the first table, and a
+      // replaced or pruned unit's pages are returned to the file system.
+      db.exec(`PRAGMA auto_vacuum = INCREMENTAL`)
       db.exec(`PRAGMA journal_mode = WAL`)
       db.exec(`PRAGMA synchronous = NORMAL`)
-      // Set before the first table, so a replaced unit's pages are returned
-      // to the file by the vacuum step of each flush.
-      db.exec(`PRAGMA auto_vacuum = INCREMENTAL`)
       db.exec(
         `CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY, used_at INTEGER NOT NULL, variants TEXT NOT NULL)`,
       )
@@ -204,6 +208,45 @@ export async function diskStore(
     }
   }
   start()
+  // The store's files are removed and the store is started again, keeping
+  // the handle's statements current.
+  const reset = () => {
+    try {
+      db.close()
+    } catch {
+      // A handle over a file that is no database may not close; the file
+      // goes anyway.
+    }
+    for (const suffix of [``, `-wal`, `-shm`])
+      rmSync(`${file}${suffix}`, { force: true })
+    start()
+  }
+  const write = (changed, reused) => {
+    const at = now()
+    db.exec(`BEGIN`)
+    try {
+      for (const row of changed)
+        statements.upsert.run(row.id, at, JSON.stringify(row.variants))
+      // A reused unit whose row is gone (pruned while unused in memory, or
+      // a store made again) is written back, so a restart finds it.
+      for (const row of reused)
+        if (statements.touch.run(at, row.id).changes === 0)
+          statements.upsert.run(row.id, at, JSON.stringify(row.variants))
+      statements.prune.run(at - keepMs)
+      db.exec(`COMMIT`)
+    } catch (error) {
+      try {
+        db.exec(`ROLLBACK`)
+      } catch {
+        // A store that is no database cannot roll back either; the error
+        // below says what it is.
+      }
+      throw error
+    }
+    // The pages that replaced and pruned units left free go back to the
+    // file system, so the store does not grow with every check.
+    db.exec(`PRAGMA incremental_vacuum`)
+  }
   return cachedStore({
     load(id) {
       try {
@@ -224,25 +267,19 @@ export async function diskStore(
         start()
         previous.close()
       }
-      const at = now()
-      db.exec(`BEGIN`)
       try {
-        for (const row of changed)
-          statements.upsert.run(row.id, at, JSON.stringify(row.variants))
-        // A reused unit whose row is gone (pruned while unused in memory, or
-        // a store made again) is written back, so a restart finds it.
-        for (const row of reused)
-          if (statements.touch.run(at, row.id).changes === 0)
-            statements.upsert.run(row.id, at, JSON.stringify(row.variants))
-        statements.prune.run(at - keepMs)
-        db.exec(`COMMIT`)
+        write(changed, reused)
       } catch (error) {
-        db.exec(`ROLLBACK`)
-        throw error
+        // A store that is no database any more (overwritten, or corrupt)
+        // while this store holds it is removed and started again, and the
+        // flush is made once more into the new file: the store is a cache,
+        // and the units in memory come back to it as later checks reuse
+        // them. Any other error (a full disk) is the environment's and is
+        // thrown; the units stay marked, so the next flush retries them.
+        if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
+        reset()
+        write(changed, reused)
       }
-      // The pages that replaced and pruned units left free go back to the
-      // file system, so the store does not grow with every check.
-      db.exec(`PRAGMA incremental_vacuum`)
     },
     release: () => db.close(),
   })

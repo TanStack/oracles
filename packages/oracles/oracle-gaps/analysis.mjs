@@ -21,17 +21,17 @@ import { instrument } from './schemata.mjs'
 export const isRunnerCopy = (path) => basename(path).startsWith(`.oracle-gaps-`)
 
 // One compiler host per TypeScript copy, and the last analysis of each
-// package. The host keeps every file it parsed: the declarations under
-// node_modules, such as the standard library's, until the package's
-// dependencies change, and a package's own file until its text changes or
-// a program no longer holds it. A later program then reuses the parsed and
-// bound file instead of parsing it again, which makes each later program
-// several times faster to build; through the daemon, a check after an edit
-// parses only the files the edit touched. The last analysis keeps the
-// package's program, which its ownership closes over, and the ownership
-// read from it, with the key of what it was read from: the `owns`
-// declarations, the text of every package file in the program, and the
-// package's manifest and lockfile. Resolving the reference trees through the
+// package. The host keeps every file it parsed, the declarations under
+// node_modules (the standard library's, a dependency's) and the package's
+// own files alike, until its text changes or a program no longer holds it;
+// every read is an input, a dependency's too (register M-10). A later
+// program then reuses the parsed and bound file instead of parsing it
+// again, which makes each later program several times faster to build;
+// through the daemon, a check after an edit parses only the files the edit
+// touched. The last analysis keeps the package's program, which its
+// ownership closes over, and the ownership read from it, with the key of
+// what it was read from: the `owns` declarations, the text of every file in
+// the program, and the package's manifest and lockfile. Resolving the reference trees through the
 // type checker is the analysis's cost (27 s on TanStack DB's `db` package,
 // where the program itself builds in 0.3 s), and an edit to a test file
 // changes none of those inputs. The ownership closes over its program, so
@@ -57,18 +57,18 @@ function hostFor(ts) {
       ...base,
       kept,
       getSourceFile(name, language, onError, fresh) {
-        // A dependency's file is kept as parsed; a package's file is parsed
-        // again only when its text changed.
-        const text = inDependencies(name) ? undefined : base.readFile(name)
+        // A file is parsed again only when its text changed, a dependency's
+        // declaration file too: an edit under node_modules with no lockfile
+        // change is an input as any other (review of #314, F7).
+        const text = base.readFile(name)
         const known = kept.get(name)
-        // A package file that is gone reads as undefined, which no kept text
-        // equals unless it was already gone: a deleted file is not served.
-        if (known && (inDependencies(name) || known.text === text))
-          return known.file
+        // A file that is gone reads as undefined, which no kept text equals
+        // unless it was already gone: a deleted file is not served.
+        if (known && known.text === text) return known.file
         const file = base.getSourceFile(name, language, onError, fresh)
         // The text the tree was parsed from, should the file change between
-        // the two reads.
-        kept.set(name, { text: file?.text ?? text, file })
+        // the two reads, and its hash once the key asks for it.
+        kept.set(name, { text: file?.text ?? text, file, hash: undefined })
         return file
       },
     })
@@ -102,10 +102,11 @@ function manifestsOf(pkg, file) {
 /**
  * The program over `roots` and the ownership read from it and
  * `declarations`, or the package's last ownership when it was read from the
- * same declarations, the same text of every program file outside
- * node_modules, and the same resolution inputs: the lockfile and every
- * manifest that scopes a program file, whose `imports` and `exports` decide
- * which file an import reaches. A changed resolution input also drops the
+ * same declarations, the same text of every program file (a dependency's
+ * declarations included; their hashes are kept with the parsed file), and
+ * the same resolution inputs: the lockfile and every manifest that scopes a
+ * program file, whose `imports` and `exports` decide which file an import
+ * reaches. A changed resolution input also drops the
  * host's kept dependency files. Every program is built afresh, never from
  * the last one: TypeScript would reuse the last program's module
  * resolutions for an unchanged file (this host has no invalidation hook),
@@ -148,14 +149,24 @@ function analysisOf(ts, pkg, roots, declarations) {
   const hash = createHash(`sha1`)
   hash.update(resolution)
   hash.update(JSON.stringify([...declarations].sort()))
-  // Each package file's text, and the file each of its imports reaches: a
+  // Each file's text (a dependency's through the hash kept with its parsed
+  // file, so an unchanged declaration costs no second pass over its text),
+  // and for a package file, the file each of its imports reaches: a
   // manifest outside the scoped ones (a directory import's own, whose
   // `main` points elsewhere) can change that with every text unchanged.
+  const textHashOf = (file) => {
+    const entry = host.kept.get(file.fileName)
+    if (entry?.file !== file)
+      return createHash(`sha1`).update(file.text).digest(`hex`)
+    entry.hash ??= createHash(`sha1`).update(file.text).digest(`hex`)
+    return entry.hash
+  }
   for (const file of [...program.getSourceFiles()].sort((a, b) =>
     a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0,
-  ))
-    if (!inDependencies(file.fileName)) {
-      hash.update(`\0${file.fileName}\0`)
+  )) {
+    hash.update(`\0${file.fileName}\0`)
+    if (inDependencies(file.fileName)) hash.update(textHashOf(file))
+    else {
       hash.update(file.text)
       for (const usage of file.imports ?? []) {
         const resolved = program.getResolvedModule?.(
@@ -168,6 +179,7 @@ function analysisOf(ts, pkg, roots, declarations) {
         )
       }
     }
+  }
   const key = hash.digest(`hex`)
   const owned =
     last?.key === key ? last.owned : ownership(ts, program, pkg, declarations)

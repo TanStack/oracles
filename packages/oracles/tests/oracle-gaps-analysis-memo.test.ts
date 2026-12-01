@@ -16,8 +16,12 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
 })
 
-/** A package whose owned `run` reaches `target` through a directory import. */
-function fixture(main: string) {
+/**
+ * A package whose owned `run` reaches `target` through a directory import,
+ * or, with `dependency`, through a dependency whose declaration file
+ * re-exports it from the package file `dependency` names.
+ */
+function fixture(main: string, dependency?: string) {
   // The package's real path in forward slashes, as the CLI names a package.
   const pkg = realPathOf(mkdtempSync(join(tmpdir(), `gap-analysis-`)))
   dirs.push(pkg)
@@ -29,9 +33,16 @@ function fixture(main: string) {
   write(`src/a.ts`, `export function target() {\n  return 1\n}\n`)
   write(`src/b.ts`, `export function target() {\n  return 2\n}\n`)
   write(`src/bridge/package.json`, JSON.stringify({ main }))
+  if (dependency !== undefined) {
+    write(
+      `node_modules/dep/package.json`,
+      `{ "name": "dep", "types": "index.d.ts" }`,
+    )
+    write(`node_modules/dep/index.d.ts`, declaration(dependency))
+  }
   write(
     `src/entry.ts`,
-    `import { target } from './bridge'\nexport function run() {\n  return target()\n}\n`,
+    `import { target } from '${dependency === undefined ? `./bridge` : `dep`}'\nexport function run() {\n  return target()\n}\n`,
   )
   write(
     `tests/entry.oracle.test.ts`,
@@ -39,6 +50,9 @@ function fixture(main: string) {
   )
   return pkg
 }
+
+/** A dependency's declaration file that re-exports `target` from `from`. */
+const declaration = (from: string) => `export { target } from '${from}'\n`
 
 const ownersOf = (pkg: string, source: string) => {
   const { owned } = analyze(
@@ -60,6 +74,21 @@ describe(`gap report analysis memo`, () => {
     writeFileSync(
       join(pkg, `src/bridge/package.json`),
       JSON.stringify({ main: `../b.ts` }),
+    )
+    expect(ownersOf(pkg, `src/b.ts`)).toEqual([`entry.oracle.test.ts`])
+    expect(ownersOf(pkg, `src/a.ts`)).toEqual([])
+  })
+
+  // Every file the analysis reads is an input of its ownership, a file under
+  // node_modules too (register M-10: every read is a daemon input, any
+  // path), with no lockfile or manifest changed (review of #314, F7).
+  test(`a dependency's declaration that redirects an import changes the owners, with the lockfile and every package file unchanged`, () => {
+    const pkg = fixture(`../a.ts`, `../../src/a`)
+    expect(ownersOf(pkg, `src/a.ts`)).toEqual([`entry.oracle.test.ts`])
+    expect(ownersOf(pkg, `src/b.ts`)).toEqual([])
+    writeFileSync(
+      join(pkg, `node_modules/dep/index.d.ts`),
+      declaration(`../../src/b`),
     )
     expect(ownersOf(pkg, `src/b.ts`)).toEqual([`entry.oracle.test.ts`])
     expect(ownersOf(pkg, `src/a.ts`)).toEqual([])

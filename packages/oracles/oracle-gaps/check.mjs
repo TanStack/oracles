@@ -1332,7 +1332,8 @@ export default async (env) => {
       // run one at a time in one worker, so the spans do not overlap. A copy
       // that started and never closed (its file failed to load, or the batch
       // was cut off in it) has no `ms` and `closed: false`.
-      const copySpans = (rows) =>
+      const copySpans = (rows) => {
+        if (!profileFile) return
         copies.forEach((copy, i) => {
           const begun = startings.get(copy)
           if (begun === undefined) return
@@ -1350,6 +1351,7 @@ export default async (env) => {
             skipped: skipped.has(copy),
           })
         })
+      }
       if (result === undefined) {
         // Cancelled without waiting; the caller replaces the context (see
         // runUnit).
@@ -1417,12 +1419,12 @@ export default async (env) => {
           spin: spun.has(copies[current]),
         }
       }
-      const rows = rowsOf(false)
-      copySpans(rows)
       // Errors outside any test cannot be attributed to one copy, so the
       // caller runs those items alone.
       if ((result.unhandledErrors ?? []).length > 0)
         return { units: [], unattributed: true }
+      const rows = rowsOf(false)
+      copySpans(rows)
       span(`run`, started, { file: `batch`, items: items.length })
       return {
         units: items.map((item, i) => {

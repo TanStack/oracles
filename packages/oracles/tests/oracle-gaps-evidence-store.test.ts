@@ -16,8 +16,18 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { afterEach, describe, expect, test } from 'vitest'
 import { diskStore, fileStore, storedUnits } from '../oracle-gaps/evidence.mjs'
+
+const hasSqlite = (() => {
+  try {
+    createRequire(import.meta.url)(`node:sqlite`)
+    return true
+  } catch {
+    return false
+  }
+})()
 
 const variant = (hash: string, n: number) => ({
   inputs: [[`/pkg/a.ts`, hash]] as Array<[string, string]>,
@@ -43,7 +53,12 @@ const backends: Array<
     ) => Promise<any>,
   ]
 > = [
-  [`sqlite`, (dir, options) => diskStore(dir, options)],
+  // The disk store is SQLite where Node has `node:sqlite`, and unit files
+  // elsewhere; the label says which this Node runs (review of #314, F6).
+  [
+    hasSqlite ? `sqlite` : `files, as node:sqlite is absent`,
+    (dir, options) => diskStore(dir, options),
+  ],
   [`files`, (dir, options) => Promise.resolve(fileStore(dir, options))],
 ]
 
@@ -92,6 +107,40 @@ describe.each(backends)(`evidence store (%s)`, (name, open) => {
     store = await open(dir)
     expect(store.get(`b`)?.variants[0].unit.n).toBe(2)
     await store.close()
+  })
+
+  test(`a store overwritten while it is open starts over at its next flush, which succeeds`, async () => {
+    const dir = scratch()
+    const store = await open(dir)
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    // Every file of the store is overwritten with bytes that are no
+    // database and no JSON, as the e2e oracle's `corruptStore` step does.
+    const files = [
+      `evidence.sqlite`,
+      `evidence.sqlite-wal`,
+      `evidence.sqlite-shm`,
+    ]
+      .map((part) => join(dir, part))
+      .concat(
+        existsSync(join(dir, `evidence`))
+          ? readdirSync(join(dir, `evidence`)).map((part) =>
+              join(dir, `evidence`, part),
+            )
+          : [],
+      )
+    for (const file of files)
+      if (existsSync(file))
+        writeFileSync(file, Buffer.alloc(statSync(file).size, 0xff))
+    store.put(`b`, variant(`1`, 2))
+    // The flush is no failure, and the unit it holds in memory is served.
+    await store.flush()
+    expect(store.get(`a`)?.variants[0].unit.n).toBe(1)
+    await store.close()
+    // A store opened over the new file holds what the flush wrote.
+    const again = await open(dir)
+    expect(again.get(`b`)?.variants[0].unit.n).toBe(2)
+    await again.close()
   })
 
   test(`a store file that is not a database is started again, and a unit put after that is kept`, async () => {
@@ -143,6 +192,33 @@ describe.each(backends)(`evidence store (%s) size`, (name, open) => {
     // Four versions of half a megabyte, with room for the backend's framing;
     // the eight replaced versions must not have stayed in the store.
     expect(storeBytes(dir)).toBeLessThan(6 * half)
+  })
+
+  test(`the pages of pruned units go back to the file system`, async () => {
+    const dir = scratch()
+    let clock = 1_000_000
+    let store = await open(dir, { keepMs: 100, now: () => clock })
+    const page = 64 * 1024
+    for (let n = 1; n <= 16; n += 1)
+      store.put(`unit-${n}`, {
+        inputs: [[`/pkg/a.ts`, `${n}`]] as Array<[string, string]>,
+        unit: { file: `/pkg/a.test.ts`, rows: `x`.repeat(page), n },
+      })
+    // The close moves the units from the write-ahead log into the file.
+    await store.close()
+    expect(storeBytes(dir)).toBeGreaterThan(16 * page)
+    // A check past the keep window prunes every unit above, and the store
+    // keeps only the one it put.
+    clock += 200
+    store = await open(dir, { keepMs: 100, now: () => clock })
+    store.put(`last`, variant(`1`, 1))
+    await store.close()
+    expect(storedUnits(dir).map((row: { id: string }) => row.id)).toEqual([
+      `last`,
+    ])
+    // The store holds one small unit: the pruned units' pages are not kept
+    // for later use, they leave the file (review of #314, F2).
+    expect(storeBytes(dir)).toBeLessThan(4 * page)
   })
 })
 
