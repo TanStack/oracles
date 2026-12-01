@@ -30,7 +30,9 @@
  * with a warning (setup). For every finished snapshot, the same inputs again
  * are up-to-date and change nothing; other inputs, or a setup that never
  * finished, are refused until --force (rebuild). Every failure names what
- * failed and carries the tool's own message (failure).
+ * failed and carries the tool's own message (failure). Two runs at once are
+ * judged in bench-snapshot-concurrent; the fixtures both use are in
+ * bench-snapshot-fixture.ts.
  *
  * How the oracle knows. Each history is a short list of snapshot runs against
  * small upstreams: A; B, which holds A's three commits and one more; and M, a
@@ -57,217 +59,30 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  readlinkSync,
   rmSync,
   statSync,
-  watch,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join, relative, sep } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import { markerWritten } from '../../src/setup.ts'
-import { checkSnapshotIntact, readSnapDone } from '../../src/seal.ts'
-import { snapshotRepo } from '../../src/snapshot.ts'
+import {
+  COMMITS,
+  LIMIT,
+  NAME,
+  byPath,
+  ensureScratch,
+  git,
+  listSnap,
+  moving,
+  release,
+  repoFor,
+  snapshotRepo,
+  upstreamsOnce,
+} from './bench-snapshot-fixture.ts'
+import type { Url } from './bench-snapshot-fixture.ts'
 import type { Repo } from '../../src/repos.ts'
-
-const SCRATCH =
-  process.env.BUG_SEARCH_ORACLE_SCRATCH ??
-  join(homedir(), `.cache`, `bug-search-oracles`)
-const NAME = `x`
-const DATE = `2026-01-01T00:00:00Z`
-const LIMIT = `0.2`
-
-const git = (cwd: string, args: Array<string>): string =>
-  execFileSync(
-    `git`,
-    [
-      `-C`,
-      cwd,
-      `-c`,
-      `core.hooksPath=/dev/null`,
-      `-c`,
-      `user.name=oracle`,
-      `-c`,
-      `user.email=oracle@invalid`,
-      `-c`,
-      `commit.gpgsign=false`,
-      `-c`,
-      `init.defaultBranch=main`,
-      ...args,
-    ],
-    {
-      encoding: `utf8`,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_DATE: DATE,
-        GIT_COMMITTER_DATE: DATE,
-      },
-    },
-  ).trim()
-
-/** The files of each commit the snapshots may use. `b3` exists only in B. */
-const COMMITS: Record<string, Record<string, string>> = {
-  a0: {
-    'package.json': `{"name":"a","version":"0"}\n`,
-    'src/index.txt': `zero\n`,
-  },
-  a1: {
-    'package.json': `{"name":"a","version":"1"}\n`,
-    'src/index.txt': `one\n`,
-    'src/extra.txt': `extra\n`,
-  },
-  a2: {
-    'package.json': `{"name":"a","version":"2"}\n`,
-    'src/index.txt': `two\n`,
-  },
-  b3: {
-    'package.json': `{"name":"b","version":"3"}\n`,
-    'src/index.txt': `three\n`,
-    'src/only-b.txt': `only b\n`,
-  },
-  // Commits that upstream M gains after a snapshot cloned it: a3 on its branch, k4 on a ref that is no branch.
-  a3: {
-    'package.json': `{"name":"a","version":"3"}\n`,
-    'src/index.txt': `three of a\n`,
-  },
-  k4: {
-    'package.json': `{"name":"a","version":"4"}\n`,
-    'src/index.txt': `kept\n`,
-  },
-}
-
-type Url = `A` | `B` | `M`
-
-/** Upstream M: a fresh clone of A, which gains `a3` (on its branch) or `k4` (on refs/keep/k4) when a step needs it. */
-function moving(
-  root: string,
-  a: string,
-): { url: string; grow: (c: string) => string } {
-  const m = join(root, `upstream-m`)
-  git(root, [`clone`, `-q`, a, m])
-  const head = git(m, [`rev-parse`, `HEAD`])
-  const shas: Record<string, string> = {}
-  return {
-    url: m,
-    grow: (c) => {
-      if (shas[c]) return shas[c]
-      if (c === `k4`) {
-        git(m, [`checkout`, `-q`, `--detach`, head])
-        shas[c] = commitTable(m, COMMITS.k4!, `k4`)
-        git(m, [`update-ref`, `refs/keep/k4`, shas[c]])
-        git(m, [`checkout`, `-q`, `main`])
-      } else {
-        git(m, [`checkout`, `-q`, `main`])
-        git(m, [`reset`, `-q`, `--hard`, head])
-        shas[c] = commitTable(m, COMMITS.a3!, `a3`)
-      }
-      return shas[c]
-    },
-  }
-}
-
-/** Replaces the working tree with `table` and commits it; returns the sha. */
-function commitTable(
-  dir: string,
-  table: Record<string, string>,
-  message: string,
-): string {
-  for (const name of readdirSync(dir))
-    if (name !== `.git`)
-      rmSync(join(dir, name), { recursive: true, force: true })
-  for (const [path, content] of Object.entries(table)) {
-    mkdirSync(join(dir, dirname(path)), { recursive: true })
-    writeFileSync(join(dir, path), content)
-  }
-  git(dir, [`add`, `-A`])
-  git(dir, [`commit`, `-q`, `--allow-empty`, `-m`, message])
-  return git(dir, [`rev-parse`, `HEAD`])
-}
-
-/** Upstream A holds a0, a1, a2; upstream B is a clone of A with b3 on top. */
-function upstreams(root: string): {
-  url: Record<`A` | `B`, string>
-  sha: Record<string, string>
-} {
-  const a = join(root, `upstream-a`)
-  mkdirSync(a)
-  git(a, [`init`, `-q`])
-  const sha: Record<string, string> = {}
-  for (const c of [`a0`, `a1`, `a2`]) sha[c] = commitTable(a, COMMITS[c]!, c)
-  const b = join(root, `upstream-b`)
-  git(root, [`clone`, `-q`, a, b])
-  sha.b3 = commitTable(b, COMMITS.b3!, `b3`)
-  return { url: { A: a, B: b }, sha }
-}
-
-// The upstreams are inputs, the same in every history (fixed dates): made once per process, removed when it ends.
-// A snapshot only clones and fetches from them.
-let shared: (ReturnType<typeof upstreams> & { root: string }) | undefined
-function upstreamsOnce(): ReturnType<typeof upstreams> & { root: string } {
-  if (!shared) {
-    const root = mkdtempSync(join(ensureScratch(), `upstreams-`))
-    process.on(`exit`, () => release(root))
-    shared = { root, ...upstreams(root) }
-  }
-  return shared
-}
-
-function repoFor(
-  cache: string,
-  url: string,
-  cutoff: string,
-  o: { setup?: Array<string>; setupTimeoutSec?: number } = {},
-): Repo {
-  const base = join(cache, `repos`, NAME)
-  return {
-    name: NAME,
-    split: `train`,
-    full: join(base, `full`),
-    snap: join(base, `snap`),
-    key: ``,
-    keyReproDir: ``,
-    tsx: false,
-    kind: `k`,
-    area: `a`,
-    hint: ``,
-    weak: [],
-    contaminated: [],
-    treeSetup: [],
-    url,
-    cutoff,
-    setup: o.setup ?? [],
-    ...(o.setupTimeoutSec !== undefined
-      ? { setupTimeoutSec: o.setupTimeoutSec }
-      : {}),
-  }
-}
-
-const byPath = (x: [string, string], y: [string, string]) =>
-  x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0
-
-/** The files of a snapshot directory as sorted [path, content] pairs; a symlink reads as `link:<target>`. */
-function listSnap(dir: string): Array<[string, string]> {
-  const out: Array<[string, string]> = []
-  const walk = (d: string) => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const p = join(d, e.name)
-      const rel = relative(dir, p).split(sep).join(`/`)
-      if (e.isDirectory()) walk(p)
-      else if (e.isSymbolicLink()) out.push([rel, `link:${readlinkSync(p)}`])
-      else out.push([rel, readFileSync(p, `utf8`)])
-    }
-  }
-  walk(dir)
-  return out.sort(byPath)
-}
-
-function release(dir: string): void {
-  // u+rx too: a setup can leave a folder that cannot be entered or read.
-  execFileSync(`chmod`, [`-R`, `u+rwx`, dir])
-  rmSync(dir, { recursive: true, force: true })
-}
 
 // ---------- clone ----------
 
@@ -458,7 +273,9 @@ oracleProperty({
             files: listSnap(join(base, `snap`)),
           })
         } catch (e) {
+          // Every clone step succeeds: the first that throws ends the history (the check stops there too).
           observe(`step ${i}`, { threw: (e as Error).message })
+          break
         }
       }
     } finally {
@@ -1493,283 +1310,6 @@ oracleProperty({
   ],
 })
 
-// ---------- two runs at once ----------
-
-const DECIDED_CONCURRENT = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01`
-type ConcurrentKind =
-  | `a forced rebuild while another run sets up`
-  | `an up-to-date check while another run rebuilds`
-  | `two first runs at once`
-  | `a lock left by a run that died`
-  | `a lock held by another user's live run`
-const concurrentKinds: Array<ConcurrentKind> = [
-  `a forced rebuild while another run sets up`,
-  `an up-to-date check while another run rebuilds`,
-  `two first runs at once`,
-  `a lock left by a run that died`,
-  `a lock held by another user's live run`,
-]
-
-/** Each run's outcome, in the order the runs started: `created`, `up-to-date`, or the error. */
-type RunOutcome = `created` | `up-to-date` | { error: string }
-
-/** Waits, on file events, until `cond` holds or `ms` of real time pass; true when it holds. */
-function untilFile(
-  dir: string,
-  cond: () => boolean,
-  ms: number,
-): Promise<boolean> {
-  return new Promise((done) => {
-    if (cond()) {
-      done(true)
-      return
-    }
-    const limit = AbortSignal.timeout(ms)
-    const watcher = watch(dir, () => {
-      if (cond()) finish(true)
-    })
-    const finish = (ok: boolean) => {
-      watcher.close()
-      done(ok)
-    }
-    limit.addEventListener(`abort`, () => finish(cond()))
-  })
-}
-
-const outcomeOf = (r: PromiseSettledResult<string>): RunOutcome =>
-  r.status === `fulfilled`
-    ? (r.value as `created` | `up-to-date`)
-    : { error: (r.reason as Error).message }
-
-oracleProperty({
-  id: `bench-snapshot.concurrent`,
-  law: {
-    statement: `For every two snapshot runs of one repo, concurrent or not, the snapshot each leaves is one complete, sealed build, and each sees either up-to-date or its own rebuild, never a half-built snapshot; a run that waits says so; a lock left by a run that died does not stop the next, and one a live run holds (another user's included) is waited for.`,
-    authority: `${DECIDED_CONCURRENT}: two snapshot runs on the same repo at once are supported (many run in parallel); for every two snapshot runs of one repo, concurrent or not, the snapshot each leaves is one complete, sealed build, and each sees either up-to-date or its own rebuild, never a half-built snapshot.`,
-    limits: `Two runs in one process, with the same url, cutoff and setup; the overlap is made with a setup that waits on a file the driver writes once the second run has either started its own setup or said it waits. A lock left by a run on another machine sharing the cache is not judged.`,
-  },
-  owns: [`src/snapshot.ts#snapshotRepo`],
-  histories: { enumerated: concurrentKinds },
-  label: (k) => k,
-  timeout: 30_000,
-  // Each run's outcome, in start order (the first runs set up first and hold the snapshot first).
-  model: (k: ConcurrentKind): Array<Array<RunOutcome>> =>
-    k === `a forced rebuild while another run sets up`
-      ? [[`created`, `created`]]
-      : k === `an up-to-date check while another run rebuilds`
-        ? [[`created`, `up-to-date`]]
-        : k === `two first runs at once`
-          ? [
-              [`created`, `up-to-date`],
-              [`up-to-date`, `created`],
-            ]
-          : [[`created`]],
-  driver: async (k, observe) => {
-    const root = mkdtempSync(join(ensureScratch(), `concurrent-`))
-    try {
-      const fx = upstreamsOnce()
-      const cache = join(root, `cache`)
-      const signals = join(root, `signals`)
-      mkdirSync(signals)
-      const started = join(signals, `started`)
-      const gate = join(signals, `gate`)
-      // Each setup run appends a line, then waits for the gate.
-      const waiting = `echo x >> '${started}'; while [ ! -e '${gate}' ]; do sleep 0.01; done; echo ok`
-      const gated =
-        k !== `two first runs at once` &&
-        k !== `a lock left by a run that died` &&
-        k !== `a lock held by another user's live run`
-      const repo = repoFor(cache, fx.url.A, fx.sha.a1!, {
-        setup: [gated ? waiting : `echo ok`],
-      })
-      const lines = () =>
-        existsSync(started)
-          ? readFileSync(started, `utf8`).split(`\n`).length - 1
-          : 0
-      const logged: Array<string> = []
-      let wake = () => {}
-      const said = new Promise<void>((r) => (wake = r))
-      const log = (l: string) => {
-        logged.push(String(l))
-        wake()
-      }
-      const lock = join(cache, `locks`, `${NAME}.snapshot.lock`)
-      // The run, or an error once it has waited longer than any history needs: every run here has one.
-      const bounded = (run: Promise<string>) =>
-        Promise.race([
-          run,
-          new Promise<string>((_, reject) =>
-            AbortSignal.timeout(10_000).addEventListener(`abort`, () =>
-              reject(new Error(`the run waited past the driver's 10 s bound`)),
-            ),
-          ),
-        ])
-      if (gated) {
-        // A finished snapshot first (its setup passes the gate at once), then the gate is shut again.
-        writeFileSync(gate, ``)
-        await bounded(snapshotRepo(repo, { cache, log: () => {} }))
-        rmSync(gate)
-        rmSync(started)
-      }
-      if (k === `a lock left by a run that died`) {
-        // A run that died holding the lock: its pid names no process now.
-        const dead = spawnSync(`true`).pid
-        mkdirSync(dirname(lock), { recursive: true })
-        writeFileSync(lock, String(dead))
-        const only = await Promise.allSettled([
-          bounded(snapshotRepo(repo, { cache, log })),
-        ])
-        observe(`outcomes`, only.map(outcomeOf))
-      } else if (k === `a lock held by another user's live run`) {
-        // A live process of another user (pid 1, the system's first): this one may not signal it, but it lives.
-        mkdirSync(dirname(lock), { recursive: true })
-        writeFileSync(lock, `1`)
-        const run = bounded(snapshotRepo(repo, { cache, log }))
-        // The run waits for it, saying so (once, over several polls); the holder then ends (its lock goes) and the
-        // run goes on.
-        await Promise.race([
-          said,
-          run.then(
-            () => {},
-            () => {},
-          ),
-        ])
-        await new Promise((r) => setTimeout(r, 350))
-        rmSync(lock, { force: true })
-        const only = await Promise.allSettled([run])
-        observe(`outcomes`, only.map(outcomeOf))
-      } else if (gated) {
-        const a = bounded(
-          snapshotRepo(repo, { cache, force: true, log: () => {} }),
-        )
-        // The first run is in its setup before the second starts.
-        await untilFile(signals, () => lines() >= 1, 10_000)
-        const b = bounded(
-          snapshotRepo(repo, {
-            cache,
-            force: k === `a forced rebuild while another run sets up`,
-            log,
-          }),
-        )
-        // The second run either says it waits, starts its own setup (a second line), or settles on its own.
-        await Promise.race([
-          said,
-          b.then(
-            () => {},
-            () => {},
-          ),
-          untilFile(signals, () => lines() >= 2, 10_000),
-        ])
-        await new Promise((r) => setImmediate(r))
-        writeFileSync(gate, ``)
-        const both = await Promise.allSettled([a, b])
-        observe(`outcomes`, both.map(outcomeOf))
-      } else {
-        const both = await Promise.allSettled([
-          bounded(snapshotRepo(repo, { cache, log })),
-          bounded(snapshotRepo(repo, { cache, log })),
-        ])
-        observe(`outcomes`, both.map(outcomeOf))
-      }
-      // What they leave: one complete, sealed build of these inputs.
-      const intact = checkSnapshotIntact(repo)
-      const done = readSnapDone(repo)
-      observe(`left`, {
-        intact: intact.ok,
-        // The sealed inputs are this repo's (compared here: they hold the scratch paths).
-        inputs:
-          done !== null &&
-          JSON.stringify([done.url, done.cutoff, done.setup]) ===
-            JSON.stringify([repo.url, repo.cutoff, repo.setup]),
-        files: existsSync(repo.snap) ? listSnap(repo.snap) : null,
-      })
-      observe(
-        `said it waits`,
-        logged.some((l) => l.includes(`waiting for another snapshot run`)),
-      )
-      observe(
-        `times it said so`,
-        logged.filter((l) => l.includes(`waiting for another snapshot run`))
-          .length,
-      )
-      // Every run gives its lock back.
-      observe(
-        `locks left`,
-        existsSync(join(cache, `locks`))
-          ? readdirSync(join(cache, `locks`))
-          : [],
-      )
-    } finally {
-      release(root)
-    }
-  },
-  check: (k, trace, allowed) => {
-    const got = trace.find((o) => o.checkpoint === `outcomes`)?.value as
-      Array<RunOutcome> | undefined
-    const ok = allowed.some((a) => JSON.stringify(a) === JSON.stringify(got))
-    return (
-      differs(`outcomes`, `concurrent`, ok ? allowed[0] : got, allowed[0]) ??
-      differs(
-        `left`,
-        `concurrent`,
-        trace.find((o) => o.checkpoint === `left`)?.value,
-        {
-          intact: true,
-          inputs: true,
-          files: Object.entries(COMMITS.a1!).sort(byPath),
-        },
-      ) ??
-      differs(
-        `locks left`,
-        `concurrent`,
-        trace.find((o) => o.checkpoint === `locks left`)?.value,
-        [],
-      ) ??
-      // A run that waited for the other says so; the run after a dead holder does not wait.
-      (k === `a forced rebuild while another run sets up` ||
-      k === `an up-to-date check while another run rebuilds`
-        ? differs(
-            `said it waits`,
-            `concurrent`,
-            trace.find((o) => o.checkpoint === `said it waits`)?.value,
-            true,
-          )
-        : k === `a lock held by another user's live run`
-          ? differs(
-              `times it said so`,
-              `concurrent`,
-              trace.find((o) => o.checkpoint === `times it said so`)?.value,
-              1,
-            )
-          : k === `a lock left by a run that died`
-            ? differs(
-                `said it waits`,
-                `concurrent`,
-                trace.find((o) => o.checkpoint === `said it waits`)?.value,
-                false,
-              )
-            : undefined) ??
-      pass
-    )
-  },
-  calibrations: [
-    {
-      name: `an up-to-date check that sees the snapshot half built`,
-      law: `concurrent`,
-      history: { enumerated: 1 },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `outcomes`
-            ? {
-                ...o,
-                value: [`created`, { error: `x: its setup never finished` }],
-              }
-            : o,
-        ),
-    },
-  ],
-})
-
 // ---------- marker ----------
 
 /**
@@ -1912,9 +1452,3 @@ oracleProperty({
     },
   ],
 })
-
-/** The scratch root: under the cache location, never under the temp directory. */
-function ensureScratch(): string {
-  mkdirSync(SCRATCH, { recursive: true })
-  return SCRATCH
-}
