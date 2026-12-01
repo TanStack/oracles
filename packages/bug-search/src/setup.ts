@@ -3,10 +3,11 @@
  * limit. A command runs in its own process group, and a timeout kills the
  * whole group (see proc.ts).
  *
- * pnpm sometimes finishes an install and never exits. So a pnpm install that
- * times out counts as a success when `node_modules/.modules.yaml` (the file
- * pnpm writes at the end of an install) was written after the command
- * started; the caller logs a warning.
+ * pnpm sometimes finishes an install and never exits. So a command that is a
+ * lone pnpm install and times out counts as a success when it wrote
+ * `node_modules/.modules.yaml` (the file pnpm writes at the end of an
+ * install): the marker is new or has another time than before, from the
+ * start's second on. The caller logs a warning.
  */
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -34,11 +35,18 @@ export function setupTimeoutSec(
   return n
 }
 
-/** A command that runs `pnpm install` (or `pnpm i`). */
+/**
+ * A command that is one pnpm install (`pnpm install` or `pnpm i`, with its
+ * flags) and nothing else: no shell operator outside quotes, so no step runs
+ * after the install, and pnpm is the program the shell runs.
+ */
 export function isPnpmInstall(command: string): boolean {
-  // pnpm, any words but shell separators, then install or i.
-  return /(^|[\s;&|()])pnpm(\s+[^\s;&|()]+)*?\s+(install|i)([\s;&|()]|$)/.test(
-    command,
+  const bare = command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, `''`)
+  if (/[;&|()<>`\n]|\$\(/.test(bare)) return false
+  const words = bare.trim().split(/\s+/)
+  return (
+    words[0] === `pnpm` &&
+    words.slice(1).some((w) => w === `install` || w === `i`)
   )
 }
 
@@ -59,20 +67,20 @@ export interface SetupRunOptions {
 }
 
 /**
- * Whether a file written at `markerMs` counts as written after a command
- * started at `startMs`: at or after the start of the start's own second,
- * since some file systems keep whole seconds.
+ * Whether a pnpm marker counts as a command's own: the command left it new or
+ * with another time than `before`, and that time is at or after the start of
+ * the start's own second, since some file systems keep whole seconds.
  */
-export function writtenSince(markerMs: number, startMs: number): boolean {
-  return markerMs >= Math.floor(startMs / 1000) * 1000
-}
-
-/** Whether `<cwd>/node_modules/.modules.yaml` was written since `startMs` (see `writtenSince`). */
-export function freshPnpmMarker(cwd: string, startMs: number): boolean {
-  const st = statSync(join(cwd, `node_modules`, `.modules.yaml`), {
-    throwIfNoEntry: false,
-  })
-  return st !== undefined && writtenSince(st.mtimeMs, startMs)
+export function markerWritten(
+  before: number | undefined,
+  after: number | undefined,
+  startMs: number,
+): boolean {
+  return (
+    after !== undefined &&
+    after !== before &&
+    after >= Math.floor(startMs / 1000) * 1000
+  )
 }
 
 export async function runSetupCommand(
@@ -80,13 +88,20 @@ export async function runSetupCommand(
   cwd: string,
   o: SetupRunOptions,
 ): Promise<SetupResult> {
+  const marker = join(cwd, `node_modules`, `.modules.yaml`)
+  const timeOf = () => statSync(marker, { throwIfNoEntry: false })?.mtimeMs
+  const before = timeOf()
   const start = Date.now()
   const r = await runCapture(`sh`, [`-c`, command], {
     cwd,
     env: o.env,
     timeoutMs: o.timeoutSec * 1000,
   })
-  if (r.timedOut && isPnpmInstall(command) && freshPnpmMarker(cwd, start))
+  if (
+    r.timedOut &&
+    isPnpmInstall(command) &&
+    markerWritten(before, timeOf(), start)
+  )
     return { pnpmHang: true }
   return {
     code: r.code,

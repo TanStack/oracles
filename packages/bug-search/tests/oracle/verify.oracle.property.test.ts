@@ -157,7 +157,7 @@ interface Owed {
   pairs: Map<string, Array<Pair>>
   /** A FAIL row for each unusable bug, with the reason it gives. */
   unusable: Map<string, string>
-  /** The rows of the bugs that run or have no repro, in key order. */
+  /** Every class's row (one that runs, has no repro, or is unusable), in key order. */
   order: Array<string>
   /** The trimmed look-alike lines, each of which gets a WARN row. */
   warned: Array<string>
@@ -182,10 +182,13 @@ function owed(p: Plan): Owed {
       snap.set(id, c.snap)
       pairs.set(id, c.pairs)
       order.push(id)
-    } else if (c.kind === `root`) unusable.set(id, `only a root commit`)
-    else if (c.kind === `unknown`)
+    } else if (c.kind === `root`) {
+      unusable.set(id, `only a root commit`)
+      order.push(id)
+    } else if (c.kind === `unknown`) {
       unusable.set(id, `no fix sha found in the key line`)
-    else {
+      order.push(id)
+    } else {
       unusable.set(id, `${id}.mjs`)
       order.push(id)
     }
@@ -697,6 +700,8 @@ oracleProperty({
 // ---------- S4: verify refuses a changed sealed snapshot ----------
 
 const SNAP_FILES = [`a.txt`, `b.txt`, `c.txt`] as const
+/** The sealed fixture's one fix commit. */
+const FIX = `ab`.repeat(20)
 const ADDED = `d.txt`
 interface SnapEdit {
   edit: `none` | `change` | `add` | `remove`
@@ -771,7 +776,13 @@ async function driveSealed(
     const reproDir = join(keyDir, `repro`)
     mkdirSync(reproDir, { recursive: true })
     const keyPath = join(keyDir, `ANSWER-KEY.md`)
-    writeFileSync(keyPath, `# Answer key\n`)
+    // One class with its repro and its two trees: an intact snapshot runs it (snapshot, fix^, fix), a changed one
+    // is refused before the first repro.
+    writeFileSync(
+      keyPath,
+      `# Answer key\n\nB1 | behavior | example | ${FIX} | 2026-01-01\n`,
+    )
+    writeFileSync(join(reproDir, `B1.mjs`), `process.exit(1)\n`)
     const repo: Repo = {
       name: `fixture`,
       split: `train`,
@@ -795,13 +806,16 @@ async function driveSealed(
     let threw: string | undefined
     try {
       await verifyKey(repo, {
-        trees: { tree: () => Promise.resolve(null) },
+        trees: {
+          tree: (_r, rev) =>
+            Promise.resolve(join(dir, rev.endsWith(`^`) ? `before` : `after`)),
+        },
         runRepro: () => {
           runs++
           return Promise.resolve(1)
         },
         print: (line) => rows.push(line),
-        commits: () => Promise.resolve([]),
+        commits: () => Promise.resolve([FIX]),
       })
     } catch (x) {
       threw = here(String(x))
@@ -824,8 +838,13 @@ function checkSealed(
     ...named.added.map((n) => `added: ${n}`),
     ...named.removed.map((n) => `removed: ${n}`),
   ]
+  // An intact snapshot is scored: its one class runs its repro on the snapshot, fix^ and fix.
   if (names.length === 0)
-    return differs(`threw`, `sealed`, threw, undefined) ?? pass
+    return (
+      differs(`threw`, `sealed`, threw, undefined) ??
+      differs(`runs`, `sealed`, seen(trace, `runs`), 3) ??
+      pass
+    )
   if (threw === undefined)
     return differs(`threw`, `sealed`, `scored`, `refused`) ?? pass
   if (!threw.includes(`refusing to score`))

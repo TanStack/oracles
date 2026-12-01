@@ -10,15 +10,22 @@
  * `setupTimeoutSec`, BUG_SEARCH_SETUP_TIMEOUT_SEC, or 900 seconds); a
  * timeout kills the command's process group and fails the snapshot, except
  * for a pnpm install that wrote its marker and did not exit.
+ *
+ * One run of a repo works at a time: a run holds `<cache>/locks/<name>.snapshot.lock`
+ * (its pid) from its start to its end, and another run waits for it, saying
+ * so; a lock whose holder is gone is taken over. A run that refuses changes
+ * nothing, so the refusal comes before the clone or its live fixes change.
  */
 import { randomBytes } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { archiveInto, git } from './git.ts'
 import { buildLive } from './live.ts'
 import { runCapture } from './proc.ts'
@@ -54,7 +61,65 @@ let tmpCounter = 0
 
 export type SnapshotStatus = `created` | `up-to-date`
 
+/** Whether a pid names a live process (one this user may signal or not). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === `EPERM`
+  }
+}
+
+/**
+ * Takes the repo's snapshot lock: creates the lock file with this process's
+ * pid, waiting (and saying so, once) while another live run holds it, and
+ * taking over a lock whose holder is gone. Returns its release.
+ */
+async function lockRepo(
+  cache: string,
+  name: string,
+  log: (line: string) => void,
+): Promise<() => void> {
+  const lock = join(cache, `locks`, `${name}.snapshot.lock`)
+  mkdirSync(dirname(lock), { recursive: true })
+  let told = false
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: `wx` })
+      return () => rmSync(lock, { force: true })
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== `EEXIST`)
+        throw new Error(
+          `${name}: cannot take the snapshot lock ${lock}: ${(e as Error).message}`,
+        )
+    }
+    const holder = Number(readFileSync(lock, `utf8`))
+    // A lock whose holder is gone (a run that died) is taken over; one being written has no pid yet.
+    if (holder > 0 && !alive(holder)) {
+      rmSync(lock, { force: true })
+      continue
+    }
+    if (!told)
+      log(`${name}: waiting for another snapshot run (pid ${holder}) to end`)
+    told = true
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
 export async function snapshotRepo(
+  repo: Repo,
+  o: SnapshotOptions,
+): Promise<SnapshotStatus> {
+  const release = await lockRepo(o.cache, repo.name, o.log)
+  try {
+    return await snapshotLocked(repo, o)
+  } finally {
+    release()
+  }
+}
+
+async function snapshotLocked(
   repo: Repo,
   o: SnapshotOptions,
 ): Promise<SnapshotStatus> {
@@ -69,6 +134,13 @@ export async function snapshotRepo(
     cutoff: repo.cutoff,
     setup: repo.setup,
   }
+  // A snapshot of other inputs, or one never finished, is refused before anything changes, the clone included.
+  const done = existsSync(p.snap) ? readSnapDone(repo) : null
+  const same = done !== null && setupKey(done) === setupKey(want)
+  if (existsSync(p.snap) && !same && !o.force)
+    throw new Error(
+      `${repo.name}: ${p.snap} exists but ${done ? `was made from another url, cutoff or setup` : `its setup never finished`}; rerun with --force to rebuild it`,
+    )
 
   // A clone made from another URL is not this repo's clone: a URL change makes a new one.
   if ((await originOf(p.full)) !== repo.url) {
@@ -102,16 +174,10 @@ export async function snapshotRepo(
   }
 
   if (existsSync(p.snap)) {
-    const done = readSnapDone(repo)
-    const same = done !== null && setupKey(done) === setupKey(want)
     if (same && !o.force) {
       makeReadOnly(p.snap)
       return `up-to-date`
     }
-    if (!o.force)
-      throw new Error(
-        `${repo.name}: ${p.snap} exists but ${done ? `was made from another url, cutoff or setup` : `its setup never finished`}; rerun with --force to rebuild it`,
-      )
     remove(p.snap)
   }
   remove(p.done)
@@ -138,16 +204,24 @@ export async function snapshotRepo(
   }
   if (!isDir(p.snap))
     throw new Error(`${repo.name}: ${p.snap} vanished during setup`)
-  // Hash after setup (installers write package.json and friends), then seal:
-  // the marker lists every file's digest, and the snapshot becomes read-only.
+  // Hash after setup (installers write package.json and friends), then seal: the snapshot becomes read-only, and only
+  // then is the marker, which lists every file's digest, published (written aside and renamed into place).
   const digest = digestSnapshot(p.snap)
+  try {
+    makeReadOnly(p.snap)
+  } catch (e) {
+    throw new Error(
+      `${repo.name}: the seal of ${p.snap} failed: ${(e as Error).message}`,
+    )
+  }
   const sealed: SnapDone = {
     ...want,
     ...digest,
     seal: randomBytes(16).toString(`hex`),
   }
-  writeFileSync(p.done, JSON.stringify(sealed, null, 1))
-  makeReadOnly(p.snap)
+  const marker = `${p.done}.tmp-${process.pid}-${++tmpCounter}`
+  writeFileSync(marker, JSON.stringify(sealed, null, 1))
+  renameSync(marker, p.done)
   return `created`
 }
 

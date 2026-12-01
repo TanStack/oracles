@@ -62,7 +62,8 @@ export function digestSnapshot(root: string): SnapshotDigest {
   const files: Record<string, string> = Object.create(null)
   const walk = (dir: string) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (e.name === SKIPPED) continue
+      // Only a directory of that name is an installer's: a file or link named node_modules is an entry.
+      if (e.name === SKIPPED && e.isDirectory()) continue
       const abs = join(dir, e.name)
       const rel = relative(root, abs).split(sep).join(`/`)
       if (e.isSymbolicLink()) files[rel] = `link:${readlinkSync(abs)}`
@@ -139,12 +140,23 @@ export function snapDoneFile(repo: Repo): string {
   return join(dirname(repo.snap), `snap.done.json`)
 }
 
-/** The sealed marker of a snapshot, or null when there is none (or it holds no digest, so it is not finished). */
+/**
+ * The sealed marker of a snapshot, or null when there is none, or it is cut
+ * off or holds no digest (so it is not finished). An error reading the file
+ * itself is thrown.
+ */
 export function readSnapDone(repo: Repo): SnapDone | null {
   const f = snapDoneFile(repo)
   if (!existsSync(f)) return null
-  const done = JSON.parse(readFileSync(f, `utf8`)) as Partial<SnapDone>
-  return done.contentHash !== undefined &&
+  const text = readFileSync(f, `utf8`)
+  let done: Partial<SnapDone> | null
+  try {
+    done = JSON.parse(text) as Partial<SnapDone> | null
+  } catch {
+    // A marker cut off mid-write holds no finished snapshot.
+    return null
+  }
+  return done?.contentHash !== undefined &&
     done.files !== undefined &&
     done.seal !== undefined
     ? (done as SnapDone)
@@ -178,11 +190,15 @@ function fail(
 export function checkSnapshotIntact(repo: Repo): IntegrityCheck {
   const done = readSnapDone(repo)
   if (!done) return fail(`no finished snapshot`, [], [], [])
-  // A snapshot that is gone has every sealed path removed.
-  const d = diffFiles(
-    done.files,
-    existsSync(repo.snap) ? digestSnapshot(repo.snap).files : {},
-  )
+  // A snapshot that is gone has every sealed path removed, and is refused even when it sealed none.
+  if (!existsSync(repo.snap))
+    return fail(
+      `${repo.snap} is missing`,
+      [],
+      [],
+      Object.keys(done.files).sort(),
+    )
+  const d = diffFiles(done.files, digestSnapshot(repo.snap).files)
   if (d.changed.length + d.added.length + d.removed.length === 0)
     return { ok: true }
   return fail(

@@ -26,7 +26,10 @@ exits 1 before anything runs. An unknown command, or none, exits 2.
 `snapshot` prints `<name>: created`, or `<name>: up-to-date` when the snapshot
 already matches its manifest. A snapshot made from another url, cutoff or
 setup, or one whose setup never finished, is refused until `--force` rebuilds
-it.
+it; a refused run changes nothing, the clone and its live fixes included.
+Two `snapshot` runs of one repo may run at once: the second waits for the
+first (it says so), then finds the snapshot up to date or rebuilds it, so
+neither sees a half-built snapshot.
 
 `verify` prints one line per bug, `OK` or `FAIL` with the reason, and exits 1
 when any bug fails. With several repos, each repo's lines start with
@@ -98,7 +101,8 @@ Everything the runner writes goes under the cache: `--cache`, else
 ```
 <cache>/repos/<name>/full             full clone (history for fix commits and HEAD)
 <cache>/repos/<name>/snap             the cutoff, with setup run, sealed
-<cache>/repos/<name>/snap.done.json   written only after setup succeeds: the setup inputs and the sealed digest
+<cache>/repos/<name>/snap.done.json   written only after setup succeeds and the seal holds: the setup inputs and the sealed digest
+<cache>/locks/<name>.snapshot.lock    held (its pid) by the snapshot run of a repo; a lock whose holder is gone is taken over
 <cache>/trees/<name>-<hash>/<sha>     link to the tree's folder <sha>.b-<pid>-<n> beside it: git archive of a
                                       commit, node_modules from the snapshot (the hash covers the snapshot's
                                       path, its seal and treeSetup)
@@ -111,10 +115,12 @@ Everything the runner writes goes under the cache: `--cache`, else
 ### Sealed snapshots and trees
 
 A snapshot is sealed when its setup finishes. The seal (`src/seal.ts`) hashes
-every file and symlink under `snap/` except `node_modules` directories,
-records each file's sha256 in `snap.done.json`, and then removes the write
-bits (execute bits stay). `verify` and `prefix` recompute the digest first;
-on a mismatch they stop and name the changed, added and removed files.
+every file and symlink under `snap/` except `node_modules` directories (a file
+or link named `node_modules` is hashed), removes the write bits (execute bits
+stay), and only then records each file's sha256 in `snap.done.json`; a seal
+that fails leaves the snapshot unfinished. `verify` and `prefix` recompute the
+digest first; on a mismatch they stop and name the changed, added and removed
+files. A snapshot that is gone is refused too, even one that sealed no file.
 
 A tree is built only from a finished snapshot. It is a `git archive` of the
 commit with the snapshot's `node_modules` folders linked in (the root one, and
@@ -225,6 +231,8 @@ Each `setup` and `treeSetup` command may run for the manifest's
 `setupTimeoutSec`, else `BUG_SEARCH_SETUP_TIMEOUT_SEC`, else 900 seconds. On
 a timeout the command's whole process group is killed, and the snapshot or
 tree fails with a message that names the command and its limit. pnpm
-sometimes finishes an install and never exits: a `pnpm install` that times
-out after it wrote `node_modules/.modules.yaml` counts as a success, with a
-warning that pnpm did not exit.
+sometimes finishes an install and never exits: a command that is a lone
+`pnpm install` (or `pnpm i`, with its flags, and nothing after it) and times
+out after it wrote `node_modules/.modules.yaml` (new, or with another time
+than before it ran) counts as a success, with a warning that pnpm did not
+exit.

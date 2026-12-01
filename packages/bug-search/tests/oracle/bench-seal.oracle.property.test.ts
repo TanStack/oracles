@@ -220,6 +220,20 @@ const EDITS: Array<{
       ]),
   },
   {
+    name: `a file named node_modules is added`,
+    tags: [`an entry named node_modules that is no directory`],
+    edit: (s) =>
+      withEntries(s, (e) => replace(e, `lib/node_modules`, { file: `n\n` })),
+  },
+  {
+    name: `a symlink named node_modules is added`,
+    tags: [`an entry named node_modules that is no directory`],
+    edit: (s) =>
+      withEntries(s, (e) =>
+        replace(e, `vendor/node_modules`, { link: `../src` }),
+      ),
+  },
+  {
     name: `two contents swap between paths`,
     tags: [],
     edit: (s) =>
@@ -300,6 +314,8 @@ function writable(dir: string): Array<string> {
       if (st.isDirectory()) walk(p)
     }
   }
+  // The snapshot's root is a directory the seal makes read-only too.
+  if (lstatSync(dir).mode & 0o222) out.push(`.`)
   walk(dir)
   return out.sort()
 }
@@ -448,7 +464,7 @@ const digestExpected = (h: SealHistory) => ({
 oracleProperty({
   id: `bench-seal.digest`,
   law: {
-    statement: `For every finished snapshot, each file and symlink outside node_modules is in its digest with its path, its content or target, and its execute bit, so two snapshots have the same digest exactly when those agree.`,
+    statement: `For every finished snapshot, each file and symlink outside node_modules directories (a file or symlink named node_modules included) is in its digest with its path, its content or target, and its execute bit, so two snapshots have the same digest exactly when those agree.`,
     authority: `README.md, Sealed snapshots and trees (the seal hashes every file and symlink under snap/ except node_modules, and records each file's sha256 in snap.done.json). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: execute bits are part of the seal.`,
     limits: `Single edits of one fixed tree, and a long file that differs only at its last byte; directories and node_modules are not entries (node_modules is changed by setup).`,
   },
@@ -509,7 +525,7 @@ oracleProperty({
 oracleProperty({
   id: `bench-seal.read-only`,
   law: {
-    statement: `For every finished snapshot, no file or directory in it keeps a write bit after the seal (symlinks aside).`,
+    statement: `For every finished snapshot, no file or directory in it, its root included, keeps a write bit after the seal (symlinks aside).`,
     authority: `README.md, Sealed snapshots and trees (the seal removes the write bits and keeps the execute bits; a tree is read-only once built). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: execute bits are part of the seal.`,
     limits: `The snapshots come from the sealed setup of one upstream commit each, with the setup writing node_modules, an empty directory, a nested node_modules or a named pipe; the edits that change only contents leave the kinds of entries, and so the write bits, as they are, and are the digest law's.`,
   },
@@ -608,6 +624,14 @@ const intactHistories: Array<IntactPlan> = [
     tags: [`a removed snapshot`],
     then: `remove the snapshot`,
   },
+  // An empty cutoff seals no file: its removal still refuses the snapshot.
+  {
+    name: `an empty snapshot is removed`,
+    from: { ...base, entries: [] },
+    after: { ...base, entries: [] },
+    tags: [`a removed snapshot`, `a removed snapshot that sealed no file`],
+    then: `remove the snapshot`,
+  },
   {
     name: `the marker is removed`,
     from: base,
@@ -655,7 +679,7 @@ function intactExpected(from: Spec, after: Spec) {
 oracleProperty({
   id: `bench-seal.intact`,
   law: {
-    statement: `For every sealed snapshot changed after sealing, verify and prefix refuse it, and the intact check names every changed, added and removed path (a removed snapshot has every path removed); a snapshot with no marker, or a marker without its digest, is refused as not finished, naming the snapshot command.`,
+    statement: `For every sealed snapshot changed after sealing, verify and prefix refuse it, and the intact check names every changed, added and removed path (a removed snapshot is refused, with every sealed path removed, even when it sealed none); a snapshot with no marker, or a marker without its digest, is refused as not finished, naming the snapshot command.`,
     authority: `README.md, Sealed snapshots and trees: verify and prefix recompute the digest first; on a mismatch they stop and name the changed, added and removed files. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: every failure names what failed, and an unfinished snapshot is refused.`,
     limits: `The edits are made with the snapshot writable again, as an operator who chmods it back would; a file named after an Object.prototype property is a path like any other.`,
   },
@@ -672,6 +696,7 @@ oracleProperty({
   model: (h: IntactPlan) => ({
     ...intactExpected(h.from, h.after),
     unfinished: h.then !== undefined && h.then !== `remove the snapshot`,
+    gone: h.then === `remove the snapshot`,
   }),
   reached: (h: IntactPlan) => h.tags,
   driver: async (h, observe) => {
@@ -701,9 +726,11 @@ oracleProperty({
           ),
         )
       } else {
-        // The snapshot is read-only; an operator who chmods it back edits it.
+        // The snapshot is read-only; an operator who chmods it back edits it: the tracked entries, and what the setup
+        // writes outside git (node_modules, an empty directory, a nested node_modules, a named pipe).
         execFileSync(`chmod`, [`-R`, `u+w`, repo.snap])
         writeTree(repo.snap, h.after)
+        execFileSync(`sh`, [`-c`, setupOf(h.after)], { cwd: repo.snap })
       }
       let thrown: string | null = null
       try {
@@ -743,14 +770,18 @@ oracleProperty({
       | undefined
     if (!got || `threw` in got)
       return differs(`intact`, `intact`, got, exp) ?? pass
+    // A removed snapshot is refused, whether or not it sealed a file.
     const clean =
       !exp.unfinished &&
+      !exp.gone &&
       exp.changed.length + exp.added.length + exp.removed.length === 0
     const names = [...exp.changed, ...exp.added, ...exp.removed]
     // An unfinished snapshot is refused, naming the command that makes it.
     const owed = exp.unfinished
       ? [`no finished snapshot`, `bug-search snapshot ${NAME_INTACT}`]
-      : names
+      : exp.gone
+        ? [`is missing`, ...names]
+        : names
     const namedAll = clean
       ? got.thrown === null
       : got.thrown !== null && owed.every((n) => got.thrown!.includes(n))

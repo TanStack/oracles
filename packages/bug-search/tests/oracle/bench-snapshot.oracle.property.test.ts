@@ -42,9 +42,10 @@
  * about a fifth of a second. The upstreams are made once per process; each
  * history snapshots into a cache of its own.
  *
- * The whole-second rule for the pnpm marker is judged on its own, over
- * constructed times (marker), since a real file's time cannot be placed in the
- * start's own second on demand.
+ * The marker rule (the command left it new or with another time, in the
+ * start's own second or later) is judged on its own, over constructed times
+ * (marker), since a real file's time cannot be placed in the start's own
+ * second on demand.
  *
  * Limits: one file per commit, no packages installed.
  */
@@ -59,13 +60,15 @@ import {
   readlinkSync,
   rmSync,
   statSync,
+  watch,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
-import { writtenSince } from '../../src/setup.ts'
+import { markerWritten } from '../../src/setup.ts'
+import { checkSnapshotIntact, readSnapDone } from '../../src/seal.ts'
 import { snapshotRepo } from '../../src/snapshot.ts'
 import type { Repo } from '../../src/repos.ts'
 
@@ -261,8 +264,8 @@ function listSnap(dir: string): Array<[string, string]> {
 }
 
 function release(dir: string): void {
-  // u+x too: a setup can leave a folder that cannot be entered.
-  execFileSync(`chmod`, [`-R`, `u+wx`, dir])
+  // u+rx too: a setup can leave a folder that cannot be entered or read.
+  execFileSync(`chmod`, [`-R`, `u+rwx`, dir])
   rmSync(dir, { recursive: true, force: true })
 }
 
@@ -513,20 +516,51 @@ oracleProperty({
 
 // ---------- setup ----------
 
+/** The stand-in `pnpm`: `install --mode=<fresh|stale|none|done>` writes the marker (fresh, or dated 2010), or not, and hangs; `done` writes it and exits. */
+const FAKE_PNPM = [
+  `#!/bin/sh`,
+  `mode=none`,
+  `for a in "$@"; do case $a in --mode=*) mode=\${a#--mode=};; esac; done`,
+  `mark() { mkdir -p node_modules && echo x > node_modules/.modules.yaml; }`,
+  `case $mode in`,
+  `  fresh) mark; exec sleep 30;;`,
+  `  stale) mark && touch -t 201001010000 node_modules/.modules.yaml; exec sleep 30;;`,
+  `  done) mark; exit 0;;`,
+  `  *) exec sleep 30;;`,
+  `esac`,
+  ``,
+].join(`\n`)
+
 /** A setup command by kind: its text, and whether the model says it passes. */
 const SETUP_CMD: Record<string, { text: string; passes: boolean }> = {
   ok: { text: `echo ok`, passes: true },
   exit: { text: `exit 3`, passes: false },
   hang: { text: `sleep 30`, passes: false },
-  pnpmFresh: {
-    text: `: pnpm install; mkdir -p node_modules && echo x > node_modules/.modules.yaml; sleep 30`,
-    passes: true,
-  },
-  pnpmStale: {
-    text: `: pnpm install; mkdir -p node_modules && echo x > node_modules/.modules.yaml && touch -t 201001010000 node_modules/.modules.yaml; sleep 30`,
+  // A lone pnpm install, run by the stand-in `pnpm` on PATH (FAKE_PNPM): it writes its marker, or an old one, or
+  // none, and then hangs; with --mode=done it writes its marker and exits.
+  pnpmFresh: { text: `pnpm install --mode=fresh`, passes: true },
+  pnpmStale: { text: `pnpm install --mode=stale`, passes: false },
+  pnpmNone: { text: `pnpm install --mode=none`, passes: false },
+  // The install ends; the command then hangs in what comes after it: that is no pnpm install that did not exit.
+  pnpmThenHang: {
+    text: `pnpm install --mode=done && sleep 30`,
     passes: false,
   },
-  pnpmNone: { text: `: pnpm install; sleep 30`, passes: false },
+  // A command that only names pnpm install (the shell runs \`:\`), writes the marker and hangs.
+  pnpmNamed: {
+    text: `: pnpm install; mkdir -p node_modules && echo x > node_modules/.modules.yaml; sleep 30`,
+    passes: false,
+  },
+  // A command that writes the pnpm marker and exits: a later pnpm install that never touches it is not done.
+  marker: {
+    text: `mkdir -p node_modules && echo x > node_modules/.modules.yaml`,
+    passes: true,
+  },
+  // A command that passes but leaves a folder the seal cannot enter (installers' node_modules are sealed too).
+  unsealable: {
+    text: `mkdir -p node_modules/locked && chmod 000 node_modules/locked`,
+    passes: true,
+  },
   npmFresh: {
     text: `: npm install; mkdir -p node_modules && echo x > node_modules/.modules.yaml; sleep 30`,
     passes: false,
@@ -588,6 +622,28 @@ const setupHistories: Array<SetupHistory> = [
     limit: `manifest`,
     commands: [`ok`, `ok`],
   },
+  {
+    name: `manifest limit, a hang after a pnpm install that ended`,
+    limit: `manifest`,
+    commands: [`pnpmThenHang`],
+  },
+  {
+    name: `manifest limit, a command that only names pnpm install`,
+    limit: `manifest`,
+    commands: [`pnpmNamed`],
+  },
+  // The marker is an earlier command's: the pnpm install that times out after it never wrote it.
+  {
+    name: `manifest limit, pnpm hang after another command wrote the marker`,
+    limit: `manifest`,
+    commands: [`marker`, `pnpmNone`],
+  },
+  // Every command passes, but the seal cannot make the snapshot read-only: it is not finished.
+  {
+    name: `a setup the seal cannot finish`,
+    limit: `manifest`,
+    commands: [`unsealable`],
+  },
   // A finished snapshot rebuilt with --force whose new setup fails: the old marker must not make it finished.
   {
     name: `a forced rebuild whose setup exits`,
@@ -606,10 +662,18 @@ const setupStates = [
   `a pnpm install whose marker is older than its start`,
   `a command that exits non-zero`,
   `a forced rebuild over a finished snapshot`,
+  `a pnpm install whose marker an earlier command wrote`,
+  `a seal that fails`,
+  `a hang after a pnpm install`,
+  `a command that only names pnpm install`,
 ]
 
+// The stand-in pnpm is a script of its own: it gets a second to write its marker, so that a loaded machine does not
+// decide the outcome; the shell stand-ins keep 0.2 seconds.
+const usesPnpm = (h: SetupHistory) =>
+  h.commands.some((c) => SETUP_CMD[c]!.text.startsWith(`pnpm `))
 const limitOf = (h: SetupHistory): string =>
-  h.limit === `default` ? `900` : LIMIT
+  h.limit === `default` ? `900` : usesPnpm(h) ? `1` : LIMIT
 
 function setupReached(h: SetupHistory): Array<string> {
   const out: Array<string> = []
@@ -623,6 +687,8 @@ function setupReached(h: SetupHistory): Array<string> {
         c === `pnpmFresh` ||
         c === `pnpmStale` ||
         c === `pnpmNone` ||
+        c === `pnpmThenHang` ||
+        c === `pnpmNamed` ||
         c === `npmFresh`,
     )
   )
@@ -633,6 +699,14 @@ function setupReached(h: SetupHistory): Array<string> {
     out.push(`a pnpm install whose marker is older than its start`)
   if (h.commands.includes(`exit`)) out.push(`a command that exits non-zero`)
   if (h.over) out.push(`a forced rebuild over a finished snapshot`)
+  const pnpm = h.commands.findIndex((c) => c === `pnpmNone`)
+  if (pnpm > 0 && h.commands.slice(0, pnpm).includes(`marker`))
+    out.push(`a pnpm install whose marker an earlier command wrote`)
+  if (h.commands.includes(`unsealable`)) out.push(`a seal that fails`)
+  if (h.commands.includes(`pnpmThenHang`))
+    out.push(`a hang after a pnpm install`)
+  if (h.commands.includes(`pnpmNamed`))
+    out.push(`a command that only names pnpm install`)
   return out
 }
 
@@ -650,16 +724,16 @@ function namesLimit(
 oracleProperty({
   id: `bench-snapshot.setup`,
   law: {
-    statement: `For every setup command that fails or passes its limit (setupTimeoutSec, else BUG_SEARCH_SETUP_TIMEOUT_SEC, else 900 seconds), the snapshot is not finished, even one rebuilt over a finished snapshot, and the error names the command and the limit; a pnpm install that times out after it wrote node_modules/.modules.yaml (written after the command started) counts as a success, with a warning that names the limit.`,
-    authority: `README.md, Anti-stall controls (\`Setup time limits\`: a timed-out command fails the snapshot with a message that names the command and its limit; a pnpm install that wrote its marker and timed out is a success). Setup limits are read from the manifest, then the environment, then 900 seconds (Repos table, \`setupTimeoutSec\`).`,
-    limits: `No package is installed: the commands are shell stand-ins with the pnpm marker written by hand. The limit is 0.2 seconds in every history except the default one, where no command may hang.`,
+    statement: `For every setup command that fails or passes its limit (setupTimeoutSec, else BUG_SEARCH_SETUP_TIMEOUT_SEC, else 900 seconds), the snapshot is not finished, even one rebuilt over a finished snapshot, and the error names the command and the limit; a command that is a lone pnpm install (pnpm with install or i, its flags, nothing else) and times out after it wrote node_modules/.modules.yaml (written after the command started) counts as a success, with a warning that names the limit; and a snapshot whose seal fails is not finished either, with an error that names the seal.`,
+    authority: `README.md, Anti-stall controls (\`Setup time limits\`: a timed-out command fails the snapshot with a message that names the command and its limit; a pnpm install that wrote its marker and timed out is a success). Setup limits are read from the manifest, then the environment, then 900 seconds (Repos table, \`setupTimeoutSec\`). README.md, Runtime state and Sealed snapshots and trees: snap.done.json is written only after setup succeeds and holds the sealed digest; a finished snapshot is read-only.`,
+    limits: `No package is installed: pnpm is a stand-in on PATH that writes the marker by hand, and the other commands are shell stand-ins. The limit is 0.2 seconds in every history except the default one, where no command may hang, and those that run the stand-in pnpm (1 second, so it writes its marker in time on a loaded machine). The failing seal is a folder its own owner cannot read, so a run as root cannot reach it.`,
   },
   owns: [
     `src/snapshot.ts#snapshotRepo`,
     `src/setup.ts#setupTimeoutSec`,
     `src/setup.ts#runSetupCommand`,
     `src/setup.ts#isPnpmInstall`,
-    `src/setup.ts#freshPnpmMarker`,
+    `src/setup.ts#markerWritten`,
     `src/setup.ts#setupFailure`,
   ],
   histories: { enumerated: setupHistories, states: setupStates },
@@ -669,6 +743,10 @@ oracleProperty({
     // A pnpm install that wrote its marker and did not exit warns, when the setup gets that far.
     const ran = failing < 0 ? h.commands : h.commands.slice(0, failing)
     const warned = ran.includes(`pnpmFresh`)
+    // A snapshot is finished only once sealed (README: the marker holds the sealed digest; a finished snapshot is
+    // read-only): a seal that fails leaves it unfinished, with an error that names the seal.
+    if (failing < 0 && h.commands.includes(`unsealable`))
+      return { finished: false, names: true, warned, seal: true }
     if (failing < 0) return { finished: true, names: true, warned }
     return {
       finished: false,
@@ -682,15 +760,23 @@ oracleProperty({
   driver: async (h, observe) => {
     const root = mkdtempSync(join(ensureScratch(), `setup-`))
     const saved = process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC
+    const savedPath = process.env.PATH
     try {
-      if (h.limit === `env`) process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC = LIMIT
+      const bin = join(root, `bin`)
+      mkdirSync(bin)
+      writeFileSync(join(bin, `pnpm`), FAKE_PNPM, { mode: 0o755 })
+      process.env.PATH = `${bin}:${savedPath ?? ``}`
+      if (h.limit === `env`)
+        process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC = limitOf(h)
       else if (h.limit === `both`)
         process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC = `0.3`
       else delete process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC
       const fx = upstreamsOnce()
       const cache = join(root, `cache`)
       const timeout =
-        h.limit === `manifest` || h.limit === `both` ? Number(LIMIT) : undefined
+        h.limit === `manifest` || h.limit === `both`
+          ? Number(limitOf(h))
+          : undefined
       const repo = repoFor(cache, fx.url.A, fx.sha.a1!, {
         setup: h.commands.map((c) => SETUP_CMD[c]!.text),
         ...(timeout !== undefined ? { setupTimeoutSec: timeout } : {}),
@@ -724,6 +810,7 @@ oracleProperty({
     } finally {
       if (saved === undefined) delete process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC
       else process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC = saved
+      process.env.PATH = savedPath
       release(root)
     }
   },
@@ -731,11 +818,14 @@ oracleProperty({
     const got = trace.find((o) => o.checkpoint === `outcome`)?.value as
       { finished: boolean; error: string | null } | undefined
     if (!got) return differs(`outcome`, `setup`, undefined, expected) ?? pass
+    // A finished snapshot came back with no error; a failed one names its command and limit, or the seal.
     const actual = {
       finished: got.finished,
       names: expected.finished
-        ? true
-        : namesLimit(got.error, expected.failing!, expected.limit!),
+        ? got.error === null
+        : expected.seal
+          ? got.error !== null && got.error.includes(`${NAME}: the seal of`)
+          : namesLimit(got.error, expected.failing!, expected.limit!),
     }
     return (
       differs(`outcome`, `setup`, actual, {
@@ -803,6 +893,10 @@ interface RebuildStep {
   setup?: Array<string>
   force?: true
   writable?: true
+  /** Live fixes on a1: one patch, a1's change to a2 (v1) or to a0 (v2). */
+  live?: `v1` | `v2`
+  /** The marker is cut off mid-write before this run (as a stopped process leaves it). */
+  cut?: true
 }
 interface RebuildHistory {
   name: string
@@ -850,6 +944,22 @@ const rebuildHistories: Array<RebuildHistory> = [
       { cutoff: `a1`, setup: [OK], force: true },
     ],
   },
+  // A refused run changes nothing of the clone: not its live fixes either.
+  {
+    name: `another setup with other live fixes`,
+    steps: [
+      { cutoff: `a1`, setup: [OK], live: `v1` },
+      { cutoff: `a1`, setup: [OK, OK], live: `v2` },
+    ],
+  },
+  {
+    name: `a marker cut off mid-write, then forced`,
+    steps: [
+      { cutoff: `a1` },
+      { cutoff: `a1`, cut: true },
+      { cutoff: `a1`, force: true },
+    ],
+  },
 ]
 const rebuildStates = [
   `the same inputs`,
@@ -857,6 +967,8 @@ const rebuildStates = [
   `other inputs`,
   `a setup that never finished`,
   `a forced rebuild`,
+  `a refusal over a clone with live fixes`,
+  `a marker cut off mid-write`,
 ]
 
 const inputsOf = (s: RebuildStep) =>
@@ -868,7 +980,12 @@ type RebuildOutcome =
       writable: Array<string>
       untouched?: boolean
     }
-  | { refused: `other inputs` | `unfinished`; files: Array<[string, string]> }
+  | {
+      refused: `other inputs` | `unfinished`
+      files: Array<[string, string]>
+      /** A refused run leaves the clone as it was: its origin and its live fixes. */
+      kept: true
+    }
   | { failed: true }
 
 /** Each step's outcome, from the inputs alone: the state is the inputs of the snapshot on disk and whether it finished. */
@@ -879,6 +996,8 @@ function rebuildExpected(h: RebuildHistory): Array<RebuildOutcome> {
   return h.steps.map((s) => {
     const files = Object.entries(COMMITS[s.cutoff]!).sort(byPath)
     const fails = (s.setup ?? []).some((c) => c.includes(`exit 3`))
+    // A marker cut off mid-write holds no finished snapshot.
+    if (on && s.cut) on = { ...on, finished: false }
     if (on && !s.force) {
       if (on.finished && on.inputs === inputsOf(s))
         return {
@@ -890,6 +1009,7 @@ function rebuildExpected(h: RebuildHistory): Array<RebuildOutcome> {
       return {
         refused: on.finished ? `other inputs` : `unfinished`,
         files: on.files,
+        kept: true,
       }
     }
     on = { inputs: inputsOf(s), finished: !fails, files }
@@ -911,8 +1031,22 @@ function rebuildReached(h: RebuildHistory): Array<string> {
           : `other inputs`,
       )
     if (s.force) out.add(`a forced rebuild`)
+    if (`refused` in e && h.steps.slice(0, i).some((p) => p.live))
+      out.add(`a refusal over a clone with live fixes`)
+    if (s.cut) out.add(`a marker cut off mid-write`)
   })
   return [...out]
+}
+
+/** The clone's origin and its live branch's commit, or none: what a refused run must leave as it was. */
+function cloneState(full: string): string {
+  if (!existsSync(full)) return `no clone`
+  const out = (args: Array<string>) =>
+    spawnSync(`git`, [`-C`, full, ...args], { encoding: `utf8` }).stdout.trim()
+  return JSON.stringify([
+    out([`config`, `--get`, `remote.origin.url`]),
+    out([`rev-parse`, `--verify`, `-q`, `refs/heads/live`]),
+  ])
 }
 
 /** The paths under `dir` that keep a write bit (symlinks aside). */
@@ -950,9 +1084,9 @@ function stamps(base: string): Array<[string, number]> {
 oracleProperty({
   id: `bench-snapshot.rebuild`,
   law: {
-    statement: `For every finished snapshot, snapshot with the same url, cutoff and setup reports up-to-date, changes nothing and leaves it read-only; with another url, cutoff or setup, or over a setup that never finished, it refuses, naming why, until --force rebuilds it.`,
+    statement: `For every finished snapshot, snapshot with the same url, cutoff and setup reports up-to-date, changes nothing and leaves it read-only; with another url, cutoff or setup, or over a setup that never finished (a marker cut off mid-write included), it refuses, naming why, and leaves the clone as it was (its origin and its live fixes), until --force rebuilds it.`,
     authority: `README.md, Commands: snapshot prints \`<name>: up-to-date\` when the snapshot already matches its manifest, and a snapshot made from another url, cutoff or setup, or one whose setup never finished, is refused until --force rebuilds it. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the documented behaviors become laws.`,
-    limits: `Upstreams A and B, cutoffs a1 and a2, setups of \`echo ok\` and \`exit 3\`; the untouched check compares the modification times of the repo's cache folder before and after an up-to-date run.`,
+    limits: `Upstreams A and B, cutoffs a1 and a2, setups of \`echo ok\` and \`exit 3\`, and one live patch on a1; the untouched check compares the modification times of the repo's cache folder before and after an up-to-date run.`,
   },
   owns: [`src/snapshot.ts#snapshotRepo`],
   histories: { enumerated: rebuildHistories, states: rebuildStates },
@@ -965,11 +1099,37 @@ oracleProperty({
       const fx = upstreamsOnce()
       const cache = join(root, `cache`)
       const base = join(cache, `repos`, NAME)
+      // Live patches on a1, made from upstream A: a1's change to a2, or to a0.
+      const patch = (to: `a2` | `a0`) => {
+        const f = join(root, `live-${to}.patch`)
+        writeFileSync(
+          f,
+          `${git(fx.url.A, [`diff`, `--binary`, fx.sha.a1!, fx.sha[to]!])}\n`,
+        )
+        return f
+      }
       for (const [i, s] of h.steps.entries()) {
-        const repo = repoFor(cache, fx.url[s.url ?? `A`], fx.sha[s.cutoff]!, {
-          setup: s.setup ?? [],
-        })
+        const repo: Repo = {
+          ...repoFor(cache, fx.url[s.url ?? `A`], fx.sha[s.cutoff]!, {
+            setup: s.setup ?? [],
+          }),
+          ...(s.live
+            ? {
+                live: {
+                  base: fx.sha.a1!,
+                  patches: [
+                    { id: `L1`, file: patch(s.live === `v1` ? `a2` : `a0`) },
+                  ],
+                },
+              }
+            : {}),
+        }
         if (s.writable) execFileSync(`chmod`, [`-R`, `u+w`, repo.snap])
+        if (s.cut) {
+          const marker = join(base, `snap.done.json`)
+          writeFileSync(marker, readFileSync(marker, `utf8`).slice(0, 20))
+        }
+        const clone = cloneState(repo.full)
         // Only an up-to-date run is judged untouched; a folder a failed setup locked is not walked.
         let before = ``
         try {
@@ -1001,7 +1161,11 @@ oracleProperty({
           observe(
             `step ${i}`,
             why && m.includes(`--force`)
-              ? { refused: why, files: listSnap(repo.snap) }
+              ? {
+                  refused: why,
+                  files: listSnap(repo.snap),
+                  kept: cloneState(repo.full) === clone,
+                }
               : m.includes(`setup command failed`)
                 ? { failed: true }
                 : { threw: m },
@@ -1216,6 +1380,10 @@ oracleProperty({
     }
     const missing = owed[k].filter((t) => !(error ?? ``).includes(t))
     return (
+      // git's own words must be there to carry: a probe that printed nothing judges nothing.
+      (k === `clone` || k === `archive`
+        ? differs(`git said`, `failure`, said.length > 0, true)
+        : undefined) ??
       differs(
         `error`,
         `failure`,
@@ -1245,6 +1413,15 @@ oracleProperty({
   },
   calibrations: [
     {
+      name: `a clone probe that printed nothing`,
+      law: `failure`,
+      history: { enumerated: failureKinds.indexOf(`clone`) },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `git said` ? { ...o, value: `` } : o,
+        ),
+    },
+    {
       name: `a setup error without the command's output`,
       law: `failure`,
       history: { enumerated: failureKinds.indexOf(`exit`) },
@@ -1258,33 +1435,272 @@ oracleProperty({
   ],
 })
 
+// ---------- two runs at once ----------
+
+const DECIDED_CONCURRENT = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01`
+type ConcurrentKind =
+  | `a forced rebuild while another run sets up`
+  | `an up-to-date check while another run rebuilds`
+  | `two first runs at once`
+  | `a lock left by a run that died`
+const concurrentKinds: Array<ConcurrentKind> = [
+  `a forced rebuild while another run sets up`,
+  `an up-to-date check while another run rebuilds`,
+  `two first runs at once`,
+  `a lock left by a run that died`,
+]
+
+/** Each run's outcome, in the order the runs started: `created`, `up-to-date`, or the error. */
+type RunOutcome = `created` | `up-to-date` | { error: string }
+
+/** Waits, on file events, until `cond` holds or `ms` of real time pass; true when it holds. */
+function untilFile(
+  dir: string,
+  cond: () => boolean,
+  ms: number,
+): Promise<boolean> {
+  return new Promise((done) => {
+    if (cond()) {
+      done(true)
+      return
+    }
+    const limit = AbortSignal.timeout(ms)
+    const watcher = watch(dir, () => {
+      if (cond()) finish(true)
+    })
+    const finish = (ok: boolean) => {
+      watcher.close()
+      done(ok)
+    }
+    limit.addEventListener(`abort`, () => finish(cond()))
+  })
+}
+
+const outcomeOf = (r: PromiseSettledResult<string>): RunOutcome =>
+  r.status === `fulfilled`
+    ? (r.value as `created` | `up-to-date`)
+    : { error: (r.reason as Error).message }
+
+oracleProperty({
+  id: `bench-snapshot.concurrent`,
+  law: {
+    statement: `For every two snapshot runs of one repo, concurrent or not, the snapshot each leaves is one complete, sealed build, and each sees either up-to-date or its own rebuild, never a half-built snapshot; a run that waits says so, and a lock left by a run that died does not stop the next.`,
+    authority: `${DECIDED_CONCURRENT}: two snapshot runs on the same repo at once are supported (many run in parallel); for every two snapshot runs of one repo, concurrent or not, the snapshot each leaves is one complete, sealed build, and each sees either up-to-date or its own rebuild, never a half-built snapshot.`,
+    limits: `Two runs in one process, with the same url, cutoff and setup; the overlap is made with a setup that waits on a file the driver writes once the second run has either started its own setup or said it waits. A lock left by a run on another machine sharing the cache is not judged.`,
+  },
+  owns: [`src/snapshot.ts#snapshotRepo`],
+  histories: { enumerated: concurrentKinds },
+  label: (k) => k,
+  timeout: 30_000,
+  // Each run's outcome, in start order (the first runs set up first and hold the snapshot first).
+  model: (k: ConcurrentKind): Array<Array<RunOutcome>> =>
+    k === `a forced rebuild while another run sets up`
+      ? [[`created`, `created`]]
+      : k === `an up-to-date check while another run rebuilds`
+        ? [[`created`, `up-to-date`]]
+        : k === `two first runs at once`
+          ? [
+              [`created`, `up-to-date`],
+              [`up-to-date`, `created`],
+            ]
+          : [[`created`]],
+  driver: async (k, observe) => {
+    const root = mkdtempSync(join(ensureScratch(), `concurrent-`))
+    try {
+      const fx = upstreamsOnce()
+      const cache = join(root, `cache`)
+      const signals = join(root, `signals`)
+      mkdirSync(signals)
+      const started = join(signals, `started`)
+      const gate = join(signals, `gate`)
+      // Each setup run appends a line, then waits for the gate.
+      const waiting = `echo x >> '${started}'; while [ ! -e '${gate}' ]; do sleep 0.01; done; echo ok`
+      const gated =
+        k !== `two first runs at once` && k !== `a lock left by a run that died`
+      const repo = repoFor(cache, fx.url.A, fx.sha.a1!, {
+        setup: [gated ? waiting : `echo ok`],
+      })
+      const lines = () =>
+        existsSync(started)
+          ? readFileSync(started, `utf8`).split(`\n`).length - 1
+          : 0
+      const logged: Array<string> = []
+      let wake = () => {}
+      const said = new Promise<void>((r) => (wake = r))
+      const log = (l: string) => {
+        logged.push(String(l))
+        wake()
+      }
+      if (gated) {
+        // A finished snapshot first (its setup passes the gate at once), then the gate is shut again.
+        writeFileSync(gate, ``)
+        await snapshotRepo(repo, { cache, log: () => {} })
+        rmSync(gate)
+        rmSync(started)
+      }
+      if (k === `a lock left by a run that died`) {
+        // A run that died holding the lock: its pid names no process now.
+        const dead = spawnSync(`true`).pid
+        mkdirSync(join(cache, `locks`), { recursive: true })
+        writeFileSync(
+          join(cache, `locks`, `${NAME}.snapshot.lock`),
+          String(dead),
+        )
+        const only = await Promise.allSettled([
+          snapshotRepo(repo, { cache, log }),
+        ])
+        observe(`outcomes`, only.map(outcomeOf))
+      } else if (gated) {
+        const a = snapshotRepo(repo, { cache, force: true, log: () => {} })
+        // The first run is in its setup before the second starts.
+        await untilFile(signals, () => lines() >= 1, 10_000)
+        const b = snapshotRepo(repo, {
+          cache,
+          force: k === `a forced rebuild while another run sets up`,
+          log,
+        })
+        // The second run either says it waits, starts its own setup (a second line), or settles on its own.
+        await Promise.race([
+          said,
+          b.then(
+            () => {},
+            () => {},
+          ),
+          untilFile(signals, () => lines() >= 2, 10_000),
+        ])
+        await new Promise((r) => setImmediate(r))
+        writeFileSync(gate, ``)
+        const both = await Promise.allSettled([a, b])
+        observe(`outcomes`, both.map(outcomeOf))
+      } else {
+        const both = await Promise.allSettled([
+          snapshotRepo(repo, { cache, log }),
+          snapshotRepo(repo, { cache, log }),
+        ])
+        observe(`outcomes`, both.map(outcomeOf))
+      }
+      // What they leave: one complete, sealed build of these inputs.
+      const intact = checkSnapshotIntact(repo)
+      const done = readSnapDone(repo)
+      observe(`left`, {
+        intact: intact.ok,
+        // The sealed inputs are this repo's (compared here: they hold the scratch paths).
+        inputs:
+          done !== null &&
+          JSON.stringify([done.url, done.cutoff, done.setup]) ===
+            JSON.stringify([repo.url, repo.cutoff, repo.setup]),
+        files: existsSync(repo.snap) ? listSnap(repo.snap) : null,
+      })
+      observe(
+        `said it waits`,
+        logged.some((l) => l.includes(`waiting for another snapshot run`)),
+      )
+    } finally {
+      release(root)
+    }
+  },
+  check: (k, trace, allowed) => {
+    const got = trace.find((o) => o.checkpoint === `outcomes`)?.value as
+      Array<RunOutcome> | undefined
+    const ok = allowed.some((a) => JSON.stringify(a) === JSON.stringify(got))
+    return (
+      differs(`outcomes`, `concurrent`, ok ? allowed[0] : got, allowed[0]) ??
+      differs(
+        `left`,
+        `concurrent`,
+        trace.find((o) => o.checkpoint === `left`)?.value,
+        {
+          intact: true,
+          inputs: true,
+          files: Object.entries(COMMITS.a1!).sort(byPath),
+        },
+      ) ??
+      // A run that waited for the other says so; the run after a dead holder does not wait.
+      (k === `a forced rebuild while another run sets up` ||
+      k === `an up-to-date check while another run rebuilds`
+        ? differs(
+            `said it waits`,
+            `concurrent`,
+            trace.find((o) => o.checkpoint === `said it waits`)?.value,
+            true,
+          )
+        : k === `a lock left by a run that died`
+          ? differs(
+              `said it waits`,
+              `concurrent`,
+              trace.find((o) => o.checkpoint === `said it waits`)?.value,
+              false,
+            )
+          : undefined) ??
+      pass
+    )
+  },
+  calibrations: [
+    {
+      name: `an up-to-date check that sees the snapshot half built`,
+      law: `concurrent`,
+      history: { enumerated: 1 },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `outcomes`
+            ? {
+                ...o,
+                value: [`created`, { error: `x: its setup never finished` }],
+              }
+            : o,
+        ),
+    },
+  ],
+})
+
 // ---------- marker ----------
 
-/** A command's start and its marker's time, as an offset from the start in milliseconds. */
+/**
+ * A command's start, the marker's time after it (an offset from the start in milliseconds, or none), and what the
+ * marker was before the command: none, the same file untouched, or an earlier time.
+ */
 interface MarkerHist {
   start: number
   offset: number
+  after: `present` | `missing`
+  before: `none` | `same` | `earlier`
 }
 // Start times of 2026 and 2027, so a second's start is a multiple of 1000 near them.
 const markerArb: fc.Arbitrary<MarkerHist> = fc.record({
   start: fc.integer({ min: 1_767_225_600_000, max: 1_798_761_600_000 }),
   offset: fc.integer({ min: -3000, max: 3000 }),
+  after: fc.constantFrom<MarkerHist[`after`]>(`present`, `present`, `missing`),
+  before: fc.constantFrom<MarkerHist[`before`]>(`none`, `same`, `earlier`),
 })
 const SECOND = 1_790_000_000_000
 const markerStates = [
   `a marker at its second's start, in the start's second`,
   `a marker in the second before the start`,
+  `a marker an earlier command wrote in the start's second`,
 ]
+const markerTimes = (h: MarkerHist) => {
+  const after = h.after === `missing` ? undefined : h.start + h.offset
+  const before =
+    h.before === `none` || after === undefined
+      ? undefined
+      : h.before === `same`
+        ? after
+        : after - 5000
+  return { before, after }
+}
 const markerReached = (h: MarkerHist): Array<string> => {
   const marker = h.start + h.offset
+  const inSecond = Math.floor(marker / 1000) === Math.floor(h.start / 1000)
+  const fresh = h.after === `present` && h.before !== `same`
   return [
-    ...(marker % 1000 === 0 &&
-    Math.floor(marker / 1000) === Math.floor(h.start / 1000) &&
-    h.offset < 0
+    ...(fresh && marker % 1000 === 0 && inSecond && h.offset < 0
       ? [markerStates[0]!]
       : []),
-    ...(Math.floor(marker / 1000) === Math.floor(h.start / 1000) - 1
+    ...(fresh && Math.floor(marker / 1000) === Math.floor(h.start / 1000) - 1
       ? [markerStates[1]!]
+      : []),
+    ...(h.after === `present` && h.before === `same` && inSecond
+      ? [markerStates[2]!]
       : []),
   ]
 }
@@ -1292,11 +1708,11 @@ const markerReached = (h: MarkerHist): Array<string> => {
 oracleProperty({
   id: `bench-snapshot.marker`,
   law: {
-    statement: `For every pnpm marker and command start, the marker counts as written after the start exactly when it was written in the start's own second or later, since some file systems keep whole seconds.`,
-    authority: `README.md, Setup time limits: a pnpm install that times out after it wrote node_modules/.modules.yaml (written after the command started) counts as a success. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the whole-second rule is judged as a law.`,
-    limits: `Times in milliseconds of 2026 and 2027; the file's time comes from the file system (bench-snapshot.setup judges a real marker).`,
+    statement: `For every pnpm marker and command start, the marker counts as the command's exactly when the command left it new or with another time than before, and that time falls in the start's own second or later, since some file systems keep whole seconds.`,
+    authority: `README.md, Setup time limits: a pnpm install that times out after it wrote node_modules/.modules.yaml (written after the command started) counts as a success; a marker the install did not write (an earlier command's, untouched) is not its own. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the whole-second rule is judged as a law.`,
+    limits: `Times in milliseconds of 2026 and 2027; the file's time comes from the file system (bench-snapshot.setup judges a real marker). A rewrite that keeps the marker's time to the millisecond on a whole-second file system reads as untouched.`,
   },
-  owns: [`src/setup.ts#writtenSince`],
+  owns: [`src/setup.ts#markerWritten`],
   histories: {
     arbitrary: markerArb,
     runs: 100,
@@ -1307,22 +1723,50 @@ oracleProperty({
       {
         name: markerStates[0]!,
         enters: [markerStates[0]!],
-        build: (): MarkerHist => ({ start: SECOND + 300, offset: -300 }),
+        build: (): MarkerHist => ({
+          start: SECOND + 300,
+          offset: -300,
+          after: `present`,
+          before: `none`,
+        }),
       },
       {
         name: markerStates[1]!,
         enters: [markerStates[1]!],
-        build: (): MarkerHist => ({ start: SECOND + 300, offset: -301 }),
+        build: (): MarkerHist => ({
+          start: SECOND + 300,
+          offset: -301,
+          after: `present`,
+          before: `none`,
+        }),
+      },
+      // An earlier command wrote the marker in this start's second; the install never touched it.
+      {
+        name: markerStates[2]!,
+        enters: [markerStates[2]!],
+        build: (): MarkerHist => ({
+          start: SECOND + 300,
+          offset: -200,
+          after: `present`,
+          before: `same`,
+        }),
       },
     ],
   },
-  model: (h: MarkerHist) => ({
-    counts:
-      Math.floor((h.start + h.offset) / 1000) >= Math.floor(h.start / 1000),
-  }),
+  model: (h: MarkerHist) => {
+    const { before, after } = markerTimes(h)
+    return {
+      counts:
+        after !== undefined &&
+        after !== before &&
+        Math.floor(after / 1000) >= Math.floor(h.start / 1000),
+    }
+  },
   reached: markerReached,
-  driver: (h, observe) =>
-    observe(`counts`, writtenSince(h.start + h.offset, h.start)),
+  driver: (h, observe) => {
+    const { before, after } = markerTimes(h)
+    observe(`counts`, markerWritten(before, after, h.start))
+  },
   check: (_h, trace, exp) =>
     differs(
       `counts`,
@@ -1338,6 +1782,15 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((o) =>
           o.checkpoint === `counts` ? { ...o, value: false } : o,
+        ),
+    },
+    {
+      name: `an earlier command's marker counted as the install's`,
+      law: `marker`,
+      history: { constructed: markerStates[2]! },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `counts` ? { ...o, value: true } : o,
         ),
     },
   ],

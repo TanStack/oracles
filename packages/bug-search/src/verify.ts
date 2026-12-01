@@ -30,7 +30,9 @@ export type ClassRun =
     }
 
 export interface VerifyInput {
-  /** One per key class, in key order. */
+  /** Every bug id of the key, in key order: the order of the rows. */
+  order: Array<string>
+  /** One per key class that runs, in key order. */
   runs: Array<ClassRun>
   /** Bugs the key cannot check, with the reason. */
   unusable: Array<{ id: string; reason: string }>
@@ -55,31 +57,35 @@ function passes(run: {
 }
 
 /**
- * The rows and the failure count of one verify run. A failing row always
- * gives its reason; a look-alike line gets a warning, which is not a failure.
+ * The rows and the failure count of one verify run: one row per bug, in key
+ * order, whether it ran or is unusable. A failing row always gives its
+ * reason; a look-alike line gets a warning, which is not a failure.
  */
 export function verifyReport(input: VerifyInput): VerifyReport {
-  const lines: Array<string> = []
+  const rows = new Map<string, string>()
   let ok = 0
   let bad = 0
   for (const u of input.unusable) {
-    lines.push(`${u.id}\tFAIL\t${u.reason}`)
+    rows.set(u.id, `${u.id}\tFAIL\t${u.reason}`)
     bad++
   }
   for (const r of input.runs) {
     if (`missing` in r) {
-      lines.push(`${r.id}\tFAIL\tmissing ${r.missing}`)
+      rows.set(r.id, `${r.id}\tFAIL\tmissing ${r.missing}`)
       bad++
       continue
     }
     const good = passes(r)
     const pairs = r.pairs.map((p) => pyPairRepr(p.before, p.after)).join(`, `)
-    lines.push(
+    rows.set(
+      r.id,
       `${r.id}\t${good ? `OK` : `FAIL`}\tsnap=${r.snap} pairs=[${pairs}]`,
     )
     if (good) ok++
     else bad++
   }
+  // Every bug of the key has its row: it either runs or is unusable.
+  const lines = input.order.map((id) => rows.get(id)!)
   for (const l of input.lookalikes)
     lines.push(
       `${l.trim()}\tWARN\tlooks like a bug line, but it is indented or bulleted, so it is not checked`,
@@ -134,7 +140,12 @@ export async function verifyKey(
       })
     return { id: c.id, snap, pairs }
   })
-  const report = verifyReport({ runs, unusable, lookalikes })
+  const report = verifyReport({
+    order: parsed.entries.map((e) => e.id),
+    runs,
+    unusable,
+    lookalikes,
+  })
   for (const l of report.lines) deps.print(l)
   return { ok: report.ok, bad: report.bad, lines: report.lines }
 }
