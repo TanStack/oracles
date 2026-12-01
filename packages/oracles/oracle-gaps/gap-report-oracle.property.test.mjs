@@ -1139,6 +1139,10 @@ async function stoppedRun(
   const endingFault = when === `askEndingFault`
   const askFaulted = askFault || endingFault
   const atAsk = askKill || supervisorKill || askFaulted
+  // `writtenFault` (#139, constructed only): the run's ending is written, and then a
+  // test fault raises before its `written` reaches the supervisor
+  // (ORACLE_GAPS_TEST_WRITTEN_FAULT). No signal comes: the fault alone is the event.
+  const writtenFault = when === `writtenFault`
   // `answered` (#139, constructed only): the child holds after the supervisor
   // answers its ask with an ending that stands, before it writes the ending
   // (ORACLE_GAPS_TEST_PAUSE_AT=answered). `writtenHeld` (constructed only): the
@@ -1222,6 +1226,9 @@ async function stoppedRun(
           ORACLE_GAPS_TEST_PAUSE_UNTIL: join(pids, `answered-release`),
         }
       : {}),
+    ...(writtenFault
+      ? { ORACLE_GAPS_TEST_WRITTEN_FAULT: join(pids, `written-fault`) }
+      : {}),
     // The constructed witness holds the CLI after its marker until the CLI has
     // kept the stop the driver sends on seeing the marker (or, on win32, until
     // the test stop file exists), so the stop lands during the CLI's loads,
@@ -1292,7 +1299,9 @@ async function stoppedRun(
             ? !existsSync(join(pids, `at-answered`))
             : atAsk
               ? !existsSync(join(pids, `at-ask`))
-              : readdirSync(pids).length < 2) &&
+              : writtenFault
+                ? !existsSync(join(pids, `written-fault`))
+                : readdirSync(pids).length < 2) &&
     waited < 120_000;
     waited += 50
   )
@@ -1316,7 +1325,9 @@ async function stoppedRun(
               ? existsSync(join(pids, `at-answered`)) && !exited
               : atAsk
                 ? existsSync(join(pids, `at-ask`)) && !exited
-                : readdirSync(pids).length >= 2
+                : writtenFault
+                  ? existsSync(join(pids, `written-fault`))
+                  : readdirSync(pids).length >= 2
   const strayWhileRunning = strays(
     dir,
     before,
@@ -1404,7 +1415,7 @@ async function stoppedRun(
       innerChildAlive = signalIsAlive(runChild)
     }
     writeFileSync(join(pids, `ask-release`), ``)
-  } else if (!abort) {
+  } else if (!abort && !writtenFault) {
     // The supervisor's stop: a signal on POSIX, the test stop file on win32.
     const stopSupervisor = () =>
       win ? writeFileSync(stopFile, ``) : child.kill(signal)
@@ -4035,6 +4046,12 @@ async function driver(plan, observe) {
           states.add(`an internal error after the run's ending is answered`)
           continue
         }
+        if (stop.when === `writtenFault`) {
+          states.add(
+            `an internal error after the run's ending is written, before the supervisor has it`,
+          )
+          continue
+        }
         // The unsupervised run writes its own stopped line (stopNow): every
         // run on win32, and the constructed unsupervised history on POSIX.
         if (stop.when === `note`) {
@@ -5525,7 +5542,8 @@ function check(plan, observations, expected) {
     const owedEnd =
       value.when === `after` ||
       value.when === `answered` ||
-      value.when === `writtenHeld`
+      value.when === `writtenHeld` ||
+      value.when === `writtenFault`
         ? `oracle-gaps: done completed`
         : value.when === `warmRefused`
           ? `oracle-gaps: done refused`
@@ -5810,8 +5828,14 @@ const lineSpelling = (path) =>
 
 // The exit code that the run's own ending owes, by stop history: the ending a
 // hold kept (P10). An answered ending or a written one ends with its own code;
-// an internal error after the answer ends as the supervisor's exit 3.
-const ownEndingExit = { answered: 0, writtenHeld: 0, askEndingFault: 3 }
+// an internal error after the answer ends as the supervisor's exit 3; an internal
+// error after the ending is written ends with the written ending's code (#139).
+const ownEndingExit = {
+  answered: 0,
+  writtenHeld: 0,
+  askEndingFault: 3,
+  writtenFault: 0,
+}
 
 /**
  * What law 15 judges of every run, on both streams, whatever its outcome:
@@ -6921,6 +6945,7 @@ const required = [
   `a stop after the run's ending is answered, before it is written`,
   `a stop after the run's ending is written, while its exit is held`,
   `an internal error after the run's ending is answered`,
+  `an internal error after the run's ending is written, before the supervisor has it`,
   // Reached only by its own constructed history (see there): no generated
   // history kills the CLI.
   `a run after a killed CLI that left its own session`,
@@ -7172,6 +7197,7 @@ const ownHistoryStates = [
   `a stop after the run's ending is answered, before it is written`,
   `a stop after the run's ending is written, while its exit is held`,
   `an internal error after the run's ending is answered`,
+  `an internal error after the run's ending is written, before the supervisor has it`,
   `a run after a killed CLI that left its own session`,
   `two starts race for a stale claim`,
   `a start refuses a stale claim`,
@@ -11173,6 +11199,41 @@ oracleProperty({
               pool: `threads`,
               when: `askSupervisorKillBare`,
             },
+          ],
+        }),
+      },
+      {
+        // #139: the child writes its completed ending, and a test fault raises after the done
+        // line is written and before its `written` reaches the supervisor. The fault is the
+        // run's own error after its ending, so the ending stands: one done completed line on
+        // each stream, and exit 0 (P10). The old exit in endWith (exit 3, with no `written`)
+        // makes the supervisor write a second done line and exit 3.
+        name: `an internal error after the run's ending is written, before the supervisor has it`,
+        enters: [
+          `an internal error after the run's ending is written, before the supervisor has it`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `writtenFault` },
           ],
         }),
       },

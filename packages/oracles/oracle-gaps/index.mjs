@@ -880,6 +880,14 @@ async function run() {
         // The log cannot take the done line, which writeStream wrote to stderr
         // first: the run's own ending stands, as endWith keeps it.
       }
+      // A test-only fault after the done line is written and before `written` is
+      // sent (ORACLE_GAPS_TEST_WRITTEN_FAULT names a marker the fault writes first).
+      // It ends in the catch below, as an internal error does.
+      const writtenFault = process.env.ORACLE_GAPS_TEST_WRITTEN_FAULT
+      if (writtenFault !== undefined) {
+        writeFileSync(writtenFault, ``)
+        throw new Error(`a test fault after the ending is written`)
+      }
     }
     exitWritten(0)
   } catch (error) {
