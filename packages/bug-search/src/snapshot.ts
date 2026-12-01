@@ -95,15 +95,13 @@ async function lockRepo(
         )
     }
     // A lock whose holder is gone (a run that died) is taken over. One still being written reads as pid 0, which names
-    // this process's own group, so it counts as held.
+    // this process's own group, so it counts as held. Every pass waits once, so the next try comes on a timer.
     const holder = Number(readFileSync(lock, `utf8`))
-    if (!alive(holder)) {
-      rmSync(lock, { force: true })
-      continue
-    }
-    if (!told)
+    if (!alive(holder)) rmSync(lock, { force: true })
+    else if (!told) {
       log(`${name}: waiting for another snapshot run (pid ${holder}) to end`)
-    told = true
+      told = true
+    }
     await new Promise((r) => setTimeout(r, 100))
   }
 }
