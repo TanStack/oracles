@@ -9,7 +9,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   copyFileSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -84,7 +83,6 @@ const sha256 = (s: string) => createHash(`sha256`).update(s).digest(`hex`)
 
 /** A kept run record, or undefined when there is none, or none whole (a crash in mid-write left it torn). */
 function readRecord(file: string): RunRecord | undefined {
-  if (!existsSync(file)) return undefined
   try {
     return JSON.parse(readFileSync(file, `utf8`)) as RunRecord
   } catch {
@@ -222,7 +220,7 @@ export async function prefixScore(o: PrefixOptions): Promise<PrefixResult> {
     }
     return await scoreWith({ ...o, oracleRoot: stage })
   } finally {
-    rmSync(stage, { recursive: true, force: true })
+    rmSync(stage, { recursive: true })
   }
 }
 
