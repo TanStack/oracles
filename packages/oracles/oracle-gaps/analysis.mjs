@@ -148,10 +148,25 @@ function analysisOf(ts, pkg, roots, declarations) {
   const hash = createHash(`sha1`)
   hash.update(resolution)
   hash.update(JSON.stringify([...declarations].sort()))
-  for (const file of program.getSourceFiles())
+  // Each package file's text, and the file each of its imports reaches: a
+  // manifest outside the scoped ones (a directory import's own, whose
+  // `main` points elsewhere) can change that with every text unchanged.
+  for (const file of [...program.getSourceFiles()].sort((a, b) =>
+    a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0,
+  ))
     if (!inDependencies(file.fileName)) {
       hash.update(`\0${file.fileName}\0`)
       hash.update(file.text)
+      for (const usage of file.imports ?? []) {
+        const resolved = program.getResolvedModule?.(
+          file,
+          usage.text,
+          ts.getModeForUsageLocation?.(file, usage, compilerOptions(ts)),
+        )
+        hash.update(
+          `\0${usage.text}\0${resolved?.resolvedModule?.resolvedFileName ?? ``}`,
+        )
+      }
     }
   const key = hash.digest(`hex`)
   const owned =
