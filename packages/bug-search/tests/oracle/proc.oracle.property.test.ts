@@ -867,8 +867,9 @@ async function driveBad(
         ? { name: error.name, message: error.message }
         : null,
     )
-    // A command that started writes its file at once: the driver waits for it on file events, up to half a second.
-    observe(`started`, await untilFile(ran, 500))
+    // A command that started writes its file at once: the driver waits for it on file events, up to half a second. A
+    // taken limit of 0 stops the command at once, so whether it wrote is a race: only a refused limit's start is seen.
+    if (refusedOwed(b)) observe(`started`, await untilFile(ran, 500))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
