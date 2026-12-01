@@ -37,24 +37,15 @@ const FIXED_SEED = 20261105
 const DRAWS = 500
 // The constructed-only test fields: constants in every drawn test record,
 // which no generated history sets. Since M "Randomness wins" (2026-11-16)
-// only a field that switches a test-only hook stays one (`pendingIo`); the
-// deterministic-cuts fields `slowMs`, `loops`, `timerWait` and `pulse` are
-// drawn, and their draws shifted the later fields' lines (recorded anew). A
-// test's record hashes without the constructed fields, and each one is
-// recorded as its own line after the others, with its neutral value checked.
-const CONSTRUCTED_TEST_FIELDS = [
-  `pendingIo`,
-  `caughtVerdict`,
-  `flakyHang`,
-  `catchesBudget`,
-  `callWork`,
-]
+// only a field that switches a test-only hook stays one (`pendingIo`). The
+// deterministic-cuts fields (`slowMs`, `loops`, `timerWait`, `pulse`,
+// `caughtVerdict`, `flakyHang`, `catchesBudget`, `callWork`) are drawn, and
+// their draws shifted the later fields' lines (recorded anew). A test's record
+// hashes without the constructed fields, and each one is recorded as its own
+// line after the others, with its neutral value checked.
+const CONSTRUCTED_TEST_FIELDS = [`pendingIo`]
 const NEUTRAL_TEST_VALUES: Record<string, unknown> = {
   pendingIo: null,
-  caughtVerdict: false,
-  flakyHang: false,
-  catchesBudget: false,
-  callWork: 0,
 }
 type Sample = Record<string, unknown>
 
@@ -189,6 +180,53 @@ describe(`the gap oracle's history grammar`, () => {
     },
   )
 
+  // The deterministic-cuts fields that change what runs are drawn, each only
+  // where it can run (M, 2026-11-16, "Randomness wins"; R54): `flakyHang` on a
+  // flaky test, `catchesBudget` and `caughtVerdict` on a judging test, and
+  // `callWork` at a cost small enough that a drawn copy stays inside the
+  // backstop: 2,000 or 20,000 iterations a call, the larger only in a test with
+  // no loop. The draws must take each value somewhere in the sample, so a
+  // constant fails here.
+  test(`draws the deterministic-cuts fields only where they can run`, () => {
+    const CALL_WORK_LARGE = 20000
+    const CALL_WORK_SMALL = 2000
+    const seen = {
+      flakyHang: 0,
+      catchesBudget: 0,
+      caughtVerdict: 0,
+      callWork: 0,
+    }
+    for (const seed of [FIXED_SEED, 1, 2]) {
+      const records = fc.sample(drawn, { seed, numRuns: DRAWS }) as Array<{
+        tests: Array<Record<string, unknown>>
+      }>
+      for (const record of records)
+        for (const t of record.tests) {
+          if (t.flakyHang) {
+            expect(t.flaky).toBe(true)
+            seen.flakyHang += 1
+          }
+          if (t.catchesBudget) {
+            expect(t.judges).toBe(true)
+            seen.catchesBudget += 1
+          }
+          if (t.caughtVerdict) {
+            expect(t.judges).toBe(true)
+            seen.caughtVerdict += 1
+          }
+          if (t.callWork) {
+            expect([Number(t.callWork) <= CALL_WORK_LARGE, t.loops]).toEqual([
+              true,
+              t.callWork > CALL_WORK_SMALL ? 0 : t.loops,
+            ])
+            seen.callWork += 1
+          }
+        }
+    }
+    for (const [field, count] of Object.entries(seen))
+      expect([field, count > 0]).toEqual([field, true])
+  })
+
   // Randomness wins for new fields (maintainer decision, 2026-11-16; v21.2
   // R54, I16): a field that changes what a history runs is drawn, except that
   // no drawn field switches a test-only hook on. The hooks are read off what
@@ -231,7 +269,6 @@ describe(`the gap oracle's history grammar`, () => {
     // ORACLE_GAPS_TEST_RUNNER_TIMER.
     const neutralTest: Record<string, unknown> = {
       pendingIo: null,
-      caughtVerdict: false,
     }
     for (const seed of [FIXED_SEED, 1, 2]) {
       const samples = fc.sample(histories, { seed, numRuns: DRAWS }) as Array<
