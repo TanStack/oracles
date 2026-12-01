@@ -87,16 +87,17 @@ async function lockRepo(
   for (;;) {
     try {
       writeFileSync(lock, String(process.pid), { flag: `wx` })
-      return () => rmSync(lock, { force: true })
+      return () => rmSync(lock)
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== `EEXIST`)
         throw new Error(
           `${name}: cannot take the snapshot lock ${lock}: ${(e as Error).message}`,
         )
     }
+    // A lock whose holder is gone (a run that died) is taken over. One still being written reads as pid 0, which names
+    // this process's own group, so it counts as held.
     const holder = Number(readFileSync(lock, `utf8`))
-    // A lock whose holder is gone (a run that died) is taken over; one being written has no pid yet.
-    if (holder > 0 && !alive(holder)) {
+    if (!alive(holder)) {
       rmSync(lock, { force: true })
       continue
     }
@@ -135,7 +136,7 @@ async function snapshotLocked(
     setup: repo.setup,
   }
   // A snapshot of other inputs, or one never finished, is refused before anything changes, the clone included.
-  const done = existsSync(p.snap) ? readSnapDone(repo) : null
+  const done = readSnapDone(repo)
   const same = done !== null && setupKey(done) === setupKey(want)
   if (existsSync(p.snap) && !same && !o.force)
     throw new Error(

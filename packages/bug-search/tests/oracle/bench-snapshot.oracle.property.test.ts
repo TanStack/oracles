@@ -1215,6 +1215,7 @@ type FailureKind =
   | `exit`
   | `timeout`
   | `vanished`
+  | `lock`
 const failureKinds: Array<FailureKind> = [
   `clone`,
   `cutoff`,
@@ -1225,6 +1226,7 @@ const failureKinds: Array<FailureKind> = [
   `exit`,
   `timeout`,
   `vanished`,
+  `lock`,
 ]
 const MISSING = `f`.repeat(40)
 // What the command prints, which its own text does not hold (so the output, not the command, carries it).
@@ -1234,9 +1236,9 @@ const SAYS = 'echo out-$((40+2))'
 oracleProperty({
   id: `bench-snapshot.failure`,
   law: {
-    statement: `For every snapshot that fails, the error names the repo and what failed (the clone, the commit it lacks, the archive, the setup limit, or the setup command), and carries the underlying tool's own message: git's error, or the command's exit or time-out and the end of its output; a failed clone leaves no partial clone, and a failed archive no partial snapshot.`,
+    statement: `For every snapshot that fails, the error names the repo and what failed (the clone, the commit it lacks, the archive, the setup limit, the setup command, or the snapshot lock), and carries the underlying tool's own message: git's error, or the command's exit or time-out and the end of its output; a failed clone leaves no partial clone, and a failed archive no partial snapshot.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: every failure names what failed and includes the underlying tool's message.`,
-    limits: `One repo; a URL that is no repository, a cutoff and a live base that no upstream holds, a clone that lost a blob of the cutoff, a BUG_SEARCH_SETUP_TIMEOUT_SEC of \`abc\` and \`0\`, a setup that exits 3, one that passes a 0.2 s limit, and one that deletes the snapshot.`,
+    limits: `One repo; a URL that is no repository, a cutoff and a live base that no upstream holds, a clone that lost a blob of the cutoff, a BUG_SEARCH_SETUP_TIMEOUT_SEC of \`abc\` and \`0\`, a setup that exits 3, one that passes a 0.2 s limit, one that deletes the snapshot, and a locks folder the run cannot write (not as root).`,
   },
   owns: [`src/snapshot.ts#snapshotRepo`],
   histories: { enumerated: failureKinds },
@@ -1275,6 +1277,7 @@ oracleProperty({
         exit: [`${SAYS}; exit 3`],
         timeout: [`${SAYS}; sleep 30`],
         vanished: [`rm -rf "$PWD"`],
+        lock: [],
       }
       const badLimit =
         k === `limit abc` ? `abc` : k === `limit 0` ? `0` : undefined
@@ -1317,6 +1320,11 @@ oracleProperty({
           ],
           { encoding: `utf8` },
         ).stderr.trim()
+      }
+      // A locks folder the run cannot write: the lock is not taken.
+      if (k === `lock`) {
+        mkdirSync(join(cache, `locks`), { recursive: true })
+        execFileSync(`chmod`, [`a-w`, join(cache, `locks`)])
       }
       const saved = process.env.BUG_SEARCH_SETUP_TIMEOUT_SEC
       if (badLimit !== undefined)
@@ -1377,6 +1385,7 @@ oracleProperty({
       ],
       timeout: [`${NAME}: setup command timed out`, `${SAYS}; sleep 30`, SAID],
       vanished: [`${NAME}: `, `vanished during setup`],
+      lock: [`${NAME}: cannot take the snapshot lock`, `EACCES`],
     }
     const missing = owed[k].filter((t) => !(error ?? ``).includes(t))
     return (
@@ -1443,11 +1452,13 @@ type ConcurrentKind =
   | `an up-to-date check while another run rebuilds`
   | `two first runs at once`
   | `a lock left by a run that died`
+  | `a lock held by another user's live run`
 const concurrentKinds: Array<ConcurrentKind> = [
   `a forced rebuild while another run sets up`,
   `an up-to-date check while another run rebuilds`,
   `two first runs at once`,
   `a lock left by a run that died`,
+  `a lock held by another user's live run`,
 ]
 
 /** Each run's outcome, in the order the runs started: `created`, `up-to-date`, or the error. */
@@ -1484,7 +1495,7 @@ const outcomeOf = (r: PromiseSettledResult<string>): RunOutcome =>
 oracleProperty({
   id: `bench-snapshot.concurrent`,
   law: {
-    statement: `For every two snapshot runs of one repo, concurrent or not, the snapshot each leaves is one complete, sealed build, and each sees either up-to-date or its own rebuild, never a half-built snapshot; a run that waits says so, and a lock left by a run that died does not stop the next.`,
+    statement: `For every two snapshot runs of one repo, concurrent or not, the snapshot each leaves is one complete, sealed build, and each sees either up-to-date or its own rebuild, never a half-built snapshot; a run that waits says so; a lock left by a run that died does not stop the next, and one a live run holds (another user's included) is waited for.`,
     authority: `${DECIDED_CONCURRENT}: two snapshot runs on the same repo at once are supported (many run in parallel); for every two snapshot runs of one repo, concurrent or not, the snapshot each leaves is one complete, sealed build, and each sees either up-to-date or its own rebuild, never a half-built snapshot.`,
     limits: `Two runs in one process, with the same url, cutoff and setup; the overlap is made with a setup that waits on a file the driver writes once the second run has either started its own setup or said it waits. A lock left by a run on another machine sharing the cache is not judged.`,
   },
@@ -1516,7 +1527,9 @@ oracleProperty({
       // Each setup run appends a line, then waits for the gate.
       const waiting = `echo x >> '${started}'; while [ ! -e '${gate}' ]; do sleep 0.01; done; echo ok`
       const gated =
-        k !== `two first runs at once` && k !== `a lock left by a run that died`
+        k !== `two first runs at once` &&
+        k !== `a lock left by a run that died` &&
+        k !== `a lock held by another user's live run`
       const repo = repoFor(cache, fx.url.A, fx.sha.a1!, {
         setup: [gated ? waiting : `echo ok`],
       })
@@ -1538,17 +1551,43 @@ oracleProperty({
         rmSync(gate)
         rmSync(started)
       }
+      const lock = join(cache, `locks`, `${NAME}.snapshot.lock`)
+      // The run, or an error once it has waited longer than any history needs.
+      const bounded = (run: Promise<string>) =>
+        Promise.race([
+          run,
+          new Promise<string>((_, reject) =>
+            AbortSignal.timeout(10_000).addEventListener(`abort`, () =>
+              reject(new Error(`the run waited past the driver's 10 s bound`)),
+            ),
+          ),
+        ])
       if (k === `a lock left by a run that died`) {
         // A run that died holding the lock: its pid names no process now.
         const dead = spawnSync(`true`).pid
-        mkdirSync(join(cache, `locks`), { recursive: true })
-        writeFileSync(
-          join(cache, `locks`, `${NAME}.snapshot.lock`),
-          String(dead),
-        )
+        mkdirSync(dirname(lock), { recursive: true })
+        writeFileSync(lock, String(dead))
         const only = await Promise.allSettled([
-          snapshotRepo(repo, { cache, log }),
+          bounded(snapshotRepo(repo, { cache, log })),
         ])
+        observe(`outcomes`, only.map(outcomeOf))
+      } else if (k === `a lock held by another user's live run`) {
+        // A live process of another user (pid 1, the system's first): this one may not signal it, but it lives.
+        mkdirSync(dirname(lock), { recursive: true })
+        writeFileSync(lock, `1`)
+        const run = bounded(snapshotRepo(repo, { cache, log }))
+        // The run waits for it, saying so (once, over several polls); the holder then ends (its lock goes) and the
+        // run goes on.
+        await Promise.race([
+          said,
+          run.then(
+            () => {},
+            () => {},
+          ),
+        ])
+        await new Promise((r) => setTimeout(r, 350))
+        rmSync(lock, { force: true })
+        const only = await Promise.allSettled([run])
         observe(`outcomes`, only.map(outcomeOf))
       } else if (gated) {
         const a = snapshotRepo(repo, { cache, force: true, log: () => {} })
@@ -1595,6 +1634,18 @@ oracleProperty({
         `said it waits`,
         logged.some((l) => l.includes(`waiting for another snapshot run`)),
       )
+      observe(
+        `times it said so`,
+        logged.filter((l) => l.includes(`waiting for another snapshot run`))
+          .length,
+      )
+      // Every run gives its lock back.
+      observe(
+        `locks left`,
+        existsSync(join(cache, `locks`))
+          ? readdirSync(join(cache, `locks`))
+          : [],
+      )
     } finally {
       release(root)
     }
@@ -1615,6 +1666,12 @@ oracleProperty({
           files: Object.entries(COMMITS.a1!).sort(byPath),
         },
       ) ??
+      differs(
+        `locks left`,
+        `concurrent`,
+        trace.find((o) => o.checkpoint === `locks left`)?.value,
+        [],
+      ) ??
       // A run that waited for the other says so; the run after a dead holder does not wait.
       (k === `a forced rebuild while another run sets up` ||
       k === `an up-to-date check while another run rebuilds`
@@ -1624,14 +1681,21 @@ oracleProperty({
             trace.find((o) => o.checkpoint === `said it waits`)?.value,
             true,
           )
-        : k === `a lock left by a run that died`
+        : k === `a lock held by another user's live run`
           ? differs(
-              `said it waits`,
+              `times it said so`,
               `concurrent`,
-              trace.find((o) => o.checkpoint === `said it waits`)?.value,
-              false,
+              trace.find((o) => o.checkpoint === `times it said so`)?.value,
+              1,
             )
-          : undefined) ??
+          : k === `a lock left by a run that died`
+            ? differs(
+                `said it waits`,
+                `concurrent`,
+                trace.find((o) => o.checkpoint === `said it waits`)?.value,
+                false,
+              )
+            : undefined) ??
       pass
     )
   },
