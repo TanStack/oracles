@@ -298,8 +298,9 @@ async function stopped(pidsFile: string): Promise<true | string> {
   try {
     pids = JSON.parse(readFileSync(pidsFile, `utf8`))
   } catch {
-    // Stopped by its limit before it started its child: nothing of it is left to stop.
-    return `not started`
+    // Stopped by its limit before it started its child: nothing of it is left to stop, the same outcome as stopped.
+    // (The trace says so as one value, so two runs that differ only in when the limit came agree.)
+    return true
   }
   for (let i = 0; i < 50; i++) {
     if (!alive(pids.self) && !alive(pids.child)) return true
@@ -458,10 +459,7 @@ function check(c: Cmd, trace: ReadonlyArray<Observation>, o: Owed) {
     return differs(`result`, `command`, r.timedOut, o.timedOut) ?? pass
   if (o.stopped) {
     const s = seen(trace, `stopped`)
-    return (
-      differs(`stopped`, `command`, s === `not started` ? true : s, true) ??
-      pass
-    )
+    return differs(`stopped`, `command`, s, true) ?? pass
   }
   return pass
 }

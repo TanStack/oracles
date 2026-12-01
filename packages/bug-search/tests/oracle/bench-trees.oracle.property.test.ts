@@ -1460,7 +1460,7 @@ oracleProperty({
   law: {
     statement: `For every tree asked for again while its snapshot is unchanged, the tree already built is served, and nothing is built again.`,
     authority: `src/trees.ts (the tree cache: one extracted source tree per commit of a finished snapshot, served when built for the snapshot as it is now). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the documented behaviors become laws.`,
-    limits: `Two requests of one commit. Nothing built again is judged by the tree folder's parent, which a build changes (its temporary folder comes and goes), and by the work bound.`,
+    limits: `Two requests of one commit. Nothing built again is judged by the tree folder's parent, which a build changes (its build folder comes and goes). The work bound judges nothing here: the framework does not count work in a test that uses timers or I/O, as this driver does.`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
   // Building again gives the same tree with more work.
