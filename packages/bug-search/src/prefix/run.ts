@@ -139,7 +139,7 @@ function printedVariables(text: string) {
 const namePattern = (names: ReadonlyArray<string>) =>
   `^${names
     .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`))
-    .join(vitestJoin())}$`
+    .join(VITEST_JOIN)}$`
 
 /**
  * A failure's replay: the failing test's own name pattern, and for a campaign's failure the seed, path and unit its
@@ -278,17 +278,11 @@ export const cacheable = (r: RunRecord): boolean =>
 const require = createRequire(import.meta.url)
 const packageDir = (name: string) =>
   dirname(require.resolve(`${name}/package.json`))
-/** How the runner's vitest joins a test's names for its name filter: a space before vitest 5, ` > ` from it. */
-const vitestJoin = () =>
-  Number(
-    (
-      JSON.parse(
-        readFileSync(join(packageDir(`vitest`), `package.json`), `utf8`),
-      ) as { version: string }
-    ).version.split(`.`)[0],
-  ) >= 5
-    ? ` > `
-    : ` `
+/**
+ * How the runner's vitest joins a test's names for its name filter: a space, as vitest 4 (this package's) does. A
+ * vitest that joins with ` > ` (vitest 5) fails the replay laws, whose model reads the installed vitest's version.
+ */
+const VITEST_JOIN = ` `
 
 /** One run of the oracle files: a version, its environment, and a test pattern to run alone (a replay). */
 export interface OracleJob {

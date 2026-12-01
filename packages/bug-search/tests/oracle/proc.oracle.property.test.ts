@@ -303,10 +303,9 @@ async function stopped(pidsFile: string): Promise<true | string> {
     // The driver moves the limit only once the command recorded its pids, so a missing record is a failure.
     return `no pids recorded`
   }
-  for (let i = 0; i < 50; i++) {
-    if (!alive(pids.self) && !alive(pids.child)) return true
-    await sleep(10)
-  }
+  // A killed process can take a while to be reaped on a loaded machine: the poll waits up to the driver's bound.
+  if (await waitFor(() => !alive(pids.self) && !alive(pids.child), BOUND_MS))
+    return true
   return `still running: ${[pids.self, pids.child].filter(alive).join(`, `)}`
 }
 

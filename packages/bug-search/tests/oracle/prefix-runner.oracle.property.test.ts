@@ -160,8 +160,8 @@ async function drive(
     Object.keys(INHERITED).map((k) => [k, process.env[k]]),
   )
   Object.assign(process.env, INHERITED, { [MARK]: root })
-  // The bench is awaited before its folder goes, even past the driver's bound: a batch still running must not find its
-  // fixture deleted under it.
+  // The bench is awaited before its folder goes, up to 30 s past the driver's bound: a batch still running must not
+  // find its fixture deleted under it.
   const run = bench(root, observe)
   try {
     // The driver's own bound: a run that never ends is an error the check sees.
@@ -177,14 +177,28 @@ async function drive(
     // A throw from the runner is an observation: the check rejects it.
     observe(`threw`, e instanceof Error ? `${e.name}: ${e.message}` : String(e))
   } finally {
-    await run.catch(() => undefined)
+    // A bench still running 30 s past the bound keeps its fixture (deleting it under a live batch would corrupt that
+    // run); the history has already failed with its `threw` observation.
+    const ended = await Promise.race([
+      run.then(
+        () => true,
+        () => true,
+      ),
+      new Promise<boolean>((done) =>
+        AbortSignal.timeout(30_000).addEventListener(`abort`, () =>
+          done(false),
+        ),
+      ),
+    ])
     delete process.env[MARK]
     process.chdir(cwd)
     for (const [k, v] of Object.entries(saved))
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
-    execFileSync(`chmod`, [`-R`, `u+w`, root])
-    rmSync(root, { recursive: true, force: true })
+    if (ended) {
+      execFileSync(`chmod`, [`-R`, `u+w`, root])
+      rmSync(root, { recursive: true, force: true })
+    }
   }
 }
 
