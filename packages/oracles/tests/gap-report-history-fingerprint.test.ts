@@ -217,7 +217,7 @@ describe(`the gap oracle's history grammar`, () => {
           if (t.callWork) {
             expect([Number(t.callWork) <= CALL_WORK_LARGE, t.loops]).toEqual([
               true,
-              t.callWork > CALL_WORK_SMALL ? 0 : t.loops,
+              Number(t.callWork) > CALL_WORK_SMALL ? 0 : t.loops,
             ])
             seen.callWork += 1
           }
