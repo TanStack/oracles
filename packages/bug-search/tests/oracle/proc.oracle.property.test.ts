@@ -771,8 +771,12 @@ const BAD = [
   { option: `idleMs`, value: Number.NaN },
   { option: `timeoutMs`, value: -1 },
   { option: `idleMs`, value: -0.5 },
+  // The boundary: 0 is a length of time, and is taken.
+  { option: `timeoutMs`, value: 0 },
+  { option: `idleMs`, value: 0 },
 ] as const
 type Bad = (typeof BAD)[number]
+const refusedOwed = (b: Bad) => !(b.value >= 0)
 
 async function driveBad(
   b: Bad,
@@ -808,7 +812,7 @@ oracleProperty({
   law: {
     statement: `For every time limit or idle limit that is not a number of at least 0 (NaN, or below 0), runCapture refuses it with a RangeError that names the option and the value, and starts nothing.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a limit that is not a number of at least 0 is refused before anything starts, so a caller that loses its limit fails at once.`,
-    limits: `NaN and two negative values, for each option. Infinity is a limit (none is reached).`,
+    limits: `NaN and a negative value for each option, and 0 for each (taken). Infinity is a limit (none is reached).`,
   },
   owns: [`src/proc.ts#runCapture`],
   histories: { enumerated: [...BAD] },
@@ -818,6 +822,7 @@ oracleProperty({
   driver: driveBad,
   check: (b, trace) => {
     const r = seen(trace, `refused`) as { name: string; message: string } | null
+    if (!refusedOwed(b)) return differs(`refused`, `bad limit`, r, null) ?? pass
     return (
       differs(`refused`, `bad limit`, r?.name, `RangeError`) ??
       differs(
