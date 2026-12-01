@@ -553,6 +553,18 @@ export const shards = {
     `fixed seed 20261105: a failing law's spin in one owner file blocks a passing kill in another`,
     `random seed: a failing law's spin in one owner file blocks a passing kill in another`,
     `determinism: constructed history: a failing law's spin in one owner file blocks a passing kill in another`,
+    `fixed seed 20261105: a flaky test's no-progress cut ends its copy as a gap`,
+    `random seed: a flaky test's no-progress cut ends its copy as a gap`,
+    `determinism: constructed history: a flaky test's no-progress cut ends its copy as a gap`,
+    `fixed seed 20261105: a flaky test's loop spins past the call budget as a gap`,
+    `random seed: a flaky test's loop spins past the call budget as a gap`,
+    `determinism: constructed history: a flaky test's loop spins past the call budget as a gap`,
+    `fixed seed 20261105: an excluded owner's calls are not charged to the work budget`,
+    `random seed: an excluded owner's calls are not charged to the work budget`,
+    `determinism: constructed history: an excluded owner's calls are not charged to the work budget`,
+    `fixed seed 20261105: a verdict after a clocked count cut's budget throw does not kill`,
+    `random seed: a verdict after a clocked count cut's budget throw does not kill`,
+    `determinism: constructed history: a verdict after a clocked count cut's budget throw does not kill`,
   ],
 }
 

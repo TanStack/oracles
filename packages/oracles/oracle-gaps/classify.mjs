@@ -64,13 +64,22 @@ export function outcomeOf(
   // another run still decides; failing that, the mutant is `timeout`.
   const timedOutTest = (test) =>
     test.state === `failed` && /Test timed out/.test(test.message)
+  // A built-in cut's verdicts name the test that ended the copy. A test left out
+  // of judging (a flaky test, or a failing law, in `nondeterministic`) never
+  // judges, so its cut is no built-in kill: the copy ends as a gap (register C
+  // 2026-11-24, "Every built-in cut by an excluded test ends the copy as a
+  // gap"). Every cause of cut is checked here, not only a spin's.
+  const judgingBuiltIn = (unit) =>
+    (unit.builtIn ?? []).filter((v) => !nondeterministic.has(v.key))
   // The timeout's detail is the cause of the first gap cut in report order:
-  // the backstop, or a spin whose count could follow the clock (`spin`).
+  // the backstop, a spin whose count could follow the clock (`spin`), or a
+  // no-progress cut that an excluded test caused (`no progress`).
   const cut = [...units]
     .sort((a, b) => byPath(a.file, b.file))
     .find(
       (unit) =>
-        (unit.timedOut && !(BUILT_IN[unit.cause] && unit.builtIn?.length)) ||
+        (unit.timedOut &&
+          !(BUILT_IN[unit.cause] && judgingBuiltIn(unit).length)) ||
         (unit.tests ?? []).some(timedOutTest),
     )
   const timeout = cut
@@ -85,7 +94,7 @@ export function outcomeOf(
     // test the cut names fails the built-in law on its route. A spin whose
     // count could follow the clock names none, and is a timeout (a gap).
     if (unit.timedOut) {
-      for (const v of BUILT_IN[unit.cause] ? (unit.builtIn ?? []) : []) {
+      for (const v of BUILT_IN[unit.cause] ? judgingBuiltIn(unit) : []) {
         const route = routeOf(v.route)
         failures.push({
           test: v.test ?? `(unnamed test)`,
@@ -526,8 +535,13 @@ export function judgeMutant(mutant, { owners, targets, units, baseline }) {
   // A count cut whose copy the clock can reach is indeterminate, whichever
   // sibling tests ran before it: the label uses the cut's clocked status alone
   // (C 2026-11-23, "A count cut's label never depends on timing"; `timeout` is
-  // the backstop only, M-24, and an excluded test still runs, M 2026-11-23).
-  if (result.outcome === `timeout` && result.detail === `spin`) {
+  // the backstop only, M-24, and an excluded test still runs, M 2026-11-23). A
+  // no-progress cut that an excluded test caused is indeterminate too: the
+  // register says "indeterminate if a flaky test caused it" (C 2026-11-24).
+  if (
+    result.outcome === `timeout` &&
+    (result.detail === `spin` || result.detail === `no progress`)
+  ) {
     const open = { ...result, outcome: `survived`, class: `indeterminate` }
     delete open.detail
     open.nondeterministicBy = targets.oracleKeys.filter((k) =>
@@ -675,7 +689,10 @@ export function judgeAuthored(units, baseline) {
   }
   // A count cut whose copy the clock can reach is indeterminate, as in
   // judgeMutant (C 2026-11-23, "A count cut's label never depends on timing").
-  if (result.outcome === `timeout` && result.detail === `spin`) {
+  if (
+    result.outcome === `timeout` &&
+    (result.detail === `spin` || result.detail === `no progress`)
+  ) {
     const open = { ...result, outcome: `survived`, class: `indeterminate` }
     delete open.detail
     return open

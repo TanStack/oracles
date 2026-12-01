@@ -90,7 +90,9 @@
     ["failingLawHook", "7cf5f2bd7c4336db"],
     ["failingLawSpins", "362980c5da04e1a1"],
     ["tests.pendingIo", "02f66613e9490d15"],
-    ["tests.caughtVerdict", "04378653193a64e7"]
+    ["tests.caughtVerdict", "04378653193a64e7"],
+    ["tests.flakyHang", "04378653193a64e7"],
+    ["tests.catchesBudget", "04378653193a64e7"]
   ],
   "histories": [
     ["functions", "66c0e9c56951c377"],
@@ -183,6 +185,8 @@
     ["failingLawHook", "7cf5f2bd7c4336db"],
     ["failingLawSpins", "362980c5da04e1a1"],
     ["tests.pendingIo", "02f66613e9490d15"],
-    ["tests.caughtVerdict", "04378653193a64e7"]
+    ["tests.caughtVerdict", "04378653193a64e7"],
+    ["tests.flakyHang", "04378653193a64e7"],
+    ["tests.catchesBudget", "04378653193a64e7"]
   ]
 }

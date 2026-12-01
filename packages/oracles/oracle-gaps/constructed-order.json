@@ -127,6 +127,13 @@
     "a flaky test's verdict before a no-progress cut kills nothing",
     "a judging test's verdict before a backstop cut kills",
     "a judging test's verdict before a clocked count cut kills",
-    "a non-judging property test's later run spins into bounded work"
+    "a non-judging property test's later run spins into bounded work",
+    "a failing law in a file that owns no function prints no replay",
+    "a failing afterAll in a file that owns no function prints no replay",
+    "a failing law's spin in one owner file blocks a passing kill in another",
+    "a flaky test's no-progress cut ends its copy as a gap",
+    "a flaky test's loop spins past the call budget as a gap",
+    "an excluded owner's calls are not charged to the work budget",
+    "a verdict after a clocked count cut's budget throw does not kill"
   ]
 }

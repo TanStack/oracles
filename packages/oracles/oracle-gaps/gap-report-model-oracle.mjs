@@ -547,6 +547,16 @@ const testCase = fc.record({
   // would shift every later field's draws and the fixed seed's histories, a
   // change that needs its own maintainer decision.
   caughtVerdict: fc.constant(false),
+  // A flaky test that hangs where its output differs (`flakyHang`, constructed
+  // only): an excluded test's built-in cut, which ends its copy as a gap (C
+  // 2026-11-24, "Every built-in cut by an excluded test ends the copy as a
+  // gap"). A constant, so no draw moves.
+  flakyHang: fc.constant(false),
+  // A judging test that catches the call budget's throw and then records its
+  // verdict (`catchesBudget`, constructed only): the verdict comes after the
+  // spin row, so it is not before the cut (C 2026-11-24, "A verdict before a
+  // cut still kills"). A constant, so no draw moves.
+  catchesBudget: fc.constant(false),
 })
 // Law 9's edits. Each content edit changes what some evidence depends on:
 // a test file, a source statement, the source's line numbers, an owns list,
@@ -1357,6 +1367,8 @@ const takenBack = (t) => ({
     : null,
   pendingIo: null,
   caughtVerdict: false,
+  flakyHang: false,
+  catchesBudget: false,
 })
 // The neutral value of each constructed-only field: a drawn record holds it,
 // and the take-back maps a constructed history back to it.
@@ -4828,13 +4840,15 @@ class Spin extends Error {}
 // from judging still runs, so its calls count toward the copy's call budget,
 // as production's `mostCalls` and copy counts do). Its count is never charged
 // to the work budget (production charges only deterministic rows), and a spin
-// on it is a gap, since its count could not be told from the clock.
+// on it is a gap, since its count could not be told from the clock. A hang
+// of it is a gap too, whether the copy's cut is a count or no progress (C
+// 2026-11-24, "Every built-in cut by an excluded test ends the copy as a gap").
 const inertFlaky = (run) => ({
   ...run,
   verdicts: [],
   crash: false,
   changed: false,
-  hang: run.hang === true && run.cut === `count`,
+  hang: run.hang === true,
   clocked: true,
   rowClocked: true,
   rose: false,
@@ -4907,6 +4921,14 @@ function runsOfTests(plan, tests, sites, active) {
         const prod = after
         if (!t.judgesShared && changed) after += mutated.work * (t.loops ?? 0)
         marks.push({ route, work: after, prod, ...eventsOf(plan, t, changed) })
+        // A judging test that catches the call budget's throw (`catchesBudget`)
+        // records its verdict after its loop, so the verdict comes after the
+        // spin row (register C 2026-11-24, "A verdict before a cut still kills":
+        // a verdict after the cut does not). Its work is `after`, past the call
+        // budget when the loop spun, so the spun copy keeps only the verdicts
+        // at or below the budget (`atWork`).
+        if (changed && t.catchesBudget)
+          found.push({ route, law: t.law, atWork: after })
         // A judging test's caught verdict (`caughtVerdict`) fires where its
         // output differs, after the call and before any cut the test makes
         // (the emitter's order). The test passes, so the verdict judges only
@@ -4978,11 +5000,10 @@ function runsOfTests(plan, tests, sites, active) {
         // A test that hangs where another would judge never ends. Without a
         // `pulse` it goes idle (no progress); with one, its timer keeps it busy,
         // so only the backstop cuts it (a wall-clock cut).
-        // A flaky test never hangs in the fixture (the emitter gates the hang
-        // on `!flaky`): its later parts still run, and their calls and timers
-        // count toward the copy's budget and idle (M, "An excluded test still
-        // runs").
-        if (changed && t.hangs && !t.flaky)
+        // A flaky test hangs only in a constructed history (`flakyHang`): a
+        // drawn one's later parts still run, and their calls and timers count
+        // toward the copy's budget and idle (M, "An excluded test still runs").
+        if (changed && hangsIn(t))
           return {
             clocked: readsClock(t) || waited,
             rowClocked:
@@ -5111,6 +5132,10 @@ const eventsOf = (plan, t, changed) => ({
           (plan.fsRead === `promise` || plan.fsRead === `callback`)),
       )),
 })
+// A timeout's cause that is indeterminate: a count cut whose copy the clock
+// can reach (`spin`), or a built-in cut that an excluded test caused (`no
+// progress`, whose verdicts are all excluded). The backstop is the only timeout.
+const gapIndeterminate = (cause) => cause === `spin` || cause === `no progress`
 // Whether a count cut at the call budget is clocked: the first part whose
 // cumulative work passes the budget is the cut. Every event of the parts
 // before it has happened. In the cut part, its pre-call events have, and its
@@ -5166,6 +5191,10 @@ function filesRun(runs) {
   return ran
 }
 
+// Whether a test hangs where its output differs. The drawn grammar never
+// hangs a flaky test (the model leaves flaky tests out); `flakyHang` lets a
+// constructed history hang one, to witness an excluded test's built-in cut.
+const hangsIn = (t) => Boolean(t.hangs) && (!t.flaky || Boolean(t.flakyHang))
 // The built-in law that each cut by count or by state fails (M, 2026-11-16,
 // "Spin, no progress and the work budget are kills", restoring v21.1 K1 and
 // P3): a spin past the call budget, and a copy whose work passes the
@@ -5274,7 +5303,7 @@ function judge(
     let work = 0
     const callBudget = Math.max(CALL_FLOOR, 100 * mostBefore(file))
     let builtIn
-    let countGap = false
+    let countGap
     for (const r of runs.filter((x) => x.t.file === file)) {
       if (r.slowed) slowed.set(file, r.t.slowMs ?? SLOW_MS)
       // A test whose calls pass its call budget is cut by count, where the
@@ -5293,7 +5322,7 @@ function judge(
         (byCount && (spun ? clockedAtCut(r, callBudget) : r.clocked)) ||
         ((r.hang || spun) && r.t.flaky)
       )
-        countGap = true
+        countGap = r.hang && r.cut === `state` ? `no progress` : `spin`
       else if (r.hang || spun)
         builtIn = {
           route: r.hang ? r.route : cutRouteOf(r, callBudget),
@@ -5327,7 +5356,7 @@ function judge(
       break
     }
     if (countGap) {
-      gapCause ??= `spin`
+      gapCause ??= countGap
       continue
     }
     if (builtIn) {
@@ -5812,12 +5841,15 @@ function model(plan) {
     site.fnId === `<module>` ||
     site.data !== undefined ||
     loadRuns.some((run) => run.reached.has(site.id))
-  // A test set's judged kind with the count-cut rule: `timeout` with cause
-  // `spin` is indeterminate (see the rule in kindOf).
+  // A test set's judged kind with the cut rule: `timeout` with cause `spin`
+  // or `no progress` is indeterminate (see the rule in kindOf). Those causes
+  // are only an excluded test's built-in cut (C 2026-11-24, "Every built-in
+  // cut by an excluded test ends the copy as a gap": "indeterminate if a
+  // flaky test caused it").
   const judgedKind = (tests, active, options) => {
     const detail = {}
     const kind = judge(plan, tests, sites, active, { ...options, detail })
-    return kind === `timeout` && detail.cause === `spin`
+    return kind === `timeout` && gapIndeterminate(detail.cause)
       ? `indeterminate`
       : kind
   }
@@ -5938,7 +5970,8 @@ function model(plan) {
     // timing"): `timeout` is only the backstop (M-24), and the label uses the
     // cut's clocked status alone. A count cut that is not clocked is a kill,
     // judged by judge. Classify's rule, in the e2e model.
-    if (kind === `timeout` && judged.cause === `spin`) return `indeterminate`
+    if (kind === `timeout` && gapIndeterminate(judged.cause))
+      return `indeterminate`
     if (kind !== `survived`) return kind
     // A test that reached it did more work, though nothing it observed
     // changed: the mutant deleted a shortcut for speed (maintainer decision,
@@ -6456,9 +6489,25 @@ function oracleTestFile(plan, file) {
         // Where its output differs, a test that calls the function `loops`
         // more times: each call is work the copy does, and the work budget
         // counts it.
+        // `catchesBudget` (constructed only) catches the call budget's throw, so
+        // the test goes on to its verdict below.
         ...(t.loops
           ? [
-              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) for (let k${i} = 0; k${i} < ${t.loops}; k${i} += 1) ${callFor(t.fn)}(${part.input}, [])`,
+              t.catchesBudget
+                ? `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) try { for (let k${i} = 0; k${i} < ${t.loops}; k${i} += 1) ${callFor(t.fn)}(${part.input}, []) } catch {}`
+                : `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) for (let k${i} = 0; k${i} < ${t.loops}; k${i} += 1) ${callFor(t.fn)}(${part.input}, [])`,
+            ]
+          : []),
+        // A verdict that fires after the loop, where the output differs: the
+        // verdict of a test that caught the call budget's throw (`catchesBudget`).
+        ...(t.catchesBudget
+          ? [
+              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) {`,
+              `      try {`,
+              `        g.__oracleVerdict?.({ property: 'fixture-${file}', law: 'L', checkpoint: 'caught' })`,
+              `        throw new Error('caught')`,
+              `      } catch {}`,
+              `    }`,
             ]
           : []),
         // A test that reads the clock only after its work (`after`), in every
@@ -6535,10 +6584,11 @@ function oracleTestFile(plan, file) {
               `    }`,
             ]
           : []),
-        // A flaky test never hangs: the model leaves flaky tests out. A
-        // `pulse` hang keeps a repeating timer due inside its horizon, so the
-        // copy is never idle, and it never finishes: only the backstop cuts it.
-        ...(t.hangs && !t.flaky
+        // A flaky test hangs only when a constructed history sets `flakyHang` (the
+        // model's `hangsIn`). A `pulse` hang keeps a repeating timer due inside
+        // its horizon, so the copy is never idle, and it never finishes: only the
+        // backstop cuts it.
+        ...(hangsIn(t)
           ? [
               t.pulse
                 ? `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) { setInterval(() => {}, 100); await new Promise(() => {}) }`
@@ -6589,7 +6639,7 @@ function oracleTestFile(plan, file) {
         : []),
       t.asProp
         ? `  fcTest.prop([fcv.integer({ min: ${PROPERTY.min}, max: ${PROPERTY.max} })], { numRuns: ${PROPERTY.numRuns}, seed: ${PROPERTY.seed} })('${testName(t, index)}', async (n) => {`
-        : `  test('${testName(t, index)}', ${(t.hangs && !t.flaky) || t.slow || t.ioWait || t.timerWait || t.pendingIo || t.timed || lazyGated(plan, file, t) || fsGated(plan, file, t) ? `async ` : ``}() => {`,
+        : `  test('${testName(t, index)}', ${hangsIn(t) || t.slow || t.ioWait || t.timerWait || t.pendingIo || t.timed || lazyGated(plan, file, t) || fsGated(plan, file, t) ? `async ` : ``}() => {`,
       ...partsOf(t).flatMap(campaign),
       `  })`,
       `})`,
