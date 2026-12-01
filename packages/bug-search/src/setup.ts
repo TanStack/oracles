@@ -42,9 +42,9 @@ export function setupTimeoutSec(
  */
 export function isPnpmInstall(command: string): boolean {
   const bare = command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, `''`)
-  if (/[;&|()<>`\n]|\$\(/.test(bare)) return false
   const words = bare.trim().split(/\s+/)
   return (
+    !/[;&|()<>`\n]|\$\(/.test(bare) &&
     words[0] === `pnpm` &&
     words.slice(1).some((w) => w === `install` || w === `i`)
   )
