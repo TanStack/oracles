@@ -8053,6 +8053,9 @@ const everyStops = [`a run whose process aborted`]
 // `every outcome class` gives its generated tests input 1, which declares
 // none.
 const constructedOnly = [
+  // Only its own constructed history pins a kill in owner a beside a
+  // later owner's copy past the work budget (C 2026-11-14, outcome rule).
+  `an earlier owner's kill decides before a later owner's copy passes the work budget`,
   // Only their own constructed histories set up the excluded test that hangs
   // (`flakyHang`), the excluded test that spins, the two owners whose excluded
   // calls are not charged, and the verdict after the budget's throw
