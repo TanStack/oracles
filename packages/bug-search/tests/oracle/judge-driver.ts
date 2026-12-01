@@ -203,6 +203,8 @@ export async function driveCache(
             if (req.attempt === 0 ? it.firstTry : it.retry)
               out[e.id] = it.answer
           }
+          // As `claude` does: the answer is written to the file the request names, then returned.
+          writeFileSync(req.outPath, JSON.stringify(out))
           return Promise.resolve(out)
         },
       }
@@ -215,7 +217,11 @@ export async function driveCache(
       ])
       const pairsIn = () =>
         readdirSync(here).filter((f) => f.startsWith(`judge-in-`)).length
+      // Every judge file in the folder: a pair is two, and nothing else of a call (its judge's answer file) is left.
+      const judgeFiles = () =>
+        readdirSync(here).filter((f) => f.startsWith(`judge-`)).length
       const before = pairsIn()
+      const filesBefore = judgeFiles()
       const got = await judgeItems(`r`, here, items, keyLines, judge, {
         batchSize: plan.batchSize,
         parallel: 2,
@@ -223,6 +229,7 @@ export async function driveCache(
       })
       // The pairs this run wrote: a batch that asks nothing writes none.
       observe(`pairs:${r}`, pairsIn() - before)
+      observe(`files:${r}`, judgeFiles() - filesBefore)
       observe(`asked:${r}`, [...asked].sort(byJson))
       observe(`view:${r}`, [...views].sort(byJson))
       observe(
@@ -466,19 +473,25 @@ export async function drivePairs(h: PairsH, observe: Observe): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), `judge-pairs-`))
   const dir = join(root, `r`)
   const sub = join(dir, `repros`, `famA`)
+  const home = process.cwd()
+  // A relative request is named from the working directory, the run directory: `0`, `1`, …
+  const fileOf = (i: number) =>
+    h.relative ? join(dir, `${i}`) : join(sub, `${i + 1}.txt`)
+  const idOf = (i: number) => (h.relative ? `${i}` : join(sub, `${i + 1}.txt`))
+  // A relative id is already the request's name within the run (the working folder's real path can differ from dir's).
+  const nameOf = (id: string) => (h.relative ? id : relative(dir, id))
   try {
     mkdirSync(sub, { recursive: true })
     mkdirSync(join(dir, `out`), { recursive: true })
     const rows = range(h.requests).map(
       (i) => `00:00:00 | ${i + 1} | oracle | law |`,
     )
-    range(h.requests).forEach((i) =>
-      writeFileSync(join(sub, `${i + 1}.txt`), `flip ${i + 1}`),
-    )
+    range(h.requests).forEach((i) => writeFileSync(fileOf(i), `flip ${i + 1}`))
     writeFileSync(join(dir, `out`, `famA.md`), rows.join(`\n`) + `\n`)
+    // A relative request has no findings table: its finding line is empty.
     const entry = (i: number) => ({
-      id: join(sub, `${i + 1}.txt`),
-      finding: rows[i]!,
+      id: idOf(i),
+      finding: h.relative ? `` : rows[i]!,
       repro: `flip ${i + 1}`,
       candidates: { K1: `K1 | behavior one`, K2: `K2 | behavior two` },
     })
@@ -535,16 +548,17 @@ export async function drivePairs(h: PairsH, observe: Observe): Promise<void> {
     const asked: Array<string> = []
     const judge: Judge = {
       decide(req: JudgeRequest): Promise<Record<string, unknown>> {
-        for (const e of req.entries) asked.push(relative(dir, e.id))
+        for (const e of req.entries) asked.push(nameOf(e.id))
         return Promise.resolve(
           Object.fromEntries(req.entries.map((e) => [e.id, `K2`])),
         )
       },
     }
     const items: Array<PendingItem> = range(h.requests).map((i) => ({
-      repro: join(sub, `${i + 1}.txt`),
+      repro: idOf(i),
       candidates: [`K1`, `K2`],
     }))
+    if (h.relative) process.chdir(dir)
     const keyLines = new Map([
       [`K1`, `K1 | behavior one`],
       [`K2`, `K2 | behavior two`],
@@ -558,12 +572,13 @@ export async function drivePairs(h: PairsH, observe: Observe): Promise<void> {
     observe(
       `verdict`,
       Object.entries(got.verdict)
-        .map(([p, v]) => [relative(dir, p), v as Value] as const)
+        .map(([p, v]) => [nameOf(p), v as Value] as const)
         .sort(byPathPair),
     )
   } catch (e) {
     reportError(observe, e)
   } finally {
+    process.chdir(home)
     rmSync(root, { recursive: true, force: true })
   }
 }

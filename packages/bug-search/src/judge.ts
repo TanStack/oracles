@@ -95,6 +95,9 @@ export class ClaudeJudge implements Judge {
         `haiku`,
         `--output-format`,
         `json`,
+        // The tools that exist in the session (`--allowedTools` only grants permission): read the batch, write the answer.
+        `--tools`,
+        `Read,Write`,
         `--allowedTools`,
         `Read`,
         `Write`,
@@ -187,8 +190,9 @@ export function entryKey(e: JudgeEntry): string {
 
 export type JudgeCache = Map<string, unknown>
 
+/** A plain object: not null, and not an array (an array's indices would pose as entry ids `0`, `1`, …). */
 function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === `object` && v !== null
+  return typeof v === `object` && v !== null && !Array.isArray(v)
 }
 
 /** An entry of a judge input file, with the fields the cache key reads. */
@@ -277,9 +281,11 @@ export async function judgeItems(
     )
   if (!items.length) return { verdict: {}, missing: 0 }
   const cache = loadJudgeCache(repoDir)
+  // A batch holds at most the batch size's whole part, so no batch is larger than the batch size.
+  const size = Math.floor(o.batchSize)
   const chunks = Array.from(
-    { length: Math.ceil(items.length / o.batchSize) },
-    (_, i) => items.slice(i * o.batchSize, (i + 1) * o.batchSize),
+    { length: Math.ceil(items.length / size) },
+    (_, i) => items.slice(i * size, (i + 1) * size),
   )
   const parts = await mapPool(chunks, o.parallel, async (chunk) => {
     const payload = chunk.map((it) => judgeEntry(it, keyLines))
@@ -297,6 +303,9 @@ export async function judgeItems(
     const k = pairId()
     const inPath = join(repoDir, `judge-in-${k}.json`)
     const outPath = join(repoDir, `judge-out-${k}.json`)
+    // The judge writes its answer to a file of its own, which is no cache pair: an answer becomes a verdict only when
+    // this call accepts it and writes the pair, so a call that fails after its judge wrote leaves nothing to read.
+    const answerPath = join(repoDir, `judge-answer-${k}.json`)
     for (let attempt = 0; attempt < o.attempts; attempt++) {
       // Only the entries still unanswered: a retry keeps the earlier answers.
       const todo = unanswered()
@@ -309,14 +318,14 @@ export async function judgeItems(
           batch: k,
           attempt,
           inPath,
-          outPath,
+          outPath: answerPath,
           entries: todo,
         })
-        if (a && typeof a === `object` && !Array.isArray(a))
-          answer = a as Record<string, unknown>
+        if (isObject(a)) answer = a
       } catch {
         answer = {}
       }
+      rmSync(answerPath, { force: true })
       for (const e of todo)
         // undefined is no answer (JSON drops it, so counting it would break rescore idempotence).
         if (Object.hasOwn(answer, e.id) && answer[e.id] !== undefined)

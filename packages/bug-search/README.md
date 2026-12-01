@@ -165,8 +165,10 @@ runs on one repo may run at once: each judge batch names a pair of its own,
 so neither reads the other's request or replaces its verdicts.
 
 **The judge.** Its verdicts are kept per repo in `<cache>/prefix/judge/<name>/`,
-as `judge-in-<id>.json` and `judge-out-<id>.json` pairs (the id is the time,
-the process and a counter). A request is not asked
+as `judge-in-<id>.json` and `judge-out-<id>.json` pairs (the id is a random
+UUID). The judge writes its answer to a file of its own, `judge-answer-<id>.json`,
+and an answer becomes a verdict only when the run accepts it and writes the
+pair: a call that fails after its judge wrote leaves no verdict. A request is not asked
 again while what the judge sees is unchanged: the repro's path within the run,
 its finding line, the first 1,500 code points of its text, and its candidate
 key lines. A copied run folder still hits these verdicts. `--judge cache-only`

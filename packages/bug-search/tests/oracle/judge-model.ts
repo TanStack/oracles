@@ -52,7 +52,8 @@ const replyArb: fc.Arbitrary<Reply> = fc.record({
 })
 export const batchArb: fc.Arbitrary<BatchH> = fc.record({
   requests: fc.integer({ min: 0, max: MAX_REQUESTS }),
-  batchSize: fc.constantFrom(1, 2, 3, 5, 12, 30),
+  // A batch size need not be a whole number: 1.5 and 2.5 too.
+  batchSize: fc.constantFrom(1, 1.5, 2, 2.5, 3, 5, 12, 30),
   parallel: fc.constantFrom(1, 2, 6),
   attempts: fc.constantFrom(0, 1, 2, 3),
   modes: fc.array(
@@ -112,6 +113,8 @@ export function reachedBatches(h: BatchH, x: BatchExpect): Array<string> {
     if (x.verdict.some(([i]) => !x.asked[1]!.includes(i)))
       states.push(`a retry keeps earlier answers`)
   if (x.missing > 0) states.push(`judge_missing after every attempt`)
+  if (!Number.isInteger(h.batchSize) && h.requests > h.batchSize)
+    states.push(`a batch size that is not a whole number`)
   return states
 }
 
@@ -143,6 +146,22 @@ export const batchConstructed: Array<Constructed<BatchH>> = [
       attempts: 1,
       modes: [`array`, `ok`, `ok`],
       replies: [row([reply(`K1`), reply(`K2`)]), row([]), row([])],
+    }),
+  },
+  {
+    // Three requests under a batch size of 1.5: no batch may hold two.
+    name: `a batch size that is not a whole number`,
+    enters: [
+      `a batch size that is not a whole number`,
+      `several batches in one attempt`,
+    ],
+    build: (g) => ({
+      ...g,
+      requests: 3,
+      batchSize: 1.5,
+      attempts: 1,
+      modes: [`ok`, `ok`, `ok`],
+      replies: [row(range(3).map(() => reply(`K1`))), row([]), row([])],
     }),
   },
   {
@@ -521,8 +540,10 @@ export function reachedCache(
       if (a.cell.startsWith(`(`))
         states.add(`a file name with regex characters`)
       if (!a.path.includes(`.`)) states.add(`a file name with no extension`)
-      // \uFFFF is one UTF-16 unit: the 1,500th code point, with more after it, ends what the judge sees.
-      if (a.text.length > 1500 && a.text[1499] === `\uFFFF`)
+      // \uFFFF is one UTF-16 unit: the 1,500th code point, with more after it, ends what the judge sees (counted in
+      // code points, as the judge's cut counts them).
+      const points = Array.from(a.text)
+      if (points.length > 1500 && points[1499] === `\uFFFF`)
         states.add(`a one-unit code point that ends the judged text`)
       for (const b of present) {
         if (a === b || a.path === b.path) continue
@@ -607,8 +628,16 @@ export const cacheConstructed: Array<Constructed<CacheH>> = [
     enters: [`an edit inside the judged text`],
     build: (g) => ({
       ...g,
+      // Item 0 has a finding row, so a view that drops its finding line differs from the true one.
       items: four(g).map((it, i) =>
-        i === 0 ? { ...it, text: [`a`, `a`, `a`, `a`, `a`] } : it,
+        i === 0
+          ? {
+              ...it,
+              text: [`a`, `a`, `a`, `a`, `a`],
+              finding: [`a`],
+              row: true,
+            }
+          : it,
       ),
       runs: [
         plain([T, F, F, F]),
@@ -863,6 +892,8 @@ export interface PairH {
 export interface PairsH {
   requests: number
   pairs: Array<PairH>
+  /** Requests named by a path relative to the run (`0`, `1`): an array answer file has own keys `0`, `1`, … */
+  relative: boolean
 }
 const pairArb: fc.Arbitrary<PairH> = fc.record({
   kind: fc.constantFrom<PairKind>(
@@ -894,12 +925,14 @@ const pairArb: fc.Arbitrary<PairH> = fc.record({
 export const pairsArb: fc.Arbitrary<PairsH> = fc.record({
   requests: fc.integer({ min: 1, max: 3 }),
   pairs: fc.array(pairArb, { maxLength: 3 }),
+  relative: fc.boolean(),
 })
 
 /** A pair's time: distinct for every pair, and ordered by its rank first. */
 export const pairTime = (p: PairH, k: number): number => p.rank * 3 + k
 
-export const pairPath = (i: number): string => `repros/famA/${i + 1}.txt`
+export const pairPath = (h: PairsH, i: number): string =>
+  h.relative ? `${i}` : `repros/famA/${i + 1}.txt`
 const givers = (h: PairsH, i: number) =>
   h.pairs
     .map((p, k) => ({ p, k }))
@@ -928,15 +961,15 @@ export function predictPairs(h: PairsH): PairsExpect {
   for (let i = 0; i < h.requests; i++) {
     const gs = givers(h, i)
     if (gs.length === 0) {
-      asked.push(pairPath(i))
-      verdict.push([pairPath(i), `K2`])
+      asked.push(pairPath(h, i))
+      verdict.push([pairPath(h, i), `K2`])
       continue
     }
     const best = gs.reduce((a, b) =>
       pairTime(b.p, b.k) > pairTime(a.p, a.k) ? b : a,
     )
-    verdict.push([pairPath(i), best.p.answers[i] as Value])
-    newest.push([pairPath(i), best.p.answers[i] as Value])
+    verdict.push([pairPath(h, i), best.p.answers[i] as Value])
+    newest.push([pairPath(h, i), best.p.answers[i] as Value])
   }
   asked.sort()
   verdict.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
@@ -950,6 +983,10 @@ export function reachedPairs(h: PairsH): Array<string> {
       states.add(`a malformed pair covers a request`)
     if (new Set(givers(h, i).map((g) => g.p.answers[i])).size > 1)
       states.add(`two valid pairs answer one request differently`)
+    if (h.relative && h.pairs.some((p) => p.kind === `outArray` && p.covers[i]))
+      states.add(
+        `an array answer file covers a request named by a relative path`,
+      )
   }
   return [...states]
 }
@@ -959,6 +996,7 @@ export const pairsConstructed: Array<Constructed<PairsH>> = [
     name: `a pair with a bad id in its first entry`,
     enters: [`a malformed pair covers a request`],
     build: () => ({
+      relative: false,
       requests: 2,
       pairs: [
         {
@@ -975,6 +1013,7 @@ export const pairsConstructed: Array<Constructed<PairsH>> = [
     name: `a pair with a bad finding in its first entry`,
     enters: [`a malformed pair covers a request`],
     build: () => ({
+      relative: false,
       requests: 2,
       pairs: [
         {
@@ -991,6 +1030,7 @@ export const pairsConstructed: Array<Constructed<PairsH>> = [
     name: `a pair with a bad repro in its first entry`,
     enters: [`a malformed pair covers a request`],
     build: () => ({
+      relative: false,
       requests: 2,
       pairs: [
         {
@@ -1007,6 +1047,7 @@ export const pairsConstructed: Array<Constructed<PairsH>> = [
     name: `a pair with a bad candidates in its first entry`,
     enters: [`a malformed pair covers a request`],
     build: () => ({
+      relative: false,
       requests: 2,
       pairs: [
         {
@@ -1023,6 +1064,7 @@ export const pairsConstructed: Array<Constructed<PairsH>> = [
     name: `a pair whose output is null`,
     enters: [`a malformed pair covers a request`],
     build: () => ({
+      relative: false,
       requests: 1,
       pairs: [
         {
@@ -1039,6 +1081,7 @@ export const pairsConstructed: Array<Constructed<PairsH>> = [
     name: `a malformed pair covers a request`,
     enters: [`a malformed pair covers a request`],
     build: () => ({
+      relative: false,
       requests: 2,
       pairs: [
         {
@@ -1055,6 +1098,7 @@ export const pairsConstructed: Array<Constructed<PairsH>> = [
     name: `two valid pairs answer one request differently`,
     enters: [`two valid pairs answer one request differently`],
     build: () => ({
+      relative: false,
       requests: 1,
       pairs: [
         {
@@ -1069,6 +1113,27 @@ export const pairsConstructed: Array<Constructed<PairsH>> = [
           covers: [true, false, false],
           answers: [`K1`, `absent`, `absent`],
           rank: 1,
+          badField: `id`,
+        },
+      ],
+    }),
+  },
+  {
+    // An array answer file has own keys 0, 1, …: for a request named `0` it would pose as a verdict.
+    name: `an array answer file covers a request named by a relative path`,
+    enters: [
+      `a malformed pair covers a request`,
+      `an array answer file covers a request named by a relative path`,
+    ],
+    build: () => ({
+      relative: true,
+      requests: 1,
+      pairs: [
+        {
+          kind: `outArray`,
+          covers: [true, false, false],
+          answers: [`K1`, `absent`, `absent`],
+          rank: 0,
           badField: `id`,
         },
       ],

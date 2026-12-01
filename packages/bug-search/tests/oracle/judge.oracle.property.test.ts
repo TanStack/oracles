@@ -157,7 +157,7 @@ function checkBatches(
         `call`,
         `batch file`,
         [c.repo, c.inPath, c.outPath],
-        [`r`, `judge-in-${c.batch}.json`, `judge-out-${c.batch}.json`],
+        [`r`, `judge-in-${c.batch}.json`, `judge-answer-${c.batch}.json`],
       )
     if (v) return v
   }
@@ -214,6 +214,7 @@ oracleProperty({
       `a retry keeps earlier answers`,
       `judge_missing after every attempt`,
       `a request named by a relative path`,
+      `a batch size that is not a whole number`,
     ],
     constructed: batchConstructed,
   },
@@ -235,7 +236,7 @@ oracleProperty({
             batch: 9,
             repo: `r`,
             inPath: `judge-in-9.json`,
-            outPath: `judge-out-9.json`,
+            outPath: `judge-answer-9.json`,
             size: 1,
             ids: [0],
             file: [0],
@@ -291,7 +292,7 @@ oracleProperty({
             batch: 7,
             repo: `r`,
             inPath: `judge-in-7.json`,
-            outPath: `judge-out-7.json`,
+            outPath: `judge-answer-7.json`,
             size: 0,
             ids: [],
             file: [],
@@ -333,7 +334,13 @@ function checkCache(
         seen(trace, `missing:${r}`),
         e.missing,
       ) ??
-      differs(`pairs:${r}`, `work bound`, seen(trace, `pairs:${r}`), e.pairs)
+      differs(`pairs:${r}`, `work bound`, seen(trace, `pairs:${r}`), e.pairs) ??
+      differs(
+        `files:${r}`,
+        `work bound`,
+        seen(trace, `files:${r}`),
+        2 * e.pairs,
+      )
     if (v) return v
   }
   return pass
@@ -501,6 +508,8 @@ function checkClaude(
     ) ??
     differs(`argv`, `claude`, flag(`--add-dir`), `<root>/r`) ??
     differs(`argv`, `claude`, allowed, [`Read`, `Write`]) ??
+    // The tools that exist in the session: only reading the batch file and writing the verdict file.
+    differs(`argv`, `tools`, flag(`--tools`), `Read,Write`) ??
     pass
   )
 }
@@ -508,8 +517,8 @@ function checkClaude(
 oracleProperty({
   id: `bug-search.judge.claude`,
   law: {
-    statement: `For every batch, the Claude judge runs \`claude -p\` with the \`haiku\` model alias (a low-cost, fast model) on the batch file, and its answer is the object the process writes: decide returns that object, and throws when no object was written; a call past its time limit is stopped and gives no answer, whatever it wrote.`,
-    authority: `packages/bug-search/README.md, the --judge option (claude: a low-cost, fast model, \`--model haiku\`); packages/bug-search/src/judge.ts \`ClaudeJudge\` (the batch file in, the verdict file out). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-28: a judge call past its limit is stopped and its entries are unanswered.`,
+    statement: `For every batch, the Claude judge runs \`claude -p\` with the \`haiku\` model alias (a low-cost, fast model) on the batch file, with no tools but reading and writing files (\`--tools Read,Write\`), and its answer is the object the process writes: decide returns that object, and throws when no object was written; a call past its time limit is stopped and gives no answer, whatever it wrote.`,
+    authority: `packages/bug-search/README.md, the --judge option (claude: a low-cost, fast model, \`--model haiku\`); packages/bug-search/src/judge.ts \`ClaudeJudge\` (the batch file in, the verdict file out). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-28: a judge call past its limit is stopped and its entries are unanswered. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: the Claude judge restricts its tool set explicitly to what it needs (read the batch file, write the verdict file), with the flag the installed \`claude\` CLI supports for that (\`--tools\`; \`--allowedTools\` alone does not restrict).`,
     limits: `The time limit is the judge's option (the CLI gives 600 s); here 0.3 s for a call that hangs. The budget and the model's name beyond \`haiku\` are not checked: no law names them. The process's exit code does not change the answer, as the law says the object written is the answer.`,
   },
   owns: [`src/judge.ts#ClaudeJudge.decide`],
@@ -558,6 +567,20 @@ oracleProperty({
             : o,
         ),
     },
+    {
+      name: `the judge keeps the default tools`,
+      law: `tools`,
+      history: { enumerated: 0 },
+      corrupt: (trace) =>
+        trace.map((o) => {
+          if (o.checkpoint !== `argv`) return o
+          const argv = o.value as Array<string>
+          const at = argv.indexOf(`--tools`)
+          return at < 0
+            ? o
+            : { ...o, value: [...argv.slice(0, at), ...argv.slice(at + 2)] }
+        }),
+    },
   ],
 })
 
@@ -566,6 +589,7 @@ oracleProperty({
 const PAIR_STATES = [
   `a malformed pair covers a request`,
   `two valid pairs answer one request differently`,
+  `an array answer file covers a request named by a relative path`,
 ]
 
 oracleProperty({

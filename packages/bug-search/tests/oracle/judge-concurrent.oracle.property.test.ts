@@ -71,8 +71,13 @@ interface Plan {
   batchSize: number
   /** The batches a call has in flight at once: with fewer lanes than batches, a later batch starts after an answer. */
   parallel: number
-  /** `together`: the second call starts before the first has an answer. */
-  start: `together` | `after`
+  /** `together`: the second call starts before the first has an answer; `during`: while the first's first batch is held. */
+  start: `together` | `after` | `during`
+  /**
+   * Call a's first batch fails after its judge wrote an answer file (as a `claude` call past its limit does), and call b's
+   * first request is the same repro as a's first: b must take its own judge's answer, never the one a rejected.
+   */
+  fail: boolean
   /** The batch answered next, at each step: the oldest pending batch of call b when true, of a when false. */
   order: Array<boolean>
 }
@@ -83,19 +88,32 @@ const plan = fc.record({
   b: fc.array(value, { minLength: 1, maxLength: 4 }),
   batchSize: fc.integer({ min: 1, max: 3 }),
   parallel: fc.integer({ min: 1, max: 3 }),
-  start: fc.constantFrom<Plan[`start`]>(`together`, `after`),
+  start: fc.constantFrom<Plan[`start`]>(`together`, `after`, `during`),
   order: fc.array(fc.boolean(), { maxLength: 8 }),
+  fail: fc.boolean(),
 })
 
-/** A request's repro, by call and position: the two calls' requests are different files. */
-const pathOf = (call: Call, i: number) => `repros/famA/${call}${i}.txt`
+/** A request's repro, by call and position: the two calls' requests are different files, except b's first when a's first batch fails. */
+const pathOf = (p: Plan, call: Call, i: number) =>
+  p.fail && call === `b` && i === 0
+    ? `repros/famA/a0.txt`
+    : `repros/famA/${call}${i}.txt`
+/** The answer each repro's judge gives: one per file, so a request b shares with a gets a's answer for it. */
 const requests = (p: Plan, call: Call): Array<[string, Value]> =>
-  p[call].map((v, i) => [pathOf(call, i), v])
+  p[call].map((v, i) => [
+    pathOf(p, call, i),
+    p.fail && call === `b` && i === 0 ? p.a[0]! : v,
+  ])
+/** The answer a's failing judge writes before it fails: one that no judge gives for that repro. */
+const rejected = (v: Value): Value => (v === `K2` ? `K1` : `K2`)
+/** Call a's requests in its first batch, which fails when the plan says so. */
+const failed = (p: Plan) => (p.fail ? p.a.slice(0, p.batchSize).length : 0)
 
 // ---------- the model ----------
 
 interface Owed {
   verdict: Record<Call, Array<[string, Value]>>
+  missing: Record<Call, number>
   /** Every batch reads the entries it was handed: no batch reads another's. */
   foreignReads: 0
   rerun: { asked: number; verdict: Array<[string, Value]> }
@@ -107,10 +125,18 @@ const sorted = <T extends [string, unknown]>(xs: Array<T>) =>
 function owed(p: Plan): Owed {
   const a = requests(p, `a`)
   const b = requests(p, `b`)
+  // A failed batch gives no answer: its requests are missing, and only an answer another batch accepted is a verdict.
+  const aKept = a.slice(failed(p))
+  const answered = new Map([...aKept, ...b])
+  const rerunItems = [...a, ...b]
   return {
-    verdict: { a: sorted(a), b: sorted(b) },
+    verdict: { a: sorted(aKept), b: sorted(b) },
+    missing: { a: failed(p), b: 0 },
     foreignReads: 0,
-    rerun: { asked: 0, verdict: sorted([...a, ...b]) },
+    rerun: {
+      asked: rerunItems.filter(([path]) => !answered.has(path)).length,
+      verdict: sorted([...answered]),
+    },
   }
 }
 
@@ -132,6 +158,7 @@ async function drive(p: Plan, observe: Observe): Promise<void> {
       ...requests(p, `a`),
       ...requests(p, `b`),
     ])
+    let firstOfA = true
     for (const path of answers.keys())
       writeFileSync(join(here, path), `the repro of ${path}\n`)
     const keyLines = new Map([
@@ -141,8 +168,32 @@ async function drive(p: Plan, observe: Observe): Promise<void> {
     const held: Array<Held> = []
     let foreignReads = 0
     const judgeOf = (call: Call): Judge => ({
-      decide: (req) =>
-        new Promise((answer) => held.push({ call, req, answer })),
+      decide: (req) => {
+        // A's failing first batch writes an answer at once, as `claude` writes its answer file, then fails when released.
+        const fails = p.fail && call === `a` && firstOfA
+        if (call === `a`) firstOfA = false
+        if (fails)
+          writeFileSync(
+            req.outPath,
+            JSON.stringify(
+              Object.fromEntries(
+                req.entries.map((e) => [
+                  e.id,
+                  rejected(answers.get(relative(here, e.id))!),
+                ]),
+              ),
+            ),
+          )
+        return new Promise((answer, reject) =>
+          held.push({
+            call,
+            req,
+            answer: fails
+              ? () => reject(new Error(`the judge passed its limit`))
+              : answer,
+          }),
+        )
+      },
     })
     // Answers one held batch: the judge reads its batch file now, as `claude` reads it when it runs.
     const release = (h: Held) => {
@@ -187,7 +238,7 @@ async function drive(p: Plan, observe: Observe): Promise<void> {
     }
     const items = (call: Call) =>
       p[call].map((_, i) => ({
-        repro: join(here, pathOf(call, i)),
+        repro: join(here, pathOf(p, call, i)),
         candidates: [],
       }))
     const callOf = (call: Call) =>
@@ -197,6 +248,16 @@ async function drive(p: Plan, observe: Observe): Promise<void> {
       const both = [callOf(`a`), callOf(`b`)]
       await drain(both)
       got = await Promise.all(both)
+    } else if (p.start === `during`) {
+      // B starts once a's first batch is held: its judge has been handed the batch (and a failing one wrote its file).
+      const a = callOf(`a`)
+      for (let i = 0; !held.some((h) => h.call === `a`); i++) {
+        if (i > 1000) throw new Error(`call a never handed a batch`)
+        await turn()
+      }
+      const b = callOf(`b`)
+      await drain([a, b])
+      got = [await a, await b]
     } else {
       const a = callOf(`a`)
       await drain([a])
@@ -253,7 +314,7 @@ function check(_p: Plan, trace: ReadonlyArray<Observation>, o: Owed) {
       o.foreignReads,
     ) ??
     differs(`verdict`, `concurrent`, seen(trace, `verdict`), o.verdict) ??
-    differs(`missing`, `concurrent`, seen(trace, `missing`), { a: 0, b: 0 }) ??
+    differs(`missing`, `concurrent`, seen(trace, `missing`), o.missing) ??
     differs(`rerun`, `concurrent`, seen(trace, `rerun`), o.rerun) ??
     pass
   )
@@ -265,18 +326,20 @@ const STATE = {
   together: `two calls at once`,
   after: `one call after the other`,
   manyBatches: `two calls at once, each with more batches than lanes`,
+  failedDuring: `a call that starts while another's failing batch has written its answer`,
 } as const
 
 function entered(p: Plan): Array<string> {
   const out: Array<string> = []
   if (p.start === `together`) out.push(STATE.together)
-  else out.push(STATE.after)
+  if (p.start === `after`) out.push(STATE.after)
   if (
     p.start === `together` &&
     p.a.length > p.batchSize * p.parallel &&
     p.b.length > p.batchSize * p.parallel
   )
     out.push(STATE.manyBatches)
+  if (p.start === `during` && p.fail) out.push(STATE.failedDuring)
   return out
 }
 
@@ -290,6 +353,11 @@ const CONSTRUCTED: Array<ConstructedHistory<Plan>> = [
     name: STATE.after,
     enters: [STATE.after],
     build: (g): Plan => ({ ...g, start: `after` }),
+  },
+  {
+    name: STATE.failedDuring,
+    enters: [STATE.failedDuring],
+    build: (g): Plan => ({ ...g, start: `during`, fail: true }),
   },
   {
     name: STATE.manyBatches,
