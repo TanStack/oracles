@@ -1450,6 +1450,15 @@ export default async (env) => {
         // A cut-off copy may still be appending its closing row, so the last
         // fragment is dropped (issue #83).
         const rows = rowsOf(true)
+        // A count or state cut names the test it ended (`spunBy`): a failing
+        // law's cut blocks the mutant, whatever a later copy would kill (lawCut).
+        const cutBuiltIn =
+          cutCause === `backstop`
+            ? undefined
+            : cutVerdicts(
+                cutRows.get(copies[current]),
+                keyFor(copies[current], items[current].file),
+              )
         return {
           units: items.slice(0, current).map((item, i) => {
             if (!closed.has(copies[i])) return undefined
@@ -1508,14 +1517,9 @@ export default async (env) => {
           earlyVerdicts: earlyVerdictsOf(capture, (row) =>
             posix(row.key ?? ``).startsWith(`${copies[current]} > `),
           ),
-          ...(cutCause === `backstop`
-            ? {}
-            : {
-                builtIn: cutVerdicts(
-                  cutRows.get(copies[current]),
-                  keyFor(copies[current], items[current].file),
-                ),
-              }),
+          ...(cutBuiltIn
+            ? { builtIn: cutBuiltIn, spunBy: cutBuiltIn[0].key }
+            : {}),
           cutMs,
         }
       }
@@ -2119,7 +2123,9 @@ export default async (env) => {
             seconds: hung.limitMs / 1000,
             cause: batch.cause,
             earlyVerdicts: batch.earlyVerdicts,
-            ...(batch.builtIn ? { builtIn: batch.builtIn } : {}),
+            ...(batch.builtIn
+              ? { builtIn: batch.builtIn, spunBy: batch.spunBy }
+              : {}),
           },
           batch.inputs[batch.timedOutAt],
         )
@@ -2510,12 +2516,13 @@ export default async (env) => {
       !u.builtIn?.every((v) => !v.clocked && baseline.work.has(v.key))
         ? { ...u, builtIn: undefined }
         : u
-    // A count cut that a failing law's spin caused (C 2026-11-23, "Count-cut
-    // label precedence", step 1): the mutant is blocked by that law, whatever
-    // a later copy would kill, and so no later copy runs (step 3 never sees it).
+    // A count or state cut that a failing law caused, a spin or no progress (C
+    // 2026-11-23, "Count-cut label precedence", step 1; C 2026-11-24, "Every
+    // built-in cut by an excluded test ends the copy as a gap"): the mutant is
+    // blocked by that law, whatever a later copy would kill, and so no later
+    // copy runs (step 3 never sees it).
     const failingLaws = new Set([...first.failing.values()].flat())
-    const lawCut = (u) =>
-      u?.timedOut && u.cause === `spin` && failingLaws.has(u.spunBy)
+    const lawCut = (u) => u?.timedOut && failingLaws.has(u.spunBy)
     const changesNothing = (mutant, targets) =>
       targets.oracleTargets.every(
         (file) =>

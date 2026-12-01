@@ -1314,6 +1314,13 @@ const drawn = fc.record({
   // a gap (the maintainer's decision "An excluded test still runs",
   // 2026-11-23). Drawn last (the generator rule).
   failingLawSpins: fc.boolean(),
+  // Whether a failing law that calls production once hangs where its output
+  // differs, with no timer, so its copy is idle and cut as no progress
+  // (`failingLawHangs`, constructed only: a constant, so no draw moves). The
+  // cut is the failing law's built-in cut, so it blocks the mutant by that
+  // law, never a kill (C 2026-11-24, "Every built-in cut by an excluded test
+  // ends the copy as a gap": blocked by a failing law that caused it).
+  failingLawHangs: fc.constant(false),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1412,6 +1419,8 @@ const constructedNeutral = {
   slowStart: false,
   holdOverlap: false,
   shortWait: false,
+  // A failing law that hangs where its output differs (constructed only).
+  failingLawHangs: false,
 }
 // A drawn history never switches a test-only hook either (randomness wins,
 // 2026-11-16; v21.2 I16). Two steps arm a daemon pause: `dieMidCheck` holds
@@ -3710,6 +3719,7 @@ function resolveHistory(history) {
     failingLawCalls: history.failingLawCalls ?? `none`,
     failingLawHook: history.failingLawHook ?? `none`,
     failingLawSpins: history.failingLawSpins === true,
+    failingLawHangs: history.failingLawHangs === true,
     ordinary: history.ordinary === true,
     // The batch whose run rejects (a test-only fault; 0 is none).
     rejectBatch: history.rejectBatch ?? 0,
@@ -5269,9 +5279,10 @@ function judge(
   // earlier verdicts. A kill in another file still decides (a kill outranks
   // a timeout); failing that, the mutant is a timeout.
   // A failing law runs too, though it judges nothing (`lawSpins`, the files
-  // whose failing law spins under the mutant, its spin's work, and where it
-  // sits). Its spin cuts its file's copy only when that work passes the
-  // copy's call budget (G6). At the start of its file the cut ends the file's
+  // whose failing law spins or hangs under the mutant, its spin's work, and
+  // where it sits). Its spin cuts its file's copy only when that work passes
+  // the copy's call budget (G6); a hang cuts it at once, as no progress
+  // (C 2026-11-24). At the start of its file the cut ends the file's
   // run before any test judges; at the end it does unless a test before it
   // killed or hung. A count cut a failing law causes blocks the mutant by that
   // law (register C 2026-11-23, "A count cut caused by a failing law is blocked
@@ -5310,7 +5321,8 @@ function judge(
     Math.max(0, ...runs.filter((r) => r.t.file === file).map((r) => r.before))
   const callBudgetOf = (file) => Math.max(CALL_FLOOR, 100 * mostBefore(file))
   const lawCuts = (file) =>
-    lawSpins.has(file) && lawSpins.get(file).work > callBudgetOf(file)
+    lawSpins.has(file) &&
+    (lawSpins.get(file).hang || lawSpins.get(file).work > callBudgetOf(file))
   const unmutated = files.reduce((sum, file) => sum + mostBefore(file), 0)
   const workBudget = Math.max(WORK_FLOOR, 10 * unmutated)
   const counted = new Set()
@@ -5902,18 +5914,21 @@ function model(plan) {
     if (lawTarget === undefined || !lawReached.has(site.id)) return new Map()
     const base = interpret(plan, lawTarget, 7, sites)
     const mutated = interpret(plan, lawTarget, 7, sites, { site: site.id })
-    const spins =
-      mutated.spun ||
-      (plan.failingLawSpins &&
-        plan.failingLawCalls === `once` &&
-        !mutated.threw &&
-        mutated.trace.join() !== base.trace.join())
+    const changed =
+      plan.failingLawCalls === `once` &&
+      !mutated.threw &&
+      mutated.trace.join() !== base.trace.join()
+    const spins = mutated.spun || (plan.failingLawSpins && changed)
+    // A failing law that hangs where its output differs is idle, with no timer,
+    // and is cut as no progress (`hang`): a built-in cut that the failing law
+    // caused, which blocks the mutant (C 2026-11-24).
+    const hang = plan.failingLawHangs && changed
     const work = mutated.spun ? Infinity : SPIN_BOUND * mutated.work
     return new Map(
-      spins
+      spins || hang
         ? [...owners(site.fnId)]
             .filter((file) => holdsFailingLaw(plan, file) && runsTests(file))
-            .map((file) => [file, { at: plan.failingLawAt, work }])
+            .map((file) => [file, { at: plan.failingLawAt, work, hang }])
         : [],
     )
   }
@@ -6771,17 +6786,23 @@ function failingLawLines(plan, file) {
         ? [
             `  for (let i = 0; i < ${LAW_HEAVY_CALLS}; i += 1) ${callFor(target)}(7, [])`,
           ]
-        : plan.failingLawSpins
+        : plan.failingLawHangs
           ? [
-              `  for (let i = 0; i < ${SPIN_BOUND}; i += 1) {`,
-              `    const out: Array<string> = []`,
-              `    ${callFor(target)}(7, out)`,
-              `    if (JSON.stringify(out) === ${JSON.stringify(JSON.stringify(interpret(plan, target, 7, sitesOf(plan)).trace))}) break`,
-              `  }`,
+              `  const out: Array<string> = []`,
+              `  ${callFor(target)}(7, out)`,
+              `  if (JSON.stringify(out) !== ${JSON.stringify(JSON.stringify(interpret(plan, target, 7, sitesOf(plan)).trace))}) await new Promise(() => {})`,
             ]
-          : [`  ${callFor(target)}(7, [])`]
+          : plan.failingLawSpins
+            ? [
+                `  for (let i = 0; i < ${SPIN_BOUND}; i += 1) {`,
+                `    const out: Array<string> = []`,
+                `    ${callFor(target)}(7, out)`,
+                `    if (JSON.stringify(out) === ${JSON.stringify(JSON.stringify(interpret(plan, target, 7, sitesOf(plan)).trace))}) break`,
+                `  }`,
+              ]
+            : [`  ${callFor(target)}(7, [])`]
   const law = [
-    `test('${FAILING_LAW}', () => {`,
+    `test('${FAILING_LAW}', ${plan.failingLawHangs ? `async ` : ``}() => {`,
     `  g.__oracleRoute?.('fixed seed')`,
     ...calls,
     ...(plan.failingLawHook === `none`
