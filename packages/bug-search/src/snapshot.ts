@@ -4,7 +4,8 @@
  * and runs the manifest's setup commands inside the snapshot. A marker beside
  * the snapshot (`snap.done.json`) records a finished setup, so a snapshot
  * whose setup failed is never mistaken for a good one. A manifest with live
- * fixes also gets its `live` branch built in the clone, on every run.
+ * fixes also gets its live chain built in the clone (`refs/bug-search/live`),
+ * on every run; a manifest without them has that ref removed.
  *
  * Each setup command has a time limit (setup.ts: the manifest's
  * `setupTimeoutSec`, BUG_SEARCH_SETUP_TIMEOUT_SEC, or 900 seconds); a
@@ -27,7 +28,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { archiveInto, git } from './git.ts'
-import { buildLive } from './live.ts'
+import { buildLive, clearLive } from './live.ts'
 import { runCapture } from './proc.ts'
 import {
   pnpmHangWarning,
@@ -176,7 +177,7 @@ async function snapshotLocked(
   if (repo.live) {
     await need(repo.live.base, `live base`)
     await buildLive(p.full, repo.live)
-  }
+  } else await clearLive(p.full)
 
   if (existsSync(p.snap)) {
     if (same && !o.force) {

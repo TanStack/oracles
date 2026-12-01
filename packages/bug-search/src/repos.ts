@@ -42,7 +42,7 @@ export interface Repo {
   setupTimeoutSec?: number
   /**
    * Fixes written for bugs still present upstream, applied by the snapshot
-   * step as commits on the full clone's `live` branch (see live.ts).
+   * step as commits in the full clone's live ref (see live.ts).
    */
   live?: LiveFixes
 }
@@ -152,6 +152,8 @@ function parseManifest(raw: unknown, where: string): Manifest {
     const base = str(where, l, `base`)
     if (!/^[0-9a-f]{40}$/.test(base))
       fail(where, `"live" base must be a full 40-character sha`)
+    // The table lists `fixes` with `base`: a live without it is a wrong shape, not an empty chain.
+    if (l.fixes === undefined) fail(where, `"live" has no field "fixes"`)
     const fixes = strArray(where, l, `fixes`)
     for (const id of fixes)
       if (!/^[A-Z]\d+$/.test(id))
@@ -215,7 +217,8 @@ function loadOne(
     base: m.live.base,
     patches: m.live.fixes.map((id) => {
       const patch = join(keys, `live`, `${id}.patch`)
-      if (!existsSync(patch)) fail(patch, `live fix ${id} has no patch file`)
+      if (statSync(patch, { throwIfNoEntry: false })?.isFile() !== true)
+        fail(patch, `live fix ${id} has no patch file`)
       return { id, file: patch }
     }),
   }

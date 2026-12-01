@@ -104,8 +104,8 @@ interface Edit {
 }
 interface Live {
   fixes: Array<string>
-  /** Whether each fix's patch exists; a missing one fails its repo. */
-  present: Array<boolean>
+  /** Whether each fix's patch is a file (true), missing (false), or a folder at its path (`folder`); only a file loads. */
+  present: Array<boolean | `folder`>
 }
 interface Folder {
   folder: string
@@ -278,7 +278,7 @@ const seen = (trace: ReadonlyArray<Observation>, c: string) =>
 function failureOf(f: Folder): { field: string; patch: boolean } | undefined {
   if (f.edit && !editOk(f.folder, f.edit))
     return { field: f.edit.field, patch: false }
-  const fix = f.live?.fixes.find((_, i) => !f.live!.present[i])
+  const fix = f.live?.fixes.find((_, i) => f.live!.present[i] !== true)
   return fix === undefined ? undefined : { field: fix, patch: true }
 }
 
@@ -409,8 +409,15 @@ function driveBench(
 
 /** A folder's live patches: every listed fix, except the ones the plan marks missing. */
 function writePatches(keysDir: string, f: Folder, m: Record<string, unknown>) {
+  if (f.live)
+    f.live.fixes.forEach((id, i) => {
+      if (f.live!.present[i] === `folder`)
+        mkdirSync(join(keysDir, f.folder, `live`, `${id}.patch`), {
+          recursive: true,
+        })
+    })
   const live = f.live
-    ? f.live.fixes.filter((_, i) => f.live!.present[i])
+    ? f.live.fixes.filter((_, i) => f.live!.present[i] === true)
     : Array.isArray((m.live as { fixes?: unknown } | undefined)?.fixes)
       ? ((m.live as { fixes: Array<unknown> }).fixes.filter(
           (x) => typeof x === `string` && KEY_ID.test(x),
@@ -453,7 +460,8 @@ const valueArb: fc.Arbitrary<unknown> = fc.oneof(
       fixes: fc.array(fc.constantFrom(`N14`, `n14`), { maxLength: 2 }),
       extra: fc.boolean(),
     },
-    { requiredKeys: [`base`, `fixes`] },
+    // `fixes` may be missing: the table lists it, so a live without it fails.
+    { requiredKeys: [`base`] },
   ),
   fc.string({ maxLength: 6 }),
 )
@@ -473,7 +481,10 @@ const liveArb: fc.Arbitrary<Live> = fc.record({
     minLength: 1,
     maxLength: 2,
   }),
-  present: fc.array(fc.boolean(), { minLength: 2, maxLength: 2 }),
+  present: fc.array(fc.oneof(fc.boolean(), fc.constant<`folder`>(`folder`)), {
+    minLength: 2,
+    maxLength: 2,
+  }),
 })
 const rawArb: fc.Arbitrary<string | null> = fc.oneof(
   fc.constant<string | null>(null),
@@ -573,6 +584,7 @@ const manifestStates = [
   `a setupTimeoutSec that is not a number`,
   `a setupTimeoutSec that is zero`,
   `a setupTimeoutSec that is infinite`,
+  `a live without fixes`,
 ]
 const manifestConstructed = [
   constructedOne(manifestStates[0]!, folder(`alpha`, null)),
@@ -623,10 +635,18 @@ const manifestConstructed = [
     manifestStates[20]!,
     folder(`alpha`, { field: `setupTimeoutSec`, value: { kind: `infinity` } }),
   ),
+  constructedOne(
+    manifestStates[21]!,
+    folder(`alpha`, edit(`live`, { base: CUTOFF })),
+  ),
 ]
-/** The value an edit writes into its field, or undefined when it deletes the field. */
-const valueOf = (f: Folder): unknown =>
-  f.edit && f.edit.value.kind === `value` ? f.edit.value.value : undefined
+/** The edit the driver writes: none when a text written by hand replaces the manifest. */
+const editOf = (f: Folder): Edit | null => (f.rawText === null ? f.edit : null)
+/** The value an edit writes into its field, or undefined when it deletes the field (or writes none). */
+const valueOf = (f: Folder): unknown => {
+  const e = editOf(f)
+  return e && e.value.kind === `value` ? e.value.value : undefined
+}
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === `object` && v !== null && !Array.isArray(v)
 
@@ -635,37 +655,43 @@ const manifestEnters: Array<[string, (f: Folder) => boolean]> = [
   [manifestStates[0]!, (f) => failureOf(f) === undefined && f.rawText === null],
   [
     manifestStates[1]!,
-    (f) => f.edit?.field === `cutoff` && failureOf(f)?.field === `cutoff`,
+    (f) => editOf(f)?.field === `cutoff` && failureOf(f)?.field === `cutoff`,
   ],
   [
     manifestStates[2]!,
-    (f) => f.edit?.field === `split` && failureOf(f)?.field === `split`,
+    (f) => editOf(f)?.field === `split` && failureOf(f)?.field === `split`,
   ],
   [
     manifestStates[3]!,
-    (f) => f.edit?.field === `name` && failureOf(f)?.field === `name`,
+    (f) => editOf(f)?.field === `name` && failureOf(f)?.field === `name`,
   ],
+  // A live with fixes that loads: the driver wrote its patches.
   [
     manifestStates[4]!,
-    (f) => f.edit?.field === `live` && failureOf(f) === undefined,
+    (f) =>
+      editOf(f)?.field === `live` &&
+      failureOf(f) === undefined &&
+      isObject(valueOf(f)) &&
+      Array.isArray((valueOf(f) as { fixes?: unknown }).fixes) &&
+      (valueOf(f) as { fixes: Array<unknown> }).fixes.length > 0,
   ],
   [manifestStates[5]!, (f) => f.rawText === `null`],
   [manifestStates[6]!, (f) => f.rawText === `{`],
   [
     manifestStates[7]!,
-    (f) => f.edit?.field === `live` && Array.isArray(valueOf(f)),
+    (f) => editOf(f)?.field === `live` && Array.isArray(valueOf(f)),
   ],
   [
     manifestStates[8]!,
     (f) =>
-      f.edit?.field === `live` &&
+      editOf(f)?.field === `live` &&
       isObject(valueOf(f)) &&
       (valueOf(f) as { base?: unknown }).base === `x`,
   ],
   [
     manifestStates[9]!,
     (f) =>
-      f.edit?.field === `live` &&
+      editOf(f)?.field === `live` &&
       isObject(valueOf(f)) &&
       JSON.stringify((valueOf(f) as { fixes?: unknown }).fixes) ===
         `["N14","N14"]`,
@@ -673,41 +699,44 @@ const manifestEnters: Array<[string, (f: Folder) => boolean]> = [
   [
     manifestStates[10]!,
     (f) =>
-      f.edit?.field === `live` &&
+      editOf(f)?.field === `live` &&
       isObject(valueOf(f)) &&
       JSON.stringify((valueOf(f) as { fixes?: unknown }).fixes) === `["n14"]`,
   ],
   [
     manifestStates[11]!,
     (f) =>
-      f.edit?.field === `live` &&
+      editOf(f)?.field === `live` &&
       isObject(valueOf(f)) &&
       `extra` in (valueOf(f) as object),
   ],
   [
     manifestStates[12]!,
-    (f) => f.edit?.field === `weak` && failureOf(f)?.field === `weak`,
+    (f) => editOf(f)?.field === `weak` && failureOf(f)?.field === `weak`,
   ],
   [
     manifestStates[13]!,
-    (f) => f.edit?.field === `setup` && typeof valueOf(f) === `string`,
+    (f) => editOf(f)?.field === `setup` && typeof valueOf(f) === `string`,
   ],
   [
     manifestStates[14]!,
     (f) =>
-      f.edit?.field === `setup` &&
+      editOf(f)?.field === `setup` &&
       Array.isArray(valueOf(f)) &&
       (valueOf(f) as Array<unknown>).some((x) => typeof x !== `string`),
   ],
   [
     manifestStates[15]!,
-    (f) => f.edit?.field === `setup` && valueOf(f) === null,
+    (f) => editOf(f)?.field === `setup` && valueOf(f) === null,
   ],
-  [manifestStates[16]!, (f) => f.edit?.field === `live` && valueOf(f) === null],
+  [
+    manifestStates[16]!,
+    (f) => editOf(f)?.field === `live` && valueOf(f) === null,
+  ],
   [
     manifestStates[17]!,
     (f) =>
-      f.edit?.field === `weak` &&
+      editOf(f)?.field === `weak` &&
       failureOf(f) === undefined &&
       Array.isArray(valueOf(f)) &&
       (valueOf(f) as Array<unknown>).length > 0,
@@ -715,16 +744,24 @@ const manifestEnters: Array<[string, (f: Folder) => boolean]> = [
   [
     manifestStates[18]!,
     (f) =>
-      f.edit?.field === `setupTimeoutSec` && typeof valueOf(f) === `string`,
+      editOf(f)?.field === `setupTimeoutSec` && typeof valueOf(f) === `string`,
   ],
   [
     manifestStates[19]!,
-    (f) => f.edit?.field === `setupTimeoutSec` && valueOf(f) === 0,
+    (f) => editOf(f)?.field === `setupTimeoutSec` && valueOf(f) === 0,
   ],
   [
     manifestStates[20]!,
     (f) =>
-      f.edit?.field === `setupTimeoutSec` && f.edit.value.kind === `infinity`,
+      editOf(f)?.field === `setupTimeoutSec` &&
+      editOf(f)!.value.kind === `infinity`,
+  ],
+  [
+    manifestStates[21]!,
+    (f) =>
+      editOf(f)?.field === `live` &&
+      isObject(valueOf(f)) &&
+      !(`fixes` in (valueOf(f) as object)),
   ],
 ]
 const manifestReached = (p: Plan) =>
@@ -748,6 +785,7 @@ const unknownReached = (p: Plan) =>
 const benchStates = [
   `a missing live patch beside a good repo`,
   `a bad manifest beside a good repo`,
+  `a folder at a live patch's path`,
 ]
 const benchConstructed = [
   {
@@ -768,6 +806,15 @@ const benchConstructed = [
         folder(`beta`, null),
       ]),
   },
+  {
+    name: benchStates[2]!,
+    enters: [benchStates[0]!, benchStates[2]!],
+    build: (): Plan =>
+      plan([
+        folder(`alpha`, null, { fixes: [`N14`], present: [`folder`, true] }),
+        folder(`beta`, null),
+      ]),
+  },
 ]
 const benchReached = (p: Plan) => {
   const good = p.folders.some((f) => failureOf(f) === undefined)
@@ -776,6 +823,8 @@ const benchReached = (p: Plan) => {
     states.push(benchStates[0]!)
   if (good && p.folders.some((f) => failureOf(f) && !failureOf(f)?.patch))
     states.push(benchStates[1]!)
+  if (p.folders.some((f) => f.live?.present.includes(`folder`)))
+    states.push(benchStates[2]!)
   return states
 }
 

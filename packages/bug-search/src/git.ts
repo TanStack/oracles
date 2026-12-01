@@ -19,7 +19,7 @@ async function must(what: string, run: Promise<RunResult>): Promise<string> {
 /**
  * `git rev-list --topo-order --reverse HEAD [--remotes=origin] [live]`: every
  * commit, oldest first, with origin's branches when `remotes` is set, and the
- * live fix commits when the clone has a `live` branch.
+ * live fix commits when the clone has the live ref (`refs/bug-search/live`).
  */
 export async function revList(
   full: string,

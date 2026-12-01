@@ -1,6 +1,6 @@
 /**
  * This oracle owns the live fixes' chain: `buildLive` applies a manifest's
- * patches as commits on the clone's `live` branch, each on the commit before,
+ * patches as commits in the clone's ref `refs/bug-search/live`, each on the commit before,
  * with fixed identity and date, so that a commit's sha depends only on the
  * base, the patches and their order. It owns `src/live.ts#buildLive`.
  *
@@ -19,10 +19,12 @@
  * the working directory of git instead of the caller's.
  *
  * Laws. For every live-fix list, fix k applies on fix k−1 with the base first,
- * and the live branch names the last commit (chain). With identity and date
+ * and the ref `refs/bug-search/live` names the last commit, never a branch of
+ * the clone; a manifest that drops its live fixes leaves no ref after its next
+ * snapshot (chain). With identity and date
  * fixed, the commit shas depend only on the base, the patches and their order,
- * whatever the form of the patch paths and whatever the environment and global
- * git config say, and a prefix of the list gives the prefix's shas; every
+ * whatever the form of the patch paths and whatever the environment, the global
+ * config and the clone's own git config say, and a prefix of the list gives the prefix's shas; every
  * commit carries the fixed identity and message (shas). A patch that does not
  * apply fails the build, and the error names the patch (patch). The build's
  * scratch folder lies under the cache and not in the temporary directory
@@ -60,10 +62,13 @@ import { homedir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import { revList } from '../../src/git.ts'
-import { LIVE_REF, buildLive } from '../../src/live.ts'
+import { buildLive } from '../../src/live.ts'
 import { snapshotRepo } from '../../src/snapshot.ts'
 import type { LivePatch } from '../../src/live.ts'
 import type { Repo } from '../../src/repos.ts'
+
+/** Where the chain lives: a ref of the benchmark's own, never a branch of the clone. */
+const LIVE_REF = `refs/bug-search/live`
 
 const SCRATCH =
   process.env.BUG_SEARCH_ORACLE_SCRATCH ??
@@ -103,8 +108,13 @@ interface Fix {
   id: string
   /** `a` appends to src/a.txt (present in the base); `b` appends to src/b.txt, which the first `b` fix creates. */
   file: `a` | `b`
-  /** The patch is written with a context line that does not exist, so it does not apply. */
-  broken?: true
+  /**
+   * The patch does not apply: a context line that does not exist, or (`whitespace`) one that differs from the file
+   * only in the amount of whitespace inside it, which only a config that ignores whitespace changes would let match.
+   */
+  broken?: true | `whitespace`
+  /** The fix's line ends in two spaces: a whitespace policy that "fixes" it would change the blob. */
+  trailing?: true
 }
 interface Hist {
   name: string
@@ -113,10 +123,16 @@ interface Hist {
   polluted?: true
   /** Build through the snapshot command, from a manifest repo with these live fixes, instead of calling buildLive. */
   viaSnapshot?: true
+  /** The full build runs with the clone's own config set (CLONE_CONFIG). */
+  cloneConfig?: true
+  /** After the snapshot command built the chain, it runs again on a manifest with no live fixes. */
+  dropped?: true
   state: Array<string>
 }
 
 const FILE = { a: `src/a.txt`, b: `src/b.txt` } as const
+/** The line a fix appends. */
+const lineOf = (f: Fix) => `fix ${f.id}${f.trailing ? `  ` : ``}`
 
 const histories: Array<Hist> = [
   {
@@ -132,7 +148,7 @@ const histories: Array<Hist> = [
     name: `a chain in relative paths and a polluted environment`,
     fixes: [
       { id: `N1`, file: `a` },
-      { id: `N2`, file: `b` },
+      { id: `N2`, file: `b`, trailing: true },
     ],
     polluted: true,
     state: [`a relative patch path`, `a polluted environment`],
@@ -152,7 +168,18 @@ const histories: Array<Hist> = [
     viaSnapshot: true,
     state: [`the snapshot command`],
   },
-  // No fixes: nothing is built, and no live branch is set.
+  // The manifest drops its live fixes: the next snapshot leaves no chain for the scorer to list.
+  {
+    name: `a snapshot after the manifest dropped its live fixes`,
+    fixes: [
+      { id: `N1`, file: `a` },
+      { id: `N2`, file: `b` },
+    ],
+    viaSnapshot: true,
+    dropped: true,
+    state: [`the snapshot command`, `dropped live fixes`],
+  },
+  // No fixes: nothing is built, and no live ref is set.
   { name: `an empty list`, fixes: [], state: [`an empty list`] },
   {
     name: `a patch that does not apply`,
@@ -162,6 +189,15 @@ const histories: Array<Hist> = [
       { id: `N3`, file: `b` },
     ],
     state: [`a patch that does not apply`],
+  },
+  {
+    name: `a context line that differs only in whitespace, under the clone's config`,
+    fixes: [
+      { id: `N1`, file: `a` },
+      { id: `N2`, file: `a`, broken: `whitespace` },
+    ],
+    cloneConfig: true,
+    state: [`a patch that does not apply`, `the clone's own config`],
   },
   {
     name: `two fixes on one file, then one on the other`,
@@ -230,14 +266,20 @@ function makeChain(
   const patches = new Map<string, string>()
   for (const f of fixes) {
     mkdirSync(join(work, `src`), { recursive: true })
-    appendFileSync(join(work, FILE[f.file]), `fix ${f.id}\n`)
+    appendFileSync(join(work, FILE[f.file]), `${lineOf(f)}\n`)
     git(work, [`add`, `-A`])
     let text = gitRaw(work, [`diff`, `--cached`, `HEAD`])
     git(work, [`commit`, `-q`, `-m`, f.id])
     if (f.broken) {
       const context = text.match(/^ .*$/m)
       if (!context) throw new Error(`no context line to break in ${f.id}`)
-      text = text.replace(context[0], ` no such line`)
+      text = text.replace(
+        context[0],
+        // An inner space doubled: git refuses it, unless a config ignores changes in whitespace.
+        f.broken === `whitespace`
+          ? context[0].replace(/(\S) /, `$1  `)
+          : ` no such line`,
+      )
     }
     const file = join(dir, `${f.id}.patch`)
     writeFileSync(file, text)
@@ -274,7 +316,16 @@ interface Observed {
   gitSaid: string
   /** The clone's commits, as revList lists them, or its error. */
   listed: Array<string> | { threw: string }
+  /** Whether the clone has a local branch `live`: the chain never lives there. */
+  branch: boolean
 }
+
+/** The clone's own config in the polluted build. */
+const CLONE_CONFIG = [
+  [`apply.whitespace`, `fix`],
+  [`apply.ignoreWhitespace`, `change`],
+  [`i18n.commitEncoding`, `ISO-8859-1`],
+] as const
 
 const restore = (key: string, value: string | undefined) => {
   if (value === undefined) delete process.env[key]
@@ -289,13 +340,23 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
   const tmpMissing = Boolean(parts.scratch)
   mkdirSync(SCRATCH, { recursive: true })
   const root = mkdtempSync(join(SCRATCH, `live-`))
-  const env = {
-    PATH: process.env.PATH,
-    TMPDIR: process.env.TMPDIR,
-    HOME: process.env.HOME,
-    GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME,
-    GIT_AUTHOR_DATE: process.env.GIT_AUTHOR_DATE,
-  }
+  // Every variable the scenario sets, as the caller had it: each is restored when the scenario ends.
+  const SET = [
+    `PATH`,
+    `TMPDIR`,
+    `HOME`,
+    `GIT_AUTHOR_NAME`,
+    `GIT_AUTHOR_DATE`,
+    `GIT_CONFIG_COUNT`,
+    `GIT_CONFIG_KEY_0`,
+    `GIT_CONFIG_VALUE_0`,
+    `LIVE_ORACLE_LOG`,
+    `LIVE_ORACLE_GIT`,
+  ] as const
+  const env = Object.fromEntries(SET.map((k) => [k, process.env[k]])) as Record<
+    (typeof SET)[number],
+    string | undefined
+  >
   try {
     const { up, base, patches } = chainOf(h.fixes)
     const cache = join(root, `cache`)
@@ -313,11 +374,14 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
         encoding: `utf8`,
       }).trim()
       const shim = join(bin, `git`)
+      // The log and the real git are given by the environment, so no path is quoted inside the script.
       writeFileSync(
         shim,
-        `#!/bin/sh\nif [ -n "$GIT_INDEX_FILE" ]; then printf '%s\\n' "$GIT_INDEX_FILE" >> '${log}'; fi\nexec '${real}' "$@"\n`,
+        `#!/bin/sh\nif [ -n "$GIT_INDEX_FILE" ]; then printf '%s\\n' "$GIT_INDEX_FILE" >> "$LIVE_ORACLE_LOG"; fi\nexec "$LIVE_ORACLE_GIT" "$@"\n`,
       )
       chmodSync(shim, 0o755)
+      process.env.LIVE_ORACLE_LOG = log
+      process.env.LIVE_ORACLE_GIT = real
       process.env.PATH = `${bin}:${env.PATH}`
     }
     const tmp = join(root, `tmp`)
@@ -352,10 +416,13 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
         process.env.GIT_CONFIG_COUNT = `1`
         process.env.GIT_CONFIG_KEY_0 = `i18n.commitEncoding`
         process.env.GIT_CONFIG_VALUE_0 = `ISO-8859-1`
+        // The clone's own config: a whitespace policy that rewrites a trailing-space line, a looser match, and
+        // another commit encoding; each would change a sha.
+        for (const [k, v] of CLONE_CONFIG) git(full, [`config`, k, v])
       }
       try {
         await buildLive(full, { base, patches: patchList })
-        // The chain the build left: the live branch's commits after the base.
+        // The chain the build left: the live ref's commits after the base.
         return patchList.length
           ? git(full, [`rev-list`, `--reverse`, `${base}..${LIVE_REF}`])
               .split(`\n`)
@@ -364,18 +431,27 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
       } catch (e) {
         return { threw: (e as Error).message }
       } finally {
-        restore(`HOME`, env.HOME)
-        restore(`GIT_AUTHOR_NAME`, env.GIT_AUTHOR_NAME)
-        restore(`GIT_AUTHOR_DATE`, env.GIT_AUTHOR_DATE)
         for (const k of [
+          `HOME`,
+          `GIT_AUTHOR_NAME`,
+          `GIT_AUTHOR_DATE`,
           `GIT_CONFIG_COUNT`,
           `GIT_CONFIG_KEY_0`,
           `GIT_CONFIG_VALUE_0`,
-        ])
-          delete process.env[k]
+        ] as const)
+          restore(k, env[k])
+        if (polluted)
+          for (const [k] of CLONE_CONFIG) git(full, [`config`, `--unset`, k])
       }
     }
 
+    const refOf = (): string | null => {
+      try {
+        return git(full, [`rev-parse`, `--verify`, `--quiet`, LIVE_REF])
+      } catch {
+        return null
+      }
+    }
     const full0 = h.viaSnapshot
       ? await (async () => {
           const repo: Repo = {
@@ -399,14 +475,33 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
           }
           try {
             await snapshotRepo(repo, { cache, log: () => {} })
-            return git(full, [`rev-list`, `--reverse`, `${base}..${LIVE_REF}`])
+            const chain = git(full, [
+              `rev-list`,
+              `--reverse`,
+              `${base}..${LIVE_REF}`,
+            ])
               .split(`\n`)
               .filter(Boolean)
+            // The same manifest with no live fixes: the snapshot is up to date, and the chain must go (ref and listed,
+            // read after this, show the clone as the scorer then sees it).
+            if (h.dropped) {
+              const { live: _gone, ...without } = repo
+              await snapshotRepo(without, { cache, log: () => {} })
+            }
+            return chain
           } catch (e) {
             return { threw: (e as Error).message }
           }
         })()
-      : await build(list(false), false)
+      : await (async () => {
+          if (!h.cloneConfig) return build(list(false), false)
+          for (const [k, v] of CLONE_CONFIG) git(full, [`config`, k, v])
+          try {
+            return await build(list(false), false)
+          } finally {
+            for (const [k] of CLONE_CONFIG) git(full, [`config`, `--unset`, k])
+          }
+        })()
     // The clone's commits as the scorer lists them: the base, then the live chain.
     // A throw from revList is an observation the chain law rejects.
     const listed: Array<string> | { threw: string } = Array.isArray(full0)
@@ -415,8 +510,9 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
         }))
       : []
     const shas = Array.isArray(full0) ? full0 : []
+    // A commit past the list's fixes is recorded too, as `<extra>`: the chain law counts them.
     const commits: Array<Commit> = (parts.chain ? shas : []).map((sha, k) => ({
-      id: h.fixes[k]!.id,
+      id: h.fixes[k]?.id ?? `<extra>`,
       sha,
       parent: git(full, [`rev-parse`, `${sha}^`]),
       a: gitRaw(full, [`show`, `${sha}:${FILE.a}`]),
@@ -434,13 +530,10 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
         sha,
       ]),
     )
-    const ref = (() => {
-      try {
-        return git(full, [`rev-parse`, `--verify`, `--quiet`, LIVE_REF])
-      } catch {
-        return null
-      }
-    })()
+    const ref = refOf()
+    const branch =
+      git(full, [`for-each-ref`, `--format=%(refname)`, `refs/heads/live`]) !==
+      ``
     const runs: Record<string, Array<string> | { threw: string }> = {}
     if (parts.shas && h.polluted)
       runs[`polluted`] = await build(list(true), true)
@@ -487,13 +580,10 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
       scratchLeft,
       gitSaid,
       listed,
+      branch,
     }
   } finally {
-    restore(`PATH`, env.PATH)
-    restore(`TMPDIR`, env.TMPDIR)
-    restore(`HOME`, env.HOME)
-    restore(`GIT_AUTHOR_NAME`, env.GIT_AUTHOR_NAME)
-    restore(`GIT_AUTHOR_DATE`, env.GIT_AUTHOR_DATE)
+    for (const k of SET) restore(k, env[k])
     execFileSync(`chmod`, [`-R`, `u+w`, root])
     rmSync(root, { recursive: true, force: true })
   }
@@ -511,14 +601,12 @@ function expectedFiles(
 ): { a: string; b: string | null } {
   const upTo = fixes.slice(0, k + 1)
   const a =
-    [
-      `base a`,
-      ...upTo.filter((f) => f.file === `a`).map((f) => `fix ${f.id}`),
-    ].join(`\n`) + `\n`
+    [`base a`, ...upTo.filter((f) => f.file === `a`).map(lineOf)].join(`\n`) +
+    `\n`
   const bs = upTo.filter((f) => f.file === `b`)
   return {
     a,
-    b: bs.length ? bs.map((f) => `fix ${f.id}`).join(`\n`) + `\n` : null,
+    b: bs.length ? bs.map(lineOf).join(`\n`) + `\n` : null,
   }
 }
 
@@ -549,6 +637,7 @@ const observe_ = async (
     observe(`commits`, s.commits)
     observe(`ref`, s.ref)
     observe(`listed`, s.listed)
+    observe(`branch`, s.branch)
   }
   if (parts.shas) {
     observe(`identity`, s.identity)
@@ -588,8 +677,8 @@ const observe_ = async (
 oracleProperty({
   id: `bench-live.chain`,
   law: {
-    statement: `For every live-fix list, built by buildLive or by the snapshot command, fix k applies on fix k−1 with the base first, so each commit's parent is the commit before it and its files hold the base and the fixes up to it; the live branch names the last commit, and the clone's commits list the chain after the base.`,
-    authority: `PKG/docs/adding-a-benchmark.md, Live fixes, step 3 (the patches form a chain: the first applies on the base, and each later one on the result of the one before) and step 5 (the snapshot step applies them as commits on the local branch \`live\`).`,
+    statement: `For every live-fix list, built by buildLive or by the snapshot command, fix k applies on fix k−1 with the base first, so each commit's parent is the commit before it and its files hold the base and the fixes up to it; the ref refs/bug-search/live names the last commit (the clone gets no branch \`live\`), and the clone's commits list the chain after the base; once the manifest drops its live fixes, the next snapshot removes the ref, and the chain is no longer listed.`,
+    authority: `PKG/docs/adding-a-benchmark.md, Live fixes, step 3 (the patches form a chain: the first applies on the base, and each later one on the result of the one before) and step 5 (the snapshot step applies them as commits on the local branch \`live\`). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: the live chain lives in a benchmark-owned ref, refs/bug-search/live, not the local branch \`live\`; snapshot removes that ref when the manifest has no live fixes, so a dropped chain is never a fix candidate.`,
     limits: `Appends and creations of two files, lists of up to three fixes; a patch that does not apply is judged by bench-live.patch.`,
   },
   owns: [
@@ -604,6 +693,8 @@ oracleProperty({
     commits: h.fixes.some((f) => f.broken)
       ? null
       : h.fixes.map((f, k) => ({ id: f.id, files: expectedFiles(h.fixes, k) })),
+    // A manifest that dropped its fixes leaves no live ref, and the clone lists the base alone.
+    dropped: h.dropped === true,
   }),
   reached: (h) => h.state,
   driver: (h, observe) => observe_(h, { chain: true }, observe),
@@ -611,6 +702,14 @@ oracleProperty({
     if (exp.commits === null) return pass
     const base = seen(trace, `base`) as string
     const commits = (seen(trace, `commits`) as Array<Commit> | undefined) ?? []
+    const count = differs(
+      `commits`,
+      `chain`,
+      commits.length,
+      exp.commits.length,
+      `the chain does not have one commit per fix`,
+    )
+    if (count) return count
     for (const [k, want] of exp.commits.entries()) {
       const got = commits[k]
       const parent = k === 0 ? base : commits[k - 1]?.sha
@@ -628,15 +727,20 @@ oracleProperty({
         `ref`,
         `chain`,
         seen(trace, `ref`),
-        commits.length ? commits[commits.length - 1]!.sha : null,
+        commits.length && !exp.dropped
+          ? commits[commits.length - 1]!.sha
+          : null,
       ) ??
       differs(
         `listed`,
         `chain`,
         seen(trace, `listed`),
-        [base, ...commits.map((c) => c.sha)],
-        `the clone's commits do not list the live chain after the base`,
+        exp.dropped ? [base] : [base, ...commits.map((c) => c.sha)],
+        exp.dropped
+          ? `a chain the manifest dropped is still listed`
+          : `the clone's commits do not list the live chain after the base`,
       ) ??
+      differs(`branch`, `chain`, seen(trace, `branch`), false) ??
       pass
     )
   },
@@ -673,7 +777,7 @@ oracleProperty({
   law: {
     statement: `For every live-fix list, the commit shas depend only on the base, the patches and their order, with identity and date fixed: the same list gives the same shas with absolute or relative patch paths and under any environment or git config, a prefix of the list gives the prefix's shas, and every commit carries the fixed identity, date and message.`,
     authority: `PKG/docs/adding-a-benchmark.md, Live fixes, step 5 and its note: every live commit has the same author, committer and date (bug-search <bug-search@invalid>, 2026-11-14T00:00:00Z) and the message \`live fix <ID>\`, and no user or system git configuration takes part.`,
-    limits: `The polluted environment sets another author, another date and a global config that asks for a signature; the prefixes are the lists' own first fixes.`,
+    limits: `The polluted environment sets another author, another date, a global config that asks for a signature, and in the clone's own config a whitespace policy that rewrites a trailing-space line, a looser hunk match and another commit encoding; the prefixes are the lists' own first fixes.`,
   },
   owns: [`src/live.ts#buildLive`],
   histories: sourceOf(builds),

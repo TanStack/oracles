@@ -43,11 +43,20 @@ export function textLines(text: string): Array<string> {
  */
 export const PY_WS = `\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000`
 
-const stripRe = new RegExp(`^[${PY_WS}]+|[${PY_WS}]+$`, `g`)
+const wsChar = new RegExp(`^[${PY_WS}]$`)
 
-/** Python's `str.strip()` with no arguments. */
+/**
+ * Python's `str.strip()` with no arguments, in one pass from each end (a
+ * regular expression anchored at the end would retry every inner whitespace
+ * run, which is quadratic). Past either end `charAt` gives ``, which is not
+ * whitespace, so each scan stops there.
+ */
 export function pyStrip(s: string): string {
-  return s.replace(stripRe, ``)
+  let start = 0
+  while (wsChar.test(s.charAt(start))) start++
+  let end = s.length
+  while (wsChar.test(s.charAt(end - 1))) end--
+  return s.slice(start, end)
 }
 
 /** Python's `s[:n]` on a str: the first `n` code points. */

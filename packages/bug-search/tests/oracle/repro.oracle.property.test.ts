@@ -246,6 +246,15 @@ async function drive(
     if (s.exit === `hang` && threw === undefined)
       observe(`stopped`, await stopped(tree, started))
   } finally {
+    // The fixture's pids, also when the run passed its bound (then `stopped` never read them).
+    try {
+      const pids = JSON.parse(
+        readFileSync(join(dir, `tree`, `pids.json`), `utf8`),
+      ) as { self: number; child: number }
+      started.push(pids.self, pids.child)
+    } catch {
+      // The fixture recorded no pids.
+    }
     for (const pid of started)
       if (alive(pid)) {
         try {

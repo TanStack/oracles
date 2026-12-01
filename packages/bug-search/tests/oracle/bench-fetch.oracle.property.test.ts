@@ -1,7 +1,8 @@
 /**
  * This oracle owns which commits of a repo's clone a key's fix shas are found
  * in, as `verifyKey` reports them: HEAD's history first, and origin fetched
- * once when a key line names no commit there. It owns `src/key.ts#keyCommits`.
+ * once when a key line names no commit there, going on with the local history
+ * and a warning when the fetch fails. It owns `src/key.ts#keyCommits`.
  *
  * ```ts
  * verifyKey(repo) // → B1 OK: its fix is in HEAD's history, and nothing is fetched
@@ -40,9 +41,9 @@
  * HEAD's history, and none otherwise.
  *
  * Limits: one clone with one upstream; up to three key lines; the fix shas are
- * full shas; the live branch is bench-live's.
+ * full shas; the live chain is bench-live's.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   mkdirSync,
@@ -54,6 +55,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
+import { keyCommits } from '../../src/key.ts'
 import { digestSnapshot } from '../../src/seal.ts'
 import { verifyKey } from '../../src/verify.ts'
 import type { Observation } from '@tanstack/oracles'
@@ -61,17 +63,19 @@ import type { Repo } from '../../src/repos.ts'
 import type { ExitStatus } from '../../src/repro.ts'
 
 type Place = `head` | `pushed` | `side` | `nowhere`
-type Key = Array<Place>
+/** A key's fix places, and whether origin is unreachable when the run fetches (it was moved away after the clone). */
+type Key = { places: Array<Place>; unreachable?: true }
 
 const KEYS: Array<Key> = [
-  [`head`],
-  [`head`, `head`],
-  [`pushed`],
-  [`side`],
-  [`nowhere`],
-  [`head`, `pushed`],
-  [`pushed`, `nowhere`, `side`],
-  [`head`, `nowhere`],
+  { places: [`head`] },
+  { places: [`head`, `head`] },
+  { places: [`pushed`] },
+  { places: [`side`] },
+  { places: [`nowhere`] },
+  { places: [`head`, `pushed`] },
+  { places: [`pushed`, `nowhere`, `side`] },
+  { places: [`head`, `nowhere`] },
+  { places: [`head`, `pushed`], unreachable: true },
 ]
 
 // ---------- the model ----------
@@ -81,18 +85,23 @@ interface Owed {
   fetches: number
   /** The upstream commit pushed last, after the clone: in the clone exactly when it fetched. */
   fetchedLatest: boolean
+  /** A failed fetch gives one warning, with git's own words; a run that fetched nothing or fetched gives none. */
+  warned: boolean
 }
 
 function owed(k: Key): Owed {
-  const fetched = k.some((p) => p !== `head`)
+  const fetches = k.places.some((p) => p !== `head`)
+  // An unreachable origin: the run goes on with HEAD's history, so only a fix there is found.
+  const found = (p: Place) => (k.unreachable ? p === `head` : p !== `nowhere`)
   return {
-    rows: k.map((p, i) =>
-      p === `nowhere`
-        ? `B${i + 1}\tFAIL\tno fix sha found in the key line`
-        : `B${i + 1}\tOK`,
+    rows: k.places.map((p, i) =>
+      found(p)
+        ? `B${i + 1}\tOK`
+        : `B${i + 1}\tFAIL\tno fix sha found in the key line`,
     ),
-    fetches: fetched ? 1 : 0,
-    fetchedLatest: fetched,
+    fetches: fetches ? 1 : 0,
+    fetchedLatest: fetches && !k.unreachable,
+    warned: fetches && k.unreachable === true,
   }
 }
 
@@ -117,7 +126,9 @@ const git = (cwd: string, ...a: Array<string>) =>
       encoding: `utf8`,
       env: {
         ...process.env,
+        // Neither the user's nor the system's git config: a system that signs commits cannot stop the fixture.
         GIT_CONFIG_GLOBAL: `/dev/null`,
+        GIT_CONFIG_NOSYSTEM: `1`,
         GIT_AUTHOR_DATE: `2024-01-01T00:00:00Z`,
         GIT_COMMITTER_DATE: `2024-01-01T00:00:00Z`,
       },
@@ -138,6 +149,9 @@ async function drive(k: Key, observe: Observe): Promise<void> {
     PATH: process.env.PATH,
     GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
     GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+    FETCH_LOG: process.env.FETCH_LOG,
+    FETCH_REAL_GIT: process.env.FETCH_REAL_GIT,
+    FETCH_SHIM_DIRS: process.env.FETCH_SHIM_DIRS,
   }
   try {
     const up = join(root, `upstream`)
@@ -145,13 +159,13 @@ async function drive(k: Key, observe: Observe): Promise<void> {
     git(root, `init`, `-q`, `-b`, `main`, up)
     commit(up, `start.txt`, `start\n`)
     // The fixes in HEAD's history exist before the clone; the others come after it.
-    const shas: Array<string> = k.map((p, i) =>
+    const shas: Array<string> = k.places.map((p, i) =>
       p === `head` ? commit(up, `fix${i}.txt`, `head fix ${i}\n`) : ``,
     )
     const full = join(root, `cache`, `repos`, `lib`, `full`)
     mkdirSync(dirname(full), { recursive: true })
     git(root, `clone`, `--no-checkout`, `--quiet`, up, full)
-    k.forEach((p, i) => {
+    k.places.forEach((p, i) => {
       if (p === `pushed`)
         shas[i] = commit(up, `fix${i}.txt`, `pushed fix ${i}\n`)
       if (p === `side`) {
@@ -163,6 +177,8 @@ async function drive(k: Key, observe: Observe): Promise<void> {
       if (p === `nowhere`) shas[i] = `${String(i).repeat(2)}${`f`.repeat(38)}`
     })
     const latest = commit(up, `latest.txt`, `pushed last\n`)
+    // An unreachable origin: the upstream folder is moved away, so its URL names nothing.
+    if (k.unreachable) execFileSync(`mv`, [up, `${up}-gone`])
 
     // A sealed, empty snapshot, the key, and empty repro files: the trees and the exits are in memory.
     const snap = join(root, `cache`, `repos`, `lib`, `snap`)
@@ -186,7 +202,7 @@ async function drive(k: Key, observe: Observe): Promise<void> {
       keyPath,
       `# key\n${shas.map((s, i) => `B${i + 1} | bug ${i + 1} | x | ${s} | 2024`).join(`\n`)}\n`,
     )
-    k.forEach((_, i) =>
+    k.places.forEach((_, i) =>
       writeFileSync(join(keyDir, `repro`, `B${i + 1}.mjs`), ``),
     )
     const repo: Repo = {
@@ -222,13 +238,18 @@ async function drive(k: Key, observe: Observe): Promise<void> {
       [
         `#!/bin/sh`,
         `sub() { while [ $# -gt 0 ]; do case "$1" in -C|-c) shift 2 ;; -*) shift ;; *) echo "$1"; return ;; esac; done; }`,
-        // A git that is itself a wrapper calls git through the PATH again: only the outermost call counts.
-        `[ -z "$FETCH_SHIM" ] && [ "$(sub "$@")" = fetch ] && echo fetch >> '${log}'`,
-        `FETCH_SHIM=1 exec '${real}' "$@"`,
+        // A git that is itself a wrapper calls git through the PATH again: only the outermost call counts, and the real
+        // git runs with the PATH from before the shim, so a wrapper finds the git it normally uses. The paths come
+        // from the environment, so none is quoted inside the script.
+        `[ -z "$FETCH_SHIM" ] && [ "$(sub "$@")" = fetch ] && echo fetch >> "$FETCH_LOG"`,
+        `PATH="$FETCH_SHIM_DIRS" FETCH_SHIM=1 exec "$FETCH_REAL_GIT" "$@"`,
         ``,
       ].join(`\n`),
     )
     chmodSync(join(bin, `git`), 0o755)
+    process.env.FETCH_LOG = log
+    process.env.FETCH_REAL_GIT = real
+    process.env.FETCH_SHIM_DIRS = saved.PATH ?? ``
     process.env.PATH = `${bin}:${saved.PATH ?? ``}`
     process.env.GIT_CONFIG_GLOBAL = `/dev/null`
     process.env.GIT_CONFIG_NOSYSTEM = `1`
@@ -241,7 +262,10 @@ async function drive(k: Key, observe: Observe): Promise<void> {
       at: string,
     ): Promise<ExitStatus> =>
       Promise.resolve(basename(at).endsWith(`-after`) ? 0 : 1)
+    const warnings: Array<string> = []
     await verifyKey(repo, {
+      // The run's commits with its warnings caught: production gives them to stderr.
+      commits: (f, parsed) => keyCommits(f, parsed, (w) => warnings.push(w)),
       trees: {
         tree: (_r, rev) =>
           Promise.resolve(
@@ -273,6 +297,18 @@ async function drive(k: Key, observe: Observe): Promise<void> {
       has = false
     }
     observe(`fetched latest`, has)
+    // A failed fetch's warning carries git's own words: the same fetch, run again, says them.
+    const said = k.unreachable
+      ? spawnSync(`git`, [`-C`, full, `fetch`, `--quiet`, `origin`], {
+          encoding: `utf8`,
+        })
+          .stderr.trim()
+          .split(`\n`)[0]!
+      : ``
+    observe(`warned`, {
+      count: warnings.length,
+      carries: warnings.every((w) => w.includes(said)),
+    })
   } catch (e) {
     observe(`threw`, e instanceof Error ? e.message : String(e))
   } finally {
@@ -291,13 +327,14 @@ const seen = (trace: ReadonlyArray<Observation>, c: string): unknown =>
 oracleProperty({
   id: `bug-search.key.fetch`,
   law: {
-    statement: `For every key, a fix sha in HEAD's history is found with no fetch; when a key line names no commit there, origin is fetched once, and a fix pushed upstream since the clone, or on another upstream branch, is found; a sha no upstream commit has is still not found.`,
-    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: verify and prefix fetch origin once when a key line's fix sha is not in the clone, then read HEAD's history plus the fetched refs; no network when nothing is missing.`,
-    limits: `One clone of one upstream, up to three key lines with full shas; prefix reads the same commits through the same function (its wiring is the CLI oracle's); the live branch is bench-live's.`,
+    statement: `For every key, a fix sha in HEAD's history is found with no fetch; when a key line names no commit there, origin is fetched once, and a fix pushed upstream since the clone, or on another upstream branch, is found; a sha no upstream commit has is still not found; and when the fetch fails, the run goes on with HEAD's history and warns with git's own words.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: verify and prefix fetch origin once when a key line's fix sha is not in the clone, then read HEAD's history plus the fetched refs; no network when nothing is missing. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: when that fetch fails (origin unreachable), verify and prefix continue with the local history and print a warning that carries git's error; a bug whose fix is still missing stays FAIL "no fix sha found in the key line".`,
+    limits: `One clone of one upstream, up to three key lines with full shas; prefix reads the same commits through the same function (its wiring is the CLI oracle's); the live chain is bench-live's.`,
   },
   owns: [`src/key.ts#keyCommits`],
   histories: { enumerated: KEYS },
-  label: (k) => k.join(` `),
+  label: (k) =>
+    `${k.places.join(` `)}${k.unreachable ? `, origin unreachable` : ``}`,
   model: owed,
   driver: drive,
   check: (_k, trace, o) =>
@@ -310,6 +347,10 @@ oracleProperty({
       seen(trace, `fetched latest`),
       o.fetchedLatest,
     ) ??
+    differs(`warned`, `fetch`, seen(trace, `warned`), {
+      count: o.warned ? 1 : 0,
+      carries: true,
+    }) ??
     pass,
   calibrations: [
     {

@@ -5,7 +5,7 @@
  * A manifest lists them under `live`: a base commit (usually the upstream
  * HEAD) and class ids, in order. Each id has a patch,
  * `<keys>/<name>/live/<ID>.patch`, in the private keys folder. The snapshot step applies the patches as a
- * chain of commits on the local branch `live` of the full clone: the first on
+ * chain of commits in the full clone's ref `refs/bug-search/live`: the first on
  * the base, each later one on the one before. Every commit has a fixed author,
  * committer, date and message, and no user or system git configuration takes
  * part, so a commit's sha depends only on the base, the patches and their
@@ -15,8 +15,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { runCapture } from './proc.ts'
 
-/** The branch that holds the live fix commits. */
-export const LIVE_REF = `refs/heads/live`
+/** The ref that holds the live fix commits: the benchmark's own, never a branch of the clone. */
+export const LIVE_REF = `refs/bug-search/live`
 
 /**
  * The identity and date of every live fix commit. Changing them changes every
@@ -41,7 +41,7 @@ export interface LiveFixes {
   patches: Array<LivePatch>
 }
 
-/** The environment of every git command here: no user or system config. */
+/** The environment of every git command here: no user or system config (and see PINNED for the clone's own). */
 function isolatedEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env }
   for (const k of Object.keys(env)) if (k.startsWith(`GIT_`)) delete env[k]
@@ -53,17 +53,36 @@ function isolatedEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   }
 }
 
+/**
+ * The clone's own config could still change a sha: a whitespace policy that
+ * rewrites a patch's lines, a looser hunk match, a commit encoding header.
+ * Each git command of the build sets them to git's defaults.
+ */
+const PINNED = [
+  `-c`,
+  `apply.whitespace=nowarn`,
+  `-c`,
+  `apply.ignoreWhitespace=no`,
+  `-c`,
+  `i18n.commitEncoding=UTF-8`,
+]
+
 async function gitOk(
   full: string,
   args: ReadonlyArray<string>,
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
-  const r = await runCapture(`git`, [`-C`, full, ...args], { env })
+  const r = await runCapture(`git`, [`-C`, full, ...PINNED, ...args], { env })
   if (r.code !== 0)
     throw new Error(
       `git ${args.join(` `)} failed in ${full}: ${(r.stderr || r.stdout).trim()}`,
     )
   return r.stdout.trim()
+}
+
+/** Removes the live chain's ref, when the clone has it: a manifest without live fixes leaves no chain to list. */
+export async function clearLive(full: string): Promise<void> {
+  await gitOk(full, [`update-ref`, `-d`, LIVE_REF], isolatedEnv())
 }
 
 /** The commit message of a live fix. */
@@ -72,11 +91,12 @@ export function liveMessage(id: string): string {
 }
 
 /**
- * Builds the live chain in `full` and points `refs/heads/live` at its last
- * commit. The base must already be in the clone. Rebuilding gives the same
- * shas, so this is safe to run every time.
+ * Builds the live chain in `full` and points `refs/bug-search/live` at its
+ * last commit; an empty list removes the ref. The base must already be in the
+ * clone. Rebuilding gives the same shas, so this is safe to run every time.
  */
 export async function buildLive(full: string, live: LiveFixes): Promise<void> {
+  if (!live.patches.length) return clearLive(full)
   // The scratch folder lies beside the clone, under the cache.
   const scratch = mkdtempSync(join(dirname(full), `.live-`))
   const env = isolatedEnv({
@@ -120,8 +140,7 @@ export async function buildLive(full: string, live: LiveFixes): Promise<void> {
         env,
       )
     }
-    if (live.patches.length)
-      await gitOk(full, [`update-ref`, LIVE_REF, parent], env)
+    await gitOk(full, [`update-ref`, LIVE_REF, parent], env)
   } finally {
     rmSync(scratch, { recursive: true })
   }

@@ -34,9 +34,10 @@ export interface ParsedKey {
   lookalikes: Array<string>
 }
 
-const bugLineRe = new RegExp(`^([A-Z]\\p{Nd}+)[${PY_WS}]*\\|`, `u`)
+// A class id is one capital letter and ASCII digits, as the manifest validator reads it.
+const bugLineRe = new RegExp(`^([A-Z][0-9]+)[${PY_WS}]*\\|`, `u`)
 const lookalikeRe = new RegExp(
-  `^[${PY_WS}*+-]*([A-Z]\\p{Nd}+)\\**[${PY_WS}]*\\|`,
+  `^[${PY_WS}*+-]*([A-Z][0-9]+)\\**[${PY_WS}]*\\|`,
   `u`,
 )
 // Python's \b is a Unicode word boundary: \w is a letter, a number or `_`.
@@ -104,18 +105,27 @@ export function readKey(path: string): ParsedKey {
 
 /**
  * The clone's commits that a key's fix shas are looked up in: HEAD's history
- * (with the live branch). When a key line names no commit there, origin is
+ * (with the live chain). When a key line names no commit there, origin is
  * fetched once and its branches are read too, so a fix merged upstream after
  * the clone, or on another branch, is found; with every line found, nothing
- * touches the network.
+ * touches the network. A fetch that fails (origin unreachable) leaves the
+ * local history, with a warning that carries git's error.
  */
 export async function keyCommits(
   full: string,
   parsed: ParsedKey,
+  warn: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
 ): Promise<Array<string>> {
   const local = await revList(full)
   if (parsed.entries.every((e) => fixShas(e, local).length > 0)) return local
-  await fetchOrigin(full)
+  try {
+    await fetchOrigin(full)
+  } catch (e) {
+    warn(
+      `warning: the key names a fix the clone lacks, and fetching origin failed, so only the local history is read: ${(e as Error).message}`,
+    )
+    return local
+  }
   return revList(full, { remotes: true })
 }
 

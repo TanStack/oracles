@@ -41,9 +41,8 @@
  * driver writes the file bytes and calls the real reader; the fixture clone
  * is a parent map and a tree per commit.
  *
- * Limits. Digits are read as the production reader reads them (Unicode
- * digits, as before); no non-ASCII digit is generated, so that choice is not
- * judged. Flag words are generated in lowercase only: whether `Weak` counts is
+ * Limits. An id's digits are ASCII digits: a line whose id has others is
+ * neither a bug nor a lookalike. Flag words are generated in lowercase only: whether `Weak` counts is
  * not decided here. A word that is a prefix of two commits is not generated
  * (the first commit is taken, as before). Whitespace before the bar is spaces
  * and tabs. Repeated ids are checked for naming each id that repeats, not
@@ -378,6 +377,10 @@ const otherArb: fc.Arbitrary<Line> = fc.record({
     `E1 title without a bar`,
     `| E1 | leading bar`,
     `the E1 | in prose`,
+    // Digits that are not ASCII: no bug id, and, indented or bulleted, no lookalike either.
+    `A١ | arabic-indic digits`,
+    `  B٢ | indented, arabic-indic digits`,
+    `- C٣ | bulleted, arabic-indic digits`,
   ),
 })
 const lineArb = fc.oneof(bugArb, lookalikeArb, otherArb)
@@ -430,6 +433,7 @@ const lineStates = [
   `an indented bug-like line`,
   `a bulleted lookalike`,
   `a two-capital id line`,
+  `an id written with digits that are not ASCII`,
 ]
 const bugLinesConstructed = [
   {
@@ -454,16 +458,29 @@ const bugLinesConstructed = [
     build: (): Plan =>
       plan([{ kind: `other`, text: `AB12 | two capitals` }, bugNamed(`A1`)]),
   },
+  {
+    name: lineStates[4]!,
+    enters: [lineStates[4]!],
+    build: (): Plan =>
+      plan([
+        { kind: `other`, text: `A١ | arabic-indic digits` },
+        { kind: `other`, text: `  B٢ | indented, arabic-indic digits` },
+        bugNamed(`A1`),
+      ]),
+  },
 ]
 const bugLinesReached = (p: Plan) => {
   const states: Array<string> = []
-  if (p.bom && bugsOf(p).length > 0) states.push(lineStates[0]!)
+  // The BOM sits before a bug line only when the first line is a bug.
+  if (p.bom && p.lines[0]?.kind === `bug`) states.push(lineStates[0]!)
   if (p.lines.some((l) => l.kind === `lookalike` && l.shape === `indent`))
     states.push(lineStates[1]!)
   if (p.lines.some((l) => l.kind === `lookalike` && l.shape === `bullet`))
     states.push(lineStates[2]!)
   if (p.lines.some((l) => l.kind === `other` && l.text.startsWith(`AB12`)))
     states.push(lineStates[3]!)
+  if (p.lines.some((l) => l.kind === `other` && /[١٢٣]/.test(l.text)))
+    states.push(lineStates[4]!)
   return states
 }
 
@@ -666,13 +683,17 @@ const fixReached = (p: Plan) => {
   const shas = shaOf(p)
   const states: Array<string> = []
   const ok = expectFixes(p)
-  if (ok.classes.some((c) => c.pairs.some((pr) => shas.includes(pr.sha)))) {
-    const kinds = p.lines.flatMap((l) =>
-      l.kind === `bug` ? l.tokens.map((t) => t.kind) : [],
-    )
-    if (kinds.includes(`full`)) states.push(fixStates[0]!)
-    if (kinds.includes(`prefix`)) states.push(fixStates[1]!)
-  }
+  // A token's state is credited only when that token itself names a commit with a parent: a usable pair of its own.
+  const hasParent = new Map(
+    p.commits.map((c, i) => [c.sha, c.parent >= 0 && c.parent < i]),
+  )
+  const pairsFrom = (t: Token) =>
+    fixesOf(tokenText(t, shas), shas).some((f) => hasParent.get(f) === true)
+  const tokens = p.lines.flatMap((l) => (l.kind === `bug` ? l.tokens : []))
+  if (tokens.some((t) => t.kind === `full` && pairsFrom(t)))
+    states.push(fixStates[0]!)
+  if (tokens.some((t) => t.kind === `prefix` && pairsFrom(t)))
+    states.push(fixStates[1]!)
   if (ok.unusable.some((u) => u.reason === `only a root commit`))
     states.push(fixStates[2]!)
   if (ok.unusable.some((u) => u.reason === `no fix sha found in the key line`))
@@ -697,9 +718,9 @@ const fixReached = (p: Plan) => {
 oracleProperty({
   id: `bug-search.key.bug-lines`,
   law: {
-    statement: `For every key file, each line that starts with a bug id (one capital letter and digits) followed by \`|\` is one bug, in file order, also when the file starts with a BOM; a line that looks like a bug line but is indented or bulleted is a lookalike, not a bug.`,
-    authority: `packages/bug-search/docs/adding-a-benchmark.md, §3-4 (the key line: \`<ID> | ...\`, with an ID of one capital letter and digits); Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: a line that looks like a bug line but is indented or bulleted is reported as a lookalike, and verify warns about it.`,
-    limits: `Digits are read as the reader reads them; no non-ASCII digit is generated. Whitespace before the bar is spaces and tabs. A two-letter id is not a bug line.`,
+    statement: `For every key file, each line that starts with a bug id (one capital letter and ASCII digits) followed by \`|\` is one bug, in file order, also when the file starts with a BOM; a line that looks like a bug line but is indented or bulleted is a lookalike, not a bug; a line whose id has other digits is neither.`,
+    authority: `packages/bug-search/docs/adding-a-benchmark.md, §3-4 (the key line: \`<ID> | ...\`, with an ID of one capital letter and digits); Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: a line that looks like a bug line but is indented or bulleted is reported as a lookalike, and verify warns about it. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: a class id is one capital letter and ASCII digits, in the key reader and the manifest validator alike.`,
+    limits: `Digits that are not ASCII are generated as Arabic-Indic ones. Whitespace before the bar is spaces and tabs. A two-letter id is not a bug line.`,
   },
   owns: [`src/key.ts#readKey`],
   histories: {

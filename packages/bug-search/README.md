@@ -80,11 +80,13 @@ A repo's key is `<keys>/<name>/key/ANSWER-KEY.md`, with its repros at
 `<keys>/<name>/key/repro/<ID>.mjs`. `<keys>` is `--keys`, else
 `BUG_SEARCH_KEYS`, else `~/.local/share/bug-search/keys`.
 
-A bug line starts with its id (a capital letter and digits) and a bar:
+A bug line starts with its id (a capital letter and ASCII digits) and a bar:
 `B1 | behavior | example | <fix sha> | date`. Its fixes are the 7-to-40
 character hex words after the first bar that start a commit of the clone:
-HEAD's history and the live branch, and, when a key line names none of
-them, origin's branches after one `git fetch origin` (no fetch otherwise). A
+HEAD's history and the live chain (`refs/bug-search/live`), and, when a key
+line names none of them, origin's branches after one `git fetch origin` (no
+fetch otherwise; a fetch that fails leaves the local history, with a warning
+that carries git's error). A
 line may end with `| weak` or `| contaminated`, bare or with a reason in
 parentheses. An indented or bulleted line that looks like a bug line is
 reported, not read. A repeated id is an error.
