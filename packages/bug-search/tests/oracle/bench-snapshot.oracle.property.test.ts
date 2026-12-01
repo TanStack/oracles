@@ -697,8 +697,17 @@ const usesPnpm = (h: SetupHistory) =>
       /^n?pnpm /.test(SETUP_CMD[c]!.text) ||
       SETUP_CMD[c]!.text.startsWith(`npm `),
   )
+// A limit only a hang must reach is short; a history in which no command hangs gets 10 seconds, so a loaded machine
+// cannot time out a command that is meant to pass.
+const PASSES_AT_ONCE = new Set([`ok`, `exit`, `marker`, `unsealable`])
 const limitOf = (h: SetupHistory): string =>
-  h.limit === `default` ? `900` : usesPnpm(h) ? `1` : LIMIT
+  h.limit === `default`
+    ? `900`
+    : h.commands.every((c) => PASSES_AT_ONCE.has(c))
+      ? `10`
+      : usesPnpm(h)
+        ? `1`
+        : LIMIT
 
 function setupReached(h: SetupHistory): Array<string> {
   const out: Array<string> = []
@@ -754,7 +763,7 @@ oracleProperty({
   law: {
     statement: `For every setup command that fails or passes its limit (setupTimeoutSec, else BUG_SEARCH_SETUP_TIMEOUT_SEC, else 900 seconds), the snapshot is not finished, even one rebuilt over a finished snapshot, and the error names the command and the limit; a command that is a lone pnpm install (pnpm with install or i, its flags, nothing else) and times out after it wrote node_modules/.modules.yaml (written after the command started) counts as a success, with a warning that names the limit; and a snapshot whose seal fails is not finished either, with an error that names the seal.`,
     authority: `README.md, Anti-stall controls (\`Setup time limits\`: a timed-out command fails the snapshot with a message that names the command and its limit; a pnpm install that wrote its marker and timed out is a success). Setup limits are read from the manifest, then the environment, then 900 seconds (Repos table, \`setupTimeoutSec\`). README.md, Runtime state and Sealed snapshots and trees: snap.done.json is written only after setup succeeds and holds the sealed digest; a finished snapshot is read-only.`,
-    limits: `No package is installed: pnpm is a stand-in on PATH that writes the marker by hand, and the other commands are shell stand-ins. The limit is 0.2 seconds in every history except the default one, where no command may hang, and those that run the stand-in pnpm (1 second, so it writes its marker in time on a loaded machine). The failing seal is a folder its own owner cannot read, so a run as root cannot reach it.`,
+    limits: `No package is installed: pnpm is a stand-in on PATH that writes the marker by hand, and the other commands are shell stand-ins. The limit is 0.2 seconds in a history that must time out, 1 second in one that runs the stand-in pnpm (so it writes its marker in time on a loaded machine), 10 seconds in one where no command hangs, and the default 900 where the default is judged. The failing seal is a folder its own owner cannot read, so a run as root cannot reach it.`,
   },
   owns: [
     `src/snapshot.ts#snapshotRepo`,
