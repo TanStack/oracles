@@ -848,7 +848,22 @@ export const partitions = {
       ]),
       2: anyOf(['every outcome class']),
       3: anyOf(['a declaration fault: noTypescript']),
-      4: anyOf(['every outcome class, the warm stop']),
+      // The warm stops whose config service dies, and the ask-window witnesses
+      // (#139), run on every platform: each stop is a forced kill or a held
+      // forward, which win32 can do through the test stop file.
+      4: anyOf([
+        'every outcome class, the warm stop',
+        "a stop that reaches the config's service before the run",
+        "a stop after the config's service refused the run",
+        'a child killed while its ending awaits its answer',
+        'a supervisor killed while its child awaits its answer',
+        "an internal error while the run's ending awaits its answer",
+        "a stop after the run's ending is answered, before it is written",
+        "a stop after the run's ending is written, while its exit is held",
+        "an internal error after the run's ending is answered",
+        'a supervisor killed while its child, with no process left, awaits its answer',
+        "an internal error after the run's ending is written, before the supervisor has it",
+      ]),
       5: anyOf([
         'an edit sequence through the daemon',
         'every outcome class, the abort stop',

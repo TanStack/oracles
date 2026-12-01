@@ -976,6 +976,30 @@ function runCli(dir, files, how = {}) {
   }
 }
 
+const signalIsAlive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+/**
+ * Whether a child process has ended: gone, or a zombie that its parent has not reaped.
+ * The supervisor is held at its answer, so it cannot reap its child, and a zombie
+ * has closed its channel, which is the state the answer must meet. win32 has no
+ * zombies, so there a child that signal 0 cannot reach has ended.
+ */
+const childEnded = (pid) => {
+  if (process.platform === `win32`) return !signalIsAlive(pid)
+  const state = spawnSync(`ps`, [`-o`, `stat=`, `-p`, String(pid)], {
+    encoding: `utf8`,
+  })
+  if (state.error !== undefined)
+    throw new Error(`ps is needed to see a zombie: ${state.error.message}`)
+  const stat = state.stdout.trim()
+  return stat === `` || stat.startsWith(`Z`)
+}
 /**
  * What a run has written in the package outside the output directories the
  * driver names (`--out`), as paths relative to the package: the files under
@@ -1077,7 +1101,15 @@ async function stoppedRun(
   // driver's preload, below).
   const atSpawn = when === `spawn`
   const after = when === `after`
-  const warm = when === `warm`
+  // `warmService` (#139, constructed only) is a warm stop whose supervisor
+  // receives the stop first: the warm probe's service dies of the stop, and the
+  // supervisor's forward to the child is held until the child begins its ending.
+  const serviceFirst = when === `warmService`
+  // `warmRefused` (#139, constructed only): the service dies of its own, not of
+  // the stop; the run's refusal begins; only then does the stop reach the
+  // supervisor, and the refusal stands (register M 2026-11-30).
+  const refusedFirst = when === `warmRefused`
+  const warm = when === `warm` || serviceFirst || refusedFirst
   // `note` (constructed only): the run is held right after its note line
   // (ORACLE_GAPS_TEST_PAUSE_AT=note), the driver sends the stop, and then
   // releases the hold, so the stop is taken before the check starts any process.
@@ -1089,6 +1121,40 @@ async function stoppedRun(
   // coordinator's decision of 2026-11-12 on P10).
   const abort = when === `abort`
   const kill = when === `kill`
+  // The ending's ask (#139, constructed only). The supervisor holds its answer
+  // at the `ask` pause (ORACLE_GAPS_TEST_PAUSE_AT) until the driver releases it,
+  // so the driver can kill the run's child (`askKill`), kill the supervisor
+  // (`askSupervisorKill`), or raise a test fault in the child while its ask
+  // waits (`askFault`, which also makes the ending an internal error).
+  const askKill = when === `askKill`
+  const askSupervisorKill = when === `askSupervisorKill`
+  // `askSupervisorKillBare` (#139, constructed only): the same kill, with no stop
+  // witness spinning in the check (GAP_STOP_DIR unset), so the child leaves no
+  // process of its own, and nothing keeps its event loop alive but its channel.
+  const bare = when === `askSupervisorKillBare`
+  const supervisorKill = askSupervisorKill || bare
+  const askFault = when === `askFault`
+  // `askEndingFault` (#139, constructed only): askFault, and the ending's own
+  // write then fails once its answer has come (ORACLE_GAPS_TEST_ENDING_FAULT).
+  const endingFault = when === `askEndingFault`
+  const askFaulted = askFault || endingFault
+  const atAsk = askKill || supervisorKill || askFaulted
+  // `writtenFault` (#139, constructed only): the run's ending is written, and then a
+  // test fault raises before its `written` reaches the supervisor
+  // (ORACLE_GAPS_TEST_WRITTEN_FAULT). No signal comes: the fault alone is the event.
+  const writtenFault = when === `writtenFault`
+  // `answered` (#139, constructed only): the child holds after the supervisor
+  // answers its ask with an ending that stands, before it writes the ending
+  // (ORACLE_GAPS_TEST_PAUSE_AT=answered). `writtenHeld` (constructed only): the
+  // child has written its ending and holds its exit (ORACLE_GAPS_TEST_HOLD_UNTIL).
+  // Each sends its stop while it is held, lets the stop's grace pass, then releases.
+  const answered = when === `answered`
+  const writtenHeld = when === `writtenHeld`
+  const holdsExit = after || writtenHeld
+  // The grace a stop has (STOP_GRACE_MS in index.mjs, 2 s), with half a second more.
+  const GRACE_HOLD_MS = 2500
+  // Whether the run's child is alive once its supervisor was killed mid-ask.
+  let innerChildAlive = false
   writeFixture(dir, files)
   const before = new Set(filesUnder(dir))
   const pids = mkdtempSync(join(realpathSync(tmpdir()), `gap-stop-`))
@@ -1133,7 +1199,36 @@ async function stoppedRun(
   const heldPath = join(pids, `held`)
   const preload = preStart ? writePreload(pids, heldPath) : undefined
   const env = {
-    ...(atSpawn || kill ? { ORACLE_GAPS_TEST_STARTED: startedPath } : {}),
+    ...(atSpawn || kill || atAsk
+      ? { ORACLE_GAPS_TEST_STARTED: startedPath }
+      : {}),
+    ...(atAsk
+      ? {
+          ORACLE_GAPS_TEST_PAUSE_AT: `ask`,
+          ORACLE_GAPS_TEST_PAUSE_MARKER: join(pids, `at-ask`),
+          ORACLE_GAPS_TEST_PAUSE_UNTIL: join(pids, `ask-release`),
+          ...(askFaulted
+            ? { ORACLE_GAPS_TEST_ASK_FAULT: join(pids, `fault`) }
+            : {}),
+          ...(endingFault
+            ? { ORACLE_GAPS_TEST_ENDING_FAULT: join(pids, `ending-fault`) }
+            : {}),
+          // The orphan's exit mark: the child writes it only when it ends on its own.
+          ...(supervisorKill
+            ? { ORACLE_GAPS_TEST_EXIT_MARK: join(pids, `child-exit`) }
+            : {}),
+        }
+      : {}),
+    ...(answered
+      ? {
+          ORACLE_GAPS_TEST_PAUSE_AT: `answered`,
+          ORACLE_GAPS_TEST_PAUSE_MARKER: join(pids, `at-answered`),
+          ORACLE_GAPS_TEST_PAUSE_UNTIL: join(pids, `answered-release`),
+        }
+      : {}),
+    ...(writtenFault
+      ? { ORACLE_GAPS_TEST_WRITTEN_FAULT: join(pids, `written-fault`) }
+      : {}),
     // The constructed witness holds the CLI after its marker until the CLI has
     // kept the stop the driver sends on seeing the marker (or, on win32, until
     // the test stop file exists), so the stop lands during the CLI's loads,
@@ -1148,16 +1243,22 @@ async function stoppedRun(
           ORACLE_GAPS_TEST_PAUSE_UNTIL: join(pids, `note-release`),
         }
       : {}),
-    ...(after
+    ...(holdsExit
       ? {
           ...base,
           ORACLE_GAPS_TEST_HOLD_UNTIL: join(pids, `after-release`),
         }
       : warm
-        ? { ...base, ORACLE_GAPS_TEST_WARM_PROBE: join(pids, `warming`) }
+        ? {
+            ...base,
+            ORACLE_GAPS_TEST_WARM_PROBE: join(pids, `warming`),
+            ...(serviceFirst
+              ? { ORACLE_GAPS_TEST_HOLD_FORWARD: join(pids, `stop-recorded`) }
+              : {}),
+          }
         : abort
           ? { ...base, ORACLE_GAPS_TEST_ABORT_AT: `check` }
-          : { ...base, GAP_STOP_DIR: pids }),
+          : { ...base, ...(bare ? {} : { GAP_STOP_DIR: pids }) }),
   }
   if (win) env.ORACLE_GAPS_TEST_STOP = stopFile
   const child = spawn(
@@ -1188,13 +1289,19 @@ async function stoppedRun(
     !exited &&
     !abort &&
     !atSpawn &&
-    (after
+    (holdsExit
       ? !stdout.includes(`oracle-gaps: done completed`)
       : warm
         ? !existsSync(join(pids, `warming`))
         : atNote
           ? !existsSync(join(pids, `at-note`))
-          : readdirSync(pids).length < 2) &&
+          : answered
+            ? !existsSync(join(pids, `at-answered`))
+            : atAsk
+              ? !existsSync(join(pids, `at-ask`))
+              : writtenFault
+                ? !existsSync(join(pids, `written-fault`))
+                : readdirSync(pids).length < 2) &&
     waited < 120_000;
     waited += 50
   )
@@ -1208,13 +1315,19 @@ async function stoppedRun(
     ? exited
     : atSpawn
       ? !exited
-      : after
+      : holdsExit
         ? stdout.includes(`oracle-gaps: done completed`) && !exited
         : warm
           ? existsSync(join(pids, `warming`)) && !exited
           : atNote
             ? existsSync(join(pids, `at-note`)) && !exited
-            : readdirSync(pids).length >= 2
+            : answered
+              ? existsSync(join(pids, `at-answered`)) && !exited
+              : atAsk
+                ? existsSync(join(pids, `at-ask`)) && !exited
+                : writtenFault
+                  ? existsSync(join(pids, `written-fault`))
+                  : readdirSync(pids).length >= 2
   const strayWhileRunning = strays(
     dir,
     before,
@@ -1241,19 +1354,111 @@ async function stoppedRun(
       ? Number(readFileSync(leaderFile, `utf8`))
       : 0
     if (leader > 0)
-      try {
-        process.kill(-leader, `SIGKILL`)
-      } catch {
-        // The group has ended.
-      }
+      if (win)
+        // win32 has no groups: taskkill ends the tree, as the supervisor does.
+        spawnSync(`taskkill`, [`/T`, `/F`, `/PID`, String(leader)], {
+          stdio: `ignore`,
+        })
+      else
+        try {
+          process.kill(-leader, `SIGKILL`)
+        } catch {
+          // The group has ended.
+        }
     child.kill(`SIGKILL`)
-  } else if (!abort) {
-    if (win) writeFileSync(stopFile, ``)
+  } else if (atAsk) {
+    // The supervisor holds its answer; the driver ends the run's parts, then
+    // releases the hold, so the answer meets the state the driver made.
+    if (askFaulted)
+      for (
+        let waited = 0;
+        !existsSync(join(pids, `fault`)) && !exited && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+    else if (askKill) {
+      const leaderFile = `${startedPath}.child`
+      for (
+        let waited = 0;
+        !existsSync(leaderFile) && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+      // The run's group first, as the kill mode does: no process of the run cleans
+      // up. win32 has no groups, so taskkill ends the tree, as the supervisor does.
+      const leaderPid = Number(readFileSync(leaderFile, `utf8`))
+      if (win)
+        spawnSync(`taskkill`, [`/T`, `/F`, `/PID`, String(leaderPid)], {
+          stdio: `ignore`,
+        })
+      else process.kill(-leaderPid, `SIGKILL`)
+      // The answer meets a dead child: the driver waits until the child has ended
+      // (an event, not a time) before it releases the ask.
+      for (
+        let waited = 0;
+        !childEnded(leaderPid) && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+    } else {
+      // The supervisor dies; its child ends on its own, so the driver waits for
+      // that child's exit (an event, not a time) before it counts survivors.
+      child.kill(`SIGKILL`)
+      const leaderFile = `${startedPath}.child`
+      for (
+        let waited = 0;
+        !existsSync(leaderFile) && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+      const runChild = Number(readFileSync(leaderFile, `utf8`))
+      for (
+        let waited = 0;
+        signalIsAlive(runChild) && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+      innerChildAlive = signalIsAlive(runChild)
+    }
+    writeFileSync(join(pids, `ask-release`), ``)
+  } else if (!abort && !writtenFault) {
+    // The supervisor's stop: a signal on POSIX, the test stop file on win32.
+    const stopSupervisor = () =>
+      win ? writeFileSync(stopFile, ``) : child.kill(signal)
+    if (refusedFirst) {
+      // The service dies alone, and the stop comes once the run's refusal is
+      // on stdout, so the ending began before the supervisor received the stop.
+      process.kill(Number(readFileSync(join(pids, `warming`), `utf8`)), signal)
+      for (
+        let waited = 0;
+        !stdout.includes(`oracle-gaps: done`) && !exited && waited < 60_000;
+        waited += 10
+      )
+        await sleep(10)
+      stopSupervisor()
+    } else if (serviceFirst) {
+      // The supervisor records the stop (its marker), and its forward to the
+      // child is held; then the group's service gets the same signal and dies.
+      // Its death reaches the child before the forward does.
+      stopSupervisor()
+      for (
+        let waited = 0;
+        !existsSync(join(pids, `stop-recorded`)) && !exited && waited < 30_000;
+        waited += 10
+      )
+        await sleep(10)
+      process.kill(Number(readFileSync(join(pids, `warming`), `utf8`)), signal)
+    } else if (win) writeFileSync(stopFile, ``)
     else child.kill(signal)
   }
-  // The `after` stop is sent while the exit is held, and the `note` stop while
-  // the run is held at its note; each hold is released now.
-  if (after) writeFileSync(join(pids, `after-release`), ``)
+  // A stop that a hold received is given its grace before the hold is released:
+  // a cut ending would have been killed by then.
+  if (answered || writtenHeld) await sleep(GRACE_HOLD_MS)
+  // The `after` and `writtenHeld` stops are sent while the exit is held, the
+  // `answered` stop while the ending is held, and the `note` stop while the run
+  // is held at its note; each hold is released now.
+  if (holdsExit) writeFileSync(join(pids, `after-release`), ``)
+  if (answered) writeFileSync(join(pids, `answered-release`), ``)
   if (atNote) writeFileSync(join(pids, `note-release`), ``)
   // The hold beside the release file is marked when the CLI could not release it.
   const unreleased = join(pids, `after-release.unreleased`)
@@ -1292,6 +1497,9 @@ async function stoppedRun(
         childStarted: existsSync(`${startedPath}.child`),
       }
     : {}
+  // Whether the orphaned child (askSupervisorKill) ended on its own, which only a
+  // child that is not killed by its group does (ORACLE_GAPS_TEST_EXIT_MARK).
+  const innerChildExited = existsSync(join(pids, `child-exit`))
   rmSync(pids, { recursive: true, force: true })
   rmSync(stopFile, { force: true })
   if (kill) rmSync(`${startedPath}.child`, { force: true })
@@ -1315,6 +1523,8 @@ async function stoppedRun(
     spun,
     ended,
     survivors: alive.length,
+    innerChildAlive,
+    innerChildExited,
     strayWhileRunning,
     when: when ?? `run`,
     // The batches this run completed, each with its retention line (the hook above).
@@ -1323,6 +1533,15 @@ async function stoppedRun(
     // Whether a refusal's block reached stderr: a stop is never a refusal.
     refused: stderr.split(`\n`).some((line) => line.startsWith(`refused: `)),
     exit: exitCode,
+    // The done lines each stream holds: P10 owes one on each.
+    doneLines: {
+      stdout: stdout
+        .split(`\n`)
+        .filter((line) => line.startsWith(`oracle-gaps: done `)).length,
+      stderr: stderr
+        .split(`\n`)
+        .filter((line) => line.startsWith(`oracle-gaps: done `)).length,
+    },
     // Both streams' lines (law 15), with the scratch paths named.
     stream: streamOf(stderr.split(`\n`), (text) =>
       namedScratch(text, scratchNames),
@@ -3789,6 +4008,56 @@ async function driver(plan, observe) {
           states.add(`a stop signal while the config warms`)
           continue
         }
+        if (stop.when === `warmService`) {
+          states.add(`a stop that ends the config's service before the run`)
+          continue
+        }
+        if (stop.when === `warmRefused`) {
+          states.add(`a stop after the config's service refused the run`)
+          continue
+        }
+        if (stop.when === `askKill`) {
+          states.add(`a child killed while its ending awaits its answer`)
+          continue
+        }
+        if (stop.when === `askSupervisorKill`) {
+          states.add(`a supervisor killed while its child awaits its answer`)
+          continue
+        }
+        if (stop.when === `askSupervisorKillBare`) {
+          states.add(
+            `a supervisor killed while its child, with no process left, awaits its answer`,
+          )
+          continue
+        }
+        if (stop.when === `askFault`) {
+          states.add(
+            `an internal error while the run's ending awaits its answer`,
+          )
+          continue
+        }
+        if (stop.when === `answered`) {
+          states.add(
+            `a stop after the run's ending is answered, before it is written`,
+          )
+          continue
+        }
+        if (stop.when === `writtenHeld`) {
+          states.add(
+            `a stop after the run's ending is written, while its exit is held`,
+          )
+          continue
+        }
+        if (stop.when === `askEndingFault`) {
+          states.add(`an internal error after the run's ending is answered`)
+          continue
+        }
+        if (stop.when === `writtenFault`) {
+          states.add(
+            `an internal error after the run's ending is written, before the supervisor has it`,
+          )
+          continue
+        }
         // The unsupervised run writes its own stopped line (stopNow): every
         // run on win32, and the constructed unsupervised history on POSIX.
         if (stop.when === `note`) {
@@ -5236,6 +5505,38 @@ function check(plan, observations, expected) {
     // A CLI killed with SIGKILL runs no code after it, so it owes no line
     // (L1); law 10 still judges what it left.
     if (value.when === `kill`) continue
+    // A supervisor killed mid-ask leaves an orphan, which is killed with its
+    // group (the contract of a supervised child whose supervisor is killed). So
+    // the child owes no line on either stream, is not alive, leaves no process
+    // behind (law 10, judged above), and did not end on its own: a child that
+    // exits by itself after its supervisor is gone was not killed.
+    if (
+      value.when === `askSupervisorKill` ||
+      value.when === `askSupervisorKillBare`
+    ) {
+      const lined = [value.stream.last, value.stdoutStream.last].filter(
+        (line) => line.startsWith(`oracle-gaps: done`),
+      )
+      if (lined.length > 0)
+        return violation(
+          `stopped`,
+          `an orphaned child wrote a done line: ${JSON.stringify(lined[0])}`,
+          `greppable stream`,
+        )
+      if (value.innerChildAlive)
+        return violation(
+          `stopped`,
+          `the orphaned child outlived its supervisor's kill`,
+          `stopping`,
+        )
+      if (value.innerChildExited)
+        return violation(
+          `stopped`,
+          `the orphaned child ended on its own, not by its group's kill`,
+          `stopping`,
+        )
+      continue
+    }
     const ends = value.spun ? endsBreach(value) : undefined
     if (ends)
       return violation(
@@ -5245,15 +5546,33 @@ function check(plan, observations, expected) {
         ends.extra,
       )
     const owedEnd =
-      value.when === `after`
+      value.when === `after` ||
+      value.when === `answered` ||
+      value.when === `writtenHeld` ||
+      value.when === `writtenFault`
         ? `oracle-gaps: done completed`
-        : value.when === `abort`
-          ? process.platform === `win32`
-            ? // win32 has no signal that ends a process: the exit code names the abort.
-              `oracle-gaps: done error, the run's process exited with code `
-            : `oracle-gaps: done error, the run's process exited with SIGABRT`
-          : `oracle-gaps: done stopped (${value.signal})`
-    if (value.spun && value.when === `warm` && value.refused)
+        : value.when === `warmRefused`
+          ? `oracle-gaps: done refused`
+          : value.when === `askKill`
+            ? process.platform === `win32`
+              ? // win32 has no signal that ends a process: taskkill's exit code names the kill.
+                `oracle-gaps: done error, the run's process exited with code `
+              : `oracle-gaps: done error, the run's process exited with SIGKILL`
+            : value.when === `askFault`
+              ? `oracle-gaps: done error, log `
+              : value.when === `askEndingFault`
+                ? `oracle-gaps: done error, the run's process exited with code 3`
+                : value.when === `abort`
+                  ? process.platform === `win32`
+                    ? // win32 has no signal that ends a process: the exit code names the abort.
+                      `oracle-gaps: done error, the run's process exited with code `
+                    : `oracle-gaps: done error, the run's process exited with SIGABRT`
+                  : `oracle-gaps: done stopped (${value.signal})`
+    if (
+      value.spun &&
+      (value.when === `warm` || value.when === `warmService`) &&
+      value.refused
+    )
       return violation(
         `stopped`,
         `the run stopped while its config warmed reported a refusal`,
@@ -5264,6 +5583,23 @@ function check(plan, observations, expected) {
         `stopped`,
         `the stopped run's last line is ${JSON.stringify(value.stream.last)}, not ${owedEnd}`,
         `greppable stream`,
+      )
+    // The ending that a hold kept (answered, writtenHeld, askEndingFault) is the
+    // run's own: one done line on each stream, and the exit code that line owes
+    // (P10). A stop after the ending is answered neither replaces nor cuts it.
+    const owedExit = ownEndingExit[value.when]
+    if (
+      value.spun &&
+      owedExit !== undefined &&
+      (value.doneLines.stdout !== 1 ||
+        value.doneLines.stderr !== 1 ||
+        value.exit !== owedExit)
+    )
+      return violation(
+        `stopped`,
+        `the run's ending wrote ${value.doneLines.stdout} done lines on stdout and ${value.doneLines.stderr} on stderr, and exited ${value.exit}; its own ending owes exit ${owedExit}`,
+        `greppable stream`,
+        { actual: value.exit, expected: owedExit },
       )
   }
   const lead = leadBreach(plan, cli, observations, expected)
@@ -5495,6 +5831,17 @@ const lineSpelling = (path) =>
       /[\u0000-\u001f\u007f\u2028\u2029]/g,
       (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, `0`)}`,
     )
+
+// The exit code that the run's own ending owes, by stop history: the ending a
+// hold kept (P10). An answered ending or a written one ends with its own code;
+// an internal error after the answer ends as the supervisor's exit 3; an internal
+// error after the ending is written ends with the written ending's code (#139).
+const ownEndingExit = {
+  answered: 0,
+  writtenHeld: 0,
+  askEndingFault: 3,
+  writtenFault: 0,
+}
 
 /**
  * What law 15 judges of every run, on both streams, whatever its outcome:
@@ -6591,6 +6938,20 @@ const changedValues = [
 // at load` (see there).
 const loadOnlyAbsent = `a plain read in place of ?. on an object absent only at load set up an error`
 const required = [
+  // The warm stops whose config service dies (#139): a forced kill of the
+  // service and the held forward both run on win32 too (the stop is the test
+  // stop file there), so these are required on every platform.
+  `a stop that ends the config's service before the run`,
+  `a stop after the config's service refused the run`,
+  // Reached only by their own constructed histories (#139, see there).
+  `a child killed while its ending awaits its answer`,
+  `a supervisor killed while its child awaits its answer`,
+  `a supervisor killed while its child, with no process left, awaits its answer`,
+  `an internal error while the run's ending awaits its answer`,
+  `a stop after the run's ending is answered, before it is written`,
+  `a stop after the run's ending is written, while its exit is held`,
+  `an internal error after the run's ending is answered`,
+  `an internal error after the run's ending is written, before the supervisor has it`,
   // Reached only by its own constructed history (see there): no generated
   // history kills the CLI.
   `a run after a killed CLI that left its own session`,
@@ -6830,6 +7191,19 @@ const faults = [
 // history: they are not witnessed by "every outcome class" (a named history
 // of its own must enter them, or registration fails).
 const ownHistoryStates = [
+  // The warm stops and the ask-window states (#139): each is reached by its own
+  // constructed history and by no generated one, so `every outcome class` cannot
+  // enter them.
+  `a stop that ends the config's service before the run`,
+  `a stop after the config's service refused the run`,
+  `a child killed while its ending awaits its answer`,
+  `a supervisor killed while its child awaits its answer`,
+  `a supervisor killed while its child, with no process left, awaits its answer`,
+  `an internal error while the run's ending awaits its answer`,
+  `a stop after the run's ending is answered, before it is written`,
+  `a stop after the run's ending is written, while its exit is held`,
+  `an internal error after the run's ending is answered`,
+  `an internal error after the run's ending is written, before the supervisor has it`,
   `a run after a killed CLI that left its own session`,
   `two starts race for a stale claim`,
   `a start refuses a stale claim`,
@@ -7118,7 +7492,7 @@ oracleProperty({
   law: {
     statement: `The gap report enumerates the promised operator mutants, leaves out exactly the probe-only code, discovers every oracle that owns a function's call tree and refuses broken ownership, judges each mutant only by its owners' tests on their registered routes and counts only law verdicts on reproducible routes as kills, which outrank a run that never ends, anchors each mutant by its function and normalized statement, lists every gap and unowned mutant once with consistent counts, keeps keys stable under unrelated edits, reports through one daemon per package what a cold run reports at every state of a sequence of edits, and bounds the runs that confirm a mutant's cut-off copies by one budget per mutant and names in each heartbeat a mutant that is running, in a file that runs it, leaves nothing in the package and writes nothing where Vitest's include could find it while it runs, leaves no process running once it is stopped, runs the package as Vitest does from any install path and any --source spelling: one instance of each workspace dependency, no refusal over an unbuildable devDependency, child processes for a native addon anywhere in the tree, a capture that a test's builtin spies cannot see, and a refusal of test.projects; leads its report with every test file's baseline, blocks only the mutants a failing oracle file owns and judges the rest, prints every line of its stream with the prefix oracle-gaps: and its kind, one decisive baseline line before any mutant, and a done line last, and every run that does not complete ends, cold or through the daemon, with a refusal that exits 2, prints a refused: block and one fix: directive with no stack trace, and writes the refusal to the run's output directory.`,
     authority: `The maintainer's decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), not in this package's records, including that a kill by reach agreement alone is a gap and that an incremental run through the daemon equals a cold one (v19.3); the project's oracle guide on quiet exclusions; the oracle rubric's outcome kinds (ORC-006); the CLI's documented operator list in schemata.mjs; the maintainer's dispositions G1, G2, G4, G5, G6, and G13 of the framework papercut ledger (2026-11-11) and the v20 freeze's namespacing, one-loop, and provisional-report decisions (2026-11-10); the maintainer's request for a greppable stream (2026-11-12, relayed by the coordinator with its decisions of that day: the same prefixes on stdout and stderr, a done line for a stopped run, and no --max-gaps).`,
-    limits: `Law 12 judges refusals. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform.`,
+    limits: `Law 12 judges refusals. Known limits of the ending's ask (#139): check.mjs writes its results.json and summary.md before the ask, so a completed run that gets a stopped answer keeps its completed report; on win32, the decide step reads a stop recorded before the child's exit at its close or after 2 s, not at the stop itself; and a child whose supervisor was killed mid-ask has no reader for its stderr, so the orphan history judges stdout and its liveness, not stderr. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform.`,
   },
   histories: {
     // A failing history shrinks through at most six smaller ones. Each runs
@@ -7922,6 +8296,10 @@ oracleProperty({
         build: (generated) => ({
           ...generated,
           witness: `capture`,
+          // A drawn `spinData` makes file b's verdict test spin where it would judge,
+          // so owner b's kills cannot happen; the other histories that need those kills
+          // pin the field the same way.
+          spinData: false,
           wholeFile: `none`,
           fault: `none`,
           authored: { stmt: 0, kind: `apply` },
@@ -10542,6 +10920,331 @@ oracleProperty({
           laterSteps: NO_LATER_STEPS,
           dataOwners: [`b`],
           tests: [{ ...judging(`b`, `fixed seed`, 1), flaky: true, fn: 0 }],
+        }),
+      },
+      {
+        // #139: the warm stop's service dies of the same stop, and the
+        // supervisor has recorded that stop before the child begins its ending
+        // (the driver holds the supervisor's forward until then). The law: a
+        // stop counts once the supervisor receives it, so the run ends stopped,
+        // with one done stopped line on each stream and no refusal (register
+        // M 2026-11-30, "The supervisor's stop wins"). Appended at the end of
+        // the list.
+        name: `a stop that reaches the config's service before the run`,
+        enters: [`a stop that ends the config's service before the run`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `warmService` },
+          ],
+        }),
+      },
+      {
+        // #139, the negative case: the config's service dies of its own, the
+        // run refuses, and the stop reaches the supervisor only after the
+        // refusal began. The refusal stands (P10): a refusal followed by a stop
+        // is still a refusal. Appended at the end of the list.
+        name: `a stop after the config's service refused the run`,
+        enters: [`a stop after the config's service refused the run`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `warmRefused` },
+          ],
+        }),
+      },
+      {
+        // #139: the supervisor holds its answer to the run's ending while the driver kills the run's child (its own SIGKILL). The run's exit is an error, one done line on each stream, exit 3.
+        name: `a child killed while its ending awaits its answer`,
+        enters: [`a child killed while its ending awaits its answer`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [{ signal: `SIGINT`, pool: `threads`, when: `askKill` }],
+        }),
+      },
+      {
+        // #139: the supervisor dies while its child awaits its answer. The child has no
+        // supervisor left, so it writes its own ending (stdout and exit). Open: its
+        // processes outlive it, and its stderr has no reader (see the PR's limits).
+        name: `a supervisor killed while its child awaits its answer`,
+        enters: [`a supervisor killed while its child awaits its answer`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `askSupervisorKill` },
+          ],
+        }),
+      },
+      {
+        // #139: an internal error (a test fault) arrives while the run's ending awaits its answer. One ending: the error's, one done error line on each stream.
+        name: `an internal error while the run's ending awaits its answer`,
+        enters: [`an internal error while the run's ending awaits its answer`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [{ signal: `SIGINT`, pool: `threads`, when: `askFault` }],
+        }),
+      },
+      {
+        // #139: the supervisor answers the child's ask with an ending that stands, and
+        // the child holds before it writes that ending while the driver sends a stop
+        // and lets its grace pass. The stop is after the answer, so it neither replaces
+        // the ending nor cuts it short: the child writes its own completed ending, one
+        // done line on each stream, and exits 0 (register M 2026-11-30 and C 2026-11-30).
+        name: `a stop after the run's ending is answered, before it is written`,
+        enters: [
+          `a stop after the run's ending is answered, before it is written`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [{ signal: `SIGINT`, pool: `threads`, when: `answered` }],
+        }),
+      },
+      {
+        // #139: the child has written its completed ending and holds its exit; a stop
+        // that arrives then, and lasts past the stop's grace, must not cut the exit
+        // short. The run ends as it completed: exit 0, one done completed line on each
+        // stream.
+        name: `a stop after the run's ending is written, while its exit is held`,
+        enters: [
+          `a stop after the run's ending is written, while its exit is held`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `writtenHeld` },
+          ],
+        }),
+      },
+      {
+        // #139: an internal error arrives while the run's ending awaits its answer, and
+        // the ending's own write fails once the answer has come. The claimed ending
+        // cannot be written, so the child exits without writing it, and the supervisor
+        // writes the one done line of its exit: one error line on each stream, exit 3.
+        name: `an internal error after the run's ending is answered`,
+        enters: [`an internal error after the run's ending is answered`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `askEndingFault` },
+          ],
+        }),
+      },
+      {
+        // #139: the supervisor dies while its child awaits its answer, and the check left
+        // no process of its own (no stop witness spins). The orphan must end by its
+        // group's kill, which watchSupervisor sends within its tick. A child that exits
+        // by itself, with no kill, is one the watchdog missed
+        // (ORACLE_GAPS_TEST_EXIT_MARK).
+        name: `a supervisor killed while its child, with no process left, awaits its answer`,
+        enters: [
+          `a supervisor killed while its child, with no process left, awaits its answer`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            {
+              signal: `SIGINT`,
+              pool: `threads`,
+              when: `askSupervisorKillBare`,
+            },
+          ],
+        }),
+      },
+      {
+        // #139: the child writes its completed ending, and a test fault raises after the done
+        // line is written and before its `written` reaches the supervisor. The fault is the
+        // run's own error after its ending, so the ending stands: one done completed line on
+        // each stream, and exit 0 (P10). The old exit in endWith (exit 3, with no `written`)
+        // makes the supervisor write a second done line and exit 3.
+        name: `an internal error after the run's ending is written, before the supervisor has it`,
+        enters: [
+          `an internal error after the run's ending is written, before the supervisor has it`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          stopWitness: true,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          hookStops: true,
+          stopRuns: [
+            { signal: `SIGINT`, pool: `threads`, when: `writtenFault` },
+          ],
         }),
       },
     ]),

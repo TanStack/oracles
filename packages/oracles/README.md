@@ -36,3 +36,29 @@ Under the hook, each check's `results.json` also counts, in `evidence.ran`, the 
 `ORACLE_GAPS_TEST_REJECT_BATCH` (a batch number from 1, unset in normal use) makes the gap CLI's n-th batch run reject, as a crash in Vitest would. Its message holds a line break and a line after it that reads as a done line, so the CLI's ending must keep the message on its one error line. It is a test-only fault: the batch's run completes, so its copies are in Vitest's and Vite's state, and then the run's promise rejects, which takes the same path a real crash takes. The run then ends as an internal error: exit 3, the done error line, and `error.log` in its output directory. The batch's copies are still retired and its retention line is still written.
 
 `ORACLE_GAPS_TEST_ABORT_AT=check` (unset in normal use) makes the check's process abort itself after its session opens, where a V8 out-of-memory abort would strike: a SIGABRT on POSIX, and `process.abort()` on win32, which has no such signal. It only triggers the abort a real crash makes, whatever the test files do. On win32, Node writes its native backtrace to stderr before the process ends; P10 exempts that block as Node's own line. The supervisor then ends the run with one done error line that names how its process ended (`the run's process exited with SIGABRT`, or `with code <n>` on win32) and exit 3.
+
+`ORACLE_GAPS_TEST_HOLD_FORWARD` (a file path, unset in normal use) makes the supervisor hold a stop's forward to its child. When the supervisor receives a stop before the child begins its ending, it writes the file, and it forwards the stop only when the child's ask for its ending arrives. The stop's outcome is the supervisor's answer to that ask, so the hook changes the order of signals only, never the outcome. The e2e oracle uses it to make a service die of the stop while the child's refusal begins (#139).
+
+`ORACLE_GAPS_TEST_PAUSE_AT=ask` is a point of the same pause hook (`ORACLE_GAPS_TEST_PAUSE_MARKER` and `ORACLE_GAPS_TEST_PAUSE_UNTIL`). The supervisor pauses when it receives a child's ask for its ending, before it answers, so a test can kill the child, or the supervisor, while the ask is unanswered. The e2e oracle uses it for the three ask histories (#139).
+
+`ORACLE_GAPS_TEST_ASK_FAULT` (a file path, unset in normal use) makes a supervised child raise an internal error while its ask for its ending waits. The child writes the file first, then raises the error, so a test sees the fault before it releases the ask (#139).
+
+`ORACLE_GAPS_TEST_ENDING_FAULT` (a file path, unset in normal use) makes a supervised child's write of its ending throw once the supervisor has answered the ask with an ending that stands. The child writes the file first. A claimed ending that cannot be written exits without `written`, so the supervisor writes the one done line of its exit (exit 3). The e2e oracle uses it with `ORACLE_GAPS_TEST_ASK_FAULT` (#139).
+
+`ORACLE_GAPS_TEST_PAUSE_AT=answered` is a point of the pause hook in the child. The child holds after the supervisor answers its ask with an ending that stands, before it writes that ending, so a test can send a stop in that window and release the hold after the stop's grace has passed (#139).
+
+Limit: a child that hangs after its ending was answered is not cut by a stop. Once the supervisor has answered `ending`, it ignores a stop (index.mjs, `if (stopped || ending) return`), and the child writes its ending right after the answer, so such a hang is a programming error, not a stop's outcome (register M and C 2026-11-30).
+
+`ORACLE_GAPS_TEST_WRITTEN_FAULT` (a file path, unset in normal use) makes a completed run's child raise an internal error after its done line is written and before `written` reaches the supervisor. The child writes the file first. The ending stands: the run exits with the written ending's code, and the supervisor adds no done line (P10). The e2e oracle uses it for the constructed history of that window (#139).
+
+`ORACLE_GAPS_TEST_EXIT_MARK` (a file path, unset in normal use) makes a supervised child write the file when its process exits on its own. A child killed with its group never does, so a test reads an orphan's exit from the file (#139).
+
+The rest of the hooks are older, and each is inert unless its variable is set:
+
+- `ORACLE_GAPS_TEST_STARTED` (a file path): the CLI writes it as its first statement, before any project module loads. A supervisor also writes `<path>.child` with its child's pid.
+- `ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED` (any value): the CLI holds after its started marker until it has kept a stop, or until `ORACLE_GAPS_TEST_STOP` exists on win32. A hold with no stop within 60 s fails loudly.
+- `ORACLE_GAPS_TEST_PAUSE_AT=note` and `ORACLE_GAPS_TEST_PAUSE_AT=child` pause at the run's note line, and in a supervised child before its check starts (its watchdog stays armed, since the hold keeps the event loop running).
+- `ORACLE_GAPS_TEST_STOP` (a file path, win32): once the file exists, the stop is taken as a SIGINT would be. win32 has no signal to send to a process, so the stop file stands for one.
+- `ORACLE_GAPS_TEST_UNSUPERVISED` (any value): runs a check without its supervisor, the path that a run took on win32 before the supervisor covered it.
+- `ORACLE_GAPS_TEST_HOLD_UNTIL` (a file path): after its done line, the process keeps its exit until the file exists. The hold fails loudly after 60 s and leaves `<path>.unreleased` behind.
+- `ORACLE_GAPS_TEST_WARM_PROBE` (a file path): the first config warm-up stands still on a service in the run's process group, which a stop signal ends, and holds the process 200 ms after the signal, as Vitest's handler does. The probe writes the service's pid to the path, so a test can stop the service by name (#139).
