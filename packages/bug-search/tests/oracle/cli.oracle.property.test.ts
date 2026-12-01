@@ -46,7 +46,14 @@ import {
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
-import { WARNED, has, report, withBench } from './cli-bench.ts'
+import {
+  COMMAND_MS,
+  SCENARIO_TIMEOUT_MS,
+  WARNED,
+  has,
+  report,
+  withBench,
+} from './cli-bench.ts'
 import type { Observation } from '@tanstack/oracles'
 import type { Bench, Observe, Run } from './cli-bench.ts'
 
@@ -160,7 +167,7 @@ async function usage(b: Bench, observe: Observe) {
     const r = spawnSync(process.execPath, [bin, ...args], {
       encoding: `utf8`,
       cwd: b.root,
-      timeout: 10_000,
+      timeout: COMMAND_MS,
     })
     return { code: r.status, stderr: r.stderr.trim().split(`\n`).at(-1) }
   }
@@ -355,7 +362,7 @@ oracleProperty({
   owns: [`src/cli.ts#run`, `src/cli.ts#main`, `src/prefix/command.ts`],
   histories: { enumerated: [`a bench with a placebo flip`] },
   label: (s) => s,
-  timeout: 60_000,
+  timeout: SCENARIO_TIMEOUT_MS,
   model: (s: string) => s,
   driver: (_s, observe) => withBench(observe, (b) => commands(b, observe)),
   check: (_s, trace) => {
@@ -525,7 +532,7 @@ oracleProperty({
   owns: [`src/cli.ts#run`, `src/cli.ts#main`],
   histories: { enumerated: [`a bench with a placebo flip`] },
   label: (s) => s,
-  timeout: 60_000,
+  timeout: SCENARIO_TIMEOUT_MS,
   model: (s: string) => s,
   driver: (_s, observe) => withBench(observe, (b) => usage(b, observe)),
   check: (_s, trace) => {

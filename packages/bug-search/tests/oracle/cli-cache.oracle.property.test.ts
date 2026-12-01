@@ -49,7 +49,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
-import { report, withBench } from './cli-bench.ts'
+import { SCENARIO_TIMEOUT_MS, report, withBench } from './cli-bench.ts'
 import type { Observation } from '@tanstack/oracles'
 import type { Bench, Observe, Run } from './cli-bench.ts'
 
@@ -231,8 +231,7 @@ oracleProperty({
   owns: [`src/cli.ts#run`, `src/cli.ts#main`, `src/prefix/command.ts`],
   histories: { enumerated: [HOLDS, REWRITES] },
   label: (s) => s,
-  // Each scenario has its own 60 s budget (cli-bench); the determinism test runs both scenarios twice.
-  timeout: 180_000,
+  timeout: SCENARIO_TIMEOUT_MS,
   model: () => ({
     runs: {
       first: true,

@@ -27,8 +27,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { run } from '../../src/cli.ts'
 
-/** A scenario run's safety bound: a run that never ends is an error the law rejects. Generous, so load never decides. */
-export const BUDGET_MS = 60_000
+/**
+ * One command's bound: a command that never ends is an error the law rejects. A command's own work takes seconds, so
+ * load never decides; a scenario has no total bound beyond its commands' (the property's timeout is only a backstop).
+ */
+export const COMMAND_MS = 60_000
+/** The vitest timeout of a CLI scenario: past every command's bound, so it never decides a run. */
+export const SCENARIO_TIMEOUT_MS = 40 * COMMAND_MS
 
 const git = (cwd: string, ...a: Array<string>) =>
   execFileSync(
@@ -134,7 +139,10 @@ export interface Bench {
   prefix: (...args: Array<string>) => Promise<Run>
 }
 
-function make(root: string, stop: { now: boolean }): Bench {
+function make(
+  root: string,
+  stop: { now: boolean; running: Promise<unknown> },
+): Bench {
   const lib = join(root, `lib-src`)
   mkdirSync(join(lib, `src`), { recursive: true })
   git(root, `init`, `-q`, `-b`, `main`, lib)
@@ -232,14 +240,26 @@ function make(root: string, stop: { now: boolean }): Bench {
       ? readFileSync(loads, `utf8`).split(`\n`).filter(Boolean).length
       : 0
   const call = async (args: Array<string>, withDirs = true): Promise<Run> => {
-    // A scenario past its budget starts no more commands: its fixture is about to go.
-    if (stop.now)
-      throw new Error(`the scenario is stopped: it passed its budget`)
+    // A stopped scenario starts no more commands: its fixture is about to go.
+    if (stop.now) throw new Error(`the scenario is stopped`)
     let text = ``
     const sink = { write: (t: string) => (text += t) }
     const before = loaded()
     const sys: Parameters<typeof run>[1] = { stdout: sink, stderr: sink }
-    await run(withDirs ? [...args, ...dirs] : args, sys)
+    const command = run(withDirs ? [...args, ...dirs] : args, sys)
+    stop.running = command
+    await Promise.race([
+      command,
+      new Promise((_, reject) =>
+        AbortSignal.timeout(COMMAND_MS).addEventListener(`abort`, () =>
+          reject(
+            new Error(
+              `the command "${args[0]}" passed its ${COMMAND_MS / 1000} s bound`,
+            ),
+          ),
+        ),
+      ),
+    ])
     const code = typeof sys.exitCode === `number` ? sys.exitCode : -1
     const out = text.split(root).join(`<root>`).split(`\n`)
     if (out.at(-1) === ``) out.pop()
@@ -268,7 +288,7 @@ function make(root: string, stop: { now: boolean }): Bench {
   }
 }
 
-/** Builds a bench in a fresh folder, runs the scenario within the budget, and removes the folder. */
+/** Builds a bench in a fresh folder, runs the scenario (each command within its bound), and removes the folder. */
 export async function withBench(
   observe: Observe,
   scenario: (b: Bench) => Promise<void>,
@@ -280,28 +300,19 @@ export async function withBench(
   writeFileSync(join(bin, `pnpm`), FAKE_PNPM, { mode: 0o755 })
   const savedPath = process.env.PATH
   process.env.PATH = `${bin}:${savedPath ?? ``}`
-  const stop = { now: false }
-  const running = scenario(make(root, stop))
+  const stop = { now: false, running: Promise.resolve() as Promise<unknown> }
   try {
-    await Promise.race([
-      running,
-      new Promise((_, reject) =>
-        AbortSignal.timeout(BUDGET_MS).addEventListener(`abort`, () =>
-          reject(
-            new Error(`the scenario passed its ${BUDGET_MS / 1000} s budget`),
-          ),
-        ),
-      ),
-    ])
+    await scenario(make(root, stop))
   } catch (e) {
     observe(`threw`, e instanceof Error ? `${e.name}: ${e.message}` : String(e))
   } finally {
-    // The scenario stops before its fixture is removed: no new command, and the one running ends (bounded).
+    // The scenario stops before its fixture is removed: no new command, and a command still running (one that passed
+    // its bound) ends first, within one more bound.
     stop.now = true
     await Promise.race([
-      running.catch(() => undefined),
+      stop.running.catch(() => undefined),
       new Promise((done) =>
-        AbortSignal.timeout(BUDGET_MS).addEventListener(`abort`, done),
+        AbortSignal.timeout(COMMAND_MS).addEventListener(`abort`, done),
       ),
     ])
     process.env.PATH = savedPath
