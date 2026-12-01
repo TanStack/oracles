@@ -339,7 +339,8 @@ async function drive(
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), `verify-oracle-`))
   // The temp folder's name is random: the driver records the paths as relations.
-  const here = (text: string) => text.split(dir).join(`<dir>`)
+  // Any value production gives reads as its text, so a check names it rather than crashing on it.
+  const here = (text: unknown) => String(text).split(dir).join(`<dir>`)
   const saved = process.env.BUG_SEARCH_REPRO_PROCS
   try {
     const fx = fixture(dir, p)
@@ -384,9 +385,10 @@ interface Row {
   reason: string
 }
 function rowsOf(trace: ReadonlyArray<Observation>): Array<Row> {
-  const lines = (seen(trace, `rows`) as Array<string> | undefined) ?? []
+  const lines = (seen(trace, `rows`) as Array<unknown> | undefined) ?? []
+  // A row that is not text (production printed nothing for a bug) reads as its text, so the check names it.
   return lines.map((line) => {
-    const [id = ``, verdict = ``, ...rest] = line.split(`\t`)
+    const [id = ``, verdict = ``, ...rest] = String(line).split(`\t`)
     return { id, verdict, reason: rest.join(`\t`) }
   })
 }
@@ -763,7 +765,8 @@ async function driveSealed(
   observe: (checkpoint: string, value: unknown) => void,
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), `verify-sealed-`))
-  const here = (text: string) => text.split(dir).join(`<dir>`)
+  // Any value production gives reads as its text, so a check names it rather than crashing on it.
+  const here = (text: unknown) => String(text).split(dir).join(`<dir>`)
   try {
     const snap = join(dir, `snap`)
     mkdirSync(snap)
@@ -995,8 +998,8 @@ oracleProperty({
   check: (_s, trace, expected) => {
     const rows = (seen(trace, `rows`) as Array<string> | undefined) ?? []
     for (const [id, verdict] of Object.entries(expected)) {
-      const r = rows.find((line) => line.split(`\t`)[0] === id)
-      const got = r ? r.split(`\t`)[1] : `no row`
+      const r = rows.find((line) => String(line).split(`\t`)[0] === id)
+      const got = r ? String(r).split(`\t`)[1] : `no row`
       const v = differs(`rows`, `verdict`, got, verdict)
       if (v) return v
     }
