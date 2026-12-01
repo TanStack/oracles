@@ -926,6 +926,8 @@ interface RebuildStep {
   live?: `v1` | `v2`
   /** The marker is cut off mid-write before this run (as a stopped process leaves it). */
   cut?: true
+  /** The snapshot folder is removed before this run; its marker stays. */
+  gone?: true
 }
 interface RebuildHistory {
   name: string
@@ -981,6 +983,11 @@ const rebuildHistories: Array<RebuildHistory> = [
       { cutoff: `a1`, setup: [OK, OK], live: `v2` },
     ],
   },
+  // A marker that outlives its snapshot: the next run builds it again.
+  {
+    name: `a removed snapshot whose marker stays`,
+    steps: [{ cutoff: `a1` }, { cutoff: `a1`, gone: true }],
+  },
   {
     name: `a marker cut off mid-write, then forced`,
     steps: [
@@ -998,6 +1005,7 @@ const rebuildStates = [
   `a forced rebuild`,
   `a refusal over a clone with live fixes`,
   `a marker cut off mid-write`,
+  `a removed snapshot whose marker stays`,
 ]
 
 const inputsOf = (s: RebuildStep) =>
@@ -1025,8 +1033,9 @@ function rebuildExpected(h: RebuildHistory): Array<RebuildOutcome> {
   return h.steps.map((s) => {
     const files = Object.entries(COMMITS[s.cutoff]!).sort(byPath)
     const fails = (s.setup ?? []).some((c) => c.includes(`exit 3`))
-    // A marker cut off mid-write holds no finished snapshot.
+    // A marker cut off mid-write holds no finished snapshot; a removed snapshot is no snapshot at all.
     if (on && s.cut) on = { ...on, finished: false }
+    if (s.gone) on = undefined
     if (on && !s.force) {
       if (on.finished && on.inputs === inputsOf(s))
         return {
@@ -1063,6 +1072,7 @@ function rebuildReached(h: RebuildHistory): Array<string> {
     if (`refused` in e && h.steps.slice(0, i).some((p) => p.live))
       out.add(`a refusal over a clone with live fixes`)
     if (s.cut) out.add(`a marker cut off mid-write`)
+    if (s.gone) out.add(`a removed snapshot whose marker stays`)
   })
   return [...out]
 }
@@ -1154,6 +1164,7 @@ oracleProperty({
             : {}),
         }
         if (s.writable) execFileSync(`chmod`, [`-R`, `u+w`, repo.snap])
+        if (s.gone) release(repo.snap)
         if (s.cut) {
           const marker = join(base, `snap.done.json`)
           writeFileSync(marker, readFileSync(marker, `utf8`).slice(0, 20))
@@ -1573,15 +1584,8 @@ oracleProperty({
         logged.push(String(l))
         wake()
       }
-      if (gated) {
-        // A finished snapshot first (its setup passes the gate at once), then the gate is shut again.
-        writeFileSync(gate, ``)
-        await snapshotRepo(repo, { cache, log: () => {} })
-        rmSync(gate)
-        rmSync(started)
-      }
       const lock = join(cache, `locks`, `${NAME}.snapshot.lock`)
-      // The run, or an error once it has waited longer than any history needs.
+      // The run, or an error once it has waited longer than any history needs: every run here has one.
       const bounded = (run: Promise<string>) =>
         Promise.race([
           run,
@@ -1591,6 +1595,13 @@ oracleProperty({
             ),
           ),
         ])
+      if (gated) {
+        // A finished snapshot first (its setup passes the gate at once), then the gate is shut again.
+        writeFileSync(gate, ``)
+        await bounded(snapshotRepo(repo, { cache, log: () => {} }))
+        rmSync(gate)
+        rmSync(started)
+      }
       if (k === `a lock left by a run that died`) {
         // A run that died holding the lock: its pid names no process now.
         const dead = spawnSync(`true`).pid
@@ -1619,14 +1630,18 @@ oracleProperty({
         const only = await Promise.allSettled([run])
         observe(`outcomes`, only.map(outcomeOf))
       } else if (gated) {
-        const a = snapshotRepo(repo, { cache, force: true, log: () => {} })
+        const a = bounded(
+          snapshotRepo(repo, { cache, force: true, log: () => {} }),
+        )
         // The first run is in its setup before the second starts.
         await untilFile(signals, () => lines() >= 1, 10_000)
-        const b = snapshotRepo(repo, {
-          cache,
-          force: k === `a forced rebuild while another run sets up`,
-          log,
-        })
+        const b = bounded(
+          snapshotRepo(repo, {
+            cache,
+            force: k === `a forced rebuild while another run sets up`,
+            log,
+          }),
+        )
         // The second run either says it waits, starts its own setup (a second line), or settles on its own.
         await Promise.race([
           said,
@@ -1642,8 +1657,8 @@ oracleProperty({
         observe(`outcomes`, both.map(outcomeOf))
       } else {
         const both = await Promise.allSettled([
-          snapshotRepo(repo, { cache, log }),
-          snapshotRepo(repo, { cache, log }),
+          bounded(snapshotRepo(repo, { cache, log })),
+          bounded(snapshotRepo(repo, { cache, log })),
         ])
         observe(`outcomes`, both.map(outcomeOf))
       }
