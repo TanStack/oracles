@@ -21,8 +21,13 @@ export interface CaptureOptions {
   cwd?: string
   /** The whole run's limit, of any length. */
   timeoutMs?: number
-  /** The longest the command may write nothing on stdout or stderr. */
+  /** The longest the command may write nothing on stdout or stderr (or, with `progress`, on its progress channel). */
   idleMs?: number
+  /**
+   * Give the command a progress channel, file descriptor 3: the idle limit then waits only for writes there, so
+   * output on stdout or stderr does not keep a stalled command alive.
+   */
+  progress?: boolean
   env?: NodeJS.ProcessEnv
   /** Bytes written to standard input; otherwise standard input is empty. */
   input?: string
@@ -52,9 +57,13 @@ const MAX_DELAY = 2 ** 31 - 1
 /** Calls `fire` after `ms`, of any length: a delay past one timer's waits in steps. */
 function after(ms: number, fire: () => void): () => void {
   let t: NodeJS.Timeout
+  // Node drops a delay's fraction, so each step waits for its whole milliseconds, rounded up: never early.
   const arm = (left: number) => {
     const step = Math.min(left, MAX_DELAY)
-    t = setTimeout(() => (step === left ? fire() : arm(left - step)), step)
+    t = setTimeout(
+      () => (step === left ? fire() : arm(left - step)),
+      Math.ceil(step),
+    )
   }
   arm(ms)
   return () => clearTimeout(t)
@@ -107,7 +116,12 @@ export function runCapture(
       cwd: options.cwd,
       env: options.env ?? process.env,
       detached: true,
-      stdio: [options.stdinNull ? `ignore` : `pipe`, `pipe`, `pipe`],
+      stdio: [
+        options.stdinNull ? `ignore` : `pipe`,
+        `pipe`,
+        `pipe`,
+        ...(options.progress ? [`pipe` as const] : []),
+      ],
     })
     const out: Array<Buffer> = []
     const err: Array<Buffer> = []
@@ -139,14 +153,17 @@ export function runCapture(
       stopIdle()
       stopIdle = after(options.idleMs, kill)
     }
+    // Output resets the idle limit, unless the command has a progress channel: then only a write there does.
+    const output = options.progress ? () => {} : idle
     child.stdout!.on(`data`, (b: Buffer) => {
       out.push(b)
-      idle()
+      output()
     })
     child.stderr!.on(`data`, (b: Buffer) => {
       err.push(b)
-      idle()
+      output()
     })
+    child.stdio[3]?.on(`data`, idle)
     child.stdin?.on(`error`, () => {})
     child.on(`error`, (e) => {
       done({ code: 127, stdout: ``, stderr: String(e), timedOut: false })

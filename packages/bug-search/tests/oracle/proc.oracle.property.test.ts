@@ -46,9 +46,9 @@
  * Limits: the environment and the working folder options are the callers' (the
  * working folder is observed through the repro invocation law); the exit hook
  * that stops groups when the runner itself exits or is interrupted is not in
- * this law, so it is not judged here; a hang needs the command to start its
- * child and record its pid inside the time limit, so a machine that stalls
- * that long can fail the fixed history with `no pids recorded`.
+ * this law, so it is not judged here. A hang runs on a controlled clock: its
+ * limit fires once the command has recorded its child, so the group it must
+ * stop is always there to judge.
  */
 import { execFileSync } from 'node:child_process'
 import {
@@ -281,14 +281,16 @@ const CONSTRUCTED: Array<ConstructedHistory<Cmd>> = [
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
+/** Whether a process exists and is not a zombie. `ps` exits 1 for no such process; any other failure is no answer. */
 function alive(pid: number): boolean {
   try {
     const stat = execFileSync(`ps`, [`-o`, `stat=`, `-p`, String(pid)], {
       encoding: `utf8`,
     }).trim()
     return stat !== `` && !stat.startsWith(`Z`)
-  } catch {
-    return false
+  } catch (e) {
+    if ((e as { status?: unknown }).status === 1) return false
+    throw new Error(`ps could not tell whether ${pid} runs: ${String(e)}`)
   }
 }
 
@@ -298,9 +300,8 @@ async function stopped(pidsFile: string): Promise<true | string> {
   try {
     pids = JSON.parse(readFileSync(pidsFile, `utf8`))
   } catch {
-    // Stopped by its limit before it started its child: nothing of it is left to stop, the same outcome as stopped.
-    // (The trace says so as one value, so two runs that differ only in when the limit came agree.)
-    return true
+    // The driver moves the limit only once the command recorded its pids, so a missing record is a failure.
+    return `no pids recorded`
   }
   for (let i = 0; i < 50; i++) {
     if (!alive(pids.self) && !alive(pids.child)) return true
@@ -374,15 +375,24 @@ async function drive(
     const warnings: Array<string> = []
     const onWarning = (w: Error) => warnings.push(`${w.name}: ${w.message}`)
     process.on(`warning`, onWarning)
+    // A hang runs on a controlled clock: its limit fires only once it has recorded its pids (and so started its
+    // child), so the group it must stop is always there to check.
+    const clock = hang ? useOracleClock() : undefined
     try {
-      r = await bounded(
+      const run =
         c.kind === `missing`
           ? runCapture(missing, [], options)
-          : runCapture(process.execPath, [script], options),
-        BOUND_MS,
-      )
+          : runCapture(process.execPath, [script], options)
+      if (hang) {
+        await untilFile(pidsFile, BOUND_MS)
+        await settle()
+        await vi.advanceTimersByTimeAsync(HANG_MS)
+      }
+      r = await bounded(run, BOUND_MS)
     } catch (e) {
       threw = String(e)
+    } finally {
+      clock?.release()
     }
     process.off(`uncaughtException`, onCrash)
     process.off(`warning`, onWarning)
@@ -510,7 +520,7 @@ oracleProperty({
   law: {
     statement: `For every command, runCapture returns its exit code, stdout and stderr; it feeds the given stdin; a command that cannot start gives exit 127; at its time limit, and not before, it kills the whole process group, reports T, and leaves no process behind, whatever the limit's size.`,
     authority: `${DECIDED}: runCapture's contract, as stated in this law. The decoding of output is the text-mode decoding the proc.ts header documents (Python's subprocess.run with text=True and errors='replace').`,
-    limits: `A limit past 2^31 ms is judged as not firing before the command ends; its firing at the limit is judged only for the half-second one. The env and cwd options are not judged here (cwd is judged through the repro invocation law). The exit hook that stops groups on the runner's own exit or interrupt is not in this law. A hang's group is judged when the command recorded its child inside the half-second time limit; one stopped before that (under load) has printed nothing, or all it printed, and has no child to stop.`,
+    limits: `A limit past 2^31 ms is judged as not firing before the command ends; its firing at the limit is judged only for the half-second one. The env and cwd options are not judged here (cwd is judged through the repro invocation law). The exit hook that stops groups on the runner's own exit or interrupt is not in this law. A hang runs on a controlled clock, and its half-second limit fires only after it recorded its child, so its group is always judged.`,
   },
   owns: [`src/proc.ts#runCapture`],
   histories: {
@@ -594,10 +604,23 @@ function killRecorded(pidsFile: string) {
 
 const LIMIT = {
   long: `a command that hangs under a limit past 2^31 ms`,
+  frac: `a command that hangs under a limit of 2.5 ms`,
   writing: `a command that keeps writing past its idle limit`,
   stderr: `a command that keeps writing on stderr past its idle limit`,
   silent: `a command that falls silent`,
+  noisy: `a command that writes output but no progress`,
+  progress: `a command that keeps writing progress past its idle limit`,
 } as const
+/** The histories whose command hangs until a limit stops it. */
+const hangs = (s: string) =>
+  s === LIMIT.long || s === LIMIT.frac || s === LIMIT.silent
+/** The histories whose command writes five lines a step apart, each after the driver's ack: where, and with a progress channel or not. */
+const WRITERS: Record<string, { to: string; progress: boolean }> = {
+  [LIMIT.writing]: { to: ``, progress: false },
+  [LIMIT.stderr]: { to: ` >&2`, progress: false },
+  [LIMIT.noisy]: { to: ``, progress: true },
+  [LIMIT.progress]: { to: ` >&3`, progress: true },
+}
 
 /**
  * Each history runs on a controlled clock: the command is real, production's timers are virtual, and the driver moves
@@ -617,45 +640,73 @@ async function driveLimit(
   }
   try {
     // A hang records its pids; the writer prints a line, marks it, and waits for the driver's ack before the next.
-    const script =
-      s === LIMIT.writing || s === LIMIT.stderr
-        ? `i=0; while [ $i -lt 5 ]; do echo $i${s === LIMIT.stderr ? ` >&2` : ``}; : > '${at(`out`)}'$i; while [ ! -e '${at(`ack`)}'$i ]; do sleep 0.01; done; i=$((i+1)); done`
-        : `echo A; sleep 30 & echo "$$ $!" > '${at(`pids`)}'; : > '${at(`out`)}'0; wait`
+    const writer = WRITERS[s]
+    const script = writer
+      ? `i=0; while [ $i -lt 5 ]; do echo $i${writer.to}; : > '${at(`out`)}'$i; while [ ! -e '${at(`ack`)}'$i ]; do sleep 0.01; done; i=$((i+1)); done`
+      : `echo A; sleep 30 & echo "$$ $!" > '${at(`pids`)}'; : > '${at(`out`)}'0; wait`
     const run = runCapture(
       `sh`,
       [`-c`, script],
-      s === LIMIT.long ? { timeoutMs: MAX_DELAY + 1000 } : { idleMs: IDLE_MS },
+      s === LIMIT.long
+        ? { timeoutMs: MAX_DELAY + 1000 }
+        : s === LIMIT.frac
+          ? { timeoutMs: 2.5 }
+          : {
+              idleMs: IDLE_MS,
+              ...(writer?.progress ? { progress: true } : {}),
+            },
     )
-    let settled = false
-    void run.then(() => (settled = true))
+    // Set by the run's own settling, which the type checker cannot see.
+    const state = { settled: false }
+    void run.then(() => (state.settled = true))
     const started = await untilFile(at(`out0`), BOUND_MS)
     await settle()
     if (s === LIMIT.long) {
-      // One timer's longest delay passes: the limit is 1 s further on.
+      // One timer's longest delay passes, then all but the last millisecond of the second after it.
       await vi.advanceTimersByTimeAsync(MAX_DELAY)
       await settle()
-      observe(`before the limit`, { started, settled })
-      await vi.advanceTimersByTimeAsync(1000)
+      const atOneTimer = state.settled
+      await vi.advanceTimersByTimeAsync(999)
+      await settle()
+      observe(`before the limit`, {
+        started,
+        settled: atOneTimer || state.settled,
+      })
+      await vi.advanceTimersByTimeAsync(1)
+    } else if (s === LIMIT.frac) {
+      // 2 ms pass of a 2.5 ms limit: a timer that drops the fraction has fired.
+      await vi.advanceTimersByTimeAsync(2)
+      await settle()
+      observe(`before the limit`, { started, settled: state.settled })
+      await vi.advanceTimersByTimeAsync(1)
     } else if (s === LIMIT.silent) {
       await vi.advanceTimersByTimeAsync(IDLE_MS - 1)
       await settle()
-      observe(`before the limit`, { started, settled })
+      observe(`before the limit`, { started, settled: state.settled })
       await vi.advanceTimersByTimeAsync(1)
     } else {
-      // Five lines, a step apart (on stdout, or all on stderr): two idle limits pass in all, never one without a line.
+      // Five lines, a step apart (on stdout, on stderr, or on the progress channel): two idle limits pass in all,
+      // never one without a line. A command stopped on the way (no progress) gets no more acks.
       let acked = started
       for (let i = 0; i < 5 && acked; i++) {
         await vi.advanceTimersByTimeAsync(STEP_MS)
+        await settle()
+        if (state.settled) break
         writeFileSync(at(`ack${i}`), ``)
         acked = i === 4 || (await untilFile(at(`out${i + 1}`), BOUND_MS))
         await settle()
       }
-      observe(`before the limit`, { started: acked, settled: false })
+      observe(`before the limit`, { started: acked, settled: state.settled })
     }
     const r = await bounded(run, BOUND_MS)
     release()
-    observe(`result`, { code: r.code, stdout: r.stdout, timedOut: r.timedOut })
-    if (s === LIMIT.long || s === LIMIT.silent) {
+    observe(`result`, {
+      code: r.code,
+      stdout: r.stdout,
+      stderr: r.stderr,
+      timedOut: r.timedOut,
+    })
+    if (hangs(s)) {
       const pids = existsSync(at(`pids`))
         ? readFileSync(at(`pids`), `utf8`).trim().split(` `).map(Number)
         : []
@@ -670,27 +721,35 @@ async function driveLimit(
   }
 }
 
+const LINES = `0\n1\n2\n3\n4\n`
 const limitOwed = (s: string) =>
   s === LIMIT.writing
-    ? { code: 0, stdout: `0\n1\n2\n3\n4\n`, timedOut: false }
+    ? { code: 0, stdout: LINES, stderr: ``, timedOut: false }
     : s === LIMIT.stderr
-      ? { code: 0, stdout: ``, timedOut: false }
-      : { code: -9, stdout: `A\n`, timedOut: true }
+      ? { code: 0, stdout: ``, stderr: LINES, timedOut: false }
+      : s === LIMIT.progress
+        ? // Its writes go to the progress channel: nothing on stdout or stderr.
+          { code: 0, stdout: ``, stderr: ``, timedOut: false }
+        : s === LIMIT.noisy
+          ? // Output is no progress: stopped once the idle limit passed (after its third line, at 1 s of the 1.2 s).
+            { code: -9, stdout: `0\n1\n2\n`, stderr: ``, timedOut: true }
+          : { code: -9, stdout: `A\n`, stderr: ``, timedOut: true }
 
 function checkLimit(
   s: string,
   trace: ReadonlyArray<Observation>,
   o: ReturnType<typeof limitOwed>,
 ) {
-  const law = s === LIMIT.long ? `long limit` : `idle`
+  const law = s === LIMIT.long || s === LIMIT.frac ? `long limit` : `idle`
   return (
     differs(`threw`, law, seen(trace, `threw`), undefined) ??
+    // A writer with no progress is stopped on the way; every other command is still running before its limit.
     differs(`before the limit`, law, seen(trace, `before the limit`), {
       started: true,
-      settled: false,
+      settled: s === LIMIT.noisy,
     }) ??
     differs(`result`, law, seen(trace, `result`), o) ??
-    (s === LIMIT.long || s === LIMIT.silent
+    (hangs(s)
       ? differs(`stopped`, law, seen(trace, `stopped`), true)
       : undefined) ??
     pass
@@ -702,10 +761,10 @@ oracleProperty({
   law: {
     statement: `For every time limit, however long, runCapture stops the command at that limit and not before.`,
     authority: `bug-search.proc.capture: at its time limit, and not before, whatever the limit's size, it kills the whole process group and reports T.`,
-    limits: `One command, a hang, under a limit 1 s past the longest delay one timer holds, on a controlled clock.`,
+    limits: `Two hangs on a controlled clock: one under a limit 1 s past the longest delay one timer holds (checked 1 ms before it), one under a limit of 2.5 ms (checked at 2 ms, where a delay whose fraction is dropped has fired).`,
   },
   owns: [`src/proc.ts#runCapture`],
-  histories: { enumerated: [LIMIT.long] },
+  histories: { enumerated: [LIMIT.long, LIMIT.frac] },
   label: (s) => s,
   timeout: 30_000,
   model: limitOwed,
@@ -729,12 +788,20 @@ oracleProperty({
 oracleProperty({
   id: `bug-search.proc.idle`,
   law: {
-    statement: `For every command run with an idle limit, runCapture kills its whole process group and reports T once the command has written nothing on stdout or stderr for that long, and never while it keeps writing, however long it runs.`,
-    authority: `${DECIDED_IDLE}: a prefix batch stops only when no test has ended for --timeout-s plus a margin (a stall limit), not at a total limit; the batch's reporter writes a line for each test that ends, and runCapture's idle limit is that stall limit.`,
-    limits: `Three commands on a controlled clock: two that write five lines 0.4 s apart under a 1 s idle limit (2 s in all), one on stdout and one on stderr, and one that writes once and falls silent.`,
+    statement: `For every command run with an idle limit, runCapture kills its whole process group and reports T once the command has written nothing for that long, and never while it keeps writing, however long it runs: on stdout or stderr, or, for a command given a progress channel, on that channel only, so output alone does not keep it alive.`,
+    authority: `${DECIDED_IDLE}: a prefix batch stops only when no test has ended for --timeout-s plus a margin (a stall limit), not at a total limit; the batch's reporter writes to its progress channel for each test that ends, and runCapture's idle limit on that channel is that stall limit.`,
+    limits: `Five commands on a controlled clock under a 1 s idle limit: four that write five lines 0.4 s apart (2 s in all), on stdout, on stderr, on the progress channel, and on stdout with a progress channel it never writes to; and one that writes once and falls silent.`,
   },
   owns: [`src/proc.ts#runCapture`],
-  histories: { enumerated: [LIMIT.writing, LIMIT.silent, LIMIT.stderr] },
+  histories: {
+    enumerated: [
+      LIMIT.writing,
+      LIMIT.silent,
+      LIMIT.stderr,
+      LIMIT.noisy,
+      LIMIT.progress,
+    ],
+  },
   label: (s) => s,
   timeout: 30_000,
   model: limitOwed,
@@ -925,6 +992,7 @@ async function driveLate(
 ): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), `proc-late-`))
   const wrote = join(dir, `wrote`)
+  const holder = join(dir, `holder`)
   const kills: Array<number> = []
   const realKill = process.kill
   process.kill = ((pid: number, signal?: NodeJS.Signals | number) => {
@@ -933,9 +1001,14 @@ async function driveLate(
   }) satisfies typeof process.kill
   const clock = useOracleClock()
   try {
+    // A holder in a process group of its own keeps the output pipe open past the group's kill, so the run's close
+    // cannot come while the driver passes the idle limit: whatever late output armed is sure to be seen.
     const run = runCapture(
       `sh`,
-      [`-c`, `head -c 1000 /dev/zero; : > '${wrote}'; sleep 30`],
+      [
+        `-c`,
+        `head -c 1000 /dev/zero; perl -e 'setpgrp(0, 0); open(my $f, ">", $ARGV[0]); print $f $$; close $f; sleep 10' '${holder}' & while [ ! -s '${holder}' ]; do :; done; : > '${wrote}'; sleep 30`,
+      ],
       { timeoutMs: 500, idleMs: 1000 },
     )
     const until = performance.now() + BOUND_MS
@@ -958,6 +1031,10 @@ async function driveLate(
   } finally {
     clock.release()
     process.kill = realKill
+    if (existsSync(holder)) {
+      const pid = Number(readFileSync(holder, `utf8`))
+      if (alive(pid)) process.kill(pid, `SIGKILL`)
+    }
     rmSync(dir, { recursive: true, force: true })
   }
 }

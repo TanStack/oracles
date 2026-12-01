@@ -197,14 +197,18 @@ call that fails, or answers with no object, gave no answer. A request that no
 attempt answers is counted as unanswered.
 
 **Replays.** A failure is replayed by its seed, path, property and unit, as
-the framework's Replay line prints them, and by a test pattern of the failing
-test's own names (its suites, its property, its unit), which selects that one
-test whatever the names hold. The runner drops the `ORACLE_`
-variables of its own environment, so a job runs with its own selection only.
+the framework's Replay line prints them, and by a test pattern of its names:
+the failing test's suites and property, and the unit the Replay line names (a
+fixed-seed unit's drawn base replays through the random unit). The names are
+joined as the runner's vitest joins them, so the pattern selects that one test
+whatever the names hold, unless two tests' names join the same. The runner
+drops the `ORACLE_` variables of its own environment, so a job runs with its
+own selection only.
 
 **Time limits.** One oracle test may run `--timeout-s`. A batch of runs stops
 only when no test has ended for `--timeout-s` plus 60 seconds, so a long batch
-that keeps making progress runs to its end; its own workers are then stopped.
+that keeps making progress runs to its end, and output alone (a stalled import
+that keeps printing) keeps no batch alive; its own workers are then stopped.
 A job whose oracle files all ended keeps its result even when its batch was
 stopped (that result is not kept in the cache); a job that had not ended, or
 whose files failed to load, is reported as unable to run.

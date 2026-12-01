@@ -109,6 +109,11 @@ const LONG = [
   ``,
 ].join(`\n`)
 // Variables the framework reads, set in the runner's own environment: a job runs with its own selection only.
+// An oracle file whose path holds glob characters: the runner names it to vitest as that file, not as a pattern.
+const GLOB_PATH = `test/{old,new}/clamp.oracle.property.test.ts`
+const GLOBBED = ORACLE.replace(`'../src/clamp.mjs'`, `'../../src/clamp.mjs'`)
+// A mark every process of this bench inherits, so a worker left behind is found even after vitest exits.
+const MARK = `BUG_SEARCH_RUNNER_ORACLE_MARK`
 const INHERITED = {
   ORACLE_PATH: `0:0`,
   ORACLE_PROPERTY: `another.law`,
@@ -154,11 +159,14 @@ async function drive(
   const saved = Object.fromEntries(
     Object.keys(INHERITED).map((k) => [k, process.env[k]]),
   )
-  Object.assign(process.env, INHERITED)
+  Object.assign(process.env, INHERITED, { [MARK]: root })
+  // The bench is awaited before its folder goes, even past the driver's bound: a batch still running must not find its
+  // fixture deleted under it.
+  const run = bench(root, observe)
   try {
     // The driver's own bound: a run that never ends is an error the check sees.
     await Promise.race([
-      bench(root, observe),
+      run,
       new Promise((_, reject) =>
         AbortSignal.timeout(90_000).addEventListener(`abort`, () =>
           reject(new Error(`the bench run passed the driver's 90 s bound`)),
@@ -169,6 +177,8 @@ async function drive(
     // A throw from the runner is an observation: the check rejects it.
     observe(`threw`, e instanceof Error ? `${e.name}: ${e.message}` : String(e))
   } finally {
+    await run.catch(() => undefined)
+    delete process.env[MARK]
     process.chdir(cwd)
     for (const [k, v] of Object.entries(saved))
       if (v === undefined) delete process.env[k]
@@ -210,6 +220,12 @@ async function benchHere(
       `hanging`,
       `await new Promise(() => {})\n${CORRECT}`,
     )
+    // A library that never finishes loading but writes to its stdout all along: output is no progress.
+    const chatty = library(
+      root,
+      `chatty`,
+      `setInterval(() => process.stdout.write('still loading\\n'), 50)\nawait new Promise(() => {})\n${CORRECT}`,
+    )
     const before = [digest(buggy), digest(correct), digest(partial)]
     const oracle = (name: string, text: string) => {
       mkdirSync(join(root, name, `test`), { recursive: true })
@@ -219,6 +235,9 @@ async function benchHere(
     const good = oracle(`oracle`, ORACLE)
     const nested = oracle(`nested`, NESTED)
     const long = oracle(`long`, LONG)
+    const globbed = join(root, `globbed`)
+    mkdirSync(join(globbed, `test`, `{old,new}`), { recursive: true })
+    writeFileSync(join(globbed, GLOB_PATH), GLOBBED)
     const broken = oracle(
       `broken`,
       `import { nothing } from './missing.mjs'\nnothing()\n`,
@@ -246,11 +265,12 @@ async function benchHere(
       jobs: Array<OracleJob>,
       timeoutSec = 60,
       stallMarginSec?: number,
+      oracleFiles = [ORACLE_PATH],
     ) =>
       runOracles({
         jobs,
         oracleRoot,
-        oracleFiles: [ORACLE_PATH],
+        oracleFiles,
         timeoutSec,
         scratchRoot: join(root, `scratch`, `nested`),
         ...(stallMarginSec === undefined ? {} : { stallMarginSec }),
@@ -265,6 +285,8 @@ async function benchHere(
       foundNested,
       longRan,
       stalled,
+      noisy,
+      foundGlobbed,
     ] = await Promise.all([
       batch(good, [{ id: `explore`, tree: buggy, ...exploreEnv(11) }]),
       batch(broken, [{ id: `broken oracle`, tree: buggy, ...exploreEnv(11) }]),
@@ -298,6 +320,15 @@ async function benchHere(
         ],
         0.25,
         10,
+      ),
+      // A job whose library writes but never ends loading: no test ends, so the batch stops at its stall limit.
+      batch(good, [{ id: `noisy`, tree: chatty, ...exploreEnv(11) }], 0.25, 1),
+      batch(
+        globbed,
+        [{ id: `explore globbed`, tree: buggy, ...exploreEnv(11) }],
+        60,
+        undefined,
+        [GLOB_PATH],
       ),
     ])
     const why = (r: RunRecord | undefined) => {
@@ -338,7 +369,27 @@ async function benchHere(
     observe(`long`, [
       why(longRan.get(`long`)),
       longRan.get(`long`) ? cacheable(longRan.get(`long`)!) : false,
+      // All 25 tests ran and passed: the batch went past every old total limit.
+      longRan.get(`long`)?.tests.filter((t) => t.state === `passed`).length,
     ])
+    // Output without progress keeps no batch alive: the job ran out of time, and is not kept.
+    observe(`noisy`, [
+      why(noisy.get(`noisy`)),
+      noisy.get(`noisy`) ? cacheable(noisy.get(`noisy`)!) : true,
+    ])
+    // An oracle file whose path holds glob characters runs as that file.
+    const exG = exploration(foundGlobbed.get(`explore globbed`)!)
+    observe(
+      `globbed`,
+      `couldNotRun` in exG
+        ? exG
+        : sortJson(
+            exG.failures.map(({ property, history }) => ({
+              property,
+              history,
+            })),
+          ),
+    )
     // In a stopped batch, the finished job keeps its result but is not kept; the stalled one ran out of time.
     const done = stalled.get(`finished`)
     const doneEx = done ? exploration(done) : undefined
@@ -443,20 +494,24 @@ async function benchHere(
         (d, i) => d === before[i],
       ),
     )
-    // Every batch is over: nothing of them is left, neither a scratch folder nor a vitest worker (a child of this process).
-    // vitest's workers are this process's node children; vite's esbuild helper is not node and lives with the process.
-    const children = execFileSync(`ps`, [`-A`, `-o`, `ppid=,comm=`], {
+    // Every batch is over: nothing of them is left, neither a scratch folder nor a vitest process, its workers
+    // included, wherever they now hang in the process tree: each carries the bench's mark in its environment.
+    // (vite's esbuild helper is not node and lives with this process.)
+    const marked = execFileSync(`ps`, [`eww`, `-A`, `-o`, `pid=,command=`], {
       encoding: `utf8`,
+      maxBuffer: 64 * 1024 * 1024,
     })
       .split(`\n`)
-      .map((l) => l.trim().split(/\s+/))
+      .map((l) => l.trim())
+      .filter((l) => l.includes(`${MARK}=${root}`))
+      .map((l) => l.split(/\s+/))
       .filter(
-        ([ppid, comm]) =>
-          Number(ppid) === process.pid && /(^|\/)node$/.test(comm ?? ``),
+        ([pid, command]) =>
+          Number(pid) !== process.pid && /(^|\/)node$/.test(command ?? ``),
       ).length
     observe(`left behind`, {
       scratch: readdirSync(join(root, `scratch`, `nested`)),
-      workers: children,
+      workers: marked,
     })
   }
 }
@@ -516,7 +571,16 @@ oracleProperty({
         slow: [`time limit`, false, true],
         killer: [true, false],
       }) ??
-      differs(`long`, `stall`, seen(trace, `long`), [`ran`, true]) ??
+      differs(`long`, `stall`, seen(trace, `long`), [`ran`, true, 25]) ??
+      differs(`noisy`, `stall`, seen(trace, `noisy`), [`time limit`, false]) ??
+      differs(
+        `globbed`,
+        `failures`,
+        seen(trace, `globbed`),
+        sortJson(
+          failuresOwed.map(({ property, history }) => ({ property, history })),
+        ),
+      ) ??
       differs(`stalled`, `stall`, seen(trace, `stalled`), {
         finished: [true, false],
         stalled: [`time limit`, false],

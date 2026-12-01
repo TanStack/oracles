@@ -58,6 +58,7 @@
  * Limits: an oracle file never has the path of a tree folder; paths are
  * plain (no `..`); run records come from the runner's own reporter.
  */
+import { createRequire } from 'node:module'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import {
@@ -67,6 +68,7 @@ import {
   exploration,
   exploreEnv,
   layoutPlan,
+  readRecords,
   replayEnv,
   replayResult,
 } from '../../src/prefix/run.ts'
@@ -169,6 +171,16 @@ function checkLayout(plan: Plan, trace: ReadonlyArray<Observation>) {
       `layout`,
       got.links.filter((l) => !plan.tree.some((f) => under(f, l))),
       [],
+    ) ??
+    // Every entry's folder is made first: the root, or a real folder of the plan.
+    differs(
+      `plan`,
+      `layout`,
+      [...got.dirs, ...got.copies, ...got.links].filter((e) => {
+        const parent = e.split(`/`).slice(0, -1).join(`/`)
+        return parent !== `` && !got.dirs.includes(parent)
+      }),
+      [],
     )
   return v ?? pass
 }
@@ -238,6 +250,20 @@ oracleProperty({
   check: checkLayout,
   calibrations: [
     {
+      name: `the oracle's folder is never made`,
+      law: `layout`,
+      history: { constructed: `an oracle file beside tree files` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `plan`
+            ? {
+                ...o,
+                value: { ...(o.value as object), dirs: [] },
+              }
+            : o,
+        ),
+    },
+    {
       name: `the oracle's folder is linked whole`,
       law: `layout`,
       history: { constructed: `an oracle file beside tree files` },
@@ -278,7 +304,7 @@ type RecordH = {
 const testH: fc.Arbitrary<TestH> = fc.record({
   property: fc.nat({ max: 2 }),
   history: fc.nat({ max: 2 }),
-  unit: fc.nat({ max: 1 }),
+  unit: fc.nat({ max: 2 }),
   kind: fc.constantFrom<Kind>(
     `pass`,
     `own`,
@@ -306,31 +332,67 @@ const prop = (i: number, quoted = false) =>
   quoted ? `a user's law (${i})` : `lib.law-${i}`
 const propOf = (t: TestH) => prop(t.property, t.quoted)
 const hist = (i: number) => `{"x":${i}}`
+const RANDOM_UNIT = `random seed: generated`
 const unitName = (t: TestH) =>
-  t.unit
-    ? `fixed history: ${t.quoted ? `it's h${t.history} > edge` : `h${t.history}`}`
-    : `random seed: generated`
+  t.unit === 2
+    ? `fixed seed 7: generated`
+    : t.unit
+      ? `fixed history: ${t.quoted ? `it's h${t.history} > edge` : `h${t.history}`}`
+      : RANDOM_UNIT
+// The unit a campaign's Replay line names: a fixed-seed unit's failure past its fixed bases is a drawn base, which the
+// framework replays through the random unit of its property (oracle-property.ts, the drawn-base Replay line).
+const replayUnit = (t: TestH) => (t.unit === 2 ? RANDOM_UNIT : unitName(t))
+const replayed = (t: TestH) => t.kind === `cause` && t.replayable
 const SUITES = [[], [`lib`], [`lib`, `core (v2)`]] as const
 // A test's names as vitest holds them: its suites, the property, the unit.
 const namesOf = (t: TestH) => [...SUITES[t.suite]!, propOf(t), unitName(t)]
+// The test a failure's replay must select: the unit its Replay line names, else the failing test itself.
+const targetOf = (t: TestH) =>
+  replayed(t) ? [...SUITES[t.suite]!, propOf(t), replayUnit(t)] : namesOf(t)
+// How the runner's vitest joins a test's names for -t: a space in vitest 4, ' > ' from vitest 5.
+const RUNNER_JOIN =
+  Number(
+    (
+      createRequire(import.meta.url)(`vitest/package.json`) as {
+        version: string
+      }
+    ).version.split(`.`)[0],
+  ) >= 5
+    ? ` > `
+    : ` `
 const fullName = (t: TestH) => namesOf(t).join(` > `)
 // What the framework prints (oracle-property.ts, rerunPatternOf and shellQuoted): a -t pattern of the names, escaped,
 // joined by a space or ' > ', in a POSIX shell's single quotes, where a quote is '\''.
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
-const printedPattern = (t: TestH) =>
-  `^${namesOf(t)
+const printedPattern = (names: ReadonlyArray<string>) =>
+  `^${names
     .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`))
     .join(`(?: | > )`)}$`
 // The tests a selection must miss: the same test under other suites, the property's other unit, another property, and
 // the same names split at a ' > ' inside one (a suite named like the unit's first part, holding a test 'edge').
-const decoys = (t: TestH): Array<Array<string>> => [
-  ...[
-    ...[0, 1, 2].filter((s) => s !== t.suite).map((suite) => ({ ...t, suite })),
-    { ...t, unit: 1 - t.unit },
-    { ...t, property: t.property + 1 },
-  ].map(namesOf),
-  namesOf(t).flatMap((n) => n.split(` > `)),
-]
+// Also the target's names with two neighbours merged by ' > ' (a suite named 'lib > law' holding the unit): vitest 4
+// joins names with a space, so a pattern that takes either separator selects it too.
+const decoys = (t: TestH): Array<Array<string>> => {
+  const target = targetOf(t)
+  return [
+    ...[
+      ...[0, 1, 2]
+        .filter((s) => s !== t.suite)
+        .map((suite) => ({ ...t, suite })),
+      { ...t, unit: (t.unit + 1) % 3 },
+      { ...t, unit: (t.unit + 2) % 3 },
+      { ...t, property: t.property + 1 },
+    ].map(namesOf),
+    target.flatMap((n) => n.split(` > `)),
+    ...target
+      .slice(1)
+      .map((n, i) => [
+        ...target.slice(0, i),
+        `${target[i]!} > ${n}`,
+        ...target.slice(i + 2),
+      ]),
+  ]
+}
 /** Whether a replay's test pattern selects the test alone, as vitest 4 (space) or 5 (' > ') joins its names. */
 const selects = (pattern: unknown, t: TestH, h: RecordH) => {
   if (typeof pattern !== `string`) return false
@@ -340,15 +402,16 @@ const selects = (pattern: unknown, t: TestH, h: RecordH) => {
   } catch {
     return false
   }
-  // Under each join, the test's own name matches, and no other test's name that differs from it under that join.
+  // Under the runner's join, the target's name matches, and no other test's name that differs from it. (Two tests whose
+  // names join the same are one name to vitest's filter.)
   const others = [...decoys(t), ...h.tests.map(namesOf)]
-  return [` `, ` > `].every((join) => {
-    const own = namesOf(t).join(join)
-    return (
-      re.test(own) &&
-      !others.some((o) => o.join(join) !== own && re.test(o.join(join)))
+  const own = targetOf(t).join(RUNNER_JOIN)
+  return (
+    re.test(own) &&
+    !others.some(
+      (o) => o.join(RUNNER_JOIN) !== own && re.test(o.join(RUNNER_JOIN)),
     )
-  })
+  )
 }
 // A violation of history 2 in its own error prints no History line: its history is empty.
 const bare = (t: TestH) => t.kind === `own` && t.history === 2
@@ -357,7 +420,7 @@ const shownHistory = (t: TestH) => (bare(t) ? `` : hist(t.history))
 const rerunLine = (t: TestH) =>
   t.kind === `own` && !t.replayable
     ? []
-    : [`Rerun: -t ${sq(printedPattern(t))}`]
+    : [`Rerun: -t ${sq(printedPattern(namesOf(t)))}`]
 const violationMessage = (t: TestH) =>
   [
     `${propOf(t)} violated at checkpoint "value" (law: value).`,
@@ -366,7 +429,7 @@ const violationMessage = (t: TestH) =>
     ...rerunLine(t),
   ].join(`\n`)
 const replayLine = (t: TestH) =>
-  `Replay: ORACLE_SEED=${7 + t.history} ORACLE_PATH=${t.history}:1 ORACLE_PROPERTY=${sq(propOf(t))} ORACLE_UNIT=${sq(unitName(t))} vitest run -t ${sq(printedPattern(t))}`
+  `Replay: ORACLE_SEED=${7 + t.history} ORACLE_PATH=${t.history}:1 ORACLE_PROPERTY=${sq(propOf(t))} ORACLE_UNIT=${sq(replayUnit(t))} vitest run -t ${sq(printedPattern(targetOf(t)))}`
 function record(h: RecordH): RunRecord {
   const tests = h.tests.map((t): TestRecord => {
     const names = namesOf(t)
@@ -390,7 +453,7 @@ function record(h: RecordH): RunRecord {
           errors: [
             {
               name: `Error`,
-              message: `Property failed\nCounterexample: [x]\n${t.replayable ? replayLine(t) : `Rerun: -t ${sq(printedPattern(t))}`}`,
+              message: `Property failed\nCounterexample: [x]\n${t.replayable ? replayLine(t) : `Rerun: -t ${sq(printedPattern(namesOf(t)))}`}`,
               cause: violation,
             },
           ],
@@ -423,10 +486,10 @@ function record(h: RecordH): RunRecord {
 }
 // A campaign's failure replays by its seed, path, property and unit; any failure selects its own test alone (selects).
 const replayOwed = (t: TestH) =>
-  t.kind === `cause` && t.replayable
+  replayed(t)
     ? {
         property: propOf(t),
-        unit: unitName(t),
+        unit: replayUnit(t),
         seed: 7 + t.history,
         path: `${t.history}:1`,
       }
@@ -480,6 +543,7 @@ const recordStates = [
   `an error outside any test`,
   `a replayed failure with quoted names inside suites`,
   `a failure selected by its name alone`,
+  `a drawn base replayed through the random unit`,
 ]
 const recordReached = (h: RecordH) => [
   ...(h.tests.some((t) => t.kind === `cause`) ? [recordStates[0]!] : []),
@@ -496,6 +560,9 @@ const recordReached = (h: RecordH) => [
     : []),
   ...(h.tests.some((t) => t.kind === `own` && !t.replayable)
     ? [recordStates[8]!]
+    : []),
+  ...(h.tests.some((t) => replayed(t) && t.unit === 2)
+    ? [recordStates[9]!]
     : []),
 ]
 const recordConstructed = [
@@ -653,6 +720,28 @@ const recordConstructed = [
     }),
   },
 ]
+recordConstructed.push({
+  name: recordStates[9]!,
+  enters: [recordStates[0]!, recordStates[9]!],
+  build: (g: RecordH): RecordH => ({
+    ...g,
+    load: false,
+    timedOut: false,
+    unhandled: false,
+    tests: [
+      {
+        property: 1,
+        history: 2,
+        unit: 2,
+        kind: `cause`,
+        replayable: true,
+        quoted: false,
+        suite: 1,
+      },
+      ...g.tests.filter((t) => t.kind !== `other`).slice(0, 3),
+    ],
+  }),
+})
 const recordHistories = {
   arbitrary: recordH,
   runs: 200,
@@ -888,6 +977,111 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((o) =>
           o.checkpoint === `replay` ? { ...o, value: { couldNotRun: `` } } : o,
+        ),
+    },
+  ],
+})
+
+// ---------- the records file ----------
+
+// The reporter appends a line per module that ended, and the run's end last; a batch stopped while it wrote a line
+// leaves that line cut short.
+type RecordsH = {
+  modules: Array<{ project: number; failed: boolean }>
+  end: boolean
+  cut: { at: number } | null
+}
+const moduleData = (m: RecordsH[`modules`][number], i: number) => ({
+  moduleId: `/b/${m.project}/t${i}.oracle.property.test.ts`,
+  project: `job ${m.project}`,
+  errors: m.failed ? [{ message: `SyntaxError: x` }] : [],
+  tests: [],
+})
+const endLine = (h: RecordsH) =>
+  JSON.stringify({ end: { modules: h.modules.map(moduleData), unhandled: [] } })
+const recordsText = (h: RecordsH) => {
+  const lines = h.modules.map((m, i) =>
+    JSON.stringify({ module: moduleData(m, i) }),
+  )
+  if (h.end && !h.cut) lines.push(endLine(h))
+  const text = lines.map((l) => `${l}\n`).join(``)
+  if (!h.cut) return text
+  // The line the reporter was writing when the batch was stopped, cut before its end (never empty, never whole): the
+  // end line, or one more module's.
+  const next = h.end
+    ? endLine(h)
+    : JSON.stringify({
+        module: moduleData({ project: 9, failed: false }, h.modules.length),
+      })
+  return text + next.slice(0, 1 + (h.cut.at % (next.length - 1)))
+}
+const recordsH: fc.Arbitrary<RecordsH> = fc.record({
+  modules: fc.array(
+    fc.record({ project: fc.nat({ max: 2 }), failed: fc.boolean() }),
+    { maxLength: 4 },
+  ),
+  end: fc.boolean(),
+  cut: fc.option(fc.record({ at: fc.nat({ max: 400 }) }), { nil: null }),
+})
+oracleProperty({
+  id: `bug-search.prefix.records`,
+  law: {
+    statement: `For every records file a batch leaves, its modules and the run's end are those of its whole lines, and a last line cut short (the batch was stopped while the reporter wrote it) is left out.`,
+    authority: `The runner law (bug-search.prefix.runner): a run past its time limit makes the job couldn't-run with that reason, and a job whose oracle files all ended keeps its result when its batch is stopped (decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30).`,
+    limits: `Up to four module lines and the end line, the end last; the line cut short is the one written last (a module's, or the end's).`,
+  },
+  owns: [`src/prefix/run.ts#readRecords`],
+  histories: {
+    arbitrary: recordsH,
+    runs: 100,
+    fixedSeeds: [20261201],
+    states: [`a last line cut short`],
+    constructed: [
+      {
+        name: `a last line cut short`,
+        enters: [`a last line cut short`],
+        build: (g: RecordsH): RecordsH => ({
+          ...g,
+          end: false,
+          cut: { at: 17 },
+        }),
+      },
+    ],
+  },
+  // A cut end line is no end: vitest's report did not arrive whole.
+  model: (h: RecordsH) => ({
+    modules: h.modules.map(moduleData),
+    ...(h.end && !h.cut
+      ? { end: { modules: h.modules.map(moduleData), unhandled: [] } }
+      : {}),
+  }),
+  reached: (h) => (h.cut ? [`a last line cut short`] : []),
+  driver: (h, observe) => {
+    observe(
+      `records`,
+      attempt(() => readRecords(recordsText(h))),
+    )
+  },
+  check: (_h, trace, o) =>
+    differs(`records`, `records`, seen(trace, `records`), o) ?? pass,
+  calibrations: [
+    {
+      name: `a cut line read as a module`,
+      law: `records`,
+      history: { constructed: `a last line cut short` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `records`
+            ? {
+                ...o,
+                value: {
+                  modules: [
+                    ...(o.value as { modules: Array<unknown> }).modules,
+                    {},
+                  ],
+                },
+              }
+            : o,
         ),
     },
   ],

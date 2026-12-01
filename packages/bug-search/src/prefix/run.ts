@@ -132,11 +132,14 @@ function printedVariables(text: string) {
     words.find((w) => w.startsWith(`${name}=`))!.slice(name.length + 1)
 }
 
-/** vitest's name filter for a test: its names, escaped, joined by a space (vitest 4) or ` > ` (5), as the framework prints it. */
+/**
+ * vitest's name filter for a test: its names, escaped, joined as the runner's vitest joins them (a space in vitest 4,
+ * ` > ` from vitest 5), so that no other test's name matches it.
+ */
 const namePattern = (names: ReadonlyArray<string>) =>
   `^${names
     .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`))
-    .join(`(?: | > )`)}$`
+    .join(vitestJoin())}$`
 
 /**
  * A failure's replay: the failing test's own name pattern, and for a campaign's failure the seed, path and unit its
@@ -152,12 +155,15 @@ function replayOf(
     .find((l) => l !== undefined)
   if (replay === undefined) return { property, test: namePattern(t.names) }
   const value = printedVariables(replay)
+  // The unit the Replay line names may be another than the failing test's (a fixed-seed unit's drawn base replays
+  // through the random unit): the replay selects that unit, in the failing test's suites.
+  const unit = value(`ORACLE_UNIT`)
   return {
     property,
-    test: namePattern(t.names),
+    test: namePattern([...t.names.slice(0, -1), unit]),
     seed: Number(value(`ORACLE_SEED`)),
     path: value(`ORACLE_PATH`),
-    unit: value(`ORACLE_UNIT`),
+    unit,
   }
 }
 
@@ -272,6 +278,17 @@ export const cacheable = (r: RunRecord): boolean =>
 const require = createRequire(import.meta.url)
 const packageDir = (name: string) =>
   dirname(require.resolve(`${name}/package.json`))
+/** How the runner's vitest joins a test's names for its name filter: a space before vitest 5, ` > ` from it. */
+const vitestJoin = () =>
+  Number(
+    (
+      JSON.parse(
+        readFileSync(join(packageDir(`vitest`), `package.json`), `utf8`),
+      ) as { version: string }
+    ).version.split(`.`)[0],
+  ) >= 5
+    ? ` > `
+    : ` `
 
 /** One run of the oracle files: a version, its environment, and a test pattern to run alone (a replay). */
 export interface OracleJob {
@@ -365,13 +382,43 @@ export function recordOf(
   return byProject
 }
 
+/** What a batch's records file holds: the modules that ended, one line each, and the run's end when vitest reported it. */
+export function readRecords(text: string): {
+  modules: Array<ModuleData>
+  end?: { modules: Array<ModuleData>; unhandled: Array<{ message?: unknown }> }
+} {
+  // A batch stopped while the reporter wrote a line leaves it cut short: that line holds nothing whole.
+  const lines = text.split(`\n`).flatMap((l) => {
+    try {
+      return [
+        JSON.parse(l) as
+          | { module: ModuleData }
+          | {
+              end: {
+                modules: Array<ModuleData>
+                unhandled: Array<{ message?: unknown }>
+              }
+            },
+      ]
+    } catch {
+      return []
+    }
+  })
+  const end = lines.flatMap((l) => (`end` in l ? [l.end] : []))[0]
+  return {
+    modules: lines.flatMap((l) => (`module` in l ? [l.module] : [])),
+    ...(end ? { end } : {}),
+  }
+}
+
 // The batch's vitest config. Its reporter appends each test module, as plain data, to the records file when the module
-// ends, and the run's end with every module and the errors outside any test; it prints a line for each test that
-// ends, which is the activity the stall limit watches. `config` holds the projects; `out`, the records file.
+// ends, and the run's end with every module and the errors outside any test; it writes a line to its progress
+// channel (file descriptor 3) for each test that ends, which is the activity the stall limit watches: output on
+// stdout, a stalled import's say, is none. `config` holds the projects; `out`, the records file.
 const configText = (
   projects: unknown,
   out: string,
-) => `import { appendFileSync } from 'node:fs'
+) => `import { appendFileSync, writeSync } from 'node:fs'
 const err = (e) => e && { name: e.name, message: e.message, expected: e.expected, actual: e.actual, cause: err(e.cause) }
 const names = (t) => { const out = []; for (let at = t; at && at.type !== 'module'; at = at.parent) out.unshift(at.name); return out }
 const data = (m) => ({
@@ -385,8 +432,8 @@ export default {
   test: {
     projects: ${JSON.stringify(projects)},
     reporters: [{
-      onTestCaseResult: () => process.stdout.write('test ended\\n'),
-      onTestModuleEnd: (m) => { add({ module: data(m) }); process.stdout.write('module ended\\n') },
+      onTestCaseResult: () => writeSync(3, 'test ended\\n'),
+      onTestModuleEnd: (m) => { add({ module: data(m) }); writeSync(3, 'module ended\\n') },
       onTestRunEnd: (modules, unhandled) => add({ end: { modules: modules.map(data), unhandled: unhandled.map((e) => ({ message: e.message })) } }),
     }],
   },
@@ -446,31 +493,15 @@ export async function runOracles(
           Object.entries(process.env).filter(([k]) => !k.startsWith(`ORACLE_`)),
         ),
         idleMs: (o.timeoutSec + (o.stallMarginSec ?? STALL_MARGIN_SEC)) * 1000,
+        progress: true,
       },
     )
-    const lines = existsSync(out)
-      ? readFileSync(out, `utf8`)
-          .split(`\n`)
-          .filter(Boolean)
-          .map(
-            (l) =>
-              JSON.parse(l) as
-                | { module: ModuleData }
-                | {
-                    end: {
-                      modules: Array<ModuleData>
-                      unhandled: Array<{ message?: unknown }>
-                    }
-                  },
-          )
-      : []
-    const end = lines.flatMap((l) => (`end` in l ? [l.end] : []))[0]
+    const { modules, end } = readRecords(
+      existsSync(out) ? readFileSync(out, `utf8`) : ``,
+    )
     const records = end
       ? recordOf(end.modules, end.unhandled)
-      : recordOf(
-          lines.flatMap((l) => (`module` in l ? [l.module] : [])),
-          [],
-        )
+      : recordOf(modules, [])
     const files = new Set(o.oracleFiles).size
     return new Map(
       o.jobs.map((job) => {
