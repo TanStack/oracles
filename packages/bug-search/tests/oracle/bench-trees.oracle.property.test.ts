@@ -1338,6 +1338,8 @@ oracleProperty({
 // `vanish`: the snapshot's folder is removed and its marker kept, so it is not finished either. `across`: a tree is
 // asked for while the snapshot is rebuilt with the other output: during its build (after its tree setup copied the
 // old output), or, when the tree is already built, right after it is served. A refused request rebuilds nothing.
+// `churn`: a tree is asked for while the snapshot is rebuilt during each of its tries, so the request fails once it
+// has tried TREE_TRIES times.
 const EVENTS = [
   `snap-1`,
   `snap-2`,
@@ -1346,7 +1348,10 @@ const EVENTS = [
   `remove`,
   `vanish`,
   `across`,
+  `churn`,
 ] as const
+/** The tries a tree request makes while its snapshot keeps being rebuilt (decision, 2026-12-01). */
+const TREE_TRIES = 3
 type Event = (typeof EVENTS)[number]
 interface CurrentHist {
   events: Array<Event>
@@ -1380,19 +1385,28 @@ const CONSTRUCTED = [
     name: `a built tree served before a rebuild`,
     events: [`snap-1`, `tree`, `across`, `tree`] as Array<Event>,
   },
+  {
+    name: `a tree whose snapshot is rebuilt during every try`,
+    events: [`snap-1`, `churn`, `tree`] as Array<Event>,
+  },
 ]
 const CURRENT_STATES = CONSTRUCTED.map((c) => c.name)
 
 /** The model's state after each event: finished or not, the setup output the snapshot holds, and which rebuild made it. */
-function currentModel(
-  h: CurrentHist,
-): Array<{ at: number; refused: boolean; gen?: string; seal?: number }> {
+function currentModel(h: CurrentHist): Array<{
+  at: number
+  refused: boolean
+  churned?: true
+  gen?: string
+  seal?: number
+}> {
   let finished = false
   let variant = ``
   let seal = 0
   const out: Array<{
     at: number
     refused: boolean
+    churned?: true
     gen?: string
     seal?: number
   }> = []
@@ -1406,7 +1420,14 @@ function currentModel(
     } else if (ev === `unfinish`) finished = false
     else if (ev === `remove` || ev === `vanish`) finished = false
     else if (!finished) out.push({ at, refused: true })
-    else if (ev === `tree` || built.has(seal)) {
+    else if (ev === `churn`) {
+      // Rebuilt during each try: the request fails, and the snapshot is a build TREE_TRIES rebuilds later.
+      out.push({ at, refused: true, churned: true })
+      for (let t = 0; t < TREE_TRIES; t++) {
+        variant = variant === `v1` ? `v2` : `v1`
+        seal += 1
+      }
+    } else if (ev === `tree` || built.has(seal)) {
       out.push({ at, refused: false, gen: variant, seal })
       built.add(seal)
       // The rebuild comes after the tree is served.
@@ -1442,6 +1463,8 @@ function currentReached(h: CurrentHist): Array<string> {
   if (before(`remove`)) out.push(`a tree after the snapshot is removed`)
   if (before(`unfinish`)) out.push(`a tree while the snapshot is unfinished`)
   if (before(`vanish`)) out.push(`a tree after the snapshot folder vanished`)
+  if (currentModel(h).some((m) => m.churned))
+    out.push(`a tree whose snapshot is rebuilt during every try`)
   // An `across` served with the new output was overtaken during its build; one served with the old, after it.
   const gens = new Map(currentModel(h).map((m) => [m.at, m]))
   const priorGen = (at: number) => {
@@ -1452,6 +1475,8 @@ function currentReached(h: CurrentHist): Array<string> {
       else if (ev === `snap-2`) g = `v2`
       else if (ev === `across` && !gens.get(i)?.refused)
         g = g === `v1` ? `v2` : `v1`
+      else if (ev === `churn` && gens.get(i)?.churned)
+        for (let t = 0; t < TREE_TRIES; t++) g = g === `v1` ? `v2` : `v1`
     }
     return g
   }
@@ -1477,6 +1502,9 @@ async function driveCurrent(
   // The tree setup copies the snapshot's output, says it has, and waits at a gate that is open except during `across`.
   const gate = join(root, `gate`)
   const started = join(root, `started`)
+  // Each try of a tree setup is numbered: it marks `try-<n>` and also goes on at `ack-<n>` (for `churn`).
+  const tries = join(root, `tries`)
+  const tryFile = (kind: `try` | `ack`, n: number) => join(root, `${kind}-${n}`)
   writeFileSync(gate, ``)
   try {
     const up = upstream(root)
@@ -1494,7 +1522,7 @@ async function driveCurrent(
           `mkdir -p node_modules/dep && echo ${v} > node_modules/dep/index.txt`,
         ],
         [
-          `cp "$SNAP/gen.txt" tree-gen.txt; : > '${started}'; while [ ! -e '${gate}' ]; do sleep 0.02; done`,
+          `cp "$SNAP/gen.txt" tree-gen.txt; n=$(( $(cat '${tries}' 2>/dev/null || echo 0) + 1 )); echo $n > '${tries}'; : > '${started}'; : > '${root}/try-'$n; while [ ! -e '${gate}' ] && [ ! -e '${root}/ack-'$n ]; do sleep 0.02; done`,
         ],
       )
     const trees = new TreeCache({ root: troot, log: () => {} })
@@ -1524,6 +1552,41 @@ async function driveCurrent(
         if (existsSync(snap)) execFileSync(`chmod`, [`-R`, `u+w`, snap])
         rmSync(snap, { recursive: true, force: true })
         if (ev === `remove`) rmSync(done, { force: true })
+      } else if (ev === `churn`) {
+        // The snapshot is rebuilt during each try; past twice the cap, the driver stops rebuilding, so an endless
+        // retry ends (served, which the check rejects) and the driver stays bounded.
+        try {
+          rmSync(gate)
+          const first =
+            (existsSync(tries) ? Number(readFileSync(tries, `utf8`)) : 0) + 1
+          const pending = trees.tree(current, up.c1)
+          const build = { settled: false }
+          pending.then(
+            () => (build.settled = true),
+            () => (build.settled = true),
+          )
+          for (let n = first; n < first + 2 * TREE_TRIES; n++) {
+            while (!existsSync(tryFile(`try`, n)) && !build.settled)
+              await new Promise((r) => setTimeout(r, 5))
+            if (build.settled) break
+            variant = variant === `v1` ? `v2` : `v1`
+            current = repo(variant)
+            await snapshotRepo(current, { cache, force: true, log: () => {} })
+            writeFileSync(tryFile(`ack`, n), ``)
+          }
+          writeFileSync(gate, ``)
+          await pending
+          observe(`event ${i}`, { served: true })
+        } catch (e) {
+          const message = (e as Error).message
+          observe(`event ${i}`, {
+            served: false,
+            named: message.includes(`run: bug-search snapshot x`),
+            churned: /rebuilt during each of 3 tries/.test(message),
+          })
+        } finally {
+          writeFileSync(gate, ``)
+        }
       } else {
         try {
           if (ev === `across`) {
@@ -1578,8 +1641,8 @@ async function driveCurrent(
 oracleProperty({
   id: `bench-trees.current`,
   law: {
-    statement: `For every tree served, its snapshot is finished, and the tree was built from that snapshot as it is now: a rebuilt snapshot gets new trees, so a tree of an earlier build is never served after a rebuild.`,
-    authority: `README.md, Trees and their node_modules ("A tree is built only from a finished snapshot": a manifest repo's snap.done.json must exist before any tree of it is built or used). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: concurrent snapshot runs on one repo are supported; a tree reader takes no lock, so a tree built while its snapshot is rebuilt is not served for the new build.`,
+    statement: `For every tree served, its snapshot is finished, and the tree was built from that snapshot as it is now: a rebuilt snapshot gets new trees, so a tree of an earlier build is never served after a rebuild; a tree request whose snapshot is rebuilt during each of its 3 tries fails, naming the rebuilds.`,
+    authority: `README.md, Trees and their node_modules ("A tree is built only from a finished snapshot": a manifest repo's snap.done.json must exist before any tree of it is built or used). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: concurrent snapshot runs on one repo are supported; a tree reader takes no lock, so a tree built while its snapshot is rebuilt is not served for the new build. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: the retries are capped; a request whose snapshot keeps being rebuilt fails after 3 tries.`,
     limits: `One commit; the snapshot's output is one file and one node_modules file, which a tree-setup command copies. Rebuilds use a new output each time, so the two builds differ. A rebuild during a tree's build comes after its tree setup copied the snapshot's output; one after a built tree is served comes once it is read.`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
@@ -1606,11 +1669,27 @@ oracleProperty({
       const got = seen(trace, `event ${want.at}`) as
         | { served: boolean; pathId?: number; gen?: string; nm?: string | null }
         | undefined
+      // A refusal is judged by the reason it owes: the rebuilds, or the snapshot command.
+      const reason = (key: `named` | `churned`) =>
+        got && !got.served
+          ? { served: false, [key]: (got as Record<string, unknown>)[key] }
+          : got
+      if (want.churned) {
+        const v = differs(
+          `event ${want.at}`,
+          `current`,
+          reason(`churned`),
+          { served: false, churned: true },
+          `a tree request whose snapshot was rebuilt during every try did not fail, naming the rebuilds`,
+        )
+        if (v) return v
+        continue
+      }
       if (want.refused) {
         const v = differs(
           `event ${want.at}`,
           `current`,
-          got,
+          reason(`named`),
           { served: false, named: true },
           `a tree was served without a finished snapshot, or its refusal did not name the snapshot command`,
         )

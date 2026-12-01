@@ -53,6 +53,9 @@ export interface TreeCacheOptions {
 
 let buildCounter = 0
 
+/** The tries a tree request makes while its snapshot keeps being rebuilt; past them it fails, naming the rebuilds. */
+export const TREE_TRIES = 3
+
 /** The entry at a path, a link not followed, or undefined when there is none. */
 function entryAt(path: string) {
   try {
@@ -261,7 +264,7 @@ export class TreeCache implements TreeSource {
    * again).
    */
   async tree(repo: Repo, rev: string): Promise<string | null> {
-    for (;;) {
+    for (let t = 0; t < TREE_TRIES; t++) {
       const seal = finishedSeal(repo)
       const sha = await revParse(repo.full, rev)
       if (!sha) return null
@@ -270,6 +273,9 @@ export class TreeCache implements TreeSource {
       // Served only while its build is the snapshot's: a rebuild during the build (or the lookup) starts over.
       if (finishedSeal(repo) === seal) return dir
     }
+    throw new Error(
+      `${repo.name}: the snapshot was rebuilt during each of ${TREE_TRIES} tries to build its tree of ${rev}; ask again when no snapshot run of it is going`,
+    )
   }
 
   private async build(

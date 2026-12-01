@@ -1,6 +1,6 @@
 # The benchmark
 
-The bench has 70 repos, each with a manifest in [`bench/`](../bench/). This page describes the first 26, with 600 answer-key classes: 21 train repos (431 classes) and 5 test repos (169 classes). The other 44 are not described here yet. Each repo is a snapshot of a JavaScript or TypeScript library at a cutoff commit, plus an answer key of the real bug fixes that the maintainers made after the cutoff. Each class has a repro that exits 1 on the snapshot and on the parent of its fix, and 0 on the fix commit. Every repo in [`bench/`](../bench/) has a `manifest.json` that rebuilds its snapshot from the upstream git URL. To add a repo, see [adding-a-benchmark.md](./adding-a-benchmark.md).
+The bench has 70 repos, each with a manifest in [`bench/`](../bench/). This page describes the first 26, with 600 answer-key classes: 22 train repos (507 classes) and 4 test repos (93 classes). The other 44 are not described here yet. Each repo is a snapshot of a JavaScript or TypeScript library at a cutoff commit, plus an answer key of the real bug fixes that the maintainers made after the cutoff. Each class has a repro that exits 1 on the snapshot and on the parent of its fix, and 0 on the fix commit. Every repo in [`bench/`](../bench/) has a `manifest.json` that rebuilds its snapshot from the upstream git URL. To add a repo, see [adding-a-benchmark.md](./adding-a-benchmark.md).
 
 Use the train split to tune the workers and their briefs. Keep the test split for the final measurement.
 
@@ -30,7 +30,7 @@ Use the train split to tune the workers and their briefs. Keep the test split fo
 | [tempura](../bench/tempura/)           | lukeed/tempura            | train | template-compiler  |      13 | -                      | -                       | 2026-10-19  |
 | [virtual](../bench/virtual/)           | TanStack/virtual          | train | scroll-virtualizer |      23 | -                      | -                       | 2026-07-01  |
 | [z-schema](../bench/z-schema/)         | zaggino/z-schema          | train | validator          |      26 | -                      | -                       | 2026-08-13  |
-| [marked](../bench/marked/)             | markedjs/marked           | test  | parser             |      76 | -                      | -                       | 2026-07-09  |
+| [marked](../bench/marked/)             | markedjs/marked           | train | parser             |      76 | -                      | -                       | 2026-07-09  |
 | [mobx](../bench/mobx/)                 | mobxjs/mobx               | test  | reactive-store     |      18 | M10                    | -                       | 2026-08-02  |
 | [node-cron](../bench/node-cron/)       | node-cron/node-cron       | test  | scheduler          |      21 | -                      | -                       | 2026-07-02  |
 | [p-map](../bench/p-map/)               | sindresorhus/p-map        | train | async-concurrency  |      15 | -                      | -                       | 2026-07-20  |

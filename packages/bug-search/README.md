@@ -134,7 +134,9 @@ the tree's `packages/a`. A tree is built in a folder of its own, where its
 `treeSetup` runs with `$TREE` naming it, and published by a link at `<sha>`.
 A link whose folder is gone (deleted by hand) is replaced by the next build.
 A tree built while its snapshot is rebuilt (`snapshot --force` at the same
-time) is not served: the tree is built again for the new build.
+time) is not served: the tree is built again for the new build. A request
+tries 3 times; if the snapshot is rebuilt during each try, it fails, naming
+the rebuilds.
 
 ## prefix
 
