@@ -62,7 +62,7 @@ is an error.
 | `tsx`                  | Run repros with the snapshot's tsx loader.                                                             |
 | `setup`                | Shell commands run inside `snap/` after the archive.                                                   |
 | `weak`, `contaminated` | Optional: bug ids to report apart.                                                                     |
-| `treeSetup`            | Optional: shell commands run in each fix-commit tree (`$SNAP` and `$TREE` set).                        |
+| `treeSetup`            | Optional: shell commands run in each fix-commit tree's own folder (`$SNAP` and `$TREE` set).           |
 | `live`                 | Optional: fixes for bugs still present upstream (`{"base", "fixes"}`; see docs/adding-a-benchmark.md). |
 | `setupTimeoutSec`      | Optional: seconds one `setup` or `treeSetup` command may run (900).                                    |
 
@@ -99,8 +99,9 @@ Everything the runner writes goes under the cache: `--cache`, else
 <cache>/repos/<name>/full             full clone (history for fix commits and HEAD)
 <cache>/repos/<name>/snap             the cutoff, with setup run, sealed
 <cache>/repos/<name>/snap.done.json   written only after setup succeeds: the setup inputs and the sealed digest
-<cache>/trees/<name>-<hash>/<sha>     git archive of a commit, node_modules linked from the snapshot
-                                      (the hash covers the snapshot's path, its seal and treeSetup)
+<cache>/trees/<name>-<hash>/<sha>     link to the tree's folder <sha>.b-<pid>-<n> beside it: git archive of a
+                                      commit, node_modules from the snapshot (the hash covers the snapshot's
+                                      path, its seal and treeSetup)
 <cache>/prefix/<name>/runs/<key>.json     one oracle run's record
 <cache>/prefix/judge/<name>/          the judge's request files and verdicts
 <cache>/prefix/scratch/               each batch's scratch folders, removed when it ends
@@ -116,7 +117,13 @@ bits (execute bits stay). `verify` and `prefix` recompute the digest first;
 on a mismatch they stop and name the changed, added and removed files.
 
 A tree is built only from a finished snapshot. It is a `git archive` of the
-commit with the snapshot's `node_modules` linked in, read-only once built.
+commit with the snapshot's `node_modules` folders linked in (the root one, and
+one in any folder the tree has, such as `packages/a/node_modules`),
+read-only once built. A link of the snapshot's `node_modules` into its own
+source, such as a workspace package (`node_modules/a -> ../packages/a`),
+points at the same path in the tree, so code that imports `a` by name runs
+the tree's `packages/a`. A tree is built in a folder of its own, where its
+`treeSetup` runs with `$TREE` naming it, and published by a link at `<sha>`.
 
 ## prefix
 

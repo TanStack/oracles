@@ -1,44 +1,56 @@
 /**
  * This oracle owns the tree cache: `TreeCache.tree` returns, for a commit of a
  * finished snapshot, a directory that is that commit's archive with the
- * snapshot's node_modules linked in and no write bits left, that no reader can
- * see before it is complete, and that is built from the snapshot as it is now.
- * It owns `src/trees.ts#TreeCache.tree` and the git and setup helpers it calls.
+ * snapshot's node_modules folders linked in and no write bits left, that no
+ * reader can see before it is complete, and that is built from the snapshot as
+ * it is now. It owns `src/trees.ts#TreeCache.tree`, `#depsPlan` and the git and
+ * setup helpers they call.
  *
  * ```ts
- * cache.tree(repo, c2) // → c2's files, node_modules → snap/node_modules, read-only
+ * cache.tree(repo, c2) // → c2's files, read-only; node_modules/dep → the snapshot's dep
+ * cache.tree(repo, c2) // → node_modules/a (a link to ../packages/a in the snapshot) → c2's packages/a
  * cache.tree(repo, c2) while another builder is still running c2's tree setup // → nothing at its final path yet
- * cache.tree(repo, c2) with a second cache on the same root, at once // → the same path, complete
  * snapshot rebuilt with new tree-setup output; cache.tree(repo, c1) // → the new output, at a new path
  * snapshot removed; cache.tree(repo, c1) // → throws: no finished snapshot
  * ```
  *
- * A cache is wrong in two ways a reader does not see. A directory that already
- * exists is served without asking whether its snapshot is still there, so a
- * link can dangle or a tree-setup output can be the old snapshot's. And a
- * directory that appears before its tree setup ends is a partial tree that a
- * second reader takes as complete.
+ * Why is linking the snapshot's node_modules into each tree not enough? In a
+ * monorepo the snapshot's `node_modules/a` links to `../packages/a`, its own
+ * source. Linked whole, a tree's `node_modules/a` then reaches the snapshot's
+ * packages/a, so code that imports `a` by name runs the cutoff's code in every
+ * tree, and a fix never shows. Two more ways a cache goes wrong unseen: a
+ * directory served without asking whether its snapshot is still there, and a
+ * directory that appears before its tree setup ends.
  *
  * Laws. For every commit of a finished snapshot, its tree is that commit's
- * archive with node_modules linked to the snapshot's, and read-only (content).
- * A reader never sees a partial tree, and two builders get the same tree
- * (whole). For every tree served, its snapshot is finished, and the tree was
- * built from that snapshot as it is now: a rebuilt snapshot gets new trees
- * (current).
+ * archive, read-only, and every path under the snapshot's node_modules folders
+ * (its own, and one in any folder the tree has, such as packages/a) resolves
+ * in the tree as in the snapshot, except that a link into the snapshot's own
+ * source (outside every node_modules folder: a workspace package, or the root
+ * package's link to itself) resolves to the same path in the tree, which the
+ * commit may lack (content). A reader never sees a partial tree, and two
+ * builders get the same tree (whole). For every tree served, its snapshot is
+ * finished, and the tree was built from that snapshot as it is now: a rebuilt
+ * snapshot gets new trees (current). Its tree setup runs in the tree's own
+ * folder, with $TREE naming it, so a path a command writes holds in the tree
+ * served (setup).
  *
  * How the oracle knows. Commits are small trees with a file named `__proto__`,
- * a file with the execute bit, a symlink, and a nested file; the second commit
- * drops the symlink and changes the others. A snapshot is taken with the setup
- * writing node_modules, and a tree-setup command copies a file of the snapshot.
- * The model is each commit's entries outside node_modules, the link to the
- * snapshot's node_modules, and the rule that a tree is served only from a
- * finished snapshot, with the output of that snapshot. A tree that is still
- * being built is held by a tree-setup command that waits for a gate file, so the
- * history can look at the tree root while it is partial.
+ * a file with the execute bit, a symlink, a nested file, and two workspace
+ * packages; the second commit changes them, and a third has no packages. The
+ * snapshot's setup writes node_modules with an ordinary dependency, links into
+ * node_modules, out of the snapshot and to the root, and workspace links:
+ * scoped, absolute, a .bin file, one in pnpm's .pnpm store and one in
+ * packages/a/node_modules. The model is each commit's entries outside
+ * node_modules, and where each node_modules path resolves (the snapshot's
+ * target, or the same path in the tree for a target outside node_modules). A
+ * tree that is still being built is held by a tree-setup command that waits
+ * for a gate file, so the history can look at the tree root while it is
+ * partial.
  *
- * Limits: the commit's node_modules is never tracked by git; each history
- * builds at most two trees per cache; the event sequences of `current` are
- * generated from five events, and the snapshot rebuilds use one commit.
+ * Limits: node_modules paths are judged where the fixture has them; each
+ * history builds at most two trees per cache; the event sequences of `current`
+ * are generated from five events, and the snapshot rebuilds use one commit.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
@@ -50,16 +62,17 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, join, posix, relative, sep } from 'node:path'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
-import { TreeCache } from '../../src/trees.ts'
+import { TreeCache, linkDeps, snapshotDeps } from '../../src/trees.ts'
 import { snapshotRepo } from '../../src/snapshot.ts'
 import type { Repo } from '../../src/repos.ts'
 
@@ -96,20 +109,27 @@ type Entry = { file: string; exec?: boolean } | { link: string }
 /** A commit's tree as pairs, so that a path named `__proto__` is a path. */
 type Entries = Array<[string, Entry]>
 
+// The workspace packages a and b (a monorepo's packages/*), with new code in C2.
 const C1: Entries = [
   [`__proto__`, { file: `p\n` }],
   [`constructor`, { file: `c\n` }],
   [`src/index.ts`, { file: `export const one = 1\n` }],
   [`bin/run.sh`, { file: `#!/bin/sh\necho hi\n`, exec: true }],
   [`alias.ts`, { link: `src/index.ts` }],
+  [`packages/a/index.js`, { file: `a1\n` }],
+  [`packages/a/cli.js`, { file: `cli1\n` }],
+  [`packages/b/index.js`, { file: `b1\n` }],
 ]
 const C2: Entries = [
   [`__proto__`, { file: `p2\n` }],
   [`src/index.ts`, { file: `export const one = 2\n` }],
   [`bin/run.sh`, { file: `#!/bin/sh\necho bye\n` }],
   [`new/dir/file.txt`, { file: `n\n` }],
+  [`packages/a/index.js`, { file: `a2\n` }],
+  [`packages/a/cli.js`, { file: `cli2\n` }],
+  [`packages/b/index.js`, { file: `b2\n` }],
 ]
-// A commit that tracks a node_modules file: its tree still links the snapshot's node_modules instead.
+// A commit that tracks a node_modules file (its tree gets the snapshot's node_modules instead), and has no packages/.
 const C3: Entries = [
   [`src/index.ts`, { file: `export const one = 3\n` }],
   [`node_modules/tracked/index.js`, { file: `tracked\n` }],
@@ -142,53 +162,68 @@ function writeEntries(dir: string, entries: Entries): void {
   }
 }
 
-/** A tree as a reader sees it: its lines (node_modules left out), its node_modules link, and any write bits left on it. */
-function inspectTree(dir: string): {
+/**
+ * A tree as a reader sees it: its lines (node_modules folders left out), where each of DEPS resolves (`<tree>/…`
+ * inside the tree, `<snap>/…` inside the snapshot, else the path itself, or `missing`), and any write bits left on
+ * it, its own node_modules folders included (a link is not followed).
+ */
+function inspectTree(
+  dir: string,
+  snap: string,
+): {
   files: Array<[string, string]>
-  nm: string | null
+  deps: Record<string, string>
   writable: Array<string>
 } {
   const files: Array<[string, string]> = []
   const writable: Array<string> = []
-  const walk = (d: string) => {
+  const real = realpathSync(dir)
+  const walk = (d: string, inNm: boolean) => {
     for (const name of readdirSync(d)) {
       const p = join(d, name)
       const st = lstatSync(p)
       const rel = relative(dir, p).split(sep).join(`/`)
-      if (name === `node_modules`) continue
-      if (st.isSymbolicLink()) files.push([rel, `link:${readlinkSync(p)}`])
-      else if (st.isDirectory()) {
+      const nm = inNm || name === `node_modules`
+      if (st.isSymbolicLink()) {
+        if (!nm)
+          files.push([
+            rel,
+            `link:${readlinkSync(p).split(real).join(`<tree>`)}`,
+          ])
+      } else if (st.isDirectory()) {
         if (st.mode & 0o222) writable.push(rel)
-        walk(p)
+        walk(p, nm)
       } else {
         if (st.mode & 0o222) writable.push(rel)
-        files.push([
-          rel,
-          `file:${readFileSync(p, `utf8`)}:${st.mode & 0o111 ? 1 : 0}`,
-        ])
+        if (!nm)
+          files.push([
+            rel,
+            `file:${readFileSync(p, `utf8`).split(real).join(`<tree>`)}:${st.mode & 0o111 ? 1 : 0}`,
+          ])
       }
     }
   }
-  walk(dir)
-  const nmPath = join(dir, `node_modules`)
-  const nm = !lstatOk(nmPath)
-    ? null
-    : lstatSync(nmPath).isSymbolicLink()
-      ? readlinkSync(nmPath)
-      : `directory`
+  walk(dir, false)
+  const snapReal = existsSync(snap) ? realpathSync(snap) : snap
+  const deps: Record<string, string> = {}
+  for (const [p] of DEPS) {
+    let at: string
+    try {
+      at = realpathSync(join(dir, p))
+    } catch {
+      deps[p] = `missing`
+      continue
+    }
+    deps[p] = at.startsWith(`${real}/`)
+      ? `<tree>/${at.slice(real.length + 1)}`
+      : at.startsWith(`${snapReal}/`)
+        ? `<snap>/${at.slice(snapReal.length + 1)}`
+        : at
+  }
   return {
     files: files.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)),
-    nm,
+    deps,
     writable: writable.sort(),
-  }
-}
-
-function lstatOk(p: string): boolean {
-  try {
-    lstatSync(p)
-    return true
-  } catch {
-    return false
   }
 }
 
@@ -263,9 +298,86 @@ function makeUpstream(root: string): {
   return { url: up, c1, c2, c3 }
 }
 
+// The snapshot's node_modules: an ordinary dependency, a link to it, a link that leaves the snapshot, the root
+// package's link to itself, and links into the workspace (packages/), unscoped and scoped, relative and absolute, a
+// .bin link to a file, one two folders down (pnpm's .pnpm store), one in a workspace package's own node_modules, a
+// link that resolves nowhere, and a workspace package's node_modules with only an ordinary dependency, which a link
+// of the root node_modules reaches (it stays the snapshot's, also in a tree without packages/).
 const NM_SETUP = [
-  `mkdir -p node_modules/dep && echo dep > node_modules/dep/index.js`,
+  [
+    `mkdir -p node_modules/dep node_modules/@s node_modules/.bin node_modules/.pnpm/x/node_modules packages/a/node_modules packages/b/node_modules/dep2`,
+    `echo d2 > packages/b/node_modules/dep2/index.js`,
+    `ln -s ../packages/b/node_modules/dep2 node_modules/dep2`,
+    `echo dep > node_modules/dep/index.js`,
+    `ln -s dep node_modules/alias`,
+    `ln -s .. node_modules/self`,
+    `ln -s missing node_modules/broken`,
+    `ln -s /dev/null node_modules/outside`,
+    `ln -s ../packages/a node_modules/a`,
+    `ln -s ../../packages/b node_modules/@s/b`,
+    `ln -s "$PWD/packages/a" node_modules/abs`,
+    `ln -s ../../packages/a/cli.js node_modules/.bin/a-cli`,
+    `ln -s ../../../../packages/a node_modules/.pnpm/x/node_modules/a`,
+    `ln -s ../../b packages/a/node_modules/b`,
+  ].join(` && `),
 ]
+
+/**
+ * Paths under the snapshot's node_modules folders, with where each one resolves inside the snapshot (relative to
+ * snap/, or absolute when it leaves it): the fixture as NM_SETUP builds it.
+ */
+const DEPS: Array<[string, string]> = [
+  [`node_modules/dep/index.js`, `node_modules/dep/index.js`],
+  [`node_modules/alias/index.js`, `node_modules/dep/index.js`],
+  [`node_modules/self/src/index.ts`, `src/index.ts`],
+  [`node_modules/broken`, `missing`],
+  [`node_modules/outside`, `/dev/null`],
+  [`node_modules/a/index.js`, `packages/a/index.js`],
+  [`node_modules/@s/b/index.js`, `packages/b/index.js`],
+  [`node_modules/abs/index.js`, `packages/a/index.js`],
+  [`node_modules/.bin/a-cli`, `packages/a/cli.js`],
+  [`node_modules/.pnpm/x/node_modules/a/index.js`, `packages/a/index.js`],
+  [`packages/a/node_modules/b/index.js`, `packages/b/index.js`],
+  [
+    `packages/b/node_modules/dep2/index.js`,
+    `packages/b/node_modules/dep2/index.js`,
+  ],
+  [`node_modules/dep2/index.js`, `packages/b/node_modules/dep2/index.js`],
+]
+
+/**
+ * Where a node_modules path resolves in a tree, given where it resolves in the snapshot (`at`: relative to snap/,
+ * absolute when it leaves it, or `missing`) and the paths the tree's commit has (`has`, a file or a folder): as in
+ * the snapshot, except that a path the snapshot resolves into its own source (outside every node_modules folder)
+ * resolves to the same path in the tree, which the commit may lack. A node_modules folder inside another folder is
+ * the tree's only when the commit has that folder.
+ */
+function resolution(
+  path: string,
+  at: string,
+  has: (p: string) => boolean,
+): string {
+  const parent = path.slice(0, path.indexOf(`node_modules/`))
+  if (at === `missing` || (parent && !has(parent.slice(0, -1))))
+    return `missing`
+  if (at.startsWith(`/`)) return at
+  if (at.split(`/`).includes(`node_modules`)) return `<snap>/${at}`
+  return has(at) ? `<tree>/${at}` : `missing`
+}
+
+/** A test of a path against a commit's or a tree's files: the path is a file, or a folder that holds one. */
+const holds =
+  (files: ReadonlyArray<string>) =>
+  (p: string): boolean =>
+    files.some((f) => f === p || f.startsWith(`${p}/`))
+
+/** Where each of DEPS resolves in the tree of a commit (see `resolution`); a snapshot without node_modules gives none. */
+function depsModel(nm: boolean, entries: Entries): Record<string, string> {
+  const has = holds(entries.map(([p]) => p))
+  return Object.fromEntries(
+    DEPS.map(([p, at]) => [p, nm ? resolution(p, at, has) : `missing`]),
+  )
+}
 
 function release(dir: string): void {
   execFileSync(`chmod`, [`-R`, `u+w`, dir])
@@ -336,13 +448,24 @@ const contentHistories: Array<TreeHist> = [
     name: `the cutoff's tree with node_modules`,
     nm: true,
     requests: [`c1`],
-    state: [`a snapshot with node_modules`],
+    state: [`a snapshot with node_modules`, `a workspace link`],
   },
   {
     name: `a later commit's tree`,
     nm: true,
     requests: [`c2`],
-    state: [`a snapshot with node_modules`, `a later commit`],
+    state: [
+      `a snapshot with node_modules`,
+      `a later commit`,
+      `a workspace link`,
+      `a workspace package with newer code`,
+    ],
+  },
+  {
+    name: `two commits' trees from one cache`,
+    nm: true,
+    requests: [`c1`, `c2`],
+    state: [`a snapshot with node_modules`, `two trees from one cache`],
   },
   {
     name: `a snapshot without node_modules`,
@@ -354,7 +477,7 @@ const contentHistories: Array<TreeHist> = [
     name: `a commit that tracks node_modules`,
     nm: true,
     requests: [`c3`],
-    state: [`a tracked node_modules`],
+    state: [`a tracked node_modules`, `a workspace package the commit lacks`],
   },
 ]
 const wholeHistories: Array<TreeHist> = [
@@ -441,16 +564,10 @@ async function driveContent(
   const root = scratch()
   try {
     const s = await sharedSnapshot(root, h.nm)
-    const snapNm = join(s.repo.snap, `node_modules`)
-    observe(`snap node_modules`, h.nm ? s.here(snapNm) : null)
     const trees = new TreeCache({ root: s.troot, log: () => {} })
     for (const [i, r] of h.requests.entries()) {
       const dir = await trees.tree(s.repo, s[r])
-      const got = inspectTree(dir!)
-      observe(`tree ${i}`, {
-        ...got,
-        nm: got.nm === null ? null : s.here(got.nm),
-      })
+      observe(`tree ${i}`, inspectTree(dir!, s.repo.snap))
     }
   } finally {
     release(root)
@@ -460,21 +577,19 @@ async function driveContent(
 oracleProperty({
   id: `bench-trees.content`,
   law: {
-    statement: `For every commit of a finished snapshot, its tree is that commit's archive with node_modules linked to the snapshot's, and the tree is read-only.`,
-    authority: `README.md, Runtime state (\`<cache>/trees/<name>-<hash>/<sha>\`: git archive of a commit, node_modules linked from the snapshot) and Trees and their node_modules (a tree is built only from a finished snapshot; trees are read-only after they are built).`,
-    limits: `Three commits, one symlink, a nested file, an execute bit, and one commit that tracks a node_modules file.`,
+    statement: `For every commit of a finished snapshot, its tree is that commit's archive, read-only, and every path under the snapshot's node_modules folders (its own, and one in any folder the tree has) resolves in the tree as in the snapshot, except that a link into the snapshot's own source (outside every node_modules folder) resolves to the same path in the tree.`,
+    authority: `README.md, Runtime state (\`<cache>/trees/<name>-<hash>/<sha>\`: git archive of a commit, node_modules linked from the snapshot) and Sealed snapshots and trees (a tree is built only from a finished snapshot; read-only once built). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a tree's node_modules matches the snapshot's, except that a link that resolves into the snapshot's own source (a workspace package) resolves to the same path in the tree; the same holds in nested node_modules folders (packages/*/node_modules).`,
+    limits: `Three commits, one symlink, a nested file, an execute bit, one commit that tracks a node_modules file and has no packages; thirteen node_modules paths, as the fixture's setup makes them.`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
   histories: { enumerated: contentHistories, states: CONTENT_STATES },
   label: (h) => h.name,
-  model: (h: TreeHist, trace) => {
-    const snapNm = seen(trace, `snap node_modules`) as string | null
-    return h.requests.map((r) => ({
+  model: (h: TreeHist) =>
+    h.requests.map((r) => ({
       files: lines(outsideNm(COMMITS[r])),
-      nm: h.nm ? snapNm : null,
+      deps: depsModel(h.nm, outsideNm(COMMITS[r])),
       writable: [],
-    }))
-  },
+    })),
   reached: (h) => h.state,
   driver: bounded(driveContent),
   check: (_h, trace, exp) => {
@@ -490,13 +605,42 @@ oracleProperty({
   },
   calibrations: [
     {
-      name: `a tree whose node_modules is not linked`,
+      name: `a tree whose workspace package resolves to the snapshot's code`,
+      law: `content`,
+      history: { enumerated: 1 },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `tree 0`
+            ? {
+                ...o,
+                value: {
+                  ...(o.value as { deps: object }),
+                  deps: {
+                    ...(o.value as { deps: object }).deps,
+                    'node_modules/a/index.js': `<snap>/packages/a/index.js`,
+                  },
+                },
+              }
+            : o,
+        ),
+    },
+    {
+      name: `a tree whose dependency is not linked`,
       law: `content`,
       history: { enumerated: 0 },
       corrupt: (trace) =>
         trace.map((o) =>
           o.checkpoint === `tree 0`
-            ? { ...o, value: { ...(o.value as object), nm: null } }
+            ? {
+                ...o,
+                value: {
+                  ...(o.value as { deps: object }),
+                  deps: {
+                    ...(o.value as { deps: object }).deps,
+                    'node_modules/dep/index.js': `missing`,
+                  },
+                },
+              }
             : o,
         ),
     },
@@ -508,6 +652,395 @@ oracleProperty({
         trace.map((o) =>
           o.checkpoint === `tree 0`
             ? { ...o, value: { ...(o.value as object), writable: [`src`] } }
+            : o,
+        ),
+    },
+  ],
+})
+
+// ---------- deps ----------
+
+// The same law over generated node_modules layouts, judged on `linkDeps` and `snapshotDeps` alone: they run
+// synchronously, with no timer and no process, so their work is a count, and the fast paths they take are judged by
+// the work bound: a folder with no workspace link is linked whole, only a link is resolved, and a second tree of the
+// same build reads the snapshot's node_modules from memory. A rebuilt snapshot (a new seal, here with a workspace
+// link added) is read again.
+
+const PKGS = [`a`, `b`, `c`] as const
+type Pkg = (typeof PKGS)[number]
+const KINDS = [
+  `dep`,
+  `link to a dep`,
+  `workspace`,
+  `absolute workspace`,
+  `root`,
+  `outside`,
+  `dangling`,
+  `scoped workspace`,
+  `deep workspace`,
+  `bin`,
+  `into a nested folder`,
+] as const
+type Kind = (typeof KINDS)[number]
+interface DepEntry {
+  kind: Kind
+  pkg: Pkg
+}
+interface Layout {
+  /** The root node_modules's entries, or null when the snapshot has none. */
+  root: Array<DepEntry> | null
+  /** Each package's own node_modules entries, or null for none. */
+  nested: Record<Pkg, Array<DepEntry> | null>
+  /** The packages the tree's commit has. */
+  tree: Record<Pkg, boolean>
+  /** The second tree: of the same build, or after a rebuild that adds the root link `node_modules/r` to packages/a. */
+  again: `same build` | `rebuilt`
+}
+const depEntries = fc.option(
+  fc.array(
+    fc.record({
+      kind: fc.constantFrom(...KINDS),
+      pkg: fc.constantFrom(...PKGS),
+    }),
+    { maxLength: 4 },
+  ),
+  { nil: null },
+)
+const layoutArb: fc.Arbitrary<Layout> = fc.record({
+  root: depEntries,
+  nested: fc.record({ a: depEntries, b: depEntries, c: depEntries }),
+  tree: fc.record({ a: fc.boolean(), b: fc.boolean(), c: fc.boolean() }),
+  again: fc.constantFrom(`same build` as const, `rebuilt` as const),
+})
+
+/**
+ * One snapshot entry as a layout places it: a file and a link to make (paths relative to snap/; `<snap>` in a
+ * link's text stands for the snapshot's absolute path), the path to look up, and where it resolves in the snapshot.
+ */
+interface Placed {
+  file?: string
+  link?: readonly [string, string]
+  probe: string
+  at: string
+}
+const WORKSPACE_KINDS: ReadonlyArray<Kind> = [
+  `workspace`,
+  `absolute workspace`,
+  `root`,
+  `scoped workspace`,
+  `deep workspace`,
+  `bin`,
+]
+
+/** The node_modules folders of a layout: each path, a tag, and its entries (null when the snapshot has none). */
+const depFolders = (
+  l: Layout,
+): Array<readonly [string, string, Array<DepEntry> | null]> => [
+  [`node_modules`, `root`, l.root],
+  ...PKGS.map((x) => [`packages/${x}/node_modules`, x, l.nested[x]] as const),
+]
+
+/** The snapshot entries of a layout: each kind is one shape of link or folder that a package manager writes. */
+function placed(l: Layout): Array<Placed> {
+  const out: Array<Placed> = []
+  for (const [f, tag, entries] of depFolders(l))
+    for (const [i, e] of (entries ?? []).entries()) {
+      const n = `${f}/e${i}`
+      const pkg = `packages/${e.pkg}`
+      // A relative link at `at` to `to`, both relative to snap/.
+      const rel = (at: string, to: string) =>
+        [at, posix.relative(posix.dirname(at), to)] as const
+      const q = `${pkg}/node_modules/q-${tag}-${i}`
+      const shapes: Record<Kind, () => Placed> = {
+        dep: () => ({
+          file: `${n}/index.js`,
+          probe: `${n}/index.js`,
+          at: `${n}/index.js`,
+        }),
+        'link to a dep': () => ({
+          file: `${n}-t/index.js`,
+          link: [n, `e${i}-t`],
+          probe: `${n}/index.js`,
+          at: `${n}-t/index.js`,
+        }),
+        workspace: () => ({
+          link: rel(n, pkg),
+          probe: `${n}/index.js`,
+          at: `${pkg}/index.js`,
+        }),
+        'absolute workspace': () => ({
+          link: [n, `<snap>/${pkg}`],
+          probe: `${n}/index.js`,
+          at: `${pkg}/index.js`,
+        }),
+        root: () => ({
+          link: rel(n, `.`),
+          probe: `${n}/src/index.ts`,
+          at: `src/index.ts`,
+        }),
+        outside: () => ({ link: [n, `/dev/null`], probe: n, at: `/dev/null` }),
+        dangling: () => ({
+          link: [n, `nowhere-${i}`],
+          probe: n,
+          at: `missing`,
+        }),
+        'scoped workspace': () => ({
+          link: rel(`${f}/@s/e${i}`, pkg),
+          probe: `${f}/@s/e${i}/index.js`,
+          at: `${pkg}/index.js`,
+        }),
+        'deep workspace': () => ({
+          link: rel(`${f}/.pnpm/e${i}/node_modules/${e.pkg}`, pkg),
+          probe: `${f}/.pnpm/e${i}/node_modules/${e.pkg}/index.js`,
+          at: `${pkg}/index.js`,
+        }),
+        bin: () => ({
+          link: rel(`${f}/.bin/e${i}`, `${pkg}/index.js`),
+          probe: `${f}/.bin/e${i}`,
+          at: `${pkg}/index.js`,
+        }),
+        'into a nested folder': () => ({
+          file: `${q}/index.js`,
+          link: rel(n, q),
+          probe: `${n}/index.js`,
+          at: `${q}/index.js`,
+        }),
+      }
+      out.push(shapes[e.kind]())
+    }
+  return out
+}
+
+/** The rebuild's link: what the second tree of a rebuilt snapshot has besides the layout. */
+const REBUILT: Placed = {
+  link: [`node_modules/r`, `../packages/a`],
+  probe: `node_modules/r/index.js`,
+  at: `packages/a/index.js`,
+}
+const secondPlaced = (l: Layout): Array<Placed> => [
+  ...placed(l),
+  ...(l.again === `rebuilt` ? [REBUILT] : []),
+]
+
+/** The tree's commit: its source file and the packages it has. */
+const treeFiles = (l: Layout): Array<string> => [
+  `src/index.ts`,
+  ...PKGS.filter((x) => l.tree[x]).map((x) => `packages/${x}/index.js`),
+]
+
+function depsReached(l: Layout): Array<string> {
+  const out = new Set<string>()
+  const has = holds(treeFiles(l))
+  out.add(
+    l.again === `rebuilt` ? `a rebuilt snapshot` : `a second tree of one build`,
+  )
+  for (const x of PKGS)
+    if (l.nested[x] !== null && !l.tree[x])
+      out.add(`a nested folder the tree lacks`)
+  for (const [f, , entries] of depFolders(l)) {
+    const parent = posix.dirname(f)
+    if (!entries?.length || (parent !== `.` && !has(parent))) continue
+    if (!entries.some((e) => WORKSPACE_KINDS.includes(e.kind)))
+      out.add(`a folder with no workspace link`)
+    for (const e of entries) {
+      if (WORKSPACE_KINDS.includes(e.kind)) {
+        out.add(`a workspace link`)
+        if (e.kind !== `root` && !l.tree[e.pkg])
+          out.add(`a workspace package the tree lacks`)
+      }
+      if (e.kind === `into a nested folder` && !l.tree[e.pkg])
+        out.add(`a link into a nested folder the tree lacks`)
+    }
+  }
+  return [...out]
+}
+
+const noNested: Layout[`nested`] = { a: null, b: null, c: null }
+const allPkgs: Layout[`tree`] = { a: true, b: true, c: true }
+const DEPS_CONSTRUCTED: Array<{ name: string; layout: Layout }> = [
+  {
+    name: `a workspace link`,
+    layout: {
+      root: [
+        { kind: `workspace`, pkg: `a` },
+        { kind: `dep`, pkg: `a` },
+      ],
+      nested: noNested,
+      tree: allPkgs,
+      again: `same build`,
+    },
+  },
+  {
+    name: `a workspace package the tree lacks`,
+    layout: {
+      root: [{ kind: `scoped workspace`, pkg: `b` }],
+      nested: noNested,
+      tree: { a: true, b: false, c: true },
+      again: `same build`,
+    },
+  },
+  {
+    name: `a nested folder the tree lacks`,
+    layout: {
+      root: null,
+      nested: { a: null, b: null, c: [{ kind: `workspace`, pkg: `a` }] },
+      tree: { a: true, b: true, c: false },
+      again: `same build`,
+    },
+  },
+  {
+    name: `a folder with no workspace link`,
+    layout: {
+      root: [
+        { kind: `dep`, pkg: `a` },
+        { kind: `link to a dep`, pkg: `a` },
+        { kind: `outside`, pkg: `a` },
+      ],
+      nested: noNested,
+      tree: allPkgs,
+      again: `same build`,
+    },
+  },
+  {
+    name: `a link into a nested folder the tree lacks`,
+    layout: {
+      root: [{ kind: `into a nested folder`, pkg: `c` }],
+      nested: noNested,
+      tree: { a: true, b: true, c: false },
+      again: `same build`,
+    },
+  },
+]
+DEPS_CONSTRUCTED.push(
+  {
+    name: `a second tree of one build`,
+    layout: {
+      root: [{ kind: `workspace`, pkg: `b` }],
+      nested: noNested,
+      tree: allPkgs,
+      again: `same build`,
+    },
+  },
+  {
+    name: `a rebuilt snapshot`,
+    layout: { root: null, nested: noNested, tree: allPkgs, again: `rebuilt` },
+  },
+)
+const DEPS_STATES = DEPS_CONSTRUCTED.map((c) => c.name)
+
+/** Where `path` resolves under `tree`: `<tree>/…`, `<snap>/…`, another absolute path, or `missing`. */
+function resolvedIn(tree: string, snap: string, path: string): string {
+  let at: string
+  try {
+    at = realpathSync(join(tree, path))
+  } catch {
+    return `missing`
+  }
+  const [t, s] = [realpathSync(tree), realpathSync(snap)]
+  return at.startsWith(`${t}/`)
+    ? `<tree>/${at.slice(t.length + 1)}`
+    : at.startsWith(`${s}/`)
+      ? `<snap>/${at.slice(s.length + 1)}`
+      : at
+}
+
+oracleProperty({
+  id: `bench-trees.deps`,
+  law: {
+    statement: `For every snapshot's node_modules folders, linkDeps gives a tree paths that resolve as in the snapshot, except that a link into the snapshot's own source (outside every node_modules folder) resolves to the same path in the tree; a node_modules folder inside a folder the tree lacks is left out.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a tree's node_modules matches the snapshot's, except that a link that resolves into the snapshot's own source (a workspace package) resolves to the same path in the tree; the same holds in nested node_modules folders (packages/*/node_modules).`,
+    limits: `A root node_modules and three packages' own; up to four entries per folder, of eleven shapes; the tree's commit has the snapshot's source file and a subset of its packages; two trees per history, the second of the same build or of a rebuild that adds one workspace link.`,
+  },
+  owns: [`src/trees.ts#linkDeps`, `src/trees.ts#snapshotDeps`],
+  work: { ratio: 1 },
+  histories: {
+    arbitrary: layoutArb,
+    runs: 50,
+    fixedSeeds: [20261130],
+    states: DEPS_STATES,
+    constructed: DEPS_CONSTRUCTED.map((c) => ({
+      name: c.name,
+      enters: [c.name],
+      build: (): Layout => c.layout,
+    })),
+  },
+  model: (l: Layout) => {
+    const has = holds(treeFiles(l))
+    const of = (entries: Array<Placed>) =>
+      Object.fromEntries(
+        entries.map((e) => [e.probe, resolution(e.probe, e.at, has)]),
+      )
+    return { first: of(placed(l)), second: of(secondPlaced(l)) }
+  },
+  reached: depsReached,
+  driver: (l: Layout, observe) => {
+    mkdirSync(SCRATCH, { recursive: true })
+    const root = mkdtempSync(join(SCRATCH, `deps-`))
+    try {
+      const snap = join(root, `snap`)
+      const tree = join(root, `tree`)
+      const tree2 = join(root, `tree2`)
+      const write = (base: string, p: string) => {
+        mkdirSync(dirname(join(base, p)), { recursive: true })
+        writeFileSync(join(base, p), `${p}\n`)
+      }
+      for (const x of PKGS) write(snap, `packages/${x}/index.js`)
+      write(snap, `src/index.ts`)
+      for (const p of treeFiles(l)) {
+        write(tree, p)
+        write(tree2, p)
+      }
+      // Each folder the layout names exists, also with no entries.
+      for (const [f, , entries] of depFolders(l))
+        if (entries !== null) mkdirSync(join(snap, f), { recursive: true })
+      const make = (e: Placed) => {
+        if (e.file) write(snap, e.file)
+        if (e.link) {
+          const at = join(snap, e.link[0])
+          mkdirSync(dirname(at), { recursive: true })
+          symlinkSync(e.link[1].replace(`<snap>`, snap), at)
+        }
+      }
+      placed(l).forEach(make)
+      const look = (t: string, entries: Array<Placed>) =>
+        Object.fromEntries(
+          entries.map((e) => [e.probe, resolvedIn(t, snap, e.probe)]),
+        )
+      try {
+        linkDeps(snap, tree, snapshotDeps(snap, `build 1`))
+        observe(`first`, look(tree, placed(l)))
+        // The second tree: the same build, or a rebuild (a new seal) whose node_modules gained a workspace link.
+        if (l.again === `rebuilt`) make(REBUILT)
+        const seal = l.again === `rebuilt` ? `build 2` : `build 1`
+        linkDeps(snap, tree2, snapshotDeps(snap, seal))
+        observe(`second`, look(tree2, secondPlaced(l)))
+      } catch (e) {
+        observe(`threw`, (e as Error).message.split(root).join(`<root>`))
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  },
+  check: (_l, trace, exp) =>
+    noThrow(trace, `deps`) ??
+    differs(`first`, `deps`, seen(trace, `first`), exp.first) ??
+    differs(`second`, `deps`, seen(trace, `second`), exp.second) ??
+    pass,
+  calibrations: [
+    {
+      name: `a workspace link that reaches the snapshot's code`,
+      law: `deps`,
+      history: { constructed: `a workspace link` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `first`
+            ? {
+                ...o,
+                value: {
+                  ...(o.value as object),
+                  'node_modules/e0/index.js': `<snap>/packages/a/index.js`,
+                },
+              }
             : o,
         ),
     },
@@ -552,27 +1085,26 @@ async function driveWhole(
         observe(`visible while built`, treeNames(troot))
         writeFileSync(gate, ``)
         const dir = await pending
-        const got = inspectTree(dir!)
-        observe(`tree`, { ...got, nm: got.nm === null ? null : s.here(got.nm) })
+        observe(`tree`, inspectTree(dir!, repo.snap))
       } else {
         writeFileSync(gate, ``)
         const [a, b] = await Promise.all([
           new TreeCache({ root: troot, log: () => {} }).tree(repo, sha),
           new TreeCache({ root: troot, log: () => {} }).tree(repo, sha),
         ])
-        const got = inspectTree(a!)
-        observe(`tree`, { ...got, nm: got.nm === null ? null : s.here(got.nm) })
+        observe(`tree`, inspectTree(a!, repo.snap))
         observe(`paths`, a === b ? `the same tree` : `two trees`)
-        // Whichever builder lost the rename leaves nothing beside the tree.
+        // Whichever builder lost leaves nothing beside the tree: the folder holds the tree's path, and the folder it
+        // resolves to, nothing else.
+        const own = new Set([basename(a!), basename(realpathSync(a!))])
         observe(
           `beside`,
-          readdirSync(dirname(a!)).filter((n) => !/^[0-9a-f]{40}$/.test(n)),
+          readdirSync(dirname(a!)).filter((n) => !own.has(n)),
         )
       }
     } finally {
       writeFileSync(gate, ``)
     }
-    observe(`snap node_modules`, s.here(join(repo.snap, `node_modules`)))
   } finally {
     release(root)
   }
@@ -588,10 +1120,10 @@ oracleProperty({
   owns: [`src/trees.ts#TreeCache.tree`],
   histories: { enumerated: wholeHistories, states: WHOLE_STATES },
   label: (h) => h.name,
-  model: (_h: TreeHist, trace) => ({
+  model: () => ({
     visible: [] as Array<string>,
     tree: lines(C2),
-    nm: seen(trace, `snap node_modules`) as string,
+    deps: depsModel(true, C2),
   }),
   reached: (h) => h.state,
   driver: bounded(driveWhole),
@@ -609,13 +1141,12 @@ oracleProperty({
     }
     const tree = seen(trace, `tree`) as
       ReturnType<typeof inspectTree> | undefined
-    const want = { files: exp.tree, nm: exp.nm, writable: [] as Array<string> }
-    const verdict = differs(
-      `tree`,
-      `whole`,
-      tree && { files: tree.files, nm: tree.nm, writable: tree.writable },
-      want,
-    )
+    const want = {
+      files: exp.tree,
+      deps: exp.deps,
+      writable: [] as Array<string>,
+    }
+    const verdict = differs(`tree`, `whole`, tree, want)
     if (verdict) return verdict
     if (h.mode === `two`) {
       const paths = seen(trace, `paths`)
@@ -960,7 +1491,7 @@ oracleProperty({
             statSync(parent).mtimeMs,
             readdirSync(parent).sort(),
           ]) === before,
-        files: inspectTree(again).files,
+        files: inspectTree(again, s.repo.snap).files,
       })
     } finally {
       release(root)
@@ -988,9 +1519,15 @@ oracleProperty({
 // ---------- tree setup ----------
 
 type SetupKind =
-  `copies from the snapshot` | `exits` | `times out` | `pnpm hang` | `changed`
+  | `copies from the snapshot`
+  | `writes its own path`
+  | `exits`
+  | `times out`
+  | `pnpm hang`
+  | `changed`
 const setupKinds: Array<SetupKind> = [
   `copies from the snapshot`,
+  `writes its own path`,
   `exits`,
   `times out`,
   `pnpm hang`,
@@ -1021,6 +1558,16 @@ oracleProperty({
           [`here.txt`, `file:same\n:0`],
         ]),
       }
+    // An installer that writes absolute paths: they name the tree's own folder, so they hold in the served tree.
+    if (k === `writes its own path`)
+      return {
+        served: plus([
+          [`gen.txt`, `file:g\n:0`],
+          [`abs-link`, `link:<tree>/gen.txt`],
+          [`where.txt`, `file:<tree>\n:0`],
+          [`read.txt`, `file:g\n:0`],
+        ]),
+      }
     if (k === `pnpm hang`)
       return {
         served: plus([[`node_modules/.modules.yaml`, `file:x\n:0`]]),
@@ -1043,12 +1590,16 @@ oracleProperty({
         'copies from the snapshot': [
           `cp "$SNAP/node_modules/dep/index.js" "$TREE/from-snap.txt" && [ "$PWD" = "$TREE" ] && echo same > here.txt`,
         ],
+        'writes its own path': [
+          `echo g > gen.txt && ln -s "$TREE/gen.txt" abs-link && pwd -P > where.txt`,
+        ],
         exits: [`${SAYS}; exit 3`],
         'times out': [`${SAYS}; sleep 30`],
         'pnpm hang': [PNPM_HANG],
         changed: [`echo A > t.txt`],
       }
       const logged: Array<string> = []
+      let got0: Array<[string, string]> = []
       const trees = new TreeCache({ root: s.troot, log: (l) => logged.push(l) })
       const repo = {
         ...s.repo,
@@ -1060,10 +1611,19 @@ oracleProperty({
         k === `changed` ? { ...repo, treeSetup: [`echo B > t.txt`] } : repo
       try {
         const dir = (await trees.tree(asked, s.c2))!
-        const got = inspectTree(dir)
+        // A file read through the absolute link, after the tree is served.
+        if (k === `writes its own path`) {
+          let read = `missing`
+          try {
+            read = readFileSync(join(dir, `abs-link`), `utf8`)
+          } catch {}
+          got0 = [[`read.txt`, `file:${read}:0`]]
+        }
+        const got = inspectTree(dir, s.repo.snap)
         observe(`tree`, {
           files: [
             ...got.files,
+            ...got0,
             ...(k === `pnpm hang`
               ? [
                   [
@@ -1233,6 +1793,9 @@ oracleProperty({
           { encoding: `utf8` },
         ).stderr.trim()
       }
+      // What may stay under the tree root: the repo's folder, c1's tree (its path, and the folder that path resolves
+      // to) and the file at c2's path.
+      let kept: (p: string) => boolean = () => false
       if (k === `a file at the tree's path`) {
         // A tree of c1 shows where the repo's trees go; a file then takes c2's place.
         const c1 = (await new TreeCache({ root: s.troot, log: () => {} }).tree(
@@ -1240,6 +1803,11 @@ oracleProperty({
           s.c1,
         ))!
         writeFileSync(join(dirname(c1), s.c2), `not a tree\n`)
+        const repoDir = relative(s.troot, dirname(c1)).split(sep).join(`/`)
+        const own = [basename(c1), basename(realpathSync(c1)), s.c2].map(
+          (n) => `${repoDir}/${n}`,
+        )
+        kept = (p) => own.some((o) => p === o || p.startsWith(`${o}/`))
       }
       const repo =
         k === `a tree-setup command`
@@ -1256,7 +1824,7 @@ oracleProperty({
             .split(root)
             .join(`<root>`)
             .replace(/-[0-9a-f]{8}\//g, `-<hash>/`)
-            .replace(/\.tmp-\d+-\d+/g, `.tmp-*`),
+            .replace(/\.(tmp|b)-\d+-\d+/g, `.$1-*`),
         )
       }
       observe(
@@ -1275,9 +1843,7 @@ oracleProperty({
       // Nothing of the failed build is left: no temporary folder, and (for a failed archive or setup) no tree at all.
       observe(
         `left`,
-        k === `a file at the tree's path`
-          ? leftUnder(s.troot).filter((p) => p.includes(`.tmp-`))
-          : leftUnder(s.troot),
+        leftUnder(s.troot).filter((p) => !kept(p)),
       )
     } finally {
       release(root)
