@@ -47,6 +47,10 @@ Under the hook, each check's `results.json` also counts, in `evidence.ran`, the 
 
 `ORACLE_GAPS_TEST_PAUSE_AT=answered` is a point of the pause hook in the child. The child holds after the supervisor answers its ask with an ending that stands, before it writes that ending, so a test can send a stop in that window and release the hold after the stop's grace has passed (#139).
 
+Limit: a child that hangs after its ending was answered is not cut by a stop. Once the supervisor has answered `ending`, it ignores a stop (index.mjs, `if (stopped || ending) return`), and the child writes its ending right after the answer, so such a hang is a programming error, not a stop's outcome (register M and C 2026-11-30).
+
+`ORACLE_GAPS_TEST_WRITTEN_FAULT` (a file path, unset in normal use) makes a completed run's child raise an internal error after its done line is written and before `written` reaches the supervisor. The child writes the file first. The ending stands: the run exits with the written ending's code, and the supervisor adds no done line (P10). The e2e oracle uses it for the constructed history of that window (#139).
+
 `ORACLE_GAPS_TEST_EXIT_MARK` (a file path, unset in normal use) makes a supervised child write the file when its process exits on its own. A child killed with its group never does, so a test reads an orphan's exit from the file (#139).
 
 The rest of the hooks are older, and each is inert unless its variable is set:
@@ -57,3 +61,4 @@ The rest of the hooks are older, and each is inert unless its variable is set:
 - `ORACLE_GAPS_TEST_STOP` (a file path, win32): once the file exists, the stop is taken as a SIGINT would be. win32 has no signal to send to a process, so the stop file stands for one.
 - `ORACLE_GAPS_TEST_UNSUPERVISED` (any value): runs a check without its supervisor, the path that a run took on win32 before the supervisor covered it.
 - `ORACLE_GAPS_TEST_HOLD_UNTIL` (a file path): after its done line, the process keeps its exit until the file exists. The hold fails loudly after 60 s and leaves `<path>.unreleased` behind.
+- `ORACLE_GAPS_TEST_WARM_PROBE` (a file path): the first config warm-up stands still on a service in the run's process group, which a stop signal ends, and holds the process 200 ms after the signal, as Vitest's handler does. The probe writes the service's pid to the path, so a test can stop the service by name (#139).
