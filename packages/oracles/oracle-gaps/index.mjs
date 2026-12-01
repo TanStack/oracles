@@ -199,6 +199,10 @@ let endingAsked = false
 // run's own end): a run writes exactly one ending.
 let asking
 let endingClaimed = false
+// The exit code of the claimed ending once its done line is written, and
+// undefined before that. A fault after the line is written changes nothing: the
+// run exits with this code after it sends `written` (endWith).
+let endingExit
 const logPathOf = (out) => join(out, `stream.log`)
 /** Appends `text` to the stream log at `path`; a failure is the refusal that ends the run. */
 const appendLog = (path, text) => {
@@ -745,11 +749,14 @@ function exitWritten(code) {
   process.send(`written`, () => exitWhenFlushed(code))
 }
 function endWith(error, out) {
-  // A further error once the ending is claimed cannot write another ending. The
-  // process exits without `written`, so the supervisor writes the one done line
-  // of its exit and exits 3 (decide). Left alone, the child would hold its IPC
-  // channel open and never end.
-  if (endingClaimed) return process.exit(3)
+  // A further error once the ending is claimed cannot write another ending. Once
+  // its done line is written, the run's ending stands (P10, register M
+  // 2026-11-30): the run exits with that ending's code after `written`, so the
+  // supervisor writes no line. Before the line, the process exits without
+  // `written`, so the supervisor writes the one done line of its exit and exits
+  // 3 (decide). Left alone, the child would hold its IPC channel open and never end.
+  if (endingClaimed)
+    return endingExit === undefined ? process.exit(3) : exitWritten(endingExit)
   endingClaimed = true
   void askEnding().then((stopped) => {
     if (stopped !== undefined)
@@ -768,6 +775,7 @@ function endWith(error, out) {
       // The log cannot take the ending, which writeStream wrote to stderr first.
     }
     process.stdout.write(`${ending.done}\n`)
+    endingExit = ending.exitCode
     exitWritten(ending.exitCode)
   })
 }
@@ -883,6 +891,7 @@ async function run() {
       // A test-only fault after the done line is written and before `written` is
       // sent (ORACLE_GAPS_TEST_WRITTEN_FAULT names a marker the fault writes first).
       // It ends in the catch below, as an internal error does.
+      endingExit = 0
       const writtenFault = process.env.ORACLE_GAPS_TEST_WRITTEN_FAULT
       if (writtenFault !== undefined) {
         writeFileSync(writtenFault, ``)
