@@ -8,10 +8,10 @@
  *
  * The judge is an interface, so a test or an oracle can answer
  * deterministically. A judge cache reuses the verdicts in a repo directory's
- * existing `judge-in-<k>.json` / `judge-out-<k>.json` pairs when an entry's
+ * existing `judge-in-<id>.json` / `judge-out-<id>.json` pairs when an entry's
  * inputs (repro path within the run, finding line, repro source, candidates)
  * are the same, so a rescore asks only about entries it has not seen. Each
- * batch that asks claims a free pair index with an exclusive create, so no
+ * batch that asks names its pair by an id no other batch has (`pairId`), so no
  * call, earlier or running at the same time, replaces the verdicts another
  * wrote or reads its request.
  */
@@ -43,8 +43,8 @@ export interface JudgeEntry {
 
 export interface JudgeRequest {
   repo: string
-  /** The batch index k (the file names use it). */
-  batch: number
+  /** The batch's pair id (the file names use it): `judge-in-<batch>.json`, `judge-out-<batch>.json`. */
+  batch: string
   /** 0 for the first try, 1 for the retry. */
   attempt: number
   /** The batch file, already written, holding `entries`. */
@@ -216,7 +216,7 @@ export function loadJudgeCache(repoDir: string): JudgeCache {
     out: Record<string, unknown>
   }> = []
   for (const f of readdirSync(repoDir)) {
-    const m = /^judge-in-(\d+)\.json$/.exec(f)
+    const m = /^judge-in-(.+)\.json$/.exec(f)
     if (!m) continue
     const outPath = join(repoDir, `judge-out-${m[1]}.json`)
     try {
@@ -256,22 +256,15 @@ function writeJson(path: string, value: unknown): void {
   writeFileSync(path, JSON.stringify(value, null, 1))
 }
 
-/** The first judge-file index free in a repo directory: past every pair already there. */
+let pairCounter = 0
+
 /**
- * Claims the first free pair index: its batch file is created exclusively, so
- * two calls in one directory (two prefix runs at once) never share a pair, and
- * an index that a pair already holds is passed over.
+ * A pair id that no other batch has: the time, this process and a counter.
+ * Two batches of one call differ in the counter, two prefix runs at once in
+ * their process, and a later run in its time; so no call writes or reads
+ * another's pair.
  */
-function claimPair(repoDir: string): number {
-  for (let k = 0; ; k++) {
-    try {
-      writeFileSync(join(repoDir, `judge-in-${k}.json`), `[]`, { flag: `wx` })
-      return k
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== `EEXIST`) throw e
-    }
-  }
-}
+const pairId = () => `${Date.now()}-${process.pid}-${++pairCounter}`
 
 export async function judgeItems(
   repo: string,
@@ -303,7 +296,7 @@ export async function judgeItems(
     // A batch that asks nothing writes no pair: its verdicts are in the earlier pairs.
     if (!unanswered().length) return got
     // A batch that asks claims a pair of its own: no other call, earlier or at the same time, writes it.
-    const k = claimPair(repoDir)
+    const k = pairId()
     const inPath = join(repoDir, `judge-in-${k}.json`)
     const outPath = join(repoDir, `judge-out-${k}.json`)
     for (let attempt = 0; attempt < o.attempts; attempt++) {

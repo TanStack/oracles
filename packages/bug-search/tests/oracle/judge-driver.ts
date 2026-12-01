@@ -74,15 +74,24 @@ export async function driveBatches(h: BatchH, observe: Observe): Promise<void> {
       writeFileSync(h.relative ? join(dir, p) : p, `flip ${i + 1}\n`),
     )
     const index = new Map(paths.map((p, i) => [p, i]))
+    // A pair id holds the time and the process, so the trace names each id by its order of first appearance, in the
+    // batch and in the file names alike: the check still sees whether the files are named by the batch's own id.
+    const labels = new Map<string, string>()
+    const label = (id: string) => {
+      if (!labels.has(id)) labels.set(id, `p${labels.size}`)
+      return labels.get(id)!
+    }
+    const named = (req: JudgeRequest, path: string) =>
+      relative(dir, path).split(req.batch).join(label(req.batch))
     const judge: Judge = {
       decide(req: JudgeRequest): Promise<Record<string, unknown>> {
         // What the judge is given: the request's fields, and the batch file it reads.
         observe(`call`, {
           attempt: req.attempt,
-          batch: req.batch,
+          batch: label(req.batch),
           repo: req.repo,
-          inPath: relative(dir, req.inPath),
-          outPath: relative(dir, req.outPath),
+          inPath: named(req, req.inPath),
+          outPath: named(req, req.outPath),
           size: req.entries.length,
           ids: req.entries.map((e) => index.get(e.id)!),
           file: readBatch(req.inPath).map((e) => index.get(e.id)!),
@@ -330,7 +339,7 @@ export async function driveOnly(h: OnlyH, observe: Observe): Promise<void> {
       try {
         got = await judge.decide({
           repo: `r`,
-          batch: 0,
+          batch: `0`,
           attempt: 0,
           inPath: join(root, `judge-in-0.json`),
           outPath: join(root, `judge-out-0.json`),
@@ -396,7 +405,7 @@ export async function driveClaude(h: ClaudeH, observe: Observe): Promise<void> {
         const got = await Promise.race([
           judge.decide({
             repo: `r`,
-            batch: 0,
+            batch: `0`,
             attempt: 0,
             inPath,
             outPath,

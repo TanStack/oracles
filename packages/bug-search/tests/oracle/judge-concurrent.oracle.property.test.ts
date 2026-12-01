@@ -13,15 +13,15 @@
  * ```
  *
  * What do two prefix runs on one repo (two oracle sets compared side by side)
- * share? The pair files `judge-in-<k>.json` / `judge-out-<k>.json` of the
+ * share? The pair files `judge-in-<id>.json` / `judge-out-<id>.json` of the
  * repo's judge directory. A call that picks its indices from the directory as
- * it finds it picks the same `k` as a call that started a moment before: the
+ * it finds it picks the same index as a call that started a moment before: the
  * second call's batch file replaces the first's before the first judge reads
  * it, and the last pair written replaces the other call's verdicts.
  *
- * Two parts carry the promise. The pair index is a claim: a call's batch owns
- * its `k` from the moment it writes its batch file, and no other call writes
- * that pair. The kept verdicts are the pairs on disk after both calls: a rerun
+ * Two parts carry the promise. The pair id is the batch's own: no other
+ * batch, of this call or another, has it, so no other call writes that
+ * pair. The kept verdicts are the pairs on disk after both calls: a rerun
  * over both calls' requests finds every verdict there.
  *
  * Law. For every two judge calls in one repo directory, concurrent or not,
@@ -309,7 +309,7 @@ oracleProperty({
   id: `bug-search.judge.concurrent`,
   law: {
     statement: `For every two judge calls in one repo directory, concurrent or not, neither replaces the other's verdicts nor reads the other's request.`,
-    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: two prefix runs on one repo at once are supported; each judge call claims its pair index with an exclusive create, so for every two judge calls, concurrent or not, neither replaces the other's verdicts nor reads the other's request.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: two prefix runs on one repo at once are supported: for every two judge calls, concurrent or not, neither replaces the other's verdicts nor reads the other's request. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: each batch names its pair by an id no other batch has (the time, its process and a counter), not by a claimed index.`,
     limits: `One attempt per batch, one to three batches in flight per call, up to four requests per call, in one process; the two calls' requests are different repros.`,
   },
   owns: [`src/judge.ts#judgeItems`],

@@ -161,11 +161,12 @@ when it was stopped by a time limit, when its vitest ended without its final
 report, or when an error outside any test came with it (that error belongs to
 the whole batch); a snapshot built again runs everything again. The judge
 keeps its own verdicts, so the same flips are not asked twice. Two `prefix`
-runs on one repo may run at once: each judge batch claims a pair of its own,
+runs on one repo may run at once: each judge batch names a pair of its own,
 so neither reads the other's request or replaces its verdicts.
 
 **The judge.** Its verdicts are kept per repo in `<cache>/prefix/judge/<name>/`,
-as `judge-in-<k>.json` and `judge-out-<k>.json` pairs. A request is not asked
+as `judge-in-<id>.json` and `judge-out-<id>.json` pairs (the id is the time,
+the process and a counter). A request is not asked
 again while what the judge sees is unchanged: the repro's path within the run,
 its finding line, the first 1,500 code points of its text, and its candidate
 key lines. A copied run folder still hits these verdicts. `--judge cache-only`
