@@ -3995,6 +3995,18 @@ async function driver(plan, observe) {
       states.add(
         `a copy at 99% of its call budget finishes, not a backstop gap`,
       )
+    // The same copy in the 1,000 to 100,000 site regime (an `if` function). A
+    // backstop cut is a timeout, which this state never accepts.
+    if (
+      plan.history.tests.some((t) => t.callWork > 0 && t.loops > 0) &&
+      plan.history.functions?.[0]?.[0]?.kind === `if` &&
+      plan.history.heavy > 0 &&
+      cli.report?.results?.some((r) => r.outcome === `survived`) &&
+      !cli.report?.results?.some((r) => r.outcome === `timeout`)
+    )
+      states.add(
+        `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
+      )
     // Two owners that each make 30,000 extra calls, the first of them clocked:
     // only the second's count is charged, which stays inside the work budget,
     // so the mutant is judged by its owners' laws, and neither judges.
@@ -7584,6 +7596,8 @@ const required = [
   // Reached only by its own constructed history: a copy at 99% of its call
   // budget with real work per call, which the backstop must not cut (C 2026-11-30).
   `a copy at 99% of its call budget finishes, not a backstop gap`,
+  // The same copy in the 1,000 to 100,000 site regime (its own constructed history).
+  `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
   `a mutant that changes no value judged without a run`,
   `a boolean flip killed`,
   `a value-position call killed`,
@@ -7924,6 +7938,8 @@ const constructedOnly = [
   // Only its own constructed history sets the fixed CPU work per call
   // (`callWork`), which the generator never draws (C 2026-11-30).
   `a copy at 99% of its call budget finishes, not a backstop gap`,
+  // Reached only by its own constructed history (the 1,000 to 100,000 site copy).
+  `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
 ]
 // The stop-specific states of `every outcome class`, split between its two halves.
 // The SIGTERM state is declared on POSIX only (posixStops), so only there is it named.
@@ -8099,6 +8115,12 @@ const witnessEditSequence = (witness) => (generated) => ({
 // A constructed history whose only owned function is a kill, owned by file a
 // alone, with the tests given (the rest of the generated base is left as the
 // grammar draws it, as the histories above do).
+// The 1,000 to 100,000 site witness (see its build): the unmutated file's heavy
+// calls, the copy's loop calls (99% of the budget, 100 times the file's sites
+// at three sites a call), and the CPU each call costs.
+const WITNESS_HEAVY = 334
+const WITNESS_LOOPS = 32_700
+const WITNESS_CALL_WORK = 1_200_000
 const soloKill = (generated, tests) => ({
   ...generated,
   functions: [[{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }]],
@@ -14188,6 +14210,48 @@ oracleProperty({
             steps: null,
             slowStart: false,
             contexts: 1,
+          }
+        },
+      },
+      // The 1,000 to 100,000 site regime (G6 BLK-1; C 2026-11-30, "The backstop's
+      // margin is 3x"). The unmutated file makes WITNESS_HEAVY calls of an `if`
+      // function, three sites a call: 1,002 sites, so its budget is the floor,
+      // 100,000 sites times 1 (the scale is about 1). The copy makes about 33,000
+      // calls, 99% of the budget, each costing `WITNESS_CALL_WORK` of CPU. The
+      // unmutated file takes about 0.4 s and the copy about 40 s. The old backstop
+      // (3 times the file's time) cuts the copy; the new one (300 times the file's
+      // time) lets it finish. Its one-test file runs under Vitest's 65 s default
+      // limit (M 2026-11-30, `--test-timeout`).
+      {
+        name: `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
+        enters: [
+          `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
+        ],
+        build: (generated) => {
+          const history = soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              loops: WITNESS_LOOPS,
+              callWork: WITNESS_CALL_WORK,
+            },
+          ])
+          return {
+            ...history,
+            functions: [
+              [{ kind: `if`, op: `===`, k: 0, not: false, quote: `'` }],
+            ],
+            heavy: WITNESS_HEAVY,
+            hangMs: 500,
+            pair: false,
+            spinData: false,
+            witness: false,
+            steps: null,
+            slowStart: false,
+            contexts: 1,
+            budget: `two`,
+            stopRuns: [],
           }
         },
       },

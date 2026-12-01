@@ -2172,18 +2172,17 @@ export default async (env) => {
     // A copy's wall-clock backstop reports a gap and never decides a kill, and no
     // legal copy reaches it (M, 2026-11-23, "Backstops are fine, set high"). Its
     // limit is the base, `--hang-limit` (args.mjs BACKSTOP_BASE_MS, 60 s), plus
-    // three times the most time a legal copy can take: the file's unmutated seconds
-    // scaled by the copy's call budget over its unmutated calls, with the calls
-    // floored at CALL_FLOOR (C 2026-11-30, "The backstop's margin is 3x over the
-    // legal maximum"). The floor bounds the scale at 100 for a file with few calls,
-    // whose time is mostly test overhead; a copy whose calls cost much more than the
-    // file's measured per-call time becomes a gap. Mutant copies have this one
-    // backstop. Vitest's per-test limit stays at its default (M 2026-11-30).
+    // 300 times the file's unmutated seconds: the file's time at a scale of 100,
+    // the call budget over the most calls (C 2026-11-30, "The backstop's margin is
+    // 3x over the legal maximum"). The budget is at most 100 times the most calls
+    // (and at least CALL_FLOOR), so a legal copy's time is at most about 100 times
+    // the file's call time, which 300 times the file's time covers. The scale does
+    // not depend on the calls: a file with few calls has a scale of 100 too, so a
+    // legal copy of such a file whose calls cost much more than its own measured
+    // time per call is cut as a gap, which is conservative. Mutant copies have this
+    // one backstop. Vitest's per-test limit stays at its default (M 2026-11-30).
     const limitFor = (file) =>
-      options.hangLimit +
-      3000 *
-        (fileSeconds.get(file) ?? 10) *
-        (callBudgetFor(file) / Math.max(mostCalls.get(file) ?? 0, CALL_FLOOR))
+      options.hangLimit + 3000 * (fileSeconds.get(file) ?? 10) * 100
     // A mutant's work budget (maintainer disposition G1, option A): the larger of
     // WORK_FLOOR and ten times its owner files' unmutated work, in site
     // evaluations, each file counted by its most-working unmutated test.

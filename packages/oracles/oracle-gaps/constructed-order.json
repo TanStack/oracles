@@ -145,6 +145,7 @@
     "a flaky test's loop spins past the call budget as a gap",
     "an excluded owner's calls are not charged to the work budget",
     "a verdict after a clocked count cut's budget throw does not kill",
-    "a copy at 99% of its call budget finishes, not a backstop gap"
+    "a copy at 99% of its call budget finishes, not a backstop gap",
+    "a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap"
   ]
 }
