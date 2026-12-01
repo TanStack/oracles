@@ -37,7 +37,7 @@
 // 5. With --ordinary, runs a survivor against the ordinary tests that reach
 //    it, for information only: an ordinary test never closes a gap. Without
 //    it, ordinary test files run once, in the first unmutated pass, so the
-//    baseline reports each file's result.
+//    baseline reports each file's result (with --only, they do not run).
 //
 // Copies of the test files share one realm, so each copy must start from the
 // worker's first globals. To remove the globals a copy defines, the harness

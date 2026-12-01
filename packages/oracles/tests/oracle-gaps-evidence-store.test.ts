@@ -43,7 +43,7 @@ const backends: Array<
   ]
 > = [
   [`sqlite`, (dir, options) => diskStore(dir, options)],
-  [`files`, (dir) => Promise.resolve(fileStore(dir))],
+  [`files`, (dir, options) => Promise.resolve(fileStore(dir, options))],
 ]
 
 describe.each(backends)(`evidence store (%s)`, (name, open) => {
@@ -55,7 +55,7 @@ describe.each(backends)(`evidence store (%s)`, (name, open) => {
     await store.close()
     store = await open(dir)
     expect(store.get(`a`)?.variants.map((v: any) => v.unit.n)).toEqual([1])
-    expect(storedUnits(dir).map((row) => row.id)).toEqual([`a`])
+    expect(storedUnits(dir).map((row: { id: string }) => row.id)).toEqual([`a`])
     await store.close()
   })
 
@@ -126,11 +126,11 @@ describe(`evidence store (sqlite) size`, () => {
   })
 })
 
-describe(`evidence store (sqlite) pruning`, () => {
+describe.each(backends)(`evidence store (%s) pruning`, (name, open) => {
   test(`a unit no check used for the keep window is pruned; one a check reused from memory is kept`, async () => {
     const dir = scratch()
     let clock = 1_000_000
-    const store = await diskStore(dir, { keepMs: 100, now: () => clock })
+    const store = await open(dir, { keepMs: 100, now: () => clock })
     store.put(`used`, variant(`1`, 1))
     store.put(`stale`, variant(`1`, 2))
     await store.flush()
@@ -142,7 +142,7 @@ describe(`evidence store (sqlite) pruning`, () => {
       await store.flush()
     }
     await store.close()
-    const ids = storedUnits(dir).map((row) => row.id)
+    const ids = storedUnits(dir).map((row: { id: string }) => row.id)
     expect(ids).toContain(`used`)
     expect(ids).not.toContain(`stale`)
   })

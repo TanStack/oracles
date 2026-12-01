@@ -1327,6 +1327,29 @@ export default async (env) => {
         return rows
       }
       const skippedUnit = (item) => ({ file: item.file, skipped: true })
+      // Each copy's own span (ORACLE_GAPS_PROFILE): from its starting row to
+      // its closing row, with the tests that ran in it. The copies of a batch
+      // run one at a time in one worker, so the spans do not overlap. A copy
+      // that started and never closed (its file failed to load, or the batch
+      // was cut off in it) has no `ms` and `closed: false`.
+      const copySpans = (rows) =>
+        copies.forEach((copy, i) => {
+          const begun = startings.get(copy)
+          if (begun === undefined) return
+          const ended = closings.get(copy)?.at
+          span(`copy`, begun, {
+            ms: ended === undefined ? null : ended - begun,
+            closed: ended !== undefined,
+            file: posix(relativePath(pkg, items[i].file)),
+            mutant: items[i].mutant ?? null,
+            label: items[i].label ?? `baseline`,
+            select: items[i].select?.length ?? null,
+            tests: rows
+              .get(copy)
+              .filter((row) => !row.background && row.state !== `skip`).length,
+            skipped: skipped.has(copy),
+          })
+        })
       if (result === undefined) {
         // Cancelled without waiting; the caller replaces the context (see
         // runUnit).
@@ -1343,6 +1366,7 @@ export default async (env) => {
         // A cut-off copy may still be appending its closing row, so the last
         // fragment is dropped (issue #83).
         const rows = rowsOf(true)
+        copySpans(rows)
         return {
           units: items.slice(0, current).map((item, i) => {
             if (!closed.has(copies[i])) return undefined
@@ -1399,23 +1423,7 @@ export default async (env) => {
         return { units: [], unattributed: true }
       const rows = rowsOf(false)
       span(`run`, started, { file: `batch`, items: items.length })
-      // Each copy's own span (ORACLE_GAPS_PROFILE): from its starting row to
-      // its closing row, with the tests that ran in it. The copies of a batch
-      // run one at a time in one worker, so the spans do not overlap.
-      copies.forEach((copy, i) => {
-        const begun = startings.get(copy)
-        const ended = closings.get(copy)?.at
-        if (begun === undefined || ended === undefined) return
-        span(`copy`, begun, {
-          ms: ended - begun,
-          file: baseOf(items[i].file),
-          mutant: items[i].mutant ?? null,
-          label: items[i].label ?? `baseline`,
-          select: items[i].select?.length ?? null,
-          tests: rows.get(copy).filter((row) => !row.background).length,
-          skipped: skipped.has(copy),
-        })
-      })
+      copySpans(rows)
       return {
         units: items.map((item, i) => {
           const copy = copies[i]

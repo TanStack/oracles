@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { packagePath } from './args.mjs'
-import { posix, relativeWithin } from './paths.mjs'
+import { isWithin, posix, relativeWithin } from './paths.mjs'
 import { Refusal } from './ending.mjs'
 import { ownership, readOwns, splitEntry } from './owners.mjs'
 import { instrument } from './schemata.mjs'
@@ -35,7 +35,8 @@ export const isRunnerCopy = (path) => basename(path).startsWith(`.oracle-gaps-`)
 // type checker is the analysis's cost (27 s on TanStack DB's `db` package,
 // where the program itself builds in 0.3 s), and an edit to a test file
 // changes none of those inputs. The ownership closes over its program, so
-// one program per package stays in memory, never two.
+// one program stays in memory: the last package's, never two, and a process
+// that analyzes many packages in turn keeps only the latest.
 const hosts = new WeakMap()
 const analyses = new WeakMap()
 const compilerOptions = (ts) => ({
@@ -63,7 +64,9 @@ function hostFor(ts) {
         if (known && (text === undefined || known.text === text))
           return known.file
         const file = base.getSourceFile(name, language, onError, fresh)
-        kept.set(name, { text, file })
+        // The text the tree was parsed from, should the file change between
+        // the two reads.
+        kept.set(name, { text: file?.text ?? text, file })
         return file
       },
     })
@@ -85,32 +88,57 @@ const textOf = (path) => {
     return ``
   }
 }
+/** The manifests that scope a file: each package.json from its directory up to the package's. */
+function manifestsOf(pkg, file) {
+  const found = []
+  for (let dir = dirname(file); ; dir = dirname(dir)) {
+    const manifest = join(dir, `package.json`)
+    if (existsSync(manifest)) found.push(manifest)
+    if (dir === pkg || dirname(dir) === dir) return found
+  }
+}
 /**
  * The program over `roots` and the ownership read from it and
  * `declarations`, or the package's last ownership when it was read from the
  * same declarations, the same text of every program file outside
- * node_modules, and the same manifest and lockfile. A changed manifest or
- * lockfile also drops the host's kept dependency files, so the next program
- * reads the installed dependencies again.
+ * node_modules, and the same resolution inputs: the lockfile and every
+ * manifest that scopes a program file, whose `imports` and `exports` decide
+ * which file an import reaches. A changed resolution input also drops the
+ * host's kept dependency files and builds the program afresh rather than
+ * from the last one, which TypeScript would otherwise reuse the old
+ * resolutions of (this host has no invalidation hook).
  */
 function analysisOf(ts, pkg, roots, declarations) {
-  if (!analyses.has(ts)) analyses.set(ts, new Map())
   const host = hostFor(ts)
-  const last = analyses.get(ts).get(pkg)
+  // One package's analysis: a daemon serves one package, and a process that
+  // analyzes many (the CLI's own oracle) must not keep a program for each.
+  const last = analyses.get(ts)?.pkg === pkg ? analyses.get(ts) : undefined
+  // The program's files are known only once it is built, so the manifests
+  // that scope them come from the last program's files and the roots; a new
+  // file's manifest is read at the check after the one that adds it, which
+  // the file's own text already invalidates.
+  const scoped = new Set([join(pkg, `package.json`)])
+  for (const file of [
+    ...roots,
+    ...(last?.program.getSourceFiles().map((f) => f.fileName) ?? []),
+  ])
+    if (!inDependencies(file) && isWithin(pkg, file))
+      for (const manifest of manifestsOf(pkg, file)) scoped.add(manifest)
   const lockfile = lockfileOf(pkg)
   const dependencies = createHash(`sha1`)
-    .update(textOf(join(pkg, `package.json`)))
-    .update(`\0`)
-    .update(lockfile ? textOf(lockfile) : ``)
-    .digest(`hex`)
-  if (last && last.dependencies !== dependencies)
+  for (const manifest of [...scoped].sort())
+    dependencies.update(`\0${manifest}\0`).update(textOf(manifest))
+  dependencies.update(`\0lockfile\0`).update(lockfile ? textOf(lockfile) : ``)
+  const resolution = dependencies.digest(`hex`)
+  const sameResolution = last?.dependencies === resolution
+  if (last && !sameResolution)
     for (const name of host.kept.keys())
       if (inDependencies(name)) host.kept.delete(name)
   const program = ts.createProgram(
     roots,
     compilerOptions(ts),
     host,
-    last?.program,
+    sameResolution ? last.program : undefined,
   )
   // A package file the program no longer holds (renamed, deleted) leaves
   // the host's memory.
@@ -118,7 +146,7 @@ function analysisOf(ts, pkg, roots, declarations) {
   for (const name of host.kept.keys())
     if (!inDependencies(name) && !held.has(name)) host.kept.delete(name)
   const hash = createHash(`sha1`)
-  hash.update(dependencies)
+  hash.update(resolution)
   hash.update(JSON.stringify([...declarations].sort()))
   for (const file of program.getSourceFiles())
     if (!inDependencies(file.fileName)) {
@@ -128,7 +156,7 @@ function analysisOf(ts, pkg, roots, declarations) {
   const key = hash.digest(`hex`)
   const owned =
     last?.key === key ? last.owned : ownership(ts, program, pkg, declarations)
-  analyses.get(ts).set(pkg, { program, owned, key, dependencies })
+  analyses.set(ts, { pkg, program, owned, key, dependencies: resolution })
   return owned
 }
 

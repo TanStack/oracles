@@ -11,8 +11,11 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  utimesSync,
 } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { realPathOf, writeWhole } from './paths.mjs'
 import { join } from 'node:path'
@@ -67,9 +70,22 @@ export function memoryStore() {
   return { get: () => undefined, put: () => {} }
 }
 
-// SQLite, built into Node since 22.13 and 23.4 (`node:sqlite`). On an older
-// Node the daemon keeps its units in files instead (`fileStore`).
-const sqlite = await import(`node:sqlite`).catch(() => undefined)
+// SQLite, built into Node since 22.13 and 23.4 (`node:sqlite`), loaded only
+// by the process that opens a store: a Node that still calls the module
+// experimental prints a warning on stderr when it loads, and a cold run,
+// which opens no store, must write nothing on stderr but its own lines (the
+// stream law). On a Node without it, the daemon keeps its units in files
+// instead (`fileStore`).
+let sqliteModule
+const sqlite = () => {
+  if (sqliteModule === undefined)
+    try {
+      sqliteModule = createRequire(import.meta.url)(`node:sqlite`)
+    } catch {
+      sqliteModule = null
+    }
+  return sqliteModule
+}
 // How long an unused unit is kept before a flush prunes it: a unit no check
 // looked up for two weeks is from a CLI, config, or seed that has gone.
 const KEEP_MS = 14 * 24 * 60 * 60_000
@@ -134,8 +150,9 @@ function cachedStore({ load, save, release = () => {} }) {
  * to an unlinked file). Any other error is the environment's and is thrown.
  * The earlier single file, `evidence.json`, is removed when found: its units
  * were keyed by a CLI whose code this change replaced, so none would be
- * reused. Without `node:sqlite`, the store is one JSON file per unit
- * (`fileStore`). `keepMs` and `now` are knobs for the store's own test.
+ * reused. Without `node:sqlite`, the store is one JSON file per unit with
+ * the same retention (`fileStore`). `keepMs` and `now` are knobs for the
+ * store's own test.
  */
 export async function diskStore(
   dir,
@@ -143,12 +160,12 @@ export async function diskStore(
 ) {
   mkdirSync(dir, { recursive: true })
   rmSync(join(dir, `evidence.json`), { force: true })
-  if (!sqlite) return fileStore(dir)
+  if (!sqlite()) return fileStore(dir, { keepMs, now })
   const file = join(dir, `evidence.sqlite`)
   // SQLite's result codes for a file that is not a database, or is corrupt.
   const NOT_A_DATABASE = [11, 26]
   const open = () => {
-    const db = new sqlite.DatabaseSync(file)
+    const db = new (sqlite().DatabaseSync)(file)
     try {
       db.exec(`PRAGMA journal_mode = WAL`)
       db.exec(`PRAGMA synchronous = NORMAL`)
@@ -235,19 +252,45 @@ const readUnit = (path) => {
 /**
  * The store on a Node without `node:sqlite`: one file per unit id under
  * `<dir>/evidence/`, each holding the id's versions and written whole
- * (paths.mjs). It prunes nothing: the OS cleans the temp directory that
- * holds it. Exported for the store's own test; the daemon opens `diskStore`.
+ * (paths.mjs). A file's modification time is when a check last wrote or
+ * reused its unit, set by the store's clock, and a flush removes every file
+ * older than `keepMs`, so this store keeps the same two-week retention as
+ * the database. Exported for the store's own test; the daemon opens
+ * `diskStore`.
  */
-export function fileStore(dir) {
+export function fileStore(dir, { keepMs = KEEP_MS, now = Date.now } = {}) {
   const units = join(dir, `evidence`)
   mkdirSync(units, { recursive: true })
   const fileOf = (id) => join(units, `${id}.json`)
+  const touch = (path, at) => {
+    try {
+      utimesSync(path, new Date(at), new Date(at))
+    } catch {
+      // Removed meanwhile: a cache miss.
+    }
+  }
   return cachedStore({
     load: (id) => readUnit(fileOf(id)),
-    save(changed) {
+    save(changed, reused) {
       // The OS may have cleaned the temp directory that holds the store.
       mkdirSync(units, { recursive: true })
-      for (const row of changed) writeWhole(fileOf(row.id), JSON.stringify(row))
+      const at = now()
+      for (const row of changed) {
+        writeWhole(fileOf(row.id), JSON.stringify(row))
+        touch(fileOf(row.id), at)
+      }
+      for (const id of reused) touch(fileOf(id), at)
+      for (const name of readdirSync(units)) {
+        if (!name.endsWith(`.json`)) continue
+        let stat
+        try {
+          stat = statSync(join(units, name))
+        } catch {
+          continue
+        }
+        if (stat.mtimeMs < at - keepMs)
+          rmSync(join(units, name), { force: true })
+      }
     },
   })
 }
@@ -259,8 +302,8 @@ export function fileStore(dir) {
  */
 export function storedUnits(dir) {
   const file = join(dir, `evidence.sqlite`)
-  if (sqlite && existsSync(file)) {
-    const db = new sqlite.DatabaseSync(file, { readOnly: true })
+  if (sqlite() && existsSync(file)) {
+    const db = new (sqlite().DatabaseSync)(file, { readOnly: true })
     try {
       return db
         .prepare(`SELECT id, variants FROM units`)
