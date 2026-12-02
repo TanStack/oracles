@@ -211,12 +211,14 @@ const spelledAbsolute = (path) =>
 // The mid-run test marker (`.oracle-gaps-midrun.txt`, one per package) is
 // the test harness's own file, so it is runner-owned too.
 // The runner's own files, which no test reads as an input: its copies, the
-// marker of a mid-run check, and Vitest's results cache (rewritten by every
-// run of Vitest, with the run's timings, so no run finds the same text).
+// marker of a mid-run check, and Vitest's results caches (`.vite/vitest` and
+// `.vitest-cache`, rewritten by every run of Vitest with the run's timings, so
+// no run finds the same text; a nested run of Vitest writes them too).
 const isRunnerFile = (path) =>
   /\/\.oracle-gaps-\d+[-/]/.test(path) ||
   path.endsWith(`/.oracle-gaps-midrun.txt`) ||
-  /\/node_modules\/\.vite\/vitest\//.test(path)
+  /\/node_modules\/\.vite\/vitest\//.test(path) ||
+  /\/node_modules\/\.vitest-cache\//.test(path)
 
 /**
  * A wrapper keeps every own property of the function it wraps (its name
