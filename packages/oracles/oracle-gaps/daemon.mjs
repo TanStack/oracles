@@ -569,6 +569,8 @@ async function serve(pkg) {
             (line) => stderr.push(`${line}\n`),
             beat,
             () => connection.destroyed,
+            // The daemon's log (daemon.log): a unit not stored, and why.
+            (line) => console.error(line),
           )
           // The store is a cache: a flush that fails (a full disk) loses
           // nothing the check reported, so the reply stands, and the units

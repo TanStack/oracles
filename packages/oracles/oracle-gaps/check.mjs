@@ -2064,6 +2064,9 @@ export default async (env) => {
     log = console.error,
     progress = () => {},
     gone = () => false,
+    // The daemon's diagnostic line (its log, daemon.log): a unit a check did
+    // not store, and why. Undefined for a cold run, which writes none.
+    diag = undefined,
   ) {
     // A check whose caller has gone (a daemon's CLI that checked cold) stops
     // before it writes more into its --out: here, at each phase's end, and
@@ -2281,12 +2284,14 @@ export default async (env) => {
     // a file's from the copy's first read of it (`readAt`), a module's from
     // its context's transform of it, or else its hash at the start, or now.
     // A path that changed while the run ran is invalidated, and the run is
-    // not stored (undefined); nor is a run with no known input.
-    function settleIn(context, started, runPaths, runReadAt = {}) {
+    // not stored (undefined); nor is a run with no known input. `label` names
+    // the unit in the diagnostic line (`diag`) of a run that is not stored.
+    function settleIn(context, started, runPaths, runReadAt = {}, label) {
       const index = indexOf.get(context)
       const served = servedBy(index)
       const loads = globalThis.__oracleGapsLoads[index]
       let stable = runPaths.length > 0
+      const moved = []
       // What the config's plugins have read so far, each with its hash from
       // its read: the run may have read through any of it (see hookReads).
       // A variable that the CLI set (`wrote`) is its own output, which a
@@ -2306,12 +2311,28 @@ export default async (env) => {
           context.invalidateFile(posix(path))
           loads?.delete(path)
         }
-        if (hash !== now) stable = false
+        if (hash !== now) {
+          stable = false
+          moved.push(
+            `${path} read at ${hash.slice(0, 12)}, at check end ${now.slice(0, 12)}`,
+          )
+        }
         served.set(path, now)
         return [path, hash]
       })
+      if (!stable && label !== undefined && diag !== undefined)
+        diag(
+          `oracle-gaps: note unit ${label} is not stored: ${
+            moved.length > 0
+              ? `an input moved during its run: ${moved.join(`; `)}`
+              : `it read no input`
+          }`,
+        )
       return stable ? inputs : undefined
     }
+    // The name a diagnostic line gives a unit: its file, spec and select.
+    const labelOf = (file, spec, select) =>
+      `${relativeWithin(pkg, file) ?? posix(file)} spec ${spec} select ${JSON.stringify(select ?? null)}`
     // A copy cut by a clock or by its call count: its own run's timeout, or
     // Vitest's own limit ("Test timed out"), which the copy outlived. Such a
     // copy is never charged, and it ends the mutant's copies (the outcome rule,
@@ -2366,7 +2387,7 @@ export default async (env) => {
         items,
         options.seed ?? null,
       )
-      const inputs = items.map(({ file }, k) =>
+      const inputs = items.map(({ file, spec, select }, k) =>
         // A unit whose child log lost lines is not stored (CR-19).
         batch.units[k]?.childLost
           ? undefined
@@ -2380,6 +2401,9 @@ export default async (env) => {
                 ]),
               ],
               batch.units[k]?.readAt,
+              batch.units[k] && !batch.units[k].skipped
+                ? labelOf(file, spec, select)
+                : undefined,
             ),
       )
       return { ...batch, inputs }
@@ -2425,7 +2449,15 @@ export default async (env) => {
         // A run whose child log lost lines is not stored (CR-19).
         const inputs = result.childLost
           ? undefined
-          : settleIn(context, started, paths, result.readAt)
+          : settleIn(
+              context,
+              started,
+              paths,
+              result.readAt,
+              keep && !result.skipped
+                ? labelOf(file, spec, runOptions.select)
+                : undefined,
+            )
         if (keep) remember(id, result, inputs)
       }
       return result
