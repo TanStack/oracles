@@ -20,8 +20,9 @@
 // reused only while every one of those hashes is unchanged. So a check
 // through the daemon reports what a cold run reports (the CLI oracle's law
 // 9). Not covered: a read through another fs API than those inputs.mjs
-// watches, one from a worker thread or a child process that a test starts,
-// and a new file that changes how an unchanged import resolves.
+// watches, a read from a child process that a test starts with an environment
+// that drops NODE_OPTIONS (#143), and a new file that changes how an unchanged
+// import resolves. A worker thread a test starts is covered (capture-setup.mjs).
 //
 // A unit's identity also carries the global inputs: this CLI's own files,
 // the harness, the Vite config and the files it loads, the package's

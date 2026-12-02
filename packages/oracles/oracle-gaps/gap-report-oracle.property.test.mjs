@@ -7585,6 +7585,7 @@ const inputKinds = [
   `flagAppend`,
   `required`,
   `childRead`,
+  `threadRead`,
 ]
 // Law 9's states that a constructed history of their own reaches, not the
 // edit sequence: the mid-run edit, and an edit to data a test reads through
@@ -12385,6 +12386,14 @@ oracleProperty({
           consoleOutput: true,
         }),
       },
+      // File b reads the gate in a worker thread (worker_threads, #143): the
+      // harness gives each worker its preload (capture-setup.mjs), so the
+      // worker's read is an input and the edit changes the cold result.
+      gateKindHistory([
+        `an edit to a file a test reads inside a worker thread`,
+        `threadRead`,
+        false,
+      ]),
     ]),
   },
   resolve: resolveHistory,

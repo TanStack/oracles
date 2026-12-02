@@ -137,6 +137,7 @@
     "an edit to a file a test appends to with flag a, then reads",
     "an edit to a file a test requires as JSON",
     "an edit to a file that a test child process reads",
-    "a test that writes to the console, rechecked through the daemon"
+    "a test that writes to the console, rechecked through the daemon",
+    "an edit to a file a test reads inside a worker thread"
   ]
 }

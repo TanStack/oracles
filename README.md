@@ -278,17 +278,23 @@ runs cold` and runs the check in its own process, which reports what the
   So does a check after a file that Vitest, the config, or a plugin read or
   wrote has changed.
 
+  The harness gives each worker thread and each child process that a test
+  starts its preload, so their reads are inputs too. A child process that
+  the test starts with an environment that drops `NODE_OPTIONS` is not
+  watched (#143). A file that the runner created for the run (its capture
+  rows and its `test-output.log`) is the runner's output: an append to one
+  of them reads nothing first, and a plain read of either is still an input.
+
   These reads are no input yet, so an edit to the file alone does not rerun
-  the tests that read it: a read from a worker thread or child process that
-  the test starts (#143); a read through a file descriptor, after `open`,
+  the tests that read it: a read through a file descriptor, after `open`,
   `openSync`, or the `fs/promises` `open` (#141); a link's target, or the
   rest of the stat family, `lstat`, `readlink`, `realpath`, `access`, the
   callback `stat`, and `exists` (#142); `glob`, `globSync`, `copyFile`,
   `copyFileSync`, `cp`, `cpSync`, `openAsBlob`, `statfs`, and the
   `fs/promises` `glob`, `copyFile`, `cp`, and `statfs` (#152); the
   module-level reads of a test file whose tests are all skipped (#153); and
-  the earlier content of a file that a test appends to, partly writes, or
-  fails to write, then reads (#154). Run the check cold (without `--daemon`)
+  the earlier content of a file that a test partly writes or fails to write,
+  then reads. Run the check cold (without `--daemon`)
   after an edit to a file read that way. A later release records all of
   them except `watch` and `watchFile`, which wait for future changes and
   stay no input (maintainer decision, 2026-11-13, with `watchFile` in the

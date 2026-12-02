@@ -1253,6 +1253,7 @@ const drawn = fc.record({
     `flagAppend`,
     `required`,
     `childRead`,
+    `threadRead`,
   ),
   // Each write of a gate file keeps its size (`open` and `shut` have one
   // length) and gets back one fixed modification time, as `cp -p`, `rsync
@@ -5868,6 +5869,7 @@ const gateFiles = {
   flagAppend: `tests/gate.json`,
   required: `tests/gate.json`,
   childRead: `tests/gate.json`,
+  threadRead: `tests/gate.json`,
 }
 /** Whether the gate input is one that the config's own plugin reads. */
 const pluginGated = (history) =>
@@ -5970,6 +5972,13 @@ const inputReads = {
     `import { execFileSync as runGateChild } from 'node:child_process'`,
     `import { fileURLToPath as gatePath } from 'node:url'`,
     `const readInput = async () => ({ open: JSON.parse(runGateChild(process.execPath, ['-e', "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))", gatePath(new URL('./gate.json', import.meta.url))], { encoding: 'utf8' })).gate === 'open' })`,
+  ],
+  // File b reads the gate in a worker thread, which runs the same code and
+  // reports back through a message (worker_threads, #143).
+  threadRead: [
+    `import { Worker as GateWorker } from 'node:worker_threads'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = () => new Promise((resolve, reject) => { const worker = new GateWorker("const fs = require('node:fs'); const { parentPort, workerData } = require('node:worker_threads'); parentPort.postMessage(JSON.parse(fs.readFileSync(workerData, 'utf8')).gate === 'open')", { eval: true, workerData: gatePath(new URL('./gate.json', import.meta.url)) }); worker.once('message', (open) => resolve({ open: open === true })); worker.once('error', reject) })`,
   ],
 }
 // File b's read of a file that its test's child process tree wrote

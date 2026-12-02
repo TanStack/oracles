@@ -371,6 +371,46 @@ if (!globalThis.__oracleGapsChildren) {
     `${process.env.NODE_OPTIONS ?? ``} --import=${pathToFileURL(join(home, `child-writes.mjs`)).href}`.trim()
 }
 process.env.ORACLE_GAPS_CHILD_WRITES = childLog
+// Worker threads (#143): a worker starts with the NODE_OPTIONS its process
+// had at start, not later ones, so the copy's preload (child-writes.mjs) is
+// given to each worker in its execArgv, as each child process gets it. The
+// class is replaced in this realm only, and the builtin's ESM exports are
+// synced, so a test's `import { Worker }` gets the wrapper. A worker whose
+// `env` is an object gets the log's name too.
+if (!globalThis.__oracleGapsWorkers) {
+  globalThis.__oracleGapsWorkers = true
+  const threads = createRequire(import.meta.url)(`node:worker_threads`)
+  const Base = threads.Worker
+  const preload = pathToFileURL(join(home, `child-writes.mjs`)).href
+  class Watched extends Base {
+    constructor(file, options = {}) {
+      const env =
+        options.env && typeof options.env === `object`
+          ? {
+              ...options.env,
+              ORACLE_GAPS_CHILD_WRITES: process.env.ORACLE_GAPS_CHILD_WRITES,
+            }
+          : options.env
+      // An eval worker ignores `--import` in its execArgv, so its code first
+      // requires the preload (a synchronous require of this ES module).
+      const code =
+        options.eval && typeof file === `string`
+          ? `require(${JSON.stringify(join(home, `child-writes.mjs`))});\n${file}`
+          : file
+      super(code, {
+        ...options,
+        env,
+        execArgv: [
+          ...(options.execArgv ?? process.execArgv),
+          `--import`,
+          preload,
+        ],
+      })
+    }
+  }
+  threads.Worker = Watched
+  syncBuiltinESMExports()
+}
 // A test's own writes to the process's stdout and stderr (a debugging
 // `process.stdout.write`) go to the run's test-output.log, beside its
 // capture, not to the CLI's streams, whose every line is a line of the
