@@ -5858,6 +5858,10 @@ function blockingOf(plan) {
  * mid-run test is the baseline's passing test (law 14): its file reads the
  * edited text only after the edit lands, so a later check may see it fail;
  * the model follows the baseline here, as it does for the other baseline counts.
+ * After any landed edit, an odd or even number of them (`midrunFrom`), the
+ * test fails in every later check. The model predicts only the first state,
+ * where no edit has landed, and law 9 compares each later check with a cold
+ * run of its own state.
  *
  * Load reach goes to every test of an owner file that imports the module
  * (M 2026-11-06). A file imports it only when a plan test calls a function of

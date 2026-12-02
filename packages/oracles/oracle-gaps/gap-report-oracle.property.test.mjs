@@ -2970,6 +2970,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // daemon, which then exited and took its session directory, and the
   // mid-run marker in it, along (#165).
   const markDirs = []
+  // A directory for a step's marks, in `markDirs` from the start, so a step
+  // that throws before its end leaves none behind.
+  const markDir = (prefix) => {
+    const marks = mkdtempSync(join(realpathSync(tmpdir()), prefix))
+    return marks
+  }
   // How many runs the daemon computed in a check of a state that nothing
   // changed, where it owes none (undefined elsewhere).
   let unchangedComputed
@@ -3051,9 +3057,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // either check may still be the one the daemon runs first. The daemon
     // writes the count to the mark when it releases the hold.
     const overlapMark =
-      twice && plan.holdOverlap
-        ? join(mkdtempSync(join(realpathSync(tmpdir()), `gap-overlap-`)), `n`)
-        : undefined
+      twice && plan.holdOverlap ? join(markDir(`gap-overlap-`), `n`) : undefined
     const hold = overlapMark
       ? { env: { ORACLE_GAPS_TEST_HOLD_OVERLAP: overlapMark } }
       : {}
@@ -3074,7 +3078,6 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       overlapMark !== undefined &&
       existsSync(overlapMark) &&
       Number(readFileSync(overlapMark, `utf8`)) >= 2
-    if (overlapMark) markDirs.push(dirname(overlapMark))
     if (!cold.has(key)) cold.set(key, runCli(dir, files, how))
     const coldRun = cold.get(key)
     if (plan.outMode === `default`)
@@ -3422,7 +3425,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // must still run, write nothing more into the run's --out, and serve the
   // next check (afterFallback).
   async function slowOpen(files, how) {
-    const marks = mkdtempSync(join(realpathSync(tmpdir()), `gap-open-`))
+    const marks = markDir(`gap-open-`)
     const release = join(marks, `release`)
     const served = join(marks, `served`)
     const outs = []
@@ -3477,7 +3480,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // fallback. Once the CLI has ended, afterFallback judges what the daemon
   // left. Returns the held run and whether the fallback left what it owes.
   async function heldPhase(files, warmFiles, how, point) {
-    const marks = mkdtempSync(join(realpathSync(tmpdir()), `gap-held-`))
+    const marks = markDir(`gap-held-`)
     const pauseMark = join(marks, `pid`)
     const armMark = join(marks, `armed`)
     const release = join(marks, `release`)
@@ -3529,7 +3532,6 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       release,
       served,
     })
-    markDirs.push(marks)
     return [run, left]
   }
   // One check through the daemon, with what the step does to the daemon
@@ -3645,7 +3647,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     if (step !== `dieMidCheck` && step !== `resetBeforeRead`)
       return [runCli(dir, files, { ...how, daemon: true })]
     stop()
-    const marks = mkdtempSync(join(realpathSync(tmpdir()), `gap-pause-`))
+    const marks = markDir(`gap-pause-`)
     const pauseMark = join(marks, `pid`)
     const armMark = join(marks, `armed`)
     const waitMark = join(marks, `waited`)
@@ -3732,7 +3734,6 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     if (killed && !isAlive(pid)) runs[0].killed = pid
     if (runs[0].retention.some((line) => line.pid === runs[0].killed))
       states.add(`a killed daemon's retention lines were judged as its own`)
-    markDirs.push(marks)
     // Each label needs its pause's observation: a kill the driver sent and saw
     // through (gone), and the CLI's report of the check. A label without a pause
     // is attested, not observed, so it is an error rather than a state.
@@ -7543,7 +7544,7 @@ calibrations.push(
 // edit, that check reads one state, so a mutant of file b that it reports
 // as neither cold run does, killed for survived, is a violation.
 calibrations.push({
-  name: `the check a mid-run edit did not reach flips a mutant of the editing file`,
+  name: `the check a mid-run edit did not reach reports a mutant of the editing file as neither cold run did`,
   law: `incremental equals cold`,
   history: {
     constructed: `a test edits the helper it read, during a check through the daemon`,
@@ -16037,6 +16038,10 @@ oracleProperty({
           tornRows: false,
           spawnStop: false,
           warmReplaced: false,
+          // Pinned: a drawn span moves the authored mutant's target.
+          authoredSpan: false,
+          prePlugin: false,
+          loadPlugin: false,
         }),
       },
     ]),

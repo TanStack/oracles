@@ -97,7 +97,7 @@ export const shards = {
     `fixed seed 20261105: a test edits the data it read, during a check through the daemon`,
     `random seed: a test edits the data it read, during a check through the daemon`,
     `determinism: constructed history: a test edits the data it read, during a check through the daemon`,
-    `calibration: the check a mid-run edit did not reach flips a mutant of the editing file`,
+    `calibration: the check a mid-run edit did not reach reports a mutant of the editing file as neither cold run did`,
     `calibration: the check a mid-run edit reached reports another file's mutant as neither cold run did`,
     // #165: two mid-run edits, the second from the text the first made, and
     // the two filed histories whose mid-run edit follows a reset check (not
