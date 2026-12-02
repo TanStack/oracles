@@ -5122,6 +5122,19 @@ async function driver(plan, observe) {
         states.add(
           `a property test's count cut lands in its first part after a run with no positive n`,
         )
+      // An unregistered test's soft verdict, then a calibration test that calls
+      // past the call budget in the same copy: the earlier verdict survives the
+      // cut (M 2026-12-02), so the mutant is an unregistered kill.
+      if (
+        plan.history.tests.some(
+          (t) => t.registered === false && t.judgeBy === `soft`,
+        ) &&
+        plan.history.tests.some((t) => t.route === `calibration` && t.loops) &&
+        cli.mutants.some((x) => x.outcome === `unregistered-kill`)
+      )
+        states.add(
+          `an unregistered verdict before a later copy's count cut survives it`,
+        )
       // C-6: a property test whose later run spins past the call budget, cut
       // by count, leaves a built-in verdict on the route at the cut (unregistered).
       if (
@@ -7588,6 +7601,8 @@ const failsALaw = (plan) =>
     (file) => plan.failingLaw === file || plan.failingLaw === `both`,
   )
 const required = [
+  // Only its own constructed history (M 2026-12-02).
+  `an unregistered verdict before a later copy's count cut survives it`,
   // Reached only by its own constructed history (see there): a judging test's
   // verdict before the backstop cuts its copy kills (C 2026-11-24).
   `a judging test's verdict before a backstop cut kills`,
@@ -8053,6 +8068,8 @@ const everyStops = [`a run whose process aborted`]
 // `every outcome class` gives its generated tests input 1, which declares
 // none.
 const constructedOnly = [
+  // Only its own constructed history (M 2026-12-02).
+  `an unregistered verdict before a later copy's count cut survives it`,
   // Only its own constructed history pins a kill in owner a beside a
   // later owner's copy past the work budget (C 2026-11-14, outcome rule).
   `an earlier owner's kill decides before a later owner's copy passes the work budget`,
@@ -14625,6 +14642,39 @@ oracleProperty({
             },
           ]),
           owners: [`both`],
+        }),
+      },
+      // Appended at the end of the list (C-6). An unregistered test records a
+      // soft verdict where its output differs, and then a calibration test
+      // (framework route) calls the function past the call budget. The verdict
+      // was observed before the cut, so it survives the cut (M 2026-12-02,
+      // "Any verdict observed before a cut survives it"). The route sets only
+      // the label: the mutant is an unregistered kill, a gap. A model that drops
+      // the earlier verdict instead says framework-error.
+      {
+        name: `an unregistered soft verdict before a later calibration spin survives the cut`,
+        enters: [
+          `an unregistered verdict before a later copy's count cut survives it`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `enumerated`, 7, {
+                registered: false,
+                judgeBy: `soft`,
+              }),
+              fn: 0,
+            },
+            {
+              ...judging(`a`, `calibration`, 7, {
+                judges: false,
+                loops: 30_000,
+              }),
+              fn: 0,
+            },
+          ]),
+          // Pinned: a drawn `heavy` adds calls to every run and moves the budget.
+          heavy: 0,
         }),
       },
     ]),

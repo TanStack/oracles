@@ -5393,6 +5393,10 @@ function judge(
     let builtIn
     let killed = false
     let countGap
+    // The file's runs before a cut, which ran to their end: a cut never erases
+    // what they observed, whatever its route (M 2026-12-02, "Any verdict
+    // observed before a cut survives it").
+    const before = []
     for (const r of runs.filter((x) => x.t.file === file)) {
       if (r.slowed) slowed.set(file, r.t.slowMs ?? SLOW_MS)
       // A test whose calls pass its call budget is cut by count, where the
@@ -5432,11 +5436,13 @@ function judge(
               (v) => v.atWork !== undefined && v.atWork <= callBudget,
             )
           : r.verdicts
-        early.push(...kept)
-        killed ||= kept.some(killVerdict)
+        const earlier = before.flatMap((b) => b.verdicts)
+        early.push(...earlier, ...kept)
+        killed ||= kept.some(killVerdict) || earlier.some(killVerdict)
         ended = true
         break
       }
+      before.push(r)
       // Only a count that does not depend on time is charged to the budget.
       work += r.rowClocked ? 0 : r.work
       if (killsIn(r)) {

@@ -617,8 +617,11 @@ export const shards = {
     `random seed: a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
     `determinism: constructed history: a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
     `fixed seed 20261105: a verdict after a clocked count cut's budget throw does not kill`,
+    `fixed seed 20261105: an unregistered soft verdict before a later calibration spin survives the cut`,
     `random seed: a verdict after a clocked count cut's budget throw does not kill`,
+    `random seed: an unregistered soft verdict before a later calibration spin survives the cut`,
     `determinism: constructed history: a verdict after a clocked count cut's budget throw does not kill`,
+    `determinism: constructed history: an unregistered soft verdict before a later calibration spin survives the cut`,
   ],
 }
 
