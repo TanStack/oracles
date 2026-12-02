@@ -7724,6 +7724,10 @@ const LOAD_PLUGIN = `{ name: 'gap-own-load', load(id) { const path = id.split('?
 // The config's own plugin, frozen (`frozenPlugin`): a runner's wrapper cannot be assigned to its hooks (CR-2).
 const FROZEN_PLUGIN = `{ name: 'gap-frozen', transform(code) { return undefined } }`
 const SCRATCH_PLUGIN = `{ name: 'gap-scratch', configResolved() { const path = new URL('./gap-scratch.txt', import.meta.url); writeScratch(path, 'scratch\\n'); if (scratchExists(path)) removeScratch(path) } }`
+// The same plugin in a CommonJS config, which has no `import.meta`: its file is
+// named by `__dirname`, as the CommonJS gate path is (a config that wrote the
+// ESM form threw at resolve and refused, the run naming no config).
+const SCRATCH_PLUGIN_CJS = `{ name: 'gap-scratch', configResolved() { const path = require('node:url').pathToFileURL(require('node:path').join(__dirname, 'gap-scratch.txt')); writeScratch(path, 'scratch\\n'); if (scratchExists(path)) removeScratch(path) } }`
 // The config's own plugin that reads the gate file (`inputRead`
 // `pluginConfig` or `pluginTransform`) and writes its word in place of
 // `__GAP_INPUT_GATE__` in each test file it transforms. It finds the file
@@ -7757,7 +7761,9 @@ function configText(plan, test, configPath = plan.configPath) {
   const commonjs = plan.configSyntax === `cjs`
   const plugins = [
     ...(plan.prePlugin ? [PRE_PLUGIN] : []),
-    ...(plan.scratchPlugin ? [SCRATCH_PLUGIN] : []),
+    ...(plan.scratchPlugin
+      ? [commonjs ? SCRATCH_PLUGIN_CJS : SCRATCH_PLUGIN]
+      : []),
     ...(plan.frozenPlugin ? [`Object.freeze(${FROZEN_PLUGIN})`] : []),
     ...(plan.loadPlugin ? [LOAD_PLUGIN] : []),
     ...(pluginGated(plan) || plan.inputRead === `pluginWrite`
@@ -7796,10 +7802,14 @@ function configText(plan, test, configPath = plan.configPath) {
       : [`import { fileURLToPath } from 'node:url'`]),
     // Only a config in ES module syntax has the load plugin (`loadPluginOf`).
     ...(plan.loadPlugin ? [`import { readFileSync } from 'node:fs'`] : []),
-    ...(plan.scratchPlugin && !commonjs
-      ? [
-          `import { writeFileSync as writeScratch, existsSync as scratchExists, unlinkSync as removeScratch } from 'node:fs'`,
-        ]
+    ...(plan.scratchPlugin
+      ? commonjs
+        ? [
+            `const { writeFileSync: writeScratch, existsSync: scratchExists, unlinkSync: removeScratch } = require('node:fs')`,
+          ]
+        : [
+            `import { writeFileSync as writeScratch, existsSync as scratchExists, unlinkSync as removeScratch } from 'node:fs'`,
+          ]
       : []),
     ...(configGated(plan)
       ? commonjs
