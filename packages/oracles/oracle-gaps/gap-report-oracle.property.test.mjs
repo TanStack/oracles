@@ -2962,6 +2962,14 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   let spunBefore = false
   // Whether the daemon stored a run under the mid-run marker.
   let markerStored = false
+  // The directories of the test-only marks that a step names in a daemon's
+  // environment. A daemon that the CLI starts in place of an ended one
+  // inherits that environment and serves the checks after the step, writing
+  // its marks there, so each is removed only once the history's daemons are
+  // gone: removed at the step's end, a later check's mark write failed in the
+  // daemon, which then exited and took its session directory, and the
+  // mid-run marker in it, along (#165).
+  const markDirs = []
   // How many runs the daemon computed in a check of a state that nothing
   // changed, where it owes none (undefined elsewhere).
   let unchangedComputed
@@ -3066,8 +3074,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       overlapMark !== undefined &&
       existsSync(overlapMark) &&
       Number(readFileSync(overlapMark, `utf8`)) >= 2
-    if (overlapMark)
-      rmSync(dirname(overlapMark), { recursive: true, force: true })
+    if (overlapMark) markDirs.push(dirname(overlapMark))
     if (!cold.has(key)) cold.set(key, runCli(dir, files, how))
     const coldRun = cold.get(key)
     if (plan.outMode === `default`)
@@ -3522,7 +3529,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       release,
       served,
     })
-    rmSync(marks, { recursive: true, force: true })
+    markDirs.push(marks)
     return [run, left]
   }
   // One check through the daemon, with what the step does to the daemon
@@ -3725,7 +3732,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     if (killed && !isAlive(pid)) runs[0].killed = pid
     if (runs[0].retention.some((line) => line.pid === runs[0].killed))
       states.add(`a killed daemon's retention lines were judged as its own`)
-    rmSync(marks, { recursive: true, force: true })
+    markDirs.push(marks)
     // Each label needs its pause's observation: a kill the driver sent and saw
     // through (gone), and the CLI's report of the check. A label without a pause
     // is attested, not observed, so it is an error rather than a state.
@@ -3838,6 +3845,8 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         // It exited meanwhile.
       }
     }
+    for (const marks of markDirs)
+      rmSync(marks, { recursive: true, force: true })
   }
 }
 
@@ -5711,12 +5720,26 @@ function incrementalCheck(observations, expected, plan) {
       // reads the old text and its mutant runs read the new one, so their
       // results legitimately mix the two. This is the one place that
       // excludes them, and only when the edit landed (fourth review,
-      // F-C1). Every other mutant is judged against both cold runs.
+      // F-C1). Every other mutant is judged against both cold runs. An
+      // authored mutant's result names no owner files, so its owners are its
+      // function's in the model, as its outcome's are (#165: an authored
+      // mutant that file b owns, crashed by the editing test).
       const { editing, landed } = value.midrun
+      const authoredOwners = (result) => {
+        const fn = plan.authoredList?.find(
+          (a) => a.id === result.authoredId,
+        )?.fn
+        return fn === undefined
+          ? []
+          : [...ownersOf(plan)(fn)].map((file) => `tests/${file}.test.ts`)
+      }
       const unjudged = (result) =>
         landed &&
         editing !== undefined &&
-        (result.oracleFiles ?? []).some((file) => file.endsWith(editing.file))
+        (result.authored
+          ? authoredOwners(result)
+          : (result.oracleFiles ?? [])
+        ).some((file) => file.endsWith(editing.file))
       const allowed = (result) =>
         unjudged(result) ||
         JSON.stringify(result) === resultOf(before, result.key) ||

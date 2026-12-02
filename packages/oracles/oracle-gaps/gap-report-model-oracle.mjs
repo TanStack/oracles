@@ -6482,7 +6482,7 @@ const dataReads = {
   ],
 }
 
-function oracleTestFile(plan, file) {
+function oracleTestFile(plan, file, state = undefined) {
   const sites = sitesOf(plan)
   const entries = [
     ...(plan.wholeFile === file ? [spell(SOURCE, plan.ownsSpelling)] : []),
@@ -6921,18 +6921,23 @@ function oracleTestFile(plan, file) {
   // helper, or the data file, with that value and marks the edit done, so
   // every later run of it, in this check or another, changes nothing. It
   // calls nothing of the source under test, so no mutant reaches it. In
-  // file b it first reads what it edits and fails unless the helper is
-  // strict or the data open, as in the history's first state: the run that
-  // lands the edit passes, and every run that reads the edited text fails,
-  // so a run stored under the edited text with the old verdict shows in
-  // the baseline (review of #55, F1).
+  // file b it first reads what it edits and fails unless the helper, or the
+  // data's `open`, holds what it held before the latest mid-run edit
+  // (`midrunFrom`; before any edit, the history's first state: strict, open):
+  // the run that lands the edit passes, and every run that reads the edited
+  // text fails, so a run stored under the edited text with the old verdict
+  // shows in the baseline (review of #55, F1). A second mid-run edit, or one
+  // after the helper edit, starts from an edited text, which a guard of the
+  // first state would fail on, so its edit would never land (#165).
+  const midrunRead =
+    plan.midrunTarget === `data` ? `(await readData()).open` : `strict`
   if (plan.midrun && file === plan.midrunBy)
     out.push(
       `test('${MIDRUN_EDITORS[plan.midrunTarget].test}', async () => {`,
       ...(file === `a`
         ? [`  void strictAtLoad`]
         : [
-            `  if (!(${plan.midrunTarget === `data` ? `(await readData()).open` : `strict`})) throw new Error('${MIDRUN_EDITORS[plan.midrunTarget].message}')`,
+            `  if (${(state?.midrunFrom ?? true) ? `!(${midrunRead})` : midrunRead}) throw new Error('${MIDRUN_EDITORS[plan.midrunTarget].message}')`,
           ]),
       // The marker sits in the run's own session directory, beside the
       // runner's harness (the worker's first setup file), which is no input
@@ -7171,6 +7176,10 @@ const initialState = (plan) => ({
   dataOpen: true,
   // How many mid-run edits have landed (`midrun`).
   midruns: 0,
+  // What the mid-run edit's target held before the latest one landed, which
+  // file b's editing test requires (`oracleTestFile`); before any, the
+  // first state's.
+  midrunFrom: true,
   seed: 1,
   // Whether the check's `--config` names the second config (`altConfig`).
   altConfig: false,
@@ -7607,7 +7616,7 @@ function fixtureFiles(plan, state = initialState(plan)) {
     ].join(`\n`),
   }
   for (const file of oracleFilesOf(plan))
-    files[`tests/${file}.test.ts`] = oracleTestFile(plan, file)
+    files[`tests/${file}.test.ts`] = oracleTestFile(plan, file, state)
   // Each mid-run edit changes file a's own text too (a count of them), so
   // the daemon runs file a's tests again in the check the edit lands in,
   // instead of reusing their evidence: the marker sits in the daemon's
@@ -7771,8 +7780,18 @@ function applyEdit(state, edit) {
   if (edit === `helper`) return { ...state, strict: !state.strict }
   if (edit === `midrun`)
     return midrunTargetOf(state.history) === `data`
-      ? { ...state, dataOpen: !state.dataOpen, midruns: state.midruns + 1 }
-      : { ...state, strict: !state.strict, midruns: state.midruns + 1 }
+      ? {
+          ...state,
+          dataOpen: !state.dataOpen,
+          midruns: state.midruns + 1,
+          midrunFrom: state.dataOpen,
+        }
+      : {
+          ...state,
+          strict: !state.strict,
+          midruns: state.midruns + 1,
+          midrunFrom: state.strict,
+        }
   if (edit === `lazy`) return { ...state, lazyOpen: !state.lazyOpen }
   if (edit === `fsData`) return { ...state, dataOpen: !state.dataOpen }
   if (edit === `seed`) return { ...state, seed: state.seed === 1 ? 2 : 1 }
