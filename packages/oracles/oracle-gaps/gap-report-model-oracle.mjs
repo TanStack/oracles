@@ -129,30 +129,113 @@ const TOP_LOOP = `<module>@..gen`
 // Whether this filesystem ignores letter case, so that `src/Sut.ts` names
 // `src/sut.ts`; the `cased` spelling applies only where it does.
 const caseless = existsSync(fileURLToPath(import.meta.url).toUpperCase())
-// The full limit of a cut-off copy's confirmation that the driver passes
-// (`--hang-limit`), and, under one budget, the first budget too.
-const FULL_LIMIT_MS = 20000
-// How long a slow test waits, in real milliseconds: past the 1 s first
-// budget that the driver passes (`--first-limit`), within the full limit.
+// The backstop base that the driver passes (`--hang-limit`), the production
+// default (args.mjs BACKSTOP_BASE_MS, derived at check.mjs `limitFor`): a copy
+// that runs past it, plus three times the most time a legal copy can take (C
+// 2026-11-30: the file's time scaled by its call budget over its calls), is cut.
+// No legal history ends at it (M, 2026-11-23, "Backstops are fine, set high").
+const FULL_LIMIT_MS = 60000
+// How long a slow test waits, in real milliseconds, where its output differs.
 const SLOW_MS = 3000
-// How long each slow test of `w_slowpair` waits: past its file's first
-// budget (the 1 s `--first-limit` plus three times its one-test file's
-// unmutated time t), so its copy is always cut and confirmed; past half the
-// mutant's budget, so two such confirmations never fit it; and under the
-// full limit, so each would fit alone. The window holds while t < 3 s and
-// ten times the two files' time stays under 2 × 10 s (their sum under 2 s).
-const PAIR_SLOW_MS = 10000
-// A mutant's budget for the runs that confirm its cut-off copies, which the
-// driver passes (`--mutant-limit`): one slow owner's confirmation fits it
-// (SLOW_MS), and two of `w_slowpair`'s do not. Ten times the fixture's
-// one-test files' time stays under it, so the floor is the budget.
+// The mutant budget for the runs that confirm cut-off copies (`--mutant-limit`,
+// G1, 2026-11-11), as the CLI's floor.
 const MUTANT_LIMIT_MS = 15000
+// The slow waits a drawn test holds: SLOW_MS and the 16 s wait.
+const SLOW_WAITS = [SLOW_MS, 16_000]
+// The per-history backstop's floor (B2, M 2026-11-23): a copy's start and its
+// non-wait work, which are milliseconds in a fixture. The derivation of the
+// production base is check.mjs `limitFor`.
+const BACKSTOP_FLOOR_MS = 10_000
+// The time one run of a test waits, in real milliseconds, where its output
+// differs: a slow test's wait (SLOW_MS where it waits on a heartbeat), a timer
+// it waits on, and the I/O it waits on (a child process or a pipe read, SLOW_MS
+// at most, as w_iowait). A `runner` or `runnerTimer` wait is the runner's, not
+// the test's, and a PAST_HORIZON wait is not legal, so neither is counted.
+const waitPerRunOf = (test) =>
+  (test.slow ? (test.slowMs ?? SLOW_MS) : 0) +
+  (test.ioWait || test.pendingIo === `test` || test.pendingIo === `short`
+    ? SLOW_MS
+    : 0) +
+  (test.timerWait?.waitMs ?? 0)
+// A test's legal wait (M 2026-11-23, "Backstops are fine, set high"; C
+// 2026-11-30): each of its runs waits once per campaign part (`partsOf`), and a
+// property's runs are the ones the model judges (`propertyRunsOf`), of which a
+// run with a non-positive `n` waits nothing. Its waits add up, so a property
+// that waits 3 s in each of its 17 positive runs waits 51 s, not 3 s.
+const legalWaitOf = (test) =>
+  waitPerRunOf(test) *
+  partsOf(test).length *
+  propertyRunsOf(test).filter((n) => n === undefined || n > 0).length
+// A copy runs every test of its file, so its legal wait is the sum over the
+// file's tests, and the history's is the largest file's.
+const legalCopyWaitOf = (history) => {
+  const byFile = new Map()
+  for (const test of history.tests)
+    byFile.set(test.file, (byFile.get(test.file) ?? 0) + legalWaitOf(test))
+  return Math.max(0, ...byFile.values())
+}
+/**
+ * A history's backstop, `--hang-limit` (M 2026-11-23, "Backstops are fine, set
+ * high"; check.mjs `limitFor` adds three times a legal copy's maximum time, C
+ * 2026-11-30). Only a witness that sets it (`hangMs`) runs the derived limit.
+ * It is three times the most time a legal copy can wait (`legalCopyWaitOf`),
+ * and at least the floor. Then every legal wait is due inside a copy's idle
+ * horizon or inside the limit, so no legal copy reaches the backstop, and a
+ * mutant hang that keeps a test-owned timer alive ends here, as a gap, at a
+ * cost of this one history's limit. SLOW_MS is the witness module's longest
+ * wait (its child processes and holds). A history's own explicit `hangMs` (a
+ * constructed backstop, or the drawn 40 s) replaces it. The fixture passes the
+ * Vitest per-test limit above this backstop when it exceeds 60 s (the
+ * `--test-timeout` remedy, M 2026-11-30, "Vitest's per-test limit stays 65 s").
+ */
+export function backstopOf(history) {
+  return (
+    history.hangMs ??
+    Math.max(BACKSTOP_FLOOR_MS, 3 * Math.max(SLOW_MS, legalCopyWaitOf(history)))
+  )
+}
+// The `pendingIo: 'test'` and `'short'` witnesses' child (run with `node -e`,
+// given the sampler's count file and a count): it writes to its stdout once
+// the count has risen by that many samples, and gives up after 60 s, a
+// backstop that leaves the read pending, so the witness then fails loudly.
+const SAMPLE_HOLD = `const read = () => { try { return Number(require('fs').readFileSync(process.argv[1], 'utf8')) } catch { return 0 } }; const from = read(); setInterval(() => { if (read() >= from + Number(process.argv[2])) process.stdout.write('go', () => process.exit(0)) }, 10); setTimeout(() => process.exit(1), 60000)`
+// How many of the sampler's samples each pipe read holds: the `test` witness's
+// read waits past the 500 ms idle window, and a `short` read only two samples,
+// so the sampler sees it once or twice.
+const SAMPLES_HELD = { test: 20, short: 2 }
+// The calls a heavy test (`heavy`) makes before each campaign's own call, with
+// the same input, in every run: its unmutated work is then that many calls'
+// more. The `until` function evaluates about eleven sites a call, so a heavy
+// test of it does about 110,000, past CALL_FLOOR: its copies' call budget is
+// a hundred times that (G6), and a copy that does a third more is inside it.
+const HEAVY_CALLS = 10_000
+// A wait long past any copy's horizon (the full limit and 3 s per second of
+// the file's time).
+const PAST_HORIZON_MS = 600_000
+// The calls that each copy of `w_slowpair` makes beyond its first: its test
+// calls the function this many more times where its output differs. A call
+// evaluates two or three instrumented sites, so a copy makes 60,000 to 90,000
+// site evaluations: inside its call budget (CALL_FLOOR in check.mjs, 100,000),
+// and the two copies together past the mutant's work budget (WORK_FLOOR).
+// Work is counted, not timed, so the outcome is the same on any machine.
+const PAIR_LOOPS = 30_000
+// A mutant's work budget (maintainer disposition G1, under the deterministic
+// cuts decision of 2026-11-14): the larger of this floor and ten times its
+// owner files' unmutated work, in site evaluations. The floor is the copies'
+// call budget, so two copies that each stay inside theirs can pass it.
+const WORK_FLOOR = 100_000
+// The least call budget a copy gets (check.mjs CALL_FLOOR): site evaluations in
+// one copy's runs before it counts as a loop that never ends. A file's budget
+// is a hundred times the most its unmutated tests did, if more. Past it, the
+// copy is cut by count (a spin) and charged nothing (the outcome rule, item 4).
+const CALL_FLOOR = 100_000
 // How often the CLI says which mutant a busy copy runs (its heartbeat): the
 // driver shortens it from 30 s (`ORACLE_GAPS_HEARTBEAT_MS`), so that a slow
 // test's wait of SLOW_MS passes it. A copy beats once its own run has lasted
-// an interval, so the interval is twice the 1 s first budget: a copy cut at
-// its first budget never lasts it, and whether a run beats is a function of
-// the history, not of the machine's load, as the determinism tests require.
+// an interval measured on the wall clock, so the number of beats follows the
+// machine's load: a slower run of one history beats more often. The determinism
+// tests do not compare beat counts (shapeOf drops them, in
+// gap-report-oracle.property.test.mjs); the stream law judges each beat's shape.
 const HEARTBEAT_MS = 2000
 // The slow kill's hold (#84; v21.2 R57, the register's C entry "Determinism
 // under load covers witnesses too"). A wait of SLOW_MS spans the heartbeat
@@ -195,7 +278,11 @@ const PAIR_FILES = [`p`, `q`]
 /** The oracle files a plan's fixture has. */
 const oracleFilesOf = (plan) => [
   ...ORACLE_FILES,
-  ...(plan.functions.some((fn) => fn.id === `w_slowpair`) ? PAIR_FILES : []),
+  ...(plan.functions.some(
+    (fn) => fn.id === `w_slowpair` || fn.id === `w_hangpair`,
+  )
+    ? PAIR_FILES
+    : []),
 ]
 const METHOD_NAMES = [`run`, `step`, `tick`]
 
@@ -383,6 +470,32 @@ const routes = [
   `probe calibration`,
   `determinism`,
 ]
+// The drawn values of `callWork`, a counted loop of this many iterations per
+// call (see `perCall`). The small one costs about 2 µs a call and may follow a
+// loop; the large one, about 20 µs, is drawn only where the test makes no loop
+// calls (`gateCuts`), so its calls are its heavy calls (10,000) and a few more.
+const CALL_WORK_SMALL = 2000
+const CALL_WORK_LARGE = 20000
+// A flag drawn true one time in sixteen.
+const oneInSixteen = fc.oneof(
+  { weight: 15, arbitrary: fc.constant(false) },
+  { weight: 1, arbitrary: fc.constant(true) },
+)
+// Gates the drawn cut fields to the tests that can use them: a flaky test's
+// own hang (`flakyHang`, read by `hangsIn`), and a judging test's caught
+// verdict and caught budget throw. A test that judges nothing has no verdict
+// to catch, and a non-flaky test's hang is the grammar's own (`hangs`).
+// The unmapper is the identity: a gated test is a value the drawn record can
+// hold, so a shrink takes it back as it is.
+const withCuts = (arbitrary) => arbitrary.map(gateCuts, (t) => t)
+const gateCuts = (t) => ({
+  ...t,
+  flakyHang: t.flaky && t.flakyHang,
+  catchesBudget: t.judges && t.catchesBudget,
+  caughtVerdict: t.judges && t.caughtVerdict,
+  callWork:
+    t.loops && t.callWork > CALL_WORK_SMALL ? CALL_WORK_SMALL : t.callWork,
+})
 const testCase = fc.record({
   file: fc.constantFrom(`a`, `b`, `c`),
   route: fc.constantFrom(...routes),
@@ -448,6 +561,56 @@ const testCase = fc.record({
   // Only a witness waits on a timer, sleeps, reads the clock, or waits a
   // turn: its work could follow the clock.
   timed: fc.constant(false),
+  // The deterministic-cuts fields, drawn (M, 2026-11-16, "Randomness wins"),
+  // appended last: a slow test's wait (only a witness is slow), the extra
+  // calls a test makes where its output differs, a timer it waits on there
+  // (rare, since each wait costs real time on every mutant that changes its
+  // output), and a repeating timer kept due while a hang waits (rare, since
+  // such a hang runs to the backstop). Each set holds the values the
+  // constructed histories use. A test that loops declares no work bound
+  // (`resolve`), since the model judges no work in a generated test.
+  slowMs: fc.constantFrom(...SLOW_WAITS),
+  loops: fc.constantFrom(0, 0, 0, 0, 0, 0, 0, 30_000, 19_999),
+  timerWait: fc.oneof(
+    { arbitrary: fc.constant(null), weight: 15 },
+    {
+      arbitrary: fc.record({
+        waitMs: fc.constantFrom(600, 3000),
+        unref: fc.boolean(),
+      }),
+      weight: 1,
+    },
+  ),
+  pulse: fc.constantFrom(false, false, false, false, false, false, false, true),
+  // What else is pending while a test waits (`pendingIo`: its own I/O, the
+  // runner's write, or the runner's timer). Each value switches a test-only
+  // hook, so it stays a constant that only constructed histories set (the
+  // hook exception of "Randomness wins").
+  pendingIo: fc.constant(null),
+  // The deterministic-cuts fields that change what runs are drawn (M,
+  // 2026-11-16, "Randomness wins"), appended last, and gated once the record
+  // is drawn (`gateCuts`). A judging test's caught verdict (`caughtVerdict`,
+  // the emitter's): a verdict before a cut still kills (C 2026-11-24).
+  caughtVerdict: oneInSixteen,
+  // A flaky test that hangs where its output differs (`flakyHang`): an
+  // excluded test's built-in cut, which ends its copy as a gap (C 2026-11-24,
+  // "Every built-in cut by an excluded test ends the copy as a gap").
+  flakyHang: oneInSixteen,
+  // A judging test that catches the call budget's throw and then records its
+  // verdict (`catchesBudget`): the verdict comes after the spin row, so it is
+  // not before the cut (C 2026-11-24, "A verdict before a cut still kills").
+  catchesBudget: oneInSixteen,
+  // Fixed CPU work per call (`callWork`, `perCall`): time a call costs with no
+  // instrumented site, so a copy can take real time near its call budget (C
+  // 2026-11-30). It reads no clock. A drawn value keeps a generated test far
+  // inside the backstop: the large value is only where the test has no loop,
+  // so it makes its heavy calls (10,000) and a few more, about 0.2 s a run. The
+  // draws are one in sixteen non-zero (`CALL_WORK_SMALL` or `CALL_WORK_LARGE`).
+  callWork: fc.oneof(
+    { weight: 30, arbitrary: fc.constant(0) },
+    { weight: 1, arbitrary: fc.constant(CALL_WORK_SMALL) },
+    { weight: 1, arbitrary: fc.constant(CALL_WORK_LARGE) },
+  ),
 })
 // Law 9's edits. Each content edit changes what some evidence depends on:
 // a test file, a source statement, the source's line numbers, an owns list,
@@ -604,12 +767,13 @@ const drawn = fc.record({
   ownsSpelling: fc.constantFrom(`plain`, `plain`, `dot`, `redundant`),
   wholeFile: fc.constantFrom(`none`, `none`, `none`, `a`, `b`),
   template: fc.boolean(),
-  tests: fc.array(testCase, { minLength: 1, maxLength: 5 }),
+  tests: fc.array(withCuts(testCase), { minLength: 1, maxLength: 5 }),
   // The witness module: all of it, or only the functions whose outcomes
   // need real test runs (see `captureWitness`).
-  // The budget witness alone (`budget`) costs two 10 s confirmations per
-  // mutant in every CLI run of a history, so generated histories rarely
-  // draw it; its constructed history (the daemon recheck) always does.
+  // The budget witness alone (`budget`) makes two copies of about 90,000
+  // site evaluations each in every CLI run of a history, so generated
+  // histories rarely draw it; its constructed history (the daemon recheck)
+  // always does.
   witness: fc.oneof(
     { weight: 30, arbitrary: fc.constantFrom(false, true, `capture`) },
     { weight: 1, arbitrary: fc.constant(`budget`) },
@@ -729,9 +893,9 @@ const drawn = fc.record({
   // module loads, with 0. A mutant under which it throws then fails every
   // file that imports the module, before any test runs.
   boot: fc.constantFrom(false, false, false, true),
-  // The run's time budgets: a short first budget confirmed by a run alone
-  // with the full limit, or one budget (`--first-limit` equal to
-  // `--hang-limit`), where a run past it is a timeout at once.
+  // The run's budget mode: `one` passes the retired `--first-limit`, which
+  // the CLI checks and notes and which changes nothing; `two` passes no
+  // retired option.
   budget: fc.constantFrom(`two`, `two`, `two`, `one`),
   // Runs that the driver stops by a signal while the stop witness's test
   // spins (`w_stop`), each in a pool: Vitest's workers as child processes or
@@ -1193,6 +1357,50 @@ const drawn = fc.record({
   // lines changed. Where no such push exists, the find stays one line.
   // Drawn last (the generator rule).
   authoredSpan: fc.boolean(),
+  // The history's backstop (`--hang-limit`), drawn (M, 2026-11-16, "Randomness
+  // wins"): null is the full limit, and a longer one moves no copy into the
+  // backstop band. The constructed backstop of 2 s is taken back as null.
+  hangMs: fc.constantFrom(null, null, null, 40_000),
+  // Whether each of the history's own tests calls its function HEAVY_CALLS
+  // more times before each campaign's call (`heavy`; `resolve` gives it to
+  // each test of `tests`, never to the witness module's), so that its
+  // unmutated work passes CALL_FLOOR and its copies' call budget is its own
+  // hundred times (G6, under M "Count-only kills", 2026-11-16). Drawn, rarely
+  // (M, 2026-11-16, "Randomness wins"), and appended last (C-6), so every
+  // earlier field keeps its draws. A constructed history whose work budget
+  // decides its state sets it to 0.
+  heavy: fc.constantFrom(
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    HEAVY_CALLS,
+  ),
+  // Whether the history owns a pair of oracle files, p and q, whose copies of
+  // the pair witness (`w_hangpair`) run in sorted owner order, where the
+  // runner's contexts may join them in another order (the join order is
+  // `passOf`'s, check.mjs `runAcross`). Drawn, and appended last (Randomness
+  // wins, 2026-11-16), so every earlier field keeps its draws. A constructed
+  // history sets it for its witness.
+  pair: fc.constantFrom(false, false, false, false, true),
+  // Whether a failing law that calls production once hangs where its output
+  // differs, with no timer, so its copy is idle and cut as no progress
+  // (`failingLawHangs`, constructed only: a constant, so no draw moves). The
+  // cut is the failing law's built-in cut, so it blocks the mutant by that
+  // law, never a kill (C 2026-11-24, "Every built-in cut by an excluded test
+  // ends the copy as a gap": blocked by a failing law that caused it).
+  failingLawHangs: fc.constant(false),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1201,7 +1409,7 @@ const drawn = fc.record({
 // only file b, so the daemon reuses file a's timed-out runs; the revert
 // returns to a state that the daemon has seen. The budget witness alone
 // (`budget`) takes its own one step instead: a second daemon check with
-// nothing changed, which reuses the confirmations that the first check ran.
+// nothing changed, which reuses the results that the first check ran.
 const witnessSteps = [`test`, `helper`, `revert`]
 const budgetSteps = [`recheck`]
 // The stop witness alone takes no steps, so it counts only where the history
@@ -1226,8 +1434,8 @@ const keepsSteps = (history) => {
 // witness module" takes `witnessSteps`, so every campaign still judges law
 // 9 over the witness module's outcome classes, along one short sequence
 // (maintainer decision, 2026-11-11, option M of the CI plan; a stated
-// limit of the property). The budget witness's confirmations cost about
-// 15 s a mutant, so its histories follow the same rule, and its constructed
+// limit of the property). The budget witness's two copies make about 90,000
+// site evaluations each, so its histories follow the same rule, and its constructed
 // history "a second daemon check of the budget witness" takes
 // `budgetSteps` (the review of the gap CLI's runtime fixes, 2026-11-12,
 // P1-a: the budget witness only in its own histories). The map is its own
@@ -1249,6 +1457,37 @@ const keepsSteps = (history) => {
 // (`constructedNeutral`, as `logLost` does): a shrink switches no hook on.
 // The drawn fields (`warmReplaced`, `testRoot`, `loadPlugin`, `spinData`,
 // `siblingDir`, `spinThrows`) come back as they are.
+// A constructed history may set `slowTwin`, which no generated history
+// draws, and which is taken back without it. Its tests may set `pendingIo`, a hook switch the drawn test
+// record holds at null, a clock path (`timed`, drawn as false), and a timer
+// wait written without `unref`, which is taken back as a ref'd one.
+const takenBack = (t) => ({
+  ...t,
+  // A constructed test's clock path (the clocked spin) is not drawn.
+  timed: false,
+  slow: false,
+  // A constructed test may leave a drawn field out, or set a wait the draw
+  // does not hold (#131's 10 s wait): it holds the neutral value.
+  slowMs: SLOW_WAITS.includes(t.slowMs) ? t.slowMs : SLOW_MS,
+  // A constructed loop count the draw does not hold (the copy's 980,000 calls
+  // of the budget witness, C 2026-11-30) holds the neutral value.
+  loops: [0, 19_999, 30_000].includes(t.loops ?? 0) ? (t.loops ?? 0) : 0,
+  pulse: t.pulse ?? false,
+  timerWait: t.timerWait
+    ? { waitMs: t.timerWait.waitMs, unref: t.timerWait.unref === true }
+    : null,
+  pendingIo: null,
+  // The drawn cut fields come back as drawn (M, 2026-11-16): a constructed
+  // value is read as it is, with no constant mapping.
+  caughtVerdict: t.caughtVerdict ?? false,
+  flakyHang: t.flakyHang ?? false,
+  catchesBudget: t.catchesBudget ?? false,
+  // A constructed copy's `callWork` the draw does not hold (the witness's
+  // time per call, C 2026-11-30) holds the neutral value, as `loops` does.
+  callWork: [0, CALL_WORK_SMALL, CALL_WORK_LARGE].includes(t.callWork ?? 0)
+    ? (t.callWork ?? 0)
+    : 0,
+})
 // The neutral value of each constructed-only field: a drawn record holds it,
 // and the take-back maps a constructed history back to it.
 const constructedNeutral = {
@@ -1266,6 +1505,8 @@ const constructedNeutral = {
   slowStart: false,
   holdOverlap: false,
   shortWait: false,
+  // A failing law that hangs where its output differs (constructed only).
+  failingLawHangs: false,
 }
 // A drawn history never switches a test-only hook either (randomness wins,
 // 2026-11-16; v21.2 I16). Two steps arm a daemon pause: `dieMidCheck` holds
@@ -1316,29 +1557,47 @@ const histories = drawn.map(
       )
     if (!keepsSteps(history))
       throw new Error(`a history with the witness module takes no steps`)
+    // A constructed backstop outside the drawn set (`hangMs`) comes back as null.
+    const { slowTwin, hangMs, ...drawnValue } =
+      /** @type {Record<string, unknown>} */ (value)
+    const tests = /** @type {Record<string, unknown>[]} */ (drawnValue.tests)
+    const plain =
+      /** @type {{ steps: unknown[] | null, stopRuns: Array<{ when: string }> } & Record<string, unknown>} */ ({
+        ...drawnValue,
+        hangMs: hangMs === 40_000 ? hangMs : null,
+        // A constructed heavy count the draw does not hold (the 1,000 to 100,000
+        // site witness, C 2026-11-30) holds the neutral value.
+        heavy: [0, HEAVY_CALLS].includes(drawnValue.heavy)
+          ? drawnValue.heavy
+          : 0,
+        tests: tests.map(takenBack),
+        // A constructed history that names no `diffBase` or `authoredSpan` is
+        // read as the drawn constant, as `faults` is (main's fields, which the
+        // constructed histories of #99 do not set). The constant is not in
+        // `constructedNeutral`: a constructed diff base is a value the draw holds.
+        diffBase: drawnValue.diffBase ?? `none`,
+        authoredSpan: drawnValue.authoredSpan ?? false,
+      })
+    // Take-back into the drawn language: a disarmed pause (pauseEngages false,
+    // only the constructed history sets it) comes back as engaged, and a
+    // rejected batch (rejectBatch, likewise) as none, so the arbitrary can
+    // shrink it. Neither is therefore kept by a shrink.
     const reset = Object.entries(constructedNeutral).every(
-      ([field, neutral]) => history[field] === neutral,
+      ([field, neutral]) => plain[field] === neutral,
     )
-      ? value
-      : { ...history, ...constructedNeutral }
-    const stopRuns = plainStops(history.stopRuns ?? NO_STOPS)
-    const steps = plainSteps(history.steps)
-    // A constructed slow test (a wait where the output differs, seconds of
-    // real time) is read as the drawn one, which never waits.
-    const tests = history.tests.some((test) => test.slow)
-      ? history.tests.map(({ slowMs, ...test }) => ({ ...test, slow: false }))
-      : history.tests
-    // A half of the witness module (captureHalves, constructed only) comes
-    // back as the whole module, which the arbitrary draws.
-    const whole = Object.hasOwn(captureHalves, history.witness)
+      ? plain
+      : { ...plain, ...constructedNeutral }
+    const stopRuns = plainStops(plain.stopRuns ?? NO_STOPS)
+    const steps = plainSteps(plain.steps)
+    // A constructed test's fields come back as drawn ones (`takenBack`): a
+    // constructed slow test (a wait where the output differs, seconds of real
+    // time) is read as the drawn one, which never waits. A half of the witness
+    // module (captureHalves, constructed only) comes back as the whole module,
+    // which the arbitrary draws.
+    const whole = Object.hasOwn(captureHalves, plain.witness)
       ? { ...reset, witness: `capture` }
       : reset
-    const taken =
-      stopRuns === history.stopRuns &&
-      steps === history.steps &&
-      tests === history.tests
-        ? whole
-        : { ...whole, stopRuns, steps, tests }
+    const taken = { ...whole, stopRuns, steps }
     // A constructed history may hold a later edit or a fault among its
     // steps, which the steps grammar cannot draw: each moves to its own
     // field. One that names no faults is read as the drawn constant.
@@ -2082,9 +2341,10 @@ const witness = [
       judging(`a`, `fixed seed`, 7, { judgesShared: true }),
     ],
   },
-  // Hangs. A test that hangs where it would judge cuts its file's run off
-  // at the time limit. Alone, the mutant is a timeout; a kill in another
-  // owner still decides, and a survivor in another owner does not.
+  // Hangs. A test that hangs where it would judge makes no progress: its copy
+  // is idle by state, and the built-in law no progress kills the mutant on the
+  // test's route (M, 2026-11-16). Owner a's copy runs first, so a's hang
+  // decides beside another owner's kill or survivor alike.
   // A module imported through a query is loaded by Vite as written: the
   // owner's test reads it with `?raw` and must see the module's own text,
   // which the instrumented copy does not change. The judging test kills the
@@ -2141,33 +2401,38 @@ const witness = [
     body: [kill],
     tests: [judging(`a`, `random seed`, 7), judging(`b`, `fixed seed`, 7)],
   },
-  // A slow kill: the run ends after the first budget, within the full
-  // limit, so the confirming rerun kills it (a run is a timeout only when
-  // it passes the full limit alone).
+  // A slow kill: its owner test waits 3 s where its output differs, then
+  // judges, so its copy runs to its end and the kill decides.
   {
     id: `w_slowkill`,
     owners: [`a`],
     body: [kill],
     tests: [judging(`a`, `fixed seed`, 7, { slow: true })],
   },
-  // Slow in both owners, and judged by neither: each owner's copy is cut at
-  // its first budget, and the two confirmations together need more than the
-  // mutant's budget, so the mutant is a timeout, not a survivor.
+  // Slow in both owners, and judged by neither: each owner's copy makes
+  // 30,000 more calls, and the two copies together pass the work budget, so
+  // the built-in law bounded work kills the mutant (M, 2026-11-16).
   {
     id: `w_slowpair`,
     owners: PAIR_FILES,
     body: [kill],
     tests: [
-      judging(`p`, `fixed seed`, 7, {
-        judges: false,
-        slow: true,
-        slowMs: PAIR_SLOW_MS,
-      }),
-      judging(`q`, `fixed seed`, 7, {
-        judges: false,
-        slow: true,
-        slowMs: PAIR_SLOW_MS,
-      }),
+      judging(`p`, `fixed seed`, 7, { judges: false, loops: PAIR_LOOPS }),
+      judging(`q`, `fixed seed`, 7, { judges: false, loops: PAIR_LOOPS }),
+    ],
+  },
+  // The owners of the pair witness (`w_hangpair`, present when the history's
+  // drawn `pair` field is set): p's copy hangs where it would judge, and q's
+  // copy kills. Copies run in sorted owner order (register 2026-11-14,
+  // "Deterministic cuts, outcome rule"; G44), so p's hang is cut as no
+  // progress before q judges, however the contexts joined the files.
+  {
+    id: `w_hangpair`,
+    owners: PAIR_FILES,
+    body: [kill],
+    tests: [
+      judging(`p`, `fixed seed`, 7, { judges: false, hangs: true }),
+      judging(`q`, `fixed seed`, 7),
     ],
   },
   // A kill as usual. In a run that the driver stops (`GAP_STOP_DIR` set),
@@ -2260,8 +2525,8 @@ const witness = [
     tests: [judging(`a`, `fixed seed`, 1)],
   },
   // A test that waits on a child process where the output differs: an I/O
-  // handle is open, so its copy is busy, never cut for idleness, and the
-  // confirming run kills it.
+  // handle is open, so its copy is busy, never cut for idleness, and its
+  // kill decides.
   {
     id: `w_iowait`,
     owners: [`a`],
@@ -3174,17 +3439,20 @@ function resolveHistory(history) {
     ...exported,
     ...importer,
     ...dotGen,
-    ...(history.witness || stopsOnly(history)
+    ...(history.witness || history.pair || stopsOnly(history)
       ? witness
           .filter(
             (w) =>
-              // The budget witness costs two 10 s confirmations per mutant,
-              // so only histories of the `budget` mode carry it.
-              (history.witness === true && w.id !== `w_slowpair`) ||
+              // The budget witness's two copies make about 90,000 site
+              // evaluations each, so only histories of the `budget` mode carry it.
+              (history.witness === true &&
+                w.id !== `w_slowpair` &&
+                w.id !== `w_hangpair`) ||
               (history.witness === `capture` && captureWitness.has(w.id)) ||
               captureHalves[history.witness]?.has(w.id) ||
               (stopsOnly(history) && w.id === `w_stop`) ||
-              (history.witness === `budget` && w.id === `w_slowpair`),
+              (history.witness === `budget` && w.id === `w_slowpair`) ||
+              (history.pair === true && w.id === `w_hangpair`),
           )
           .map((w) => ({
             ...w,
@@ -3445,7 +3713,9 @@ function resolveHistory(history) {
       // its input is a multiple of 3: derived from the plan, not drawn, so
       // the grammar's generated histories, and their cost, stay those of
       // the grammar without the work law.
-      work: t.work ?? (t.input % 3 === 0 ? 1 : null),
+      work: t.work ?? (t.input % 3 === 0 && !t.loops ? 1 : null),
+      // The history's heavy calls (`heavy`), for its own tests only.
+      heavy: history.heavy ?? 0,
     })),
     ...functions.flatMap((fn) =>
       fn.generated ? [] : fn.tests.map((t) => ({ ...t, fn: t.fn ?? fn.id })),
@@ -3599,6 +3869,7 @@ function resolveHistory(history) {
     failingLawCalls: history.failingLawCalls ?? `none`,
     failingLawHook: history.failingLawHook ?? `none`,
     failingLawSpins: history.failingLawSpins === true,
+    failingLawHangs: history.failingLawHangs === true,
     ordinary: history.ordinary === true,
     // The batch whose run rejects (a test-only fault; 0 is none).
     rejectBatch: history.rejectBatch ?? 0,
@@ -4758,100 +5029,348 @@ class Spin extends Error {}
  * Each owner test's run under a mutant: whether it hung, crashed, or waited
  * slowly, its verdicts, and whether its output changed.
  */
+// A flaky test's runs count, and judge nothing (F1, #176: a test excluded
+// from judging still runs, so its calls count toward the copy's call budget,
+// as production's `mostCalls` and copy counts do). Its count is never charged
+// to the work budget (production charges only deterministic rows), and a spin
+// on it is a gap, since its count could not be told from the clock. A hang
+// of it is a gap too, whether the copy's cut is a count or no progress (C
+// 2026-11-24, "Every built-in cut by an excluded test ends the copy as a gap").
+const inertFlaky = (run) => ({
+  ...run,
+  verdicts: [],
+  crash: false,
+  changed: false,
+  hang: run.hang === true,
+  clocked: true,
+  rowClocked: true,
+  rose: false,
+})
+// The fixture's property (the campaign emitter writes `fcTest.prop` with this
+// arbitrary and these parameters). An `asProp` test runs once per run of that
+// property, so its runs are fast-check's run sequence under the same seed: a
+// run whose `n` is positive judges and loops, and the others do the call
+// alone. The sequence is computed by fast-check itself, with the emitter's
+// parameters. It matches the wrapper's first runs (@fast-check/vitest's
+// `test.prop` under seed 1, checked 2026-11-23: runs 8 10 0 1 3 ... both ways).
+const PROPERTY = { min: 0, max: 10, numRuns: 20, seed: 1 }
+const propertyNs = fc.sample(
+  fc.integer({ min: PROPERTY.min, max: PROPERTY.max }),
+  { seed: PROPERTY.seed, numRuns: PROPERTY.numRuns },
+)
+const propertyRunsOf = (t) => (t.asProp ? propertyNs : [undefined])
 function runsOf(plan, tests, sites, active) {
+  return runsOfTests(plan, tests, sites, active).map((run) =>
+    run.t.flaky ? inertFlaky(run) : run,
+  )
+}
+function runsOfTests(plan, tests, sites, active) {
   // A test runs its campaigns in order. Each failing judgment is a verdict
   // that carries its campaign's route; an assertion is a verdict under an
   // unnamed law. A verdict or a crash stops the test, except a soft
   // assertion, which lets it go on. A failed test's own route is the route
   // active when it ended. A slow test, or one that waits on a child
   // process, waits where its output changed, before it would hang or judge.
-  return tests
-    .filter((t) => !t.flaky)
-    .map((t) => {
-      let changedAny = false
-      let slowed = false
-      const found = []
-      // The test's work, summed over its campaigns, with no mutant active and
-      // under the mutant. A test that only reads what an earlier test stored
-      // calls no production code, so it does none.
-      let before = 0
-      let after = 0
+  return tests.map((t) => {
+    // Whether the test's count could follow the clock when its run was cut
+    // (`clocked`): it reads the clock, makes a timer, or does I/O of its own
+    // anywhere in its run (`readsClock`, before production or after it), or
+    // it waited where an earlier campaign's output changed. Its count could
+    // then depend on time, so a spin there is no kill (M, 2026-11-16,
+    // "Count-only kills"): the call budget and the spin judge the test's
+    // count as a whole, and a clock read after the spin point still makes
+    // the unmutated count one that the clock could move (v21.1 R19a).
+    let waited = false
+    let changedAny = false
+    let slowed = false
+    const found = []
+    // The test's work, summed over its campaigns, with no mutant active and
+    // under the mutant. A test that only reads what an earlier test stored
+    // calls no production code, so it does none.
+    let before = 0
+    let after = 0
+    // The route of each part with the cumulative work at its end (the route a count cut names).
+    const marks = []
+    // A heavy test (`heavy`) calls its function HEAVY_CALLS more times before
+    // each campaign's own call, in every run.
+    const extra = heavyIn(t) ? t.heavy : 0
+    for (const n of propertyRunsOf(t)) {
       for (const part of partsOf(t)) {
         const base = interpret(plan, t.fn, part.input, sites)
         const mutated = interpret(plan, t.fn, part.input, sites, active)
-        if (!t.judgesShared) {
-          before += base.work
-          after += mutated.work
-        }
         const route = routeOf(t, part)
+        const changed =
+          !mutated.threw &&
+          mutated.trace.join() !== base.trace.join() &&
+          (n === undefined || n > 0)
+        // Where the output differs, a `loops` witness calls the function that
+        // many more times, so its work is the call's work once per call. The
+        // production call comes before that loop in the test (`prod`), so a
+        // cut in the loop follows the production call's work and its events.
+        if (!t.judgesShared) {
+          before += base.work * (1 + extra)
+          after += mutated.work * (1 + extra)
+        }
+        const prod = after
+        if (!t.judgesShared && changed) after += mutated.work * (t.loops ?? 0)
+        marks.push({ route, work: after, prod, ...eventsOf(plan, t, changed) })
+        // A judging test that catches the call budget's throw (`catchesBudget`)
+        // records its verdict after its loop, so the verdict comes after the
+        // spin row (register C 2026-11-24, "A verdict before a cut still kills":
+        // a verdict after the cut does not). Its work is `after`, past the call
+        // budget when the loop spun, so the spun copy keeps only the verdicts
+        // at or below the budget (`atWork`).
+        if (changed && t.catchesBudget)
+          found.push({ route, law: t.law, atWork: after })
+        // A judging test's caught verdict (`caughtVerdict`) fires where its
+        // output differs, after the call and before any cut the test makes
+        // (the emitter's order). The test passes, so the verdict judges only
+        // if a cut ends the copy before the test's end (register C
+        // 2026-11-24, "A verdict before a cut still kills"). `changed` implies
+        // that the call returned, since a throw is not a changed output.
+        // It records the work done by then (`prod`): a count cut comes after
+        // it only if the production call stayed within the call budget.
+        if (changed && t.caughtVerdict && t.judges)
+          found.push({ route, law: t.law, atWork: prod })
+        // A test that writes to the console and then waits on a timer due past
+        // its horizon, while the runner's own write is pending (`pendingIo:
+        // 'runner'`) or its own interval runs (`'runnerTimer'`), cannot make
+        // progress of its own: the runner's I/O and timers are not the test's,
+        // and the test's timer is not due inside its horizon, so the copy is
+        // idle and cut as no progress, by state (M entry "Idle counts only the
+        // test's I/O", 2026-11-15; C, timers by ownership, 2026-11-16).
+        if (
+          changed &&
+          (t.pendingIo === `runner` || t.pendingIo === `runnerTimer`)
+        )
+          return {
+            clocked: readsClock(t) || waited,
+            rowClocked:
+              readsClock(t) || waited || (changed && waitsIn(plan, t)),
+            t,
+            marks,
+            route,
+            hang: true,
+            cut: 'state',
+            verdicts: found,
+            changed: true,
+            work: after,
+            before,
+          }
         // A loop that never ends cuts the file's run off, as a hang does.
         if (mutated.spun)
-          return { t, route, hang: true, verdicts: found, changed: true }
-        const changed =
-          !mutated.threw && mutated.trace.join() !== base.trace.join()
+          return {
+            clocked: readsClock(t) || waited,
+            rowClocked:
+              readsClock(t) || waited || (changed && waitsIn(plan, t)),
+            t,
+            marks,
+            route,
+            hang: true,
+            cut: 'count',
+            verdicts: found,
+            changed: true,
+            work: after,
+            before,
+          }
         changedAny ||= changed
         slowed ||= changed && (t.slow || t.ioWait)
         if (mutated.threw)
           return {
+            clocked: readsClock(t) || waited,
+            rowClocked:
+              readsClock(t) || waited || (changed && waitsIn(plan, t)),
             t,
+            marks,
             route,
             crash: true,
             verdicts: found,
             changed: changedAny,
             slowed,
+            work: after,
+            before,
           }
-        // A test that hangs where another would judge never ends.
-        if (changed && t.hangs)
-          return { t, route, hang: true, verdicts: found, changed: true }
+        // A test that hangs where another would judge never ends. Without a
+        // `pulse` it goes idle (no progress); with one, its timer keeps it busy,
+        // so only the backstop cuts it (a wall-clock cut).
+        // A flaky test hangs where its output differs only when it draws
+        // `flakyHang` (gated to flaky tests): its later parts still run, and their calls and timers count
+        // toward the copy's budget and idle (M, "An excluded test still runs").
+        if (changed && hangsIn(t))
+          return {
+            clocked: readsClock(t) || waited,
+            rowClocked:
+              readsClock(t) || waited || (changed && waitsIn(plan, t)),
+            t,
+            marks,
+            route,
+            hang: true,
+            cut: t.pulse ? 'wall' : 'state',
+            verdicts: found,
+            changed: true,
+            work: after,
+            before,
+          }
         // A verdict test of file b that reads the data spins there instead,
         // while the data is open, which it is before any edit (`spinData`):
-        // a loop that never ends, as above.
+        // a loop that never ends, cut by its call count, as above. A copy
+        // that first schedules its error (`spinThrows`) has made a timer, and
+        // one whose data read is async has had its own I/O complete first
+        // (C, 2026-11-17), so its count could follow the clock (v21.1 R19a):
+        // its spin is a gap.
         if (changed && plan.spinData && fsGated(plan, t.file, t))
-          return { t, route, hang: true, verdicts: found, changed: true }
+          return {
+            clocked:
+              readsClock(t) || waited || plan.spinThrows || waitsIn(plan, t),
+            rowClocked:
+              readsClock(t) || waited || plan.spinThrows || waitsIn(plan, t),
+            t,
+            marks,
+            route,
+            hang: true,
+            spinBranch: true,
+            cut: 'count',
+            verdicts: found,
+            changed: true,
+            work: after,
+            before,
+          }
         if (changed && t.judges) {
+          // The judgment comes after the part's loop, so it fires at the
+          // part's end (`after`); a soft one lets the test go on.
           found.push({
             route,
             law: t.judgeBy === `verdict` ? t.law : `(unnamed)`,
+            atWork: after,
           })
           if (t.judgeBy !== `soft`)
-            return { t, route, verdicts: found, changed: true, slowed }
+            return {
+              clocked: readsClock(t) || waited,
+              rowClocked:
+                readsClock(t) || waited || (changed && waitsIn(plan, t)),
+              t,
+              marks,
+              route,
+              verdicts: found,
+              changed: true,
+              slowed,
+              work: after,
+              before,
+            }
         }
+        if (changed && waitsIn(plan, t)) waited = true
       }
-      // A test that passed: its route is the last one it registered, and
-      // its work is judged against the bound it declared. An authored
-      // mutant's copy is not instrumented, so it counts no work, and the
-      // work law judges only operator mutants.
-      const route = routeOf(t, partsOf(t).at(-1))
-      // Only a route that oracleProperty registers for production can carry
-      // a bound, and a test that made a timer can do work that follows the
-      // clock, so neither judges work.
-      const judgesWork =
-        found.length === 0 &&
-        active?.site !== undefined &&
-        [`reproducible`, `random`].includes(route) &&
-        (!t.timed || t.timed === `turn`)
-      return {
-        t,
-        route,
-        verdicts:
-          judgesWork &&
-          t.work !== null &&
-          t.registered &&
-          after > t.work * before
-            ? [{ route, law: `work bound` }]
-            : found,
-        changed: changedAny,
-        slowed,
-        rose: judgesWork && after > before,
-      }
-    })
+    }
+    // A test that passed: its route is the last one it registered, and
+    // its work is judged against the bound it declared. The work law
+    // judges only operator mutants: an authored copy counts calls only for
+    // its call budget.
+    const route = routeOf(t, partsOf(t).at(-1))
+    // Only a route that oracleProperty registers for production can carry
+    // a bound, and a test whose row is clocked (it made a timer, read the
+    // clock, or its own I/O completed, here or where it waited) can do work
+    // that follows the clock, so neither judges work (the CLI's `!clocked`).
+    const judgesWork =
+      found.length === 0 &&
+      active?.site !== undefined &&
+      [`reproducible`, `random`].includes(route) &&
+      !readsClock(t) &&
+      !waited
+    return {
+      clocked: readsClock(t) || waited,
+      rowClocked: readsClock(t) || waited,
+      t,
+      marks,
+      route,
+      verdicts:
+        judgesWork && t.work !== null && t.registered && after > t.work * before
+          ? [{ route, law: `work bound` }]
+          : found,
+      changed: changedAny,
+      slowed,
+      rose: judgesWork && after > before,
+      work: after,
+      before,
+    }
+  })
 }
 
-// A kill: a behavioral verdict on a reproducible route.
-const killsIn = (r) =>
-  r.verdicts.some(
-    (v) => v.route === `reproducible` && v.law !== `reach agreement`,
+// Whether a test's count could follow the clock in every run: it reads the
+// clock or makes a timer (`timed`, except a turn, which waits no time),
+// before it runs production or after it (`after`), or its own I/O completes
+// during it (`timed: 'read'`, a short async read, and `pendingIo: 'short'`,
+// a pipe read), whatever a sample saw (C, 2026-11-17: clocked by state). And whether it waits
+// on a timer or on I/O where its output changed.
+const readsClock = (t) =>
+  (Boolean(t.timed) && t.timed !== `turn`) || t.pendingIo === `short`
+// The clock and timer events of one campaign, where the fixture emits them
+// (`campaign` in the emitter): `pre` before its production call, in every run;
+// `mid` a slow wait, before its loop, where the output changed; and `post`
+// after its loop, the `after` clock read in every run and, where the output
+// changed, the timer, I/O and file waits that follow the loop. The events of a
+// count cut are the ones before it (C 2026-11-29, "A cut is clocked only by
+// what happened before it"), so the position of each event matters.
+const eventsOf = (plan, t, changed) => ({
+  pre:
+    (Boolean(t.timed) && t.timed !== `turn` && t.timed !== `after`) ||
+    t.pendingIo === `short`,
+  mid: changed && Boolean(t.slow),
+  post:
+    t.timed === `after` ||
+    (changed &&
+      Boolean(
+        t.timerWait ||
+        t.ioWait ||
+        t.pendingIo === `test` ||
+        (fsGated(plan, t.file, t) &&
+          (plan.fsRead === `promise` || plan.fsRead === `callback`)),
+      )),
+})
+// A timeout's cause that is indeterminate: a count cut whose copy the clock
+// can reach (`spin`), or a built-in cut that an excluded test caused (`no
+// progress`, whose verdicts are all excluded). The backstop is the only timeout.
+const gapIndeterminate = (cause) => cause === `spin` || cause === `no progress`
+// Whether a count cut at the call budget is clocked: the first part whose
+// cumulative work passes the budget is the cut. Every event of the parts
+// before it has happened. In the cut part, its pre-call events have, and its
+// `mid` wait has only if the budget falls in its loop (its production call's
+// work does not pass the budget). Its `post` events, and the events of later
+// parts, come after the cut and do not count.
+const clockedAtCut = (r, budget) => {
+  const at = r.marks.findIndex((m) => m.work > budget)
+  return r.marks.some((m, q) =>
+    q < at
+      ? m.pre || m.mid || m.post
+      : q === at && (m.pre || (m.prod <= budget && m.mid)),
   )
+}
+// A verdict test of file b that reads the data with an async read (`fsRead`
+// promise or callback) where its output differs has I/O of its own that
+// completes there (C, 2026-11-17: clocked by state).
+const waitsIn = (plan, t) =>
+  Boolean(t.slow || t.timerWait || t.ioWait || t.pendingIo === `test`) ||
+  (fsGated(plan, t.file, t) &&
+    (plan.fsRead === `promise` || plan.fsRead === `callback`))
+// Whether a test makes its heavy calls (`heavy`): a test that calls
+// production on its own input, once per run (a test.prop runs its body many
+// times, and the shared-state witness calls it only after another test, so
+// neither is heavy).
+// One call of a test's `callWork` (C 2026-11-30 "The backstop's margin"): a
+// counted loop of fixed iterations, in the test's own code, which the mutation
+// helper does not instrument, so a call costs time and adds no site. Its sum
+// is stored on globalThis so the loop is not optimised away. A test with no
+// `callWork` emits its call unchanged.
+const perCall = (t, call) =>
+  t.callWork > 0
+    ? `{ let w = 0; for (let j = 0; j < ${t.callWork}; j += 1) w = (w + j) | 0; Reflect.set(globalThis, '__oracleWork', w); ${call} }`
+    : call
+const heavyIn = (t) =>
+  Boolean(t.heavy) && !t.judgesShared && !t.readsShared && !t.asProp
+
+// A kill: a behavioral verdict on a reproducible route.
+const killVerdict = (v) =>
+  v.route === `reproducible` && v.law !== `reach agreement`
+const killsIn = (r) => r.verdicts.some(killVerdict)
 
 /**
  * The runs that each owner file runs under a mutant, file by file in path
@@ -4874,63 +5393,236 @@ function filesRun(runs) {
   return ran
 }
 
+// Whether a test hangs where its output differs. A flaky test hangs only when
+// it draws `flakyHang` (C 2026-11-24): an excluded test's built-in cut.
+const hangsIn = (t) => Boolean(t.hangs) && (!t.flaky || Boolean(t.flakyHang))
+// The built-in law that each cut by count or by state fails (M, 2026-11-16,
+// "Spin, no progress and the work budget are kills", restoring v21.1 K1 and
+// P3): a spin past the call budget, and a copy whose work passes the
+// mutant's work budget, fail bounded work; a copy idle by state fails no
+// progress. Only a wall-clock cut (the backstop) is a gap, a `timeout`.
+const BUILT_IN = [`bounded work`, `no progress`]
+
 /**
- * A mutant's kind from its owner tests' runs. An operator mutant's
- * confirming runs share its budget (`budgeted`); an authored mutant's runs
- * are each final at the full limit, so it has no confirmations to budget.
+ * A mutant's kind from its owner tests' runs. An operator mutant's copies
+ * share its work budget (`budgeted`); an authored mutant's copies are judged
+ * alone, with no budget. `detail` receives a timeout's cause and, for a kill,
+ * the built-in law that decided it (`builtIn`, null for a behavioral law).
  */
+// The route a count cut names: the route of the part in which the copy's
+// cumulative work first passes its call budget (capture-setup.mjs `spin`,
+// which names the route active at the cut). A cut that ends at the last part
+// names it too.
+const cutRouteOf = (r, budget) =>
+  (r.marks.find((m) => m.work > budget) ?? r.marks.at(-1)).route
 function judge(
   plan,
   tests,
   sites,
   active,
-  { budgeted = true, lawSpins = new Map() } = {},
+  { budgeted = true, detail, lawSpins = new Map() } = {},
 ) {
   const runs = runsOf(plan, tests, sites, active)
   // A file's tests run in order, and a kill (a behavioral verdict on a
+  // reproducible route) stops the file. A cut copy records nothing, not even
+  // its earlier verdicts. A cut by count or by state is a verdict of a
+  // built-in law on the route of the test that was running, so it kills on a
+  // reproducible route and decides the mutant; on another route the next
+  // owner's copy still runs. A wall-clock cut (the backstop) ends the owner
+  // files after it, and the mutant is a timeout unless a copy before it
+  // killed.
   // reproducible route) stops the file. A hang before that cuts the file's
   // run off, and a run that was cut off records nothing, not even its
   // earlier verdicts. A kill in another file still decides (a kill outranks
   // a timeout); failing that, the mutant is a timeout.
   // A failing law runs too, though it judges nothing (`lawSpins`, the files
-  // whose failing law spins under the mutant, and where it sits): at the
-  // start of its file its count cut ends the file's run before any test
-  // judges; at the end it does unless a test before it killed or hung. A
-  // count cut a failing law causes blocks the mutant by that law (register
-  // C 2026-11-23, "A count cut caused by a failing law is blocked by it"):
-  // a gap, never `timeout`, which is only the backstop's (M-24), and never a
-  // kill, though a kill in another file still decides.
+  // whose failing law spins or hangs under the mutant, its spin's work, and
+  // where it sits). Its spin cuts its file's copy only when that work passes
+  // the copy's call budget (G6); a hang cuts it at once, as no progress
+  // (C 2026-11-24). At the start of its file the cut ends the file's
+  // run before any test judges; at the end it does unless a test before it
+  // killed or hung. A count cut a failing law causes blocks the mutant by that
+  // law (register C 2026-11-23, "A count cut caused by a failing law is blocked
+  // by it"): a gap, never `timeout`, which is only the backstop's (M-24), and
+  // never a kill. The copies stop at the cut, so a kill in a later file does
+  // not decide it, while a kill in an earlier copy did (step 1 before step 3).
   const hung = new Set()
-  const cut = new Set()
+  const builtIns = []
+  let wallCut = false
+  // The cause of a timeout, the first gap cut in owner order: the backstop,
+  // or a spin whose count could depend on time (M, 2026-11-16, "Count-only
+  // kills"), which ends its copy as a gap and lets the next owner run.
+  let gapCause
+  // The mutant's work budget (G1): its owner files' copies are counted in
+  // their order, each copy's work being the site evaluations of its runs up
+  // to a cut or a kill. The copy whose work passes the budget fails bounded
+  // work on the routes of its tests that did work, its own verdicts do not
+  // count, and no later copy runs. The budget is the larger of WORK_FLOOR and
+  // ten times the owner files' unmutated work, where a file's unmutated work
+  // is its most-working test's.
+  // Copies run in sorted owner order (register 2026-11-14, "Deterministic cuts,
+  // outcome rule"; G44), the order production takes by path, whatever order the
+  // history lists its tests in. A failing law's file runs too (`lawSpins`).
+  // A file whose failing law cuts its copy at the start is cut before any test.
+  // A failing law's spin cuts its file's copy only when its calls pass the
+  // copy's call budget, as any test's do (`callBudget` below). Under a mutant
+  // that changes its output the law repeats its call SPIN_BOUND times, so a
+  // budget above that work does not cut it (the copy's work counts toward
+  // nothing but the budget, and its verdict is left out).
   const slowed = new Map()
-  for (const file of new Set([
-    ...runs.map((r) => r.t.file),
-    ...lawSpins.keys(),
-  ])) {
-    if (lawSpins.get(file) === `start`) {
-      cut.add(file)
-      continue
+  const files = [
+    ...new Set([...runs.map((r) => r.t.file), ...lawSpins.keys()]),
+  ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  // A file's most-working unmutated test, in site evaluations.
+  const mostBefore = (file) =>
+    Math.max(0, ...runs.filter((r) => r.t.file === file).map((r) => r.before))
+  const callBudgetOf = (file) => Math.max(CALL_FLOOR, 100 * mostBefore(file))
+  const lawCuts = (file) =>
+    lawSpins.has(file) &&
+    (lawSpins.get(file).hang || lawSpins.get(file).work > callBudgetOf(file))
+  const unmutated = files.reduce((sum, file) => sum + mostBefore(file), 0)
+  const workBudget = Math.max(WORK_FLOOR, 10 * unmutated)
+  const counted = new Set()
+  // The verdicts a copy recorded before any cut ended it: a backstop, no
+  // progress, or a count. A cut never erases them (register C 2026-11-24, "A
+  // verdict before a cut still kills": "before any cut"). A hang's run holds
+  // only the verdicts before its hang. A spun run holds its whole run's, so
+  // a verdict came before the count cut when the work done by the time it
+  // fired (`atWork`) was within the call budget: a caught verdict after its
+  // production call, or a soft assertion at the end of an earlier part or
+  // property run.
+  const early = []
+  // A count cut that a failing law's spin caused ends the mutant's copies at
+  // that file, as production does: a mutant it cuts is blocked, and no later
+  // copy runs (C 2026-11-23, "Count-cut label precedence", step 1).
+  let lawCut = false
+  let spent = 0
+  for (const file of files) {
+    if (lawCuts(file) && lawSpins.get(file).at === `start`) {
+      lawCut = true
+      break
     }
     let ended = false
+    let work = 0
+    const callBudget = Math.max(CALL_FLOOR, 100 * mostBefore(file))
+    let builtIn
+    let killed = false
+    let countGap
+    // The file's runs before a cut, which ran to their end: a cut never erases
+    // what they observed, whatever its route (M 2026-12-02, "Any verdict
+    // observed before a cut survives it").
+    const before = []
     for (const r of runs.filter((x) => x.t.file === file)) {
       if (r.slowed) slowed.set(file, r.t.slowMs ?? SLOW_MS)
-      if (r.hang) hung.add(file)
-      if (r.hang || killsIn(r)) {
+      // A test whose calls pass its call budget is cut by count, where the
+      // run goes past it (the CLI's spin row; the budget is per test). An
+      // authored mutant's copy counts calls too (issue #167), so it spins as
+      // an operator copy does.
+      // A spinData copy whose own loop already passed the call budget is cut in
+      // that loop, before its spin and before its spinThrows timer, so the cut
+      // is clocked only by what came before it (C 2026-11-29, "A cut is
+      // clocked only by what happened before it"). It is judged as any count
+      // cut that spins (`clockedAtCut`); a copy whose loop stayed within the
+      // budget is cut by its spin, after the timer.
+      const spun = r.hang
+        ? r.spinBranch === true && r.work > callBudget
+        : r.work > callBudget
+      const byCount = spun || (r.hang && r.cut === `count`)
+      if (r.hang && r.cut === `wall`) wallCut = true
+      // A count that could depend on time kills nothing: a gap. A spun copy's
+      // clock is judged at its cut (C 2026-11-29). So does a built-in cut that
+      // an excluded (flaky) test caused: the copy ends there, as a gap, and a
+      // later test of it never kills (register C 2026-11-24, "Every built-in
+      // cut by an excluded test ends the copy as a gap").
+      else if (
+        (byCount && (spun ? clockedAtCut(r, callBudget) : r.clocked)) ||
+        ((r.hang || spun) && r.t.flaky)
+      )
+        countGap = r.hang && r.cut === `state` ? `no progress` : `spin`
+      else if (r.hang || spun)
+        builtIn = {
+          route: r.hang ? r.route : cutRouteOf(r, callBudget),
+          law: byCount ? `bounded work` : `no progress`,
+        }
+      if (r.hang || spun) {
+        hung.add(file)
+        const kept = spun
+          ? r.verdicts.filter(
+              (v) => v.atWork !== undefined && v.atWork <= callBudget,
+            )
+          : r.verdicts
+        const earlier = before.flatMap((b) => b.verdicts)
+        early.push(...earlier, ...kept)
+        killed ||= kept.some(killVerdict) || earlier.some(killVerdict)
+        ended = true
+        break
+      }
+      before.push(r)
+      // Only a count that does not depend on time is charged to the budget.
+      work += r.rowClocked ? 0 : r.work
+      if (killsIn(r)) {
+        killed = true
         ended = true
         break
       }
     }
-    if (!ended && lawSpins.get(file) === `end`) cut.add(file)
+    if (!ended && lawCuts(file) && lawSpins.get(file).at === `end`) {
+      lawCut = true
+      break
+    }
+    if (wallCut) {
+      gapCause ??= `backstop`
+      break
+    }
+    if (countGap) {
+      gapCause ??= countGap
+      if (killed) break
+      continue
+    }
+    if (builtIn) {
+      builtIns.push(builtIn)
+      if (builtIn.route === `reproducible` || killed) break
+      continue
+    }
+    if (budgeted && spent + work > workBudget) {
+      for (const r of runs.filter(
+        (x) => x.t.file === file && x.work > 0 && !x.rowClocked,
+      ))
+        builtIns.push({ route: r.route, law: `bounded work` })
+      break
+    }
+    spent += work
+    counted.add(file)
+    // The first kill decides, and no later copy runs (C 2026-11-14, "Deterministic
+    // cuts, outcome rule" (1); v21.2 C-38 (1); the CLI stops at a kill, M
+    // 2026-11-06). A later owner's copy never charges the work budget or labels
+    // the kill by bounded work.
+    if (killed) break
   }
-  const live = runs.filter((r) => !hung.has(r.t.file) && !cut.has(r.t.file))
+  const live = [
+    ...runs.filter((r) => counted.has(r.t.file) && !hung.has(r.t.file)),
+    ...builtIns.map((v) => ({ route: v.route, verdicts: [v], changed: true })),
+    ...early.map((v) => ({ route: v.route, verdicts: [v], changed: true })),
+  ]
   const verdicts = (route) =>
     live.flatMap((r) =>
       r.verdicts.filter((v) => v.route === route).map((v) => v.law),
     )
   const reproducible = verdicts(`reproducible`)
-  if (reproducible.some((law) => law !== `reach agreement`)) return `killed`
-  if (cut.size > 0) return `blocked`
-  if (hung.size > 0) return `timeout`
+  if (reproducible.some((law) => law !== `reach agreement`)) {
+    if (detail)
+      detail.builtIn =
+        reproducible.find((law) => BUILT_IN.includes(law)) ?? null
+    return `killed`
+  }
+  // A count cut that a failing law caused blocks the mutant by that law: a
+  // gap, never `timeout` (M-24), and never a kill (C 2026-11-23, "Count-cut
+  // label precedence", step 1). A kill in a copy before the cut decided first.
+  if (lawCut) return `blocked`
+  if (gapCause) {
+    if (detail) detail.cause = gapCause
+    return `timeout`
+  }
   // The runs that confirm a mutant's cut-off copies share its budget
   // (`--mutant-limit`, MUTANT_LIMIT_MS here; maintainer disposition G1,
   // 2026-11-11). Under two budgets, a slow owner file is cut at its first
@@ -4945,6 +5637,10 @@ function judge(
     [...slowed.values()].reduce((sum, ms) => sum + ms, 0) >= MUTANT_LIMIT_MS
   )
     return `timeout`
+  // No wall-clock budget decides here (maintainer decision, deterministic
+  // cuts, option A, 2026-11-14): a slow copy runs to its end, and the mutant
+  // budget is a work count (above). The wall-clock backstops report a gap no
+  // history here reaches, so a slow owner's wait never makes a timeout.
   if (reproducible.length > 0) return `agreement-only-kill`
   if (verdicts(`random`).length > 0) return `random-only-kill`
   if (verdicts(`unknown`).length > 0) return `unregistered-kill`
@@ -5041,7 +5737,8 @@ const HOOKED_SUITE = `hooked`
 const HOOK_ERROR = `this hook fails with no mutant active`
 // How often a heavy failing law calls production: past the call floor
 // (check.mjs CALL_FLOOR, 100,000 site evaluations) in its own test.
-const HEAVY_CALLS = 110_000
+// A failing law that calls production past the call floor (#176, F1).
+const LAW_HEAVY_CALLS = 110_000
 // How often a spinning failing law repeats its call at most: past any call
 // budget the grammar's files reach, so on instrumented code its copy is cut
 // first, while an authored mutant's copy, which counts nothing, ends it.
@@ -5079,6 +5776,16 @@ const failingLawTarget = (plan) =>
  * under the config the run loaded: a config that only `--config` names, too
  * (F12 with law 3).
  */
+// Whether a file owns some function of the plan (static call tree, ownersOf).
+const ownsAnyFunction = (plan, file) => {
+  const ownedBy = ownersOf(plan)
+  // Module data owned by the file is an owned unit too (the CLI's units are
+  // functions and module data), so its owner's replay is owed.
+  return (
+    (plan.history?.dataOwners ?? []).includes(file) ||
+    plan.functions.some((fn) => [...ownedBy(fn.id)].includes(file))
+  )
+}
 function blockingOf(plan) {
   if (plan.fault === `setupThrows`)
     return [
@@ -5112,17 +5819,31 @@ function blockingOf(plan) {
         failed: broken.length + (lawFails ? 1 : 0),
         hook: law && plan.failingLawHook !== `none` ? HOOK_ERROR : undefined,
         ...(first === undefined
-          ? {}
+          ? // A describe's failing hook fails the file outside its tests:
+            // its owner replays the whole file (law 3), which runs every test
+            // of the file that ran.
+            law && ownsAnyFunction(plan, file)
+            ? { replayedFile: true }
+            : {}
           : first === failingLawName(plan)
             ? {
                 test: first,
                 error: FAILING_ERROR,
-                replayed: owner ? [FAILING_LAW] : undefined,
+                // A failing owner's replay runs its failing test (law 3): a
+                // failing file that owns a function prints it, in path order.
+                // A failing file that owns nothing prints none.
+                replayed: ownsAnyFunction(plan, file)
+                  ? [FAILING_LAW]
+                  : undefined,
               }
             : {
                 test: first,
                 error: `Error: this owner fails with no mutant active`,
-                replayed: [`${BROKEN_SUITE} fixed seed 999`],
+                // The broken owner's replay, as any failing law's: a file that
+                // owns no function prints none (law 3).
+                replayed: ownsAnyFunction(plan, file)
+                  ? [`${BROKEN_SUITE} fixed seed 999`]
+                  : undefined,
               }),
       },
     ]
@@ -5345,6 +6066,18 @@ function model(plan) {
     site.fnId === `<module>` ||
     site.data !== undefined ||
     loadRuns.some((run) => run.reached.has(site.id))
+  // A test set's judged kind with the cut rule: `timeout` with cause `spin`
+  // or `no progress` is indeterminate (see the rule in kindOf). Those causes
+  // are only an excluded test's built-in cut (C 2026-11-24, "Every built-in
+  // cut by an excluded test ends the copy as a gap": "indeterminate if a
+  // flaky test caused it").
+  const judgedKind = (tests, active, options) => {
+    const detail = {}
+    const kind = judge(plan, tests, sites, active, { ...options, detail })
+    return kind === `timeout` && gapIndeterminate(detail.cause)
+      ? `indeterminate`
+      : kind
+  }
   // The sites the failing law reaches, when it calls production (input 7);
   // a `beforeAll` that throws skips it, so it reaches nothing then.
   const lawTarget = failingLawTarget(plan)
@@ -5355,25 +6088,35 @@ function model(plan) {
   // The owner files whose failing law spins under an operator mutant, and
   // where it sits: its call spins, or, repeating its call (`failingLawSpins`,
   // with one call), the mutant changed that call's output without a throw.
-  // It still runs ("An excluded test still runs", 2026-11-23).
-  const lawSpinsAt = (site) => {
-    if (lawTarget === undefined || !lawReached.has(site.id)) return new Map()
+  // It still runs ("An excluded test still runs", 2026-11-23). The same cut
+  // holds for an authored mutant (`active.authored`), whose patch the law's
+  // output shows when the law reaches its statement (C 2026-11-24).
+  const lawSpinsUnder = (fnId, active) => {
+    if (lawTarget === undefined) return new Map()
     const base = interpret(plan, lawTarget, 7, sites)
-    const mutated = interpret(plan, lawTarget, 7, sites, { site: site.id })
-    const spins =
-      mutated.spun ||
-      (plan.failingLawSpins &&
-        plan.failingLawCalls === `once` &&
-        !mutated.threw &&
-        mutated.trace.join() !== base.trace.join())
+    const mutated = interpret(plan, lawTarget, 7, sites, active)
+    const changed =
+      plan.failingLawCalls === `once` &&
+      !mutated.threw &&
+      mutated.trace.join() !== base.trace.join()
+    const spins = mutated.spun || (plan.failingLawSpins && changed)
+    // A failing law that hangs where its output differs is idle, with no timer,
+    // and is cut as no progress (`hang`): a built-in cut that the failing law
+    // caused, which blocks the mutant (C 2026-11-24).
+    const hang = plan.failingLawHangs && changed
+    const work = mutated.spun ? Infinity : SPIN_BOUND * mutated.work
     return new Map(
-      spins
-        ? [...owners(site.fnId)]
+      spins || hang
+        ? [...owners(fnId)]
             .filter((file) => holdsFailingLaw(plan, file) && runsTests(file))
-            .map((file) => [file, plan.failingLawAt])
+            .map((file) => [file, { at: plan.failingLawAt, work, hang }])
         : [],
     )
   }
+  const lawSpinsAt = (site) =>
+    lawReached.has(site.id)
+      ? lawSpinsUnder(site.fnId, { site: site.id })
+      : new Map()
   // Whether a deterministic passing owner test judges an operator mutant:
   // one of the plan's that reached it, or, for code that ran at load, one
   // of an owner file that loads (main's rule for code run at load). A
@@ -5448,15 +6191,21 @@ function model(plan) {
           ),
         )
     if (reaching.every((t) => t.flaky)) return `indeterminate`
+    const judged = {}
     const kind = judge(
       plan,
       tests,
       sites,
       { site: site.id },
-      {
-        lawSpins: lawSpinsAt(site),
-      },
+      { detail: judged, lawSpins: lawSpinsAt(site) },
     )
+    // A count cut that the clock can reach is indeterminate, whichever sibling
+    // tests ran before it (C 2026-11-23, "A count cut's label never depends on
+    // timing"): `timeout` is only the backstop (M-24), and the label uses the
+    // cut's clocked status alone. A count cut that is not clocked is a kill,
+    // judged by judge. Classify's rule, in the e2e model.
+    if (kind === `timeout` && gapIndeterminate(judged.cause))
+      return `indeterminate`
     if (kind !== `survived`) return kind
     // A test that reached it did more work, though nothing it observed
     // changed: the mutant deleted a shortcut for speed (maintainer decision,
@@ -5522,6 +6271,13 @@ function model(plan) {
     `indeterminate`,
     `unreached`,
   ])
+  // A timeout's cause (the backstop), and the built-in law of a kill that one
+  // decided (`judge`).
+  const detailOf = (tests, active, options) => {
+    const detail = {}
+    judge(plan, tests, sites, active, { ...options, detail })
+    return detail
+  }
   const mutants = sites.map((site) => {
     const kind = site.probe
       ? undefined
@@ -5539,34 +6295,47 @@ function model(plan) {
       ordinal: site.ordinal,
       probe: site.probe,
       kind,
+      cause:
+        kind === `timeout`
+          ? detailOf(ownerTests(site.fnId), { site: site.id }).cause
+          : undefined,
+      builtIn:
+        kind === `killed`
+          ? detailOf(ownerTests(site.fnId), { site: site.id }).builtIn
+          : undefined,
       ordinaryOutcome:
         plan.ordinary && survivorKinds.has(kind) && ordinaryReaches(site),
     }
   })
   // Each authored mutant is judged alone, against the original source with
   // only its own edit.
-  const authoredAll = plan.authoredList.map((a) => ({
-    id: a.id,
-    key: `${SOURCE}#authored:${a.id}`,
-    // An authored mutant is not instrumented, so a survivor is not-judged
-    // (a changed observation) or not-observed (the patch changed the code).
-    kind: !a.applies
-      ? `does-not-apply`
-      : owners(a.fn).size === 0
-        ? `unowned`
-        : ((kind) =>
-            blockedOr(a.fn, kind === `survived` ? `not-observed` : kind))(
-            judge(
-              plan,
-              ownerTests(a.fn),
-              sites,
-              { authored: a.label },
-              { budgeted: false },
+  const authoredAll = plan.authoredList.map((a) => {
+    const options = {
+      budgeted: false,
+      lawSpins: lawSpinsUnder(a.fn, { authored: a.label }),
+    }
+    return {
+      id: a.id,
+      key: `${SOURCE}#authored:${a.id}`,
+      // An authored mutant's copy counts calls only, with no value changes
+      // recorded, so a survivor is not-judged (a changed observation) or
+      // not-observed (the patch changed the code).
+      kind: !a.applies
+        ? `does-not-apply`
+        : owners(a.fn).size === 0
+          ? `unowned`
+          : ((kind) =>
+              blockedOr(a.fn, kind === `survived` ? `not-observed` : kind))(
+              judgedKind(ownerTests(a.fn), { authored: a.label }, options),
             ),
-          ),
-    line: a.applies ? a.line : undefined,
-    endLine: a.applies ? a.endLine : undefined,
-  }))
+      line: a.applies ? a.line : undefined,
+      endLine: a.applies ? a.endLine : undefined,
+      cause:
+        a.applies && owners(a.fn).size > 0
+          ? detailOf(ownerTests(a.fn), { authored: a.label }, options).cause
+          : undefined,
+    }
+  })
   const authored = authoredAll[0]?.kind
   const isGap = (kind) =>
     kind !== undefined && ![`killed`, `unowned`].includes(kind)
@@ -5587,7 +6356,7 @@ function model(plan) {
     rejectedBatch: plan.rejectBatch > 0 ? plan.rejectBatch : undefined,
     baseline: baselineOf(plan),
     blocking: blockingOf(plan).filter((f) => !f.ordinary),
-    replayed: blockingOf(plan).find((f) => f.replayed)?.replayed,
+    ...replayOwed(plan),
     // A native addon can crash the whole process from a worker thread, so a
     // package that depends on one runs its tests in child processes.
     pool:
@@ -5635,6 +6404,24 @@ function model(plan) {
       probe: mutants.filter((m) => m.probe).length,
     },
   }
+}
+
+/**
+ * The replay the baseline prints (law 3): the first failing owner's. A
+ * test-level replay owes its named tests (`replayed`); a file that failed
+ * outside its tests replays whole, and owes the count of its tests that ran
+ * (`replayedFile`, the baseline's count, since the whole file runs again).
+ */
+const replayOwed = (plan) => {
+  const owed = blockingOf(plan).find((f) => f.replayed || f.replayedFile)
+  if (owed === undefined) return {}
+  return owed.replayedFile
+    ? {
+        replayedFile: baselineOf(plan).find(
+          (b) => b.file === `tests/${owed.file}.test.ts`,
+        ).ran,
+      }
+    : { replayed: owed.replayed }
 }
 
 const testName = (t, index) =>
@@ -5748,8 +6535,24 @@ function oracleTestFile(plan, file) {
     ...(plan.tests.some((t) => t.file === file && t.shrinks)
       ? [`import fc from 'fast-check'`]
       : []),
-    ...(plan.tests.some((t) => t.file === file && (t.ioWait || t.stops))
+    ...(plan.tests.some(
+      (t) =>
+        t.file === file &&
+        (t.ioWait ||
+          t.stops ||
+          t.pendingIo === `test` ||
+          t.pendingIo === `short`),
+    )
       ? [`import { spawn } from 'node:child_process'`]
+      : []),
+    ...(plan.tests.some(
+      (t) =>
+        t.file === file && (t.pendingIo === `test` || t.pendingIo === `short`),
+    )
+      ? [
+          `import { join as samplesPath } from 'node:path'`,
+          `import { threadId } from 'node:worker_threads'`,
+        ]
       : []),
     ...(plan.tests.some((t) => t.file === file && t.timed === `sleep`)
       ? [`import { setTimeout as sleep } from 'node:timers/promises'`]
@@ -5760,6 +6563,7 @@ function oracleTestFile(plan, file) {
           `import { setTimeout as nodeSetTimeout } from 'node:timers'`,
           `import { uptime as osUptime } from 'node:os'`,
           `import { monitorEventLoopDelay } from 'node:perf_hooks'`,
+          `import { readFile as readFileAsync } from 'node:fs/promises'`,
         ]
       : []),
     ...(plan.tests.some((t) => t.file === file && t.stops)
@@ -5837,8 +6641,9 @@ function oracleTestFile(plan, file) {
         ...(t.registered && t.work !== null
           ? [`    g.__oracleWorkBound?.(${t.work})`]
           : []),
-        // A test that waits on a timer before it runs production.
-        ...(t.timed
+        // A test that waits on a timer before it runs production (a test that
+        // reads the clock `after` its work does so below).
+        ...(t.timed && t.timed !== `after`
           ? [
               {
                 timer: `    if ((await promisify(setTimeout)(0, 'v')) !== 'v') throw new Error('promisify(setTimeout) lost its value')`,
@@ -5852,8 +6657,25 @@ function oracleTestFile(plan, file) {
                 waitasync: `    if (Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0).value !== 'timed-out') throw new Error('waitAsync did not time out')`,
                 wait: `    if (Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0) !== 'timed-out') throw new Error('wait did not time out')`,
                 loopdelay: `    { const delay = monitorEventLoopDelay(); delay.enable(); delay.disable() }`,
+                // A short async read of its own (a millisecond, which the
+                // sampler rarely sees): I/O that completes during the test.
+                read: `    if ((await readFileAsync(new URL('../package.json', import.meta.url), 'utf8')).length === 0) throw new Error('the package file is empty')`,
                 turn: `    await new Promise((r) => setImmediate(r))`,
               }[t.timed],
+            ]
+          : []),
+        // A short read of a pipe the test opened, before it runs production,
+        // in every run: held for two of the sampler's samples (a count), so
+        // the test's unmutated rows record I/O of its own.
+        ...(t.pendingIo === `short`
+          ? [
+              `    await new Promise((r) => { const child = spawn(process.execPath, ['-e', ${JSON.stringify(SAMPLE_HOLD)}, samplesPath(process.env.ORACLE_GAPS_TEST_SAMPLES ?? '', \`\${process.pid}-\${threadId}\`), '${SAMPLES_HELD.short}'], { stdio: ['ignore', 'pipe', 'ignore'] }); child.unref(); child.stdout.once('data', r) })`,
+            ]
+          : []),
+        // A heavy test's calls before its own (`heavy`), in every run.
+        ...(heavyIn(t)
+          ? [
+              `    for (let h${i} = 0; h${i} < ${t.heavy}; h${i} += 1) ${perCall(t, `${callFor(t.fn)}(${part.input}, [])`)}`,
             ]
           : []),
         `    const ${out}: Array<string> = []`,
@@ -5869,12 +6691,20 @@ function oracleTestFile(plan, file) {
               `    if (rawSource !== readFileSync(new URL('../src/sut.ts', import.meta.url), 'utf8')) throw new Error('the raw import is not the module text')`,
             ]
           : []),
+        // A test that fires a verdict and catches its own failure. A judging
+        // test fires it where its output differs, as its judgment does, so a
+        // copy that hangs after it has a verdict before its cut (register C
+        // 2026-11-24); a test that judges nothing fires it on every run.
         ...(t.caughtVerdict
           ? [
-              `    try {`,
-              `      g.__oracleVerdict?.({ property: 'fixture-${file}', law: 'L', checkpoint: 'caught' })`,
-              `      throw new Error('caught')`,
-              `    } catch {}`,
+              t.judges
+                ? `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) {`
+                : `    {`,
+              `      try {`,
+              `        g.__oracleVerdict?.({ property: 'fixture-${file}', law: 'L', checkpoint: 'caught' })`,
+              `        throw new Error('caught')`,
+              `      } catch {}`,
+              `    }`,
             ]
           : []),
         // A draw from the ambient random source, which the capture seeds by
@@ -5905,13 +6735,82 @@ function oracleTestFile(plan, file) {
               `    if (reads${i} !== 0) throw new Error('the payload was read')`,
             ]
           : []),
-        // A slow test waits past the first budget, within the full limit,
-        // where the output differs; it then judges as usual. The slow kill
+        // A slow test waits where the output differs; it then judges as usual. The slow kill
         // (`w_slowkill`, no `slowMs`) waits on the CLI instead of the clock
         // where the driver names the run's stream log (`beatHeld`).
         ...(t.slow
           ? [
               `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) await ${t.slowMs === undefined ? `beatHeld()` : `new Promise((r) => setTimeout(r, ${t.slowMs}))`}`,
+            ]
+          : []),
+        // Where its output differs, a test that calls the function `loops`
+        // more times: each call is work the copy does, and the work budget
+        // counts it.
+        // `catchesBudget` (a judging test) catches the call budget's throw, so
+        // the test goes on to its verdict below.
+        ...(t.loops
+          ? [
+              t.catchesBudget
+                ? `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) try { for (let k${i} = 0; k${i} < ${t.loops}; k${i} += 1) ${perCall(t, `${callFor(t.fn)}(${part.input}, [])`)} } catch {}`
+                : `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) for (let k${i} = 0; k${i} < ${t.loops}; k${i} += 1) ${perCall(t, `${callFor(t.fn)}(${part.input}, [])`)}`,
+            ]
+          : []),
+        // A verdict that fires after the loop, where the output differs: the
+        // verdict of a test that caught the call budget's throw (`catchesBudget`).
+        ...(t.catchesBudget
+          ? [
+              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) {`,
+              `      try {`,
+              `        g.__oracleVerdict?.({ property: 'fixture-${file}', law: 'L', checkpoint: 'caught' })`,
+              `        throw new Error('caught')`,
+              `      } catch {}`,
+              `    }`,
+            ]
+          : []),
+        // A test that reads the clock only after its work (`after`), in every
+        // run it reaches here: its unmutated rows are clocked, while a copy
+        // that spins before this line never reads it.
+        ...(t.timed === `after`
+          ? [
+              `    if (Date.now() < 0) throw new Error('the clock reads before 1970')`,
+            ]
+          : []),
+        // Where its output differs, a test that waits on one timer due well
+        // inside its horizon. Nothing else keeps it busy: no load is in the test
+        // (a loaded variant would be a CPU hog outside the worker), so the timer
+        // check alone stands between this copy and an idle cut.
+        ...(t.timerWait
+          ? [
+              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) await new Promise((r) => setTimeout(r, ${t.timerWait.waitMs})${t.timerWait.unref ? `.unref()` : ``})`,
+            ]
+          : []),
+        // Where its output differs, a test that reads a pipe it opened: the
+        // stdout of a child it unrefs, so that only the read is active. The
+        // child writes once the copy's sampler has judged the test 20 more
+        // times (ORACLE_GAPS_TEST_SAMPLES), a count of samples at least 50 ms
+        // apart, past the 500 ms idle window, so the state is held by a count
+        // and not by a time. A copy that wrongly goes idle stops its sampler's
+        // count, so the read never ends and the copy is cut. The test then
+        // judges as usual.
+        ...(t.pendingIo === `test`
+          ? [
+              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) await new Promise((r) => { const child = spawn(process.execPath, ['-e', ${JSON.stringify(SAMPLE_HOLD)}, samplesPath(process.env.ORACLE_GAPS_TEST_SAMPLES ?? '', \`\${process.pid}-\${threadId}\`), '${SAMPLES_HELD.test}'], { stdio: ['ignore', 'pipe', 'ignore'] }); child.unref(); child.stdout.once('data', r) })`,
+            ]
+          : []),
+        // Where its output differs, a test that writes to the console and then
+        // waits on an unref'd timer due long past its horizon, while the
+        // runner holds its own write pending (ORACLE_GAPS_TEST_RUNNER_WRITE).
+        ...(t.pendingIo === `runner`
+          ? [
+              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) { console.log('waiting past the horizon'); await new Promise((r) => setTimeout(r, ${PAST_HORIZON_MS}).unref()) }`,
+            ]
+          : []),
+        // Where its output differs, a test that waits on a ref'd timer due long
+        // past its horizon, while the runner keeps its own interval running
+        // (ORACLE_GAPS_TEST_RUNNER_TIMER), as Vitest's task-update timer can be.
+        ...(t.pendingIo === `runnerTimer`
+          ? [
+              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) await new Promise((r) => setTimeout(r, ${PAST_HORIZON_MS}))`,
             ]
           : []),
         // A test that waits on I/O (a child process, about 3 s) where the
@@ -5942,10 +6841,14 @@ function oracleTestFile(plan, file) {
               `    }`,
             ]
           : []),
-        // A flaky test never hangs: the model leaves flaky tests out.
-        ...(t.hangs && !t.flaky
+        // A flaky test hangs only when it draws `flakyHang` (the model's `hangsIn`). A `pulse` hang keeps a repeating timer due inside
+        // its horizon, so the copy is never idle, and it never finishes: only the
+        // backstop cuts it.
+        ...(hangsIn(t)
           ? [
-              `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) await new Promise(() => {})`,
+              t.pulse
+                ? `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) { setInterval(() => {}, 100); await new Promise(() => {}) }`
+                : `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}) await new Promise(() => {})`,
             ]
           : []),
         // Where the output differs and the data is open, a verdict test of
@@ -5991,8 +6894,8 @@ function oracleTestFile(plan, file) {
           ]
         : []),
       t.asProp
-        ? `  fcTest.prop([fcv.integer({ min: 0, max: 10 })], { numRuns: 20, seed: 1 })('${testName(t, index)}', async (n) => {`
-        : `  test('${testName(t, index)}', ${(t.hangs && !t.flaky) || t.slow || t.ioWait || t.timed || lazyGated(plan, file, t) || fsGated(plan, file, t) ? `async ` : ``}() => {`,
+        ? `  fcTest.prop([fcv.integer({ min: ${PROPERTY.min}, max: ${PROPERTY.max} })], { numRuns: ${PROPERTY.numRuns}, seed: ${PROPERTY.seed} })('${testName(t, index)}', async (n) => {`
+        : `  test('${testName(t, index)}', ${hangsIn(t) || t.slow || t.ioWait || t.timerWait || t.pendingIo || t.timed || lazyGated(plan, file, t) || fsGated(plan, file, t) ? `async ` : ``}() => {`,
       ...partsOf(t).flatMap(campaign),
       `  })`,
       `})`,
@@ -6088,19 +6991,25 @@ function failingLawLines(plan, file) {
       ? []
       : plan.failingLawCalls === `heavy`
         ? [
-            `  for (let i = 0; i < ${HEAVY_CALLS}; i += 1) ${callFor(target)}(7, [])`,
+            `  for (let i = 0; i < ${LAW_HEAVY_CALLS}; i += 1) ${callFor(target)}(7, [])`,
           ]
-        : plan.failingLawSpins
+        : plan.failingLawHangs
           ? [
-              `  for (let i = 0; i < ${SPIN_BOUND}; i += 1) {`,
-              `    const out: Array<string> = []`,
-              `    ${callFor(target)}(7, out)`,
-              `    if (JSON.stringify(out) === ${JSON.stringify(JSON.stringify(interpret(plan, target, 7, sitesOf(plan)).trace))}) break`,
-              `  }`,
+              `  const out: Array<string> = []`,
+              `  ${callFor(target)}(7, out)`,
+              `  if (JSON.stringify(out) !== ${JSON.stringify(JSON.stringify(interpret(plan, target, 7, sitesOf(plan)).trace))}) await new Promise(() => {})`,
             ]
-          : [`  ${callFor(target)}(7, [])`]
+          : plan.failingLawSpins
+            ? [
+                `  for (let i = 0; i < ${SPIN_BOUND}; i += 1) {`,
+                `    const out: Array<string> = []`,
+                `    ${callFor(target)}(7, out)`,
+                `    if (JSON.stringify(out) === ${JSON.stringify(JSON.stringify(interpret(plan, target, 7, sitesOf(plan)).trace))}) break`,
+                `  }`,
+              ]
+            : [`  ${callFor(target)}(7, [])`]
   const law = [
-    `test('${FAILING_LAW}', () => {`,
+    `test('${FAILING_LAW}', ${plan.failingLawHangs ? `async ` : ``}() => {`,
     `  g.__oracleRoute?.('fixed seed')`,
     ...calls,
     ...(plan.failingLawHook === `none`
@@ -7161,6 +8070,7 @@ export {
   kill,
   push,
   judging,
+  HEAVY_CALLS,
   witness,
   probeText,
   guardText,
@@ -7183,7 +8093,6 @@ export {
   ownersOf,
   interpret,
   judge,
-  MUTANT_LIMIT_MS,
   HEARTBEAT_MS,
   FULL_LIMIT_MS,
   refusal,
