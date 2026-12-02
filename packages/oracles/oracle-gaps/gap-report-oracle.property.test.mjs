@@ -3211,9 +3211,16 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         // Only a gate file keeps its stamp; a listing's edit renames a file.
         if (
           plan.keepStamp &&
-          ![`env`, `listing`, `opendir`, `tsconfig`, `configListing`].includes(
-            plan.inputRead,
-          )
+          ![
+            `env`,
+            `listing`,
+            `opendir`,
+            `tsconfig`,
+            `configListing`,
+            `stat`,
+            `statAsync`,
+            `statCallback`,
+          ].includes(plan.inputRead)
         )
           states.add(
             `an edit that kept a file's size and modification time changed the cold result`,
@@ -6987,6 +6994,13 @@ const inputKinds = [
   `stream`,
   `tsconfig`,
   `configListing`,
+  `stat`,
+  `statAsync`,
+  `statCallback`,
+  `append`,
+  `flagAppend`,
+  `required`,
+  `childRead`,
 ]
 // Law 9's states that a constructed history of their own reaches, not the
 // edit sequence: the mid-run edit, and an edit to data a test reads through
@@ -7632,6 +7646,64 @@ const witnessEditSequence = (witness) => (generated) => ({
   contexts: 4,
   sourceSpelling: `plain`,
   steps: witnessSteps,
+})
+
+const gateKindHistory = ([name, inputRead, keepStamp]) => ({
+  name,
+  enters: [
+    ...(inputRead === `pluginWrite`
+      ? [
+          `a hand edit of a file the config's plugin writes was checked through the daemon`,
+        ]
+      : [
+          `edit inputGate changed the cold result`,
+          `an edit to the ${inputRead} gate input changed the cold result`,
+        ]),
+    `an unchanged check through the daemon computed nothing`,
+    ...(keepStamp
+      ? [
+          `an edit that kept a file's size and modification time changed the cold result`,
+        ]
+      : []),
+  ],
+  build: (generated) => ({
+    ...generated,
+    functions: [[{ kind: `push`, quote: `'` }]],
+    containers: [],
+    overloads: [],
+    owners: [`b`],
+    library: [],
+    libraryOwners: [],
+    runes: [],
+    derived: null,
+    dotGen: false,
+    dataOwners: [],
+    exportOwners: [],
+    importer: `none`,
+    wholeFile: `none`,
+    template: false,
+    tests: [{ ...judging(`b`, `fixed seed`, 1), fn: 0 }],
+    witness: false,
+    authored: null,
+    secondAuthored: false,
+    fault: `none`,
+    stability: `none`,
+    ordinary: false,
+    native: `none`,
+    boot: false,
+    cliPath: `plain`,
+    concurrentStart: false,
+    lazyGate: false,
+    fsRead: `none`,
+    prePlugin: false,
+    // A config the plugin can sit in, which Vitest discovers.
+    configPlace: `discovered`,
+    inputRead,
+    keepStamp,
+    laterSteps: NO_LATER_STEPS,
+    inputSteps: NO_INPUT_STEPS,
+    steps: [`inputGate`, `recheck`],
+  }),
 })
 
 oracleProperty({
@@ -11499,63 +11571,7 @@ oracleProperty({
           `pluginWrite`,
           false,
         ],
-      ].map(([name, inputRead, keepStamp]) => ({
-        name,
-        enters: [
-          ...(inputRead === `pluginWrite`
-            ? [
-                `a hand edit of a file the config's plugin writes was checked through the daemon`,
-              ]
-            : [
-                `edit inputGate changed the cold result`,
-                `an edit to the ${inputRead} gate input changed the cold result`,
-              ]),
-          `an unchanged check through the daemon computed nothing`,
-          ...(keepStamp
-            ? [
-                `an edit that kept a file's size and modification time changed the cold result`,
-              ]
-            : []),
-        ],
-        build: (generated) => ({
-          ...generated,
-          functions: [[{ kind: `push`, quote: `'` }]],
-          containers: [],
-          overloads: [],
-          owners: [`b`],
-          library: [],
-          libraryOwners: [],
-          runes: [],
-          derived: null,
-          dotGen: false,
-          dataOwners: [],
-          exportOwners: [],
-          importer: `none`,
-          wholeFile: `none`,
-          template: false,
-          tests: [{ ...judging(`b`, `fixed seed`, 1), fn: 0 }],
-          witness: false,
-          authored: null,
-          secondAuthored: false,
-          fault: `none`,
-          stability: `none`,
-          ordinary: false,
-          native: `none`,
-          boot: false,
-          cliPath: `plain`,
-          concurrentStart: false,
-          lazyGate: false,
-          fsRead: `none`,
-          prePlugin: false,
-          // A config the plugin can sit in, which Vitest discovers.
-          configPlace: `discovered`,
-          inputRead,
-          keepStamp,
-          laterSteps: NO_LATER_STEPS,
-          inputSteps: NO_INPUT_STEPS,
-          steps: [`inputGate`, `recheck`],
-        }),
-      })),
+      ].map(gateKindHistory),
       {
         // A file that the test's own child process tree wrote earlier in the
         // check is no input of the test (maintainer decisions "Own writes
@@ -11610,6 +11626,35 @@ oracleProperty({
           childEnvironment: `client`,
         }),
       },
+      ...[
+        [
+          `an edit to a file the test stats for its size, by statSync`,
+          `stat`,
+          false,
+        ],
+        [
+          `an edit to a file the test stats for its size, by fs/promises stat`,
+          `statAsync`,
+          false,
+        ],
+        [
+          `an edit to a file the test stats for its size, by the callback stat`,
+          `statCallback`,
+          false,
+        ],
+        [`an edit to a file a test appends to, then reads`, `append`, false],
+        [
+          `an edit to a file a test appends to with flag a, then reads`,
+          `flagAppend`,
+          false,
+        ],
+        [`an edit to a file a test requires as JSON`, `required`, false],
+        [
+          `an edit to a file that a test child process reads`,
+          `childRead`,
+          false,
+        ],
+      ].map(gateKindHistory),
     ]),
   },
   resolve: resolveHistory,

@@ -44,6 +44,13 @@ const daemonInputUnits = [
   "a hand edit of a file the config's plugin writes",
   // A file the test's child process wrote (own writes of the process tree).
   'a test that reads a file its child process wrote, rechecked through the daemon',
+  'an edit to a file the test stats for its size, by statSync',
+  'an edit to a file the test stats for its size, by fs/promises stat',
+  'an edit to a file the test stats for its size, by the callback stat',
+  'an edit to a file a test appends to, then reads',
+  'an edit to a file a test appends to with flag a, then reads',
+  'an edit to a file a test requires as JSON',
+  'an edit to a file that a test child process reads',
 ]
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
 const anyOf = (names) => `(?:${names.map(escape).join(`|`)})`
@@ -917,6 +924,13 @@ export const partitions = {
         daemonInputUnits[12],
       ]),
       7: anyOf([
+        daemonInputUnits[13],
+        daemonInputUnits[14],
+        daemonInputUnits[15],
+        daemonInputUnits[16],
+        daemonInputUnits[17],
+        daemonInputUnits[18],
+        daemonInputUnits[19],
         'a daemon pause that cannot engage',
         'an edit to data a test reads through fs (statDir)',
         'an edit to data a test reads through fs (promise)',

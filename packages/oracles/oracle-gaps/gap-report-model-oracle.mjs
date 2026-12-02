@@ -1223,6 +1223,13 @@ const drawn = fc.record({
     `tsconfig`,
     `configListing`,
     `pluginWrite`,
+    `stat`,
+    `statAsync`,
+    `statCallback`,
+    `append`,
+    `flagAppend`,
+    `required`,
+    `childRead`,
   ),
   // Each write of a gate file keeps its size (`open` and `shut` have one
   // length) and gets back one fixed modification time, as `cp -p`, `rsync
@@ -5733,6 +5740,16 @@ const gateText = (open) =>
 // The modification time, in seconds, that every write of a gate file gets
 // back under `keepStamp`.
 const GATE_STAMP = 1_700_000_000
+// The kinds that read the gate file's size and not its text (`stat`, the
+// promise and callback forms of `stat`): their `shut` text is longer than
+// `open`, so the size tells the two apart, and an edit changes the size. The
+// size of `open` is the reader's constant.
+const SIZE_GATES = [`stat`, `statAsync`, `statCallback`]
+const OPEN_SIZE = gateText(true).length
+const gateTextFor = (kind, open) =>
+  SIZE_GATES.includes(kind) && !open
+    ? `${JSON.stringify({ gate: `shut`, pad: `....` })}\n`
+    : gateText(open)
 // A fixture path under the directory beside the package (`outsideOf`),
 // which is outside it; writeFixture places it there.
 const BESIDE = `<beside>/`
@@ -5745,6 +5762,13 @@ const gateFiles = {
   module: `node_modules/gap-gate/gate.json`,
   pluginConfig: `tests/plugin-gate.json`,
   pluginTransform: `tests/plugin-gate.json`,
+  stat: `tests/gate.json`,
+  statAsync: `tests/gate.json`,
+  statCallback: `tests/gate.json`,
+  append: `tests/gate.json`,
+  flagAppend: `tests/gate.json`,
+  required: `tests/gate.json`,
+  childRead: `tests/gate.json`,
 }
 /** Whether the gate input is one that the config's own plugin reads. */
 const pluginGated = (history) =>
@@ -5817,6 +5841,36 @@ const inputReads = {
   opendir: [
     `import { opendirSync as openGate } from 'node:fs'`,
     `const readInput = async () => { const dir = openGate(new URL('./gate-dir/', import.meta.url)); const names: Array<string> = []; for (let entry = dir.readSync(); entry; entry = dir.readSync()) names.push(entry.name); dir.closeSync(); return { open: names.includes('open') } }`,
+  ],
+  stat: [
+    `import { statSync as statGate } from 'node:fs'`,
+    `const readInput = async () => ({ open: statGate(new URL('./gate.json', import.meta.url)).size === ${OPEN_SIZE} })`,
+  ],
+  statAsync: [
+    `import { stat as statGateAsync } from 'node:fs/promises'`,
+    `const readInput = async () => ({ open: (await statGateAsync(new URL('./gate.json', import.meta.url))).size === ${OPEN_SIZE} })`,
+  ],
+  statCallback: [
+    `import { stat as statGateCallback } from 'node:fs'`,
+    `const readInput = () => new Promise((resolve, reject) => statGateCallback(new URL('./gate.json', import.meta.url), (error, stats) => (error ? reject(error) : resolve({ open: stats.size === ${OPEN_SIZE} }))))`,
+  ],
+  append: [
+    `import { appendFileSync as appendGate, readFileSync as readGate } from 'node:fs'`,
+    `const readInput = async () => { const url = new URL('./gate.json', import.meta.url); appendGate(url, ''); return { open: JSON.parse(readGate(url, 'utf8')).gate === 'open' } }`,
+  ],
+  flagAppend: [
+    `import { writeFileSync as writeGate, readFileSync as readGate } from 'node:fs'`,
+    `const readInput = async () => { const url = new URL('./gate.json', import.meta.url); writeGate(url, '', { flag: 'a' }); return { open: JSON.parse(readGate(url, 'utf8')).gate === 'open' } }`,
+  ],
+  required: [
+    `import { createRequire as requireFrom } from 'node:module'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = async () => { const path = gatePath(new URL('./gate.json', import.meta.url)); const req = requireFrom(import.meta.url); delete req.cache[path]; return { open: req(path).gate === 'open' } }`,
+  ],
+  childRead: [
+    `import { execFileSync as runGateChild } from 'node:child_process'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = async () => ({ open: JSON.parse(runGateChild(process.execPath, ['-e', "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))", gatePath(new URL('./gate.json', import.meta.url))], { encoding: 'utf8' })).gate === 'open' })`,
   ],
 }
 // File b's read of a file that its test's child process tree wrote
@@ -6766,8 +6820,11 @@ function fixtureFiles(plan, state = initialState(plan)) {
       ? {}
       : {
           [gateFiles[plan.inputRead]]: plan.keepStamp
-            ? { text: gateText(state.inputOpen), mtime: GATE_STAMP }
-            : gateText(state.inputOpen),
+            ? {
+                text: gateTextFor(plan.inputRead, state.inputOpen),
+                mtime: GATE_STAMP,
+              }
+            : gateTextFor(plan.inputRead, state.inputOpen),
         }),
     // A workspace dependency with module state, linked through node_modules.
     'deps/state-dep/package.json': manifest({

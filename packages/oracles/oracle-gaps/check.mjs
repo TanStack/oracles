@@ -531,10 +531,10 @@ export async function openSession(pkg, pause = async () => {}) {
     const at = reading.getStore()
     if (write && key.startsWith(`env:`)) wrote.add(key)
     const reads = at?.hook || at?.done ? hookReads : warmReads
-    if (at === undefined || at.discovery || key === at.module || reads.has(key))
-      return
-    if (write) wrote.add(key)
-    else if (!wrote.has(key)) {
+    if (at === undefined || at.discovery || key === at.module) return
+    // A read, or the read that an append makes of the text it adds to
+    // (133-3), is an input unless the session wrote the file first.
+    if (write !== true && !wrote.has(key) && !reads.has(key)) {
       const hash = key.startsWith(`env:`)
         ? reads === hookReads
           ? envHash(key.slice(4))
@@ -543,6 +543,9 @@ export async function openSession(pkg, pause = async () => {}) {
       reads.set(key, hash)
       if (reads === hookReads) hookLog.push([key, hash])
     }
+    // A write is the session's, even when the file was read before it in
+    // this check: it must still hold its text at the next check (`written`).
+    if (write) wrote.add(key)
   })
   // Runs `work` as a warm under `reading`.
   const warming = async (work) => {
@@ -722,7 +725,7 @@ export default async (env) => {
       return logHolds(id, Number(n)) >= Number(n) ? `held` : `changed`
     }
     if (path.startsWith(`shared:`)) return sharedHolds(path, index)
-    if (/^(dir|dirs|stat):/.test(path)) return inputHash(path)
+    if (/^(dir|dirs|stat|statx):/.test(path)) return inputHash(path)
     const text =
       globalThis.__oracleGapsServe[index]?.get(path) ??
       globalThis.__oracleGapsSchemata.get(path)

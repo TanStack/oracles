@@ -9,7 +9,9 @@
 // `not a file`, or `missing`), `dir:<path>` for a directory's listing,
 // hashed by its entries' names and kinds, or `dirs:<path>` for a recursive
 // one, `stat:<path>` for a test of whether a path exists and what it is,
-// hashed by that, `env:<name>` for a variable, hashed by its value, or `env:*` for the
+// hashed by that, `statx:<path>` for a path's metadata (its size, times,
+// identity, mode and kind, a directory's by its kind alone), `env:<name>`
+// for a variable, hashed by its value, or `env:*` for the
 // set of names, which code reads when it lists the environment. The harness (capture-setup.mjs) watches a test's reads in
 // its worker, and the session (check.mjs) watches what the config and its
 // plugins read in the CLI's process. Both files are copied beside the
@@ -31,9 +33,13 @@ const reads = [
 // The calls that test whether a file exists and what it is: an input by its
 // existence and kind (G42's stat family), not by its text, so that Vite's
 // resolution, which stats each module it imports, does not make every
-// module's text an input of every run.
-const stats = [
-  [fs, [`existsSync`, `statSync`]],
+// module's text an input of every run. `existsSync` tells nothing more.
+const stats = [[fs, [`existsSync`]]]
+// The calls that read a path's metadata: a stat's size or times change with
+// the text, so the result is an input by all of them (`statx:`), not by kind
+// alone (133-1). The callback form of `stat` is one too (133-6).
+const metadata = [
+  [fs, [`statSync`, `stat`]],
   [fs.promises, [`stat`]],
 ]
 // The calls that list a directory.
@@ -104,15 +110,46 @@ export const inputHash = (key) =>
     ? fileHash(key.slice(3))
     : key.startsWith(`stat:`)
       ? kindOf(key.slice(5))
-      : key.startsWith(`dirs:`)
-        ? listingHash(key.slice(5), true)
-        : listingHash(key.slice(4), false)
+      : key.startsWith(`statx:`)
+        ? metadataHash(key.slice(6))
+        : key.startsWith(`dirs:`)
+          ? listingHash(key.slice(5), true)
+          : listingHash(key.slice(4), false)
 
 /** A path's existence and kind now. */
 function kindOf(path) {
   try {
     const stat = original.statSync(path)
     return stat.isFile() ? `file` : stat.isDirectory() ? `directory` : `other`
+  } catch {
+    return `missing`
+  }
+}
+
+/**
+ * A path's metadata now: a file's size, times, identity, and mode, so that an
+ * edit that keeps the size, or a hand edit that keeps the time, is still a
+ * change (133-1). A directory's is its kind alone: its times move with every
+ * entry the runner itself writes beside the tests, and its entries are an
+ * input where a test lists them.
+ */
+function metadataHash(path) {
+  try {
+    const stat = original.statSync(path)
+    return stat.isFile()
+      ? sha1(
+          [
+            stat.size,
+            stat.mtimeMs,
+            stat.ctimeMs,
+            stat.ino,
+            stat.mode,
+            `file`,
+          ].join(`\0`),
+        )
+      : stat.isDirectory()
+        ? `directory`
+        : `other`
   } catch {
     return `missing`
   }
@@ -162,8 +199,20 @@ export function watchReads(record) {
   if (globalThis.__oracleGapsWatching) return
   globalThis.__oracleGapsWatching = true
   record = (key, write) => globalThis.__oracleGapsRecord(key, write)
-  const watched = (target, kind, options) => {
+  const watched = (target, kind, args, name) => {
     const write = kind === `write`
+    // A listing's options come first, a write's after its data.
+    const options = kind === `list` ? args[0] : args[1]
+    // An append reads the text it adds to before it writes, so that text is
+    // an input unless the copy wrote it first (133-3). An append is a call
+    // named `append...`, or a write with the flag `a`.
+    const appends =
+      write &&
+      (/append/i.test(name) ||
+        (typeof options === `object` &&
+          options !== null &&
+          String(options.flag ?? ``).startsWith(`a`)))
+    const mark = appends ? `append` : write
     let path
     try {
       if (target instanceof URL) path = resolve(fileURLToPath(target))
@@ -176,19 +225,21 @@ export function watchReads(record) {
     const prefix =
       kind === `stat`
         ? `stat`
-        : kind !== `list`
-          ? `fs`
-          : options?.recursive
-            ? `dirs`
-            : `dir`
-    record(`${prefix}:${posix(path)}`, write)
+        : kind === `statx`
+          ? `statx`
+          : kind !== `list`
+            ? `fs`
+            : options?.recursive
+              ? `dirs`
+              : `dir`
+    record(`${prefix}:${posix(path)}`, mark)
     // A written file is also known by its directory's real path, which a
     // later read through a link, or an import by its real URL, names.
     if (write)
       try {
         record(
           `fs:${posix(join(original.realpathSync(dirname(path)), basename(path)))}`,
-          write,
+          mark,
         )
       } catch {
         // No directory to write in: the write fails as it would.
@@ -197,6 +248,7 @@ export function watchReads(record) {
   for (const [calls, kind] of [
     [reads, `read`],
     [stats, `stat`],
+    [metadata, `statx`],
     [listings, `list`],
     [writes, `write`],
   ])
@@ -204,7 +256,7 @@ export function watchReads(record) {
       for (const name of names) {
         const call = owner[name]
         owner[name] = keepProperties(call, function (target, ...rest) {
-          watched(target, kind, rest[0])
+          watched(target, kind, rest, name)
           return call.call(this, target, ...rest)
         })
       }

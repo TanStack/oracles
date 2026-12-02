@@ -298,26 +298,50 @@ const childLog = join(
   `child-writes-${process.pid}-${threadId}-${(globalThis.__oracleGapsCopies = (globalThis.__oracleGapsCopies ?? 0) + 1)}.log`,
 )
 let childRead = 0
-/** Whether the copy or a process it started wrote the file `key` names. */
-function ownOutput(key) {
-  const file = key.replace(/^stat:/, `fs:`)
-  if (wrote.has(file)) return true
+/**
+ * Folds the log lines that the copy's process tree wrote since the last fold,
+ * in the order they were written (child-writes.mjs). A child's read of a file
+ * that the tree had not written is an input of the copy, with the hash the
+ * child took at that read; a child's write makes the file the tree's own
+ * output. A line still being written waits for the next fold (133-2).
+ */
+function foldChildren() {
   let text
   try {
     text = globalThis.__oracleGapsOriginalFs.readFileSync(childLog, `utf8`)
   } catch {
-    return false
+    return
   }
-  for (const line of text.slice(childRead).split(`\n`))
-    if (line !== ``) wrote.add(line)
-  childRead = text.length
-  return wrote.has(file)
+  const end = text.lastIndexOf(`\n`)
+  if (end < childRead) return
+  const reads = globalThis.__oracleGapsReads
+  for (const line of text.slice(childRead, end).split(`\n`)) {
+    if (line === ``) continue
+    const [op, key, hash] = JSON.parse(line)
+    if (op === `W`) wrote.add(key)
+    else if (!wrote.has(key) && !reads.has(key)) reads.set(key, hash)
+  }
+  childRead = end + 1
+}
+/**
+ * Whether the copy or a process it started wrote the file that `key` names:
+ * a stat of a file is a read of the file (`stat:` and `statx:`).
+ */
+function ownOutput(key) {
+  foldChildren()
+  return wrote.has(key.replace(/^(stat|statx):/, `fs:`))
 }
 watchReads((key, write) => {
   const reads = globalThis.__oracleGapsReads
-  if (write) wrote.add(key)
-  else if (!reads.has(key) && !wrote.has(key) && !ownOutput(key))
+  // A read, or the read that an append makes of the text it adds to (133-3),
+  // is an input unless the copy or its process tree wrote the file first.
+  if (write !== true && !reads.has(key) && !wrote.has(key) && !ownOutput(key))
     reads.set(key, key.startsWith(`env:`) ? null : inputHash(key))
+  if (write) {
+    // The child reads before this write come first, so they are inputs.
+    foldChildren()
+    wrote.add(key)
+  }
 })
 if (!globalThis.__oracleGapsChildren) {
   globalThis.__oracleGapsChildren = true
@@ -1156,6 +1180,8 @@ afterAll(() => {
   // module that its context serves from that file, which can differ from
   // the file's text (fourth review of #55, F-A2). A variable it read has no
   // hash here (`env:<name>`, null).
+  // The child processes' reads after the copy's last own read or write.
+  foldChildren()
   const readAt = Object.fromEntries(globalThis.__oracleGapsReads)
   appendClosingRow(
     `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
