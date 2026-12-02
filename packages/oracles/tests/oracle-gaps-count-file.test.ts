@@ -7,6 +7,7 @@
 // left `batch-4948-1.polls.4948.tmp` behind, and its hold never ended). A
 // raise appends to the one file and never replaces it.
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { closeSync, fstatSync, mkdtempSync, openSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +17,7 @@ import { countOf, raiseCount } from '../oracle-gaps/paths.mjs'
 const dirs: Array<string> = []
 afterEach(() => {
   for (const dir of dirs.splice(0))
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
 })
 const fresh = () => {
   const dir = mkdtempSync(join(tmpdir(), `gap-count-`))
@@ -32,6 +33,16 @@ describe(`a count that one process raises while another reads it`, () => {
       raiseCount(file)
       expect(countOf(file)).toBe(i)
     }
+  })
+
+  // Only a count that has no file yet is 0. Any other error is a broken
+  // hook, not a count of 0: a hold that read 0 for its first count would be
+  // released by polls it never waited for (v21.2 R57, a hold released by a
+  // count). Here the path runs through a regular file (ENOTDIR).
+  test(`an error other than a missing file is not a count of 0`, () => {
+    const file = fresh()
+    raiseCount(file)
+    expect(() => countOf(join(file, `inner`))).toThrow(/ENOTDIR/)
   })
 
   // The cause, on every platform: a raise that replaces the file (a rename
@@ -52,7 +63,10 @@ describe(`a count that one process raises while another reads it`, () => {
   })
 
   // The race itself, as the hold's and the sampler's readers make it: a
-  // second process opens the file every millisecond while this one raises.
+  // second process reads the file in a loop while this one raises it. The
+  // raises are paced by the reader's reads, a count, not by timers: each read
+  // the reader reports is answered by a raise, until 400 reads overlapped
+  // raises (a 1 ms timer waits a whole clock tick, about 15.6 ms, on win32).
   test(`a raise beside a process that reads the file in a loop does not throw`, async () => {
     const file = fresh()
     raiseCount(file)
@@ -60,20 +74,31 @@ describe(`a count that one process raises while another reads it`, () => {
       process.execPath,
       [
         `-e`,
-        `const fs = require('fs'); const read = () => { try { fs.readFileSync(process.argv[1]) } catch {} }; setInterval(read, 1); process.stdout.write('reading')`,
+        `const fs = require('fs'); const read = () => { try { fs.readFileSync(process.argv[1]) } catch {} process.stdout.write('.') }; setInterval(read, 1)`,
         file,
       ],
       { stdio: [`ignore`, `pipe`, `ignore`] },
     )
+    const exited = once(reader, `exit`)
     try {
-      await new Promise((resolve) => reader.stdout.once(`data`, resolve))
-      for (let i = 0; i < 400; i++) {
-        raiseCount(file)
-        await new Promise((resolve) => setTimeout(resolve, 1))
-      }
+      let reads = 0
+      let raises = 0
+      await new Promise<void>((resolve) => {
+        reader.stdout.on(`data`, (chunk: Buffer) => {
+          reads += chunk.length
+          if (raises >= 400) return
+          raiseCount(file)
+          raises += 1
+          if (raises === 400) resolve()
+        })
+      })
+      expect(reads).toBeGreaterThanOrEqual(400)
       expect(countOf(file)).toBe(401)
     } finally {
       reader.kill()
+      // The reader's handle on the file is closed once it has exited, so
+      // the directory can be removed on win32.
+      await exited
     }
-  })
+  }, 30_000)
 })

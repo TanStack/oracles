@@ -3955,15 +3955,19 @@ async function driver(plan, observe) {
     // `.reached`: every batch's hold is witnessed, not only the first one's.
     // A plan with two contexts must begin two batches, which run concurrently
     // (a shared marker name, or a hold only the first batch takes, fails it).
+    // A hold whose count file was replaced (`.replaced`, a rename onto it) or
+    // could not be read (`.unreadable`) is not reached either (#211).
     if (
       plan.tornRows &&
       (reached === 0 ||
         count(`.unreached`) > 0 ||
+        count(`.replaced`) > 0 ||
+        count(`.unreadable`) > 0 ||
         reached !== count(`.begun`) ||
         (plan.contexts > 1 && count(`.begun`) < 2))
     )
       throw new Error(
-        `the torn-row witness was not reached: ${reached} hold(s) completed, ${count(`.unreached`)} timed out, ${count(`.begun`)} batch(es) began (${holds.join(`, `)})`,
+        `the torn-row witness was not reached: ${reached} hold(s) completed, ${count(`.unreached`)} timed out, ${count(`.replaced`)} saw their count file replaced, ${count(`.unreadable`)} could not read it, ${count(`.begun`)} batch(es) began (${holds.join(`, `)})`,
       )
     const tornRead = reached > 0
     // How many units were computed or reused says how the result was

@@ -34,7 +34,7 @@ import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { threadId } from 'node:worker_threads'
 import { afterAll, beforeEach, chai, expect, inject, vi } from 'vitest'
-import { countOf, posix, raiseCount, writeWhole } from './paths.mjs'
+import { countIdOf, countOf, posix, raiseCount, writeWhole } from './paths.mjs'
 
 const run =
   inject(`oracleGaps`) ??
@@ -225,17 +225,32 @@ function appendClosingRow(row) {
   const half = row.length >> 1
   appendFileSync(state.capture, row.slice(0, half))
   // The watchdog raises the count by an append (raiseCount), so this read
-  // never blocks a raise (#211).
-  const counted = () => countOf(`${hold}.polls`)
-  const seen = counted()
+  // never blocks a raise (#211). The count keeps one file: a watchdog that
+  // rewrote it by a rename, which win32 refuses beside this read, marks the
+  // hold `replaced` on every platform, and a count this read cannot take marks
+  // it `unreadable`. Either fails the witness, as `unreached` does.
+  const polls = `${hold}.polls`
   const pause = new Int32Array(new SharedArrayBuffer(4))
-  // The bound only keeps a broken watchdog from holding the worker forever.
-  let waited = 0
-  while (counted() < seen + 2 && waited < 60_000) {
-    Atomics.wait(pause, 0, 0, 10)
-    waited += 10
+  let marker
+  try {
+    const seen = countOf(polls)
+    let id = countIdOf(polls)
+    // The bound only keeps a broken watchdog from holding the worker forever.
+    let waited = 0
+    while (marker === undefined && countOf(polls) < seen + 2) {
+      if (waited >= 60_000) marker = `unreached`
+      else {
+        Atomics.wait(pause, 0, 0, 10)
+        waited += 10
+        const now = countIdOf(polls)
+        if (id === undefined) id = now
+        else if (now !== id) marker = `replaced`
+      }
+    }
+    marker ??= `reached`
+  } catch {
+    marker = `unreadable`
   }
-  const marker = counted() >= seen + 2 ? `reached` : `unreached`
   writeWhole(`${hold}.${marker}`, ``)
   appendFileSync(state.capture, row.slice(half))
 }
