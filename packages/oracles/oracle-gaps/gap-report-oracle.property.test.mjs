@@ -3226,6 +3226,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             reported: daemon.reported === true,
             previousReported: priorDaemon?.reported,
           }
+    // The restart observation is recorded only where the restart law judges
+    // it: this check and its predecessor both reported. A refused check's
+    // daemon pid depends on when the previous daemon exits, so recording it
+    // makes the trace nondeterministic (law 9's determinism; S-3(a)).
+    const restartJudged =
+      restart !== undefined &&
+      restart.previousPid !== undefined &&
+      restart.reported &&
+      restart.previousReported
     for (const [i, run] of [daemon, ...others].entries()) {
       // A daemon's call: the daemon the driver killed during it, if any, or
       // the one that held its check until the CLI fell back, wrote the lines
@@ -3251,7 +3260,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         step: i === 0 ? step : `${step} (a second check at once)`,
         markerStored,
         unchangedComputed: i === 0 ? unchangedComputed : laterComputed,
-        restart: i === 0 ? restart : undefined,
+        restart: i === 0 && restartJudged ? restart : undefined,
         midrun:
           i === 0 && step === `midrun` && midrunChecks
             ? {
@@ -5891,7 +5900,12 @@ async function driver(plan, observe) {
         observe,
         states,
       )
-    for (const state of states) observe(`reach`, state)
+    // Reach is a set (the glossary's `reach`; the framework reads it as one),
+    // so its order carries no law. The insertion order of two states followed
+    // the daemon's timing: the two runs of one history recorded the same
+    // states in another order (CI 46958617422, observation 59, "reused
+    // evidence" and "edit helper changed the cold result"). Record them sorted.
+    for (const state of [...states].sort()) observe(`reach`, state)
   } finally {
     if (copy) rmSync(copy, { recursive: true, force: true })
     rmSync(`${dir}.samples`, { recursive: true, force: true })
@@ -5980,6 +5994,21 @@ function incrementalCheck(observations, expected, plan) {
     // where the restart rule owes a restart (model: restartOwed). A surviving
     // restart and a missing one both fail, and so does a restart at an
     // unchanged recheck.
+    // A recorded pid that no pair of reported checks judges is a timing value:
+    // the trace must not carry it (the driver records it only where judged).
+    if (
+      value.restart !== undefined &&
+      !(
+        value.restart.previousPid !== undefined &&
+        value.restart.reported &&
+        value.restart.previousReported
+      )
+    )
+      return violation(
+        `incremental`,
+        `the check through the daemon at ${step} recorded its daemon's pid, though it or its predecessor did not report: no law judges that pid, and it depends on timing`,
+        `restart iff a tracked input changed`,
+      )
     if (
       value.restart?.previousPid !== undefined &&
       value.restart.reported &&
