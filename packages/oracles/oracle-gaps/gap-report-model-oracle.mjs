@@ -545,8 +545,9 @@ const testCase = fc.record({
   cleanupThrows: fc.constantFrom(false, false, false, true),
   // A test may be a property of @fast-check/vitest (`test.prop`), which
   // runs the suite's `afterEach` and `beforeEach` hooks between its runs.
-  // It judges only in runs whose generated `n` is positive, so its last
-  // run, a shrink to 0, passes: the test fails by an earlier run.
+  // It judges only in runs whose generated `n` is positive. A run that fails
+  // makes fast-check shrink: each failing shrink run calls and loops again
+  // (`runsOfTests`), and the last, a shrink to 0, passes.
   asProp: fc.constantFrom(false, false, false, true),
   // A test may run a second campaign, on its own route and input, as an
   // oracle's second property does.
@@ -5052,12 +5053,41 @@ const inertFlaky = (run) => ({
 // run whose `n` is positive judges and loops, and the others do the call
 // alone. The sequence is computed by fast-check itself, with the emitter's
 // parameters. It matches the wrapper's first runs (@fast-check/vitest's
-// `test.prop` under seed 1, checked 2026-11-23: runs 8 10 0 1 3 ... both ways).
+// `test.prop` under seed 1, checked 2026-11-23: runs 8 10 0 1 3 ... both ways)
+// and its shrinks (checked 2026-12-02: a failure at every positive `n` runs
+// 8 0 4 2 1 0 both ways). `propertyNs` are the runs of a property that passes;
+// `runProperty` gives a failing one its shrinks too.
 const PROPERTY = { min: 0, max: 10, numRuns: 20, seed: 1 }
-const propertyNs = fc.sample(
-  fc.integer({ min: PROPERTY.min, max: PROPERTY.max }),
-  { seed: PROPERTY.seed, numRuns: PROPERTY.numRuns },
-)
+const propertyArbitrary = fc.integer({ min: PROPERTY.min, max: PROPERTY.max })
+const propertyNs = fc.sample(propertyArbitrary, {
+  seed: PROPERTY.seed,
+  numRuns: PROPERTY.numRuns,
+})
+// The property's runs in fast-check's order: `run(n)` runs one and says
+// whether it failed. Each of `propertyNs` runs until one fails; then the
+// runner shrinks, as fast-check's does: it tries the arbitrary's shrink
+// candidates of the current counterexample in order, and the first that fails
+// becomes the next, until none fails. The order equals fc.check's for every
+// failure predicate on 0 to 10 (all 2,048, checked 2026-12-02).
+const runProperty = (run) => {
+  for (const n of propertyNs) {
+    if (!run(n)) continue
+    let current = new fc.Value(n, undefined)
+    while (current !== undefined) {
+      let next
+      for (const candidate of propertyArbitrary.shrink(
+        current.value,
+        current.context,
+      ))
+        if (run(candidate.value)) {
+          next = candidate
+          break
+        }
+      current = next
+    }
+    return
+  }
+}
 const propertyRunsOf = (t) => (t.asProp ? propertyNs : [undefined])
 function runsOf(plan, tests, sites, active) {
   return runsOfTests(plan, tests, sites, active).map((run) =>
@@ -5094,7 +5124,10 @@ function runsOfTests(plan, tests, sites, active) {
     // A heavy test (`heavy`) calls its function HEAVY_CALLS more times before
     // each campaign's own call, in every run.
     const extra = heavyIn(t) ? t.heavy : 0
-    for (const n of propertyRunsOf(t)) {
+    // One run of the test: the property's run `n`, or the test's only run. It
+    // gives the test's result where the run ends the copy (a cut) or fails (a
+    // crash, or a verdict that throws), and nothing where the run passes.
+    const runOnce = (n, shrinking) => {
       for (const part of partsOf(t)) {
         const base = interpret(plan, t.fn, part.input, sites)
         const mutated = interpret(plan, t.fn, part.input, sites, active)
@@ -5107,8 +5140,10 @@ function runsOfTests(plan, tests, sites, active) {
         // many more times, so its work is the call's work once per call. The
         // production call comes before that loop in the test (`prod`), so a
         // cut in the loop follows the production call's work and its events.
+        // A shrink run is the mutant's alone: the unmutated property passes and
+        // never shrinks, so its work counts under the mutant only.
         if (!t.judgesShared) {
-          before += base.work * (1 + extra)
+          if (!shrinking) before += base.work * (1 + extra)
           after += mutated.work * (1 + extra)
         }
         const prod = after
@@ -5260,6 +5295,34 @@ function runsOfTests(plan, tests, sites, active) {
         }
         if (changed && waitsIn(plan, t)) waited = true
       }
+      return undefined
+    }
+    // A property test (`asProp`) runs as fast-check runs it, under the
+    // emitter's arbitrary and parameters: once per run until a run fails, then
+    // once per shrink candidate until no smaller candidate fails (with seed 1
+    // and a failure at every positive `n`: 8, then 0, 4, 2, 1, 0). Each failing
+    // shrink run calls production and loops where its output differs, as the
+    // first failing run did, so its calls count toward the test's call budget,
+    // and a spin row can come after the verdict the first failing run recorded
+    // (C 2026-11-24, "A verdict before a cut still kills": the work of "fast-check
+    // shrinking after the failure"). A run that cuts the copy ends the test.
+    if (!t.asProp) {
+      const ended = runOnce(undefined, false)
+      if (ended !== undefined) return ended
+    } else {
+      let failed
+      let cut
+      runProperty((n) => {
+        if (cut !== undefined) return false
+        const ended = runOnce(n, failed !== undefined)
+        if (ended === undefined) return false
+        if (ended.hang) cut = ended
+        else failed ??= ended
+        return ended.hang !== true
+      })
+      if (cut !== undefined) return cut
+      // The failing run's result, with the work of every run after it.
+      if (failed !== undefined) return { ...failed, work: after }
     }
     // A test that passed: its route is the last one it registered, and
     // its work is judged against the bound it declared. The work law

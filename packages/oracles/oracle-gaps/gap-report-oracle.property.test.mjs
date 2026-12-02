@@ -5464,6 +5464,30 @@ async function driver(plan, observe) {
         )
       )
         states.add(`a property test's later run spins into bounded work`)
+      // A property test whose verdict throws, so fast-check shrinks it: each
+      // failing shrink run loops again, and the copy passes the call budget
+      // after the first failing run's verdict. Both survive the cut (M
+      // 2026-12-02): bounded work beside the test's own law, which only a
+      // verdict before the spin row adds (seed 1707861369).
+      if (
+        plan.history.tests.some(
+          (t) =>
+            t.asProp &&
+            t.judges &&
+            t.judgeBy === `verdict` &&
+            t.registered === false &&
+            t.loops > 0,
+        ) &&
+        cli.mutants.some(
+          (x) =>
+            x.outcome === `unregistered-kill` &&
+            x.laws?.includes(`bounded work`) &&
+            x.laws.includes(`L`),
+        )
+      )
+        states.add(
+          `a property test's shrink runs pass the call budget after its verdict`,
+        )
       // The same later spin after a soft assertion's verdict in an earlier
       // run: the verdict came before the cut, so it kills (C 2026-11-24).
       if (
@@ -8255,6 +8279,8 @@ const diffBaseStates = [
   `a run with --diff-base and --only`,
 ]
 const required = [
+  // Only its own constructed history (seed 1707861369's shape).
+  `a property test's shrink runs pass the call budget after its verdict`,
   // Only its own constructed history (M 2026-12-02).
   `an unregistered verdict before a later copy's count cut survives it`,
   // Reached only by its own constructed history (see there): a judging test's
@@ -8724,6 +8750,8 @@ const everyStops = [`a run whose process aborted`]
 // `every outcome class` gives its generated tests input 1, which declares
 // none.
 const constructedOnly = [
+  // Only its own constructed history (seed 1707861369's shape).
+  `a property test's shrink runs pass the call budget after its verdict`,
   // Only its own constructed history (M 2026-12-02).
   `an unregistered verdict before a later copy's count cut survives it`,
   // Only its own constructed history pins a kill in owner a beside a
@@ -15423,6 +15451,47 @@ oracleProperty({
           ]),
           // Pinned: a drawn `heavy` adds calls to every run and moves the budget.
           heavy: 0,
+        }),
+      },
+      // Appended at the end of the list (seed 1707861369). An unregistered
+      // property test fails at its first run (n = 8) and records its verdict
+      // after 20,001 calls, under the 100,000-call budget. fast-check then
+      // shrinks it (0, 4, 2, 1, 0), and each failing shrink run loops again, so
+      // the copy passes the budget in the second failing run and is cut there,
+      // before the later fixed-seed test kills. The verdict was observed before
+      // the cut, so both survive (M 2026-12-02): an unregistered kill by its law
+      // and bounded work, a gap. A model that stops the property at its first
+      // failing run lets the later test run and says killed.
+      {
+        name: `a property test's shrink runs pass the call budget after its verdict`,
+        enters: [
+          `a property test's shrink runs pass the call budget after its verdict`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `enumerated`, 7, {
+                registered: false,
+                asProp: true,
+                loops: 20_000,
+              }),
+              fn: 0,
+            },
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+          ]),
+          // Pinned: each adds calls or a test to file a's copy, or moves its
+          // budget or its cut.
+          heavy: 0,
+          failingLaw: `none`,
+          failingLawSpins: false,
+          failingLawHangs: false,
+          spinData: false,
+          spinThrows: false,
+          pair: false,
+          diffBase: `none`,
+          hangMs: null,
+          slowStart: false,
+          consoleOutput: false,
         }),
       },
     ]),

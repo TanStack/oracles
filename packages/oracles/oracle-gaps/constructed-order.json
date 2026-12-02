@@ -161,6 +161,7 @@
     "an authored mutant's failing-law no-progress cut blocks it",
     "an authored mutant's failing-law spin cut blocks it",
     "a behavioral kill decides before a later owner's copy passes the work budget",
-    "an unregistered soft verdict before a later calibration spin survives the cut"
+    "an unregistered soft verdict before a later calibration spin survives the cut",
+    "a property test's shrink runs pass the call budget after its verdict"
   ]
 }
