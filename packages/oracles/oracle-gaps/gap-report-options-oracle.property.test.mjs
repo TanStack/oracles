@@ -44,7 +44,7 @@ import { Refusal } from './ending.mjs'
 
 // The host's available-core count is controlled, including below the cap.
 // The real-host probe is retained separately; no scheduler or timers are mocked.
-const host = vi.hoisted(() => ({ cores: 2 }))
+const host = vi.hoisted(() => ({ cores: 2, commit: '1'.repeat(40) }))
 vi.mock('node:os', async (load) => ({
   ...(await load()),
   availableParallelism: () => host.cores,
@@ -53,13 +53,23 @@ vi.mock('node:os', async (load) => ({
 const numeric = [
   ['contexts', 'contexts', 2],
   ['sample', 'sample', undefined],
-  ['test-timeout', 'testTimeout', 15000],
-  ['hang-limit', 'hangLimit', 10000],
-  ['first-limit', 'firstLimit', 2000],
-  ['mutant-limit', 'mutantLimit', 30000],
+  ['test-timeout', 'testTimeout', 65000],
+  ['hang-limit', 'hangLimit', 60000],
+  ['first-limit', 'retiredFirstLimit', false],
+  ['mutant-limit', 'retiredMutantLimit', false],
 ]
+
+// Git supplies the resolved commit. Control that collaborator in this option
+// law so generated settings do not launch a process for every history. The
+// static CLI oracle and the integration receipt exercise real Git resolution.
+vi.mock('node:child_process', async (load) => ({
+  ...(await load()),
+  spawnSync: () => ({ status: 0, stdout: `${host.commit}\n` }),
+}))
+
 const optional = (arbitrary) => fc.option(arbitrary, { nil: undefined })
 const settings = fc.record({
+  commit: fc.constant(host.commit),
   cores: fc.integer({ min: 1, max: 20 }),
   values: fc.tuple(
     ...numeric.map(() => optional(fc.integer({ min: 1, max: 40 }))),
@@ -138,14 +148,16 @@ function expectedSettings(h) {
     ...Object.fromEntries(
       numeric.map(([, field, fallback], i) => [
         field,
-        h.values[i] ??
-          (field === 'contexts'
-            ? Math.min(16, Math.max(2, h.cores - 2))
-            : fallback),
+        field === 'retiredFirstLimit' || field === 'retiredMutantLimit'
+          ? h.values[i] !== undefined
+          : (h.values[i] ??
+            (field === 'contexts'
+              ? Math.min(16, Math.max(2, h.cores - 2))
+              : fallback)),
       ]),
     ),
     seed: h.seedValue === undefined ? undefined : String(h.seedValue),
-    diffBase: h.diff ? 'main~1' : undefined,
+    diffBase: h.diff ? { rev: 'HEAD', commit: h.commit } : undefined,
     pool: h.pool ?? 'threads',
     hasConfig: h.config,
     hasMutants: h.mutants,
@@ -182,7 +194,7 @@ function settingsDriver(h, observe) {
       ...(h.prefix === undefined ? [] : add('env-prefix', h.prefix)),
       ...(h.seedValue === undefined ? [] : add('seed', h.seedValue)),
       ...(h.pool === undefined ? [] : add('pool', h.pool)),
-      ...(h.diff ? add('diff-base', 'main~1') : []),
+      ...(h.diff ? add('diff-base', 'HEAD') : []),
       ...(h.config ? add('config', './vitest.config.mjs') : []),
       ...(h.mutants ? add('mutants', join(pkg, 'authored')) : []),
       ...(h.out ? add('out', join(root, 'chosen')) : []),
@@ -365,7 +377,7 @@ oracleProperty({
     authority:
       'Existing CLI argument contract in args.mjs usage and option documentation, and oracle-gaps.report-static; strengthening requested by Kyle Mathews, 2026-12-01.',
     limits:
-      'The bounded setting grammar above; source collection and selector membership have separate laws; native discovery is supplied an empty dependency tree here.',
+      'The bounded setting grammar above; source collection and selector membership have separate laws; native discovery is supplied an empty dependency tree here. Git supplies a controlled successful resolution here; the static CLI oracle and the integration receipt cover real Git resolution.',
   },
   histories: historyOptions,
   timeout: 2000,
