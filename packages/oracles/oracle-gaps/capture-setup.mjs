@@ -24,7 +24,14 @@
 // In a mutant run, fast-check stops a property at its first failure instead
 // of shrinking it: a kill needs one failing history, not the smallest one.
 import { createHash } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from 'node:fs'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -306,22 +313,33 @@ let childRead = 0
  * output. A line still being written waits for the next fold (133-2).
  */
 function foldChildren() {
+  // Only the bytes after the last fold (`childRead`), so a check's folds cost
+  // what the tree wrote since the last one, not the whole log (review of #133,
+  // 133-15).
   let text
+  let fd
   try {
-    text = globalThis.__oracleGapsOriginalFs.readFileSync(childLog, `utf8`)
+    fd = openSync(childLog, `r`)
+    const size = fstatSync(fd).size
+    if (size <= childRead) return
+    const chunk = Buffer.alloc(size - childRead)
+    readSync(fd, chunk, 0, chunk.length, childRead)
+    text = chunk.toString(`utf8`)
   } catch {
     return
+  } finally {
+    if (fd !== undefined) closeSync(fd)
   }
   const end = text.lastIndexOf(`\n`)
-  if (end < childRead) return
+  if (end < 0) return
   const reads = globalThis.__oracleGapsReads
-  for (const line of text.slice(childRead, end).split(`\n`)) {
+  for (const line of text.slice(0, end).split(`\n`)) {
     if (line === ``) continue
     const [op, key, hash] = JSON.parse(line)
     if (op === `W`) wrote.add(key)
     else if (!wrote.has(key) && !reads.has(key)) reads.set(key, hash)
   }
-  childRead = end + 1
+  childRead += Buffer.byteLength(text.slice(0, end + 1))
 }
 /**
  * Whether the copy or a process it started wrote the file that `key` names:
