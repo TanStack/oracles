@@ -519,7 +519,15 @@ async function serve(pkg) {
             beat,
             () => connection.destroyed,
           )
-          await store.flush()
+          // The store is a cache: a flush that fails (a full disk) loses
+          // nothing the check reported, so the reply stands, and the units
+          // stay marked for the next flush. The daemon's own log has the
+          // cause.
+          await store.flush().catch((error) => {
+            console.error(
+              `oracle-gaps: note the evidence store did not write this check's evidence: ${error?.message ?? error}`,
+            )
+          })
           // The test-only hold of a done check's reply (`pauseAt`).
           await pauseAt(`daemon-reply`)
         } catch (error) {
@@ -549,7 +557,13 @@ async function serve(pkg) {
     closing = true
     clearInterval(watch)
     await session?.close()
-    await store?.close()
+    // A store that cannot write its last check (a full disk) is no reason to
+    // keep the lock: the next daemon starts cold.
+    await store?.close().catch((error) => {
+      console.error(
+        `oracle-gaps: note the evidence store did not close: ${error?.message ?? error}`,
+      )
+    })
     if (readText(lock) === token) {
       removeSocket(socket)
       server.close()

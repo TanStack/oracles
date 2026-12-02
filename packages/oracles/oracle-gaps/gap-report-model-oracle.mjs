@@ -685,6 +685,16 @@ const edits = [
 // `laterSteps` (the generator rule: new draws go last).
 const laterEdits = [`fsData`, `midrun`]
 const earlierEdits = edits.filter((edit) => !laterEdits.includes(edit))
+// The faults that strike the daemon's state between checks, added after the
+// later edits were drawn, so a history takes them after its later steps
+// (`laterStepsOf`; the generator rule again). `corruptStore` overwrites the
+// daemon's evidence store (its database, write-ahead log and shared memory,
+// or its unit files) while the daemon holds it open: the store is a cache,
+// so the next check reports what a cold run reports and the store starts
+// over (law 9; review of #314, F1).
+const faults = [`corruptStore`]
+// A history's no faults, one value, as `NO_LATER_STEPS`.
+const NO_FAULTS = Object.freeze([])
 // A history's no later edits, one value, so `histories` can take it back
 // (fc.constant takes back only its own reference).
 const NO_LATER_STEPS = Object.freeze([])
@@ -695,7 +705,7 @@ const NO_STOPS = Object.freeze([])
 // witness module that has steps.
 const laterStepsOf = (history) =>
   history.witness === false && history.steps != null
-    ? (history.laterSteps ?? [])
+    ? [...(history.laterSteps ?? []), ...(history.faults ?? [])]
     : []
 // The steps that act on the daemon and change no file.
 const daemonEvents = new Set([
@@ -709,6 +719,7 @@ const daemonEvents = new Set([
   `otherInstall`,
   `cleanState`,
   `recheck`,
+  `corruptStore`,
 ])
 const drawn = fc.record({
   functions: fc.array(fc.array(statement, { minLength: 1, maxLength: 5 }), {
@@ -1270,43 +1281,6 @@ const drawn = fc.record({
     }),
     { maxLength: 8 },
   ),
-  // The history's backstop (`--hang-limit`), drawn (M, 2026-11-16, "Randomness
-  // wins"): null is the full limit, and a longer one moves no copy into the
-  // backstop band. The constructed backstop of 2 s is taken back as null.
-  hangMs: fc.constantFrom(null, null, null, 40_000),
-  // Whether each of the history's own tests calls its function HEAVY_CALLS
-  // more times before each campaign's call (`heavy`; `resolve` gives it to
-  // each test of `tests`, never to the witness module's), so that its
-  // unmutated work passes CALL_FLOOR and its copies' call budget is its own
-  // hundred times (G6, under M "Count-only kills", 2026-11-16). Drawn, rarely
-  // (M, 2026-11-16, "Randomness wins"), and appended last (C-6), so every
-  // earlier field keeps its draws. A constructed history whose work budget
-  // decides its state sets it to 0.
-  heavy: fc.constantFrom(
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    HEAVY_CALLS,
-  ),
-  // Whether the history owns a pair of oracle files, p and q, whose copies of
-  // the pair witness (`w_hangpair`) run in sorted owner order, where the
-  // runner's contexts may join them in another order (the join order is
-  // `passOf`'s, check.mjs `runAcross`). Drawn, and appended last (Randomness
-  // wins, 2026-11-16), so every earlier field keeps its draws. A constructed
-  // history sets it for its witness.
-  pair: fc.constantFrom(false, false, false, false, true),
   // The oracle files that hold a law that fails with no mutant active
   // (`FAILING_LAW`), beside the plan's tests: file a, file b, both, or
   // neither. A failing law judges nothing, and its file's passing tests
@@ -1346,6 +1320,80 @@ const drawn = fc.record({
   // a gap (the maintainer's decision "An excluded test still runs",
   // 2026-11-23). Drawn last (the generator rule).
   failingLawSpins: fc.boolean(),
+  // The faults that strike the daemon's state between checks (`faults`),
+  // which a history takes after its later steps. Most histories take none.
+  // Drawn, as every new field that changes what runs (randomness wins,
+  // 2026-11-16; v21.2 R54): the earlier fields keep their draws. Drawn before
+  // the two fields below, which came to main after it.
+  faults: fc.oneof(
+    { weight: 9, arbitrary: fc.constant(NO_FAULTS) },
+    {
+      weight: 1,
+      arbitrary: fc.array(fc.constantFrom(...faults), {
+        minLength: 1,
+        maxLength: 1,
+      }),
+    },
+  ),
+  // A run with `--diff-base` against a commit of the package's sources in
+  // which some lines differ (law 16, `diffBaseOf`): none, or every `stride`-th
+  // line that occurs once in its file, with the source under test also left
+  // out of the commit and of git's index when `untracked`. It costs a run of
+  // its own, so most histories take none. Drawn after `faults` (the generator
+  // rule: a field goes after every field that was on main before it).
+  diffBase: fc.oneof(
+    { weight: 7, arbitrary: fc.constant(`none`) },
+    {
+      weight: 1,
+      arbitrary: fc.record({
+        stride: fc.integer({ min: 1, max: 3 }),
+        untracked: fc.boolean(),
+      }),
+    },
+  ),
+  // Whether an `apply` authored mutant's find is two lines: the line before
+  // a push, which occurs more than once in the source, and the push's own
+  // line. Law 16 judges such a mutant on a changed line when any of its
+  // lines changed. Where no such push exists, the find stays one line.
+  // Drawn last (the generator rule).
+  authoredSpan: fc.boolean(),
+  // The history's backstop (`--hang-limit`), drawn (M, 2026-11-16, "Randomness
+  // wins"): null is the full limit, and a longer one moves no copy into the
+  // backstop band. The constructed backstop of 2 s is taken back as null.
+  hangMs: fc.constantFrom(null, null, null, 40_000),
+  // Whether each of the history's own tests calls its function HEAVY_CALLS
+  // more times before each campaign's call (`heavy`; `resolve` gives it to
+  // each test of `tests`, never to the witness module's), so that its
+  // unmutated work passes CALL_FLOOR and its copies' call budget is its own
+  // hundred times (G6, under M "Count-only kills", 2026-11-16). Drawn, rarely
+  // (M, 2026-11-16, "Randomness wins"), and appended last (C-6), so every
+  // earlier field keeps its draws. A constructed history whose work budget
+  // decides its state sets it to 0.
+  heavy: fc.constantFrom(
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    HEAVY_CALLS,
+  ),
+  // Whether the history owns a pair of oracle files, p and q, whose copies of
+  // the pair witness (`w_hangpair`) run in sorted owner order, where the
+  // runner's contexts may join them in another order (the join order is
+  // `passOf`'s, check.mjs `runAcross`). Drawn, and appended last (Randomness
+  // wins, 2026-11-16), so every earlier field keeps its draws. A constructed
+  // history sets it for its witness.
+  pair: fc.constantFrom(false, false, false, false, true),
   // Whether a failing law that calls production once hangs where its output
   // differs, with no timer, so its copy is idle and cut as no progress
   // (`failingLawHangs`, constructed only: a constant, so no draw moves). The
@@ -1523,6 +1571,12 @@ const histories = drawn.map(
           ? drawnValue.heavy
           : 0,
         tests: tests.map(takenBack),
+        // A constructed history that names no `diffBase` or `authoredSpan` is
+        // read as the drawn constant, as `faults` is (main's fields, which the
+        // constructed histories of #99 do not set). The constant is not in
+        // `constructedNeutral`: a constructed diff base is a value the draw holds.
+        diffBase: drawnValue.diffBase ?? `none`,
+        authoredSpan: drawnValue.authoredSpan ?? false,
       })
     // Take-back into the drawn language: a disarmed pause (pauseEngages false,
     // only the constructed history sets it) comes back as engaged, and a
@@ -1537,23 +1591,32 @@ const histories = drawn.map(
     const steps = plainSteps(plain.steps)
     // A constructed test's fields come back as drawn ones (`takenBack`): a
     // constructed slow test (a wait where the output differs, seconds of real
-    // time) is read as the drawn one, which never waits. A half of the
-    // witness module (captureHalves, constructed only) comes back as the
-    // whole module, which the arbitrary draws.
-    const taken = {
-      ...(Object.hasOwn(captureHalves, plain.witness)
-        ? { ...reset, witness: `capture` }
-        : reset),
-      stopRuns,
-      steps,
-    }
+    // time) is read as the drawn one, which never waits. A half of the witness
+    // module (captureHalves, constructed only) comes back as the whole module,
+    // which the arbitrary draws.
+    const whole = Object.hasOwn(captureHalves, plain.witness)
+      ? { ...reset, witness: `capture` }
+      : reset
+    const taken = { ...whole, stopRuns, steps }
+    // A constructed history may hold a later edit or a fault among its
+    // steps, which the steps grammar cannot draw: each moves to its own
+    // field. One that names no faults is read as the drawn constant.
+    const struck = (steps ?? []).filter((step) => faults.includes(step))
+    const faulted =
+      struck.length > 0
+        ? { ...taken, faults: struck }
+        : taken.faults === undefined
+          ? { ...taken, faults: NO_FAULTS }
+          : taken
     const later = (steps ?? []).filter((step) => laterEdits.includes(step))
-    if (later.length === 0) return taken
-    const earlier = steps.filter((step) => !laterEdits.includes(step))
+    const remaining = (steps ?? []).filter(
+      (step) => !laterEdits.includes(step) && !faults.includes(step),
+    )
+    if (later.length === 0 && struck.length === 0) return faulted
     return {
-      ...taken,
-      steps: earlier.length > 0 ? earlier : null,
-      laterSteps: later,
+      ...faulted,
+      steps: remaining.length > 0 ? remaining : null,
+      ...(later.length > 0 ? { laterSteps: later } : {}),
     }
   },
 )
@@ -3665,21 +3728,61 @@ function resolveHistory(history) {
         .filter((stmt) => [`push`, `if`, `mixed`, `elseIf`].includes(stmt.kind))
         .map((stmt) => ({ fn: fn.id, stmt })),
     )
+  // A span edit (law 16): a push whose line is unique and follows a line that
+  // is also unique, where the commit of `diffBaseOf` replaces the push's line
+  // and not the line before it. Its find is the two lines, so only the span
+  // rule (any line from the first to the last) marks it changed; the start-line
+  // rule does not. Undefined when no such push exists in the source.
+  const spanTarget = (stmt) => {
+    const lines = source.split(`\n`)
+    const once = lines.flatMap((line, i) =>
+      lines.indexOf(line) === lines.lastIndexOf(line) ? [i] : [],
+    )
+    const diffBase = history.diffBase
+    const replaced =
+      typeof diffBase === `object` && !diffBase.untracked
+        ? once.filter((_, k) => k % diffBase.stride === 0)
+        : []
+    for (let k = 0; k < pushes.length; k += 1) {
+      const candidate = pushes[(stmt + k) % pushes.length]
+      const at = source.indexOf(pushText(candidate.stmt))
+      const idx = source.slice(0, at).split(`\n`).length - 1
+      if (idx === 0 || !once.includes(idx) || !once.includes(idx - 1)) continue
+      if (replaced.includes(idx) && !replaced.includes(idx - 1))
+        return {
+          target: candidate,
+          prev: lines[idx - 1],
+          push: lines[idx],
+          indent: lines[idx].slice(
+            0,
+            lines[idx].length - lines[idx].trimStart().length,
+          ),
+        }
+    }
+    return undefined
+  }
   const authoredFrom = (spec, id) => {
-    const target = pushes[spec.stmt % pushes.length]
+    const span =
+      history.authoredSpan === true && spec.kind === `apply`
+        ? spanTarget(spec.stmt)
+        : undefined
+    const target = span?.target ?? pushes[spec.stmt % pushes.length]
     const find =
       spec.kind === `stale`
         ? `out.push('nope');`
         : spec.kind === `ambiguous`
           ? `out.push(`
-          : pushText(target.stmt)
+          : span
+            ? `${span.prev}\n${span.push}`
+            : pushText(target.stmt)
     return {
       id,
       fn: target.fn,
       label: target.stmt.label,
       find,
-      replace:
-        spec.kind === `apply`
+      replace: span
+        ? `${span.prev}\n${span.push.replace(pushText(target.stmt), pushText(target.stmt).replace(`s${target.stmt.label}`, `s${target.stmt.label}!`))}`
+        : spec.kind === `apply`
           ? pushText(target.stmt).replace(
               `s${target.stmt.label}`,
               `s${target.stmt.label}!`,
@@ -3687,6 +3790,10 @@ function resolveHistory(history) {
           : `out.push('x');`,
       applies: source.split(find).length - 1 === 1,
       line: source.slice(0, source.indexOf(find)).split(`\n`).length,
+      endLine:
+        source.slice(0, source.indexOf(find)).split(`\n`).length +
+        find.split(`\n`).length -
+        1,
       kind: spec.kind,
     }
   }
@@ -3821,6 +3928,13 @@ function resolveHistory(history) {
     spawnOnStart: history.spawnOnStart === true,
     psMissing: history.psMissing === true,
     onlyRun: history.onlyRun === true,
+    // A run with `--diff-base` (law 16), in a history without the witness
+    // module, whose runs cost minutes: none in a history filed before the
+    // field existed.
+    diffBase:
+      history.witness === false && typeof history.diffBase === `object`
+        ? history.diffBase
+        : null,
     pragma: history.pragma === true,
     cliPath: history.cliPath ?? `plain`,
     concurrentStart: history.concurrentStart === true,
@@ -4229,7 +4343,8 @@ function sitesOf(plan) {
           call(stmt.line + 2)
         }
         if (stmt.variant === `outer`) {
-          at(stmt.line, `delete-call`, whole)
+          // The IIFE spans three lines; its span ends at the closing line (law 16).
+          at(stmt.line, `delete-call`, whole, { endLine: stmt.line + 2 })
           call(stmt.line + 1)
         }
       }
@@ -6175,6 +6290,7 @@ function model(plan) {
       function: site.function,
       fnId: site.fnId,
       line: site.line,
+      endLine: site.endLine ?? site.line,
       operator: site.operator,
       ordinal: site.ordinal,
       probe: site.probe,
@@ -6213,6 +6329,7 @@ function model(plan) {
               judgedKind(ownerTests(a.fn), { authored: a.label }, options),
             ),
       line: a.applies ? a.line : undefined,
+      endLine: a.applies ? a.endLine : undefined,
       cause:
         a.applies && owners(a.fn).size > 0
           ? detailOf(ownerTests(a.fn), { authored: a.label }, options).cause
@@ -6247,6 +6364,28 @@ function model(plan) {
         ? `threads`
         : `forks`,
     mutants,
+    // Law 16: the keys of the mutants on lines changed since the commit that
+    // `--diff-base` names, operator and authored, by each mutant's line. An
+    // authored mutant that does not apply has no line, and is not among them.
+    changedKeys:
+      plan.diffBase &&
+      ((changed) =>
+        [...mutants, ...authoredAll.map((a) => ({ ...a, source: SOURCE }))]
+          .filter(
+            (m) =>
+              m.line !== undefined &&
+              changed[m.source].some(
+                (line) => line >= m.line && line <= m.endLine,
+              ),
+          )
+          .map((m) => m.key)
+          .sort())(diffBaseOf(plan, fixtureFiles(plan)).changed),
+    // Law 16: the authored mutants that do not apply, which a run with
+    // `--diff-base` reports on every run (they have no line to judge).
+    diffReported: authoredAll
+      .filter((a) => a.kind === `does-not-apply`)
+      .map((a) => a.key)
+      .sort(),
     authored,
     authoredAll,
     authoredLine: authoredAll[0]?.line,
@@ -7202,6 +7341,39 @@ const fixturePathOf = (plan, path) =>
     ? `${linkedTests}/${path.slice(`tests/`.length)}`
     : path
 
+/**
+ * Law 16's commit, and the lines of each source that differ from it. The
+ * commit holds each source as the fixture writes it (`files`), except that
+ * every `stride`-th line whose text occurs once in its file holds a comment
+ * of its own instead. Such a line matches no line of the other text, and
+ * every other line matches its counterpart, so the lines changed since the
+ * commit are exactly those, whatever diff finds them. With `untracked`, the
+ * commit and git's index lack the source under test, so every line of it is
+ * changed. `base` maps each committed source to its text there.
+ */
+function diffBaseOf(plan, files) {
+  const base = {}
+  const changed = {}
+  for (const source of plan.sources) {
+    const lines = files[source].split(`\n`)
+    if (plan.diffBase.untracked && source === SOURCE) {
+      changed[source] = lines.map((_, i) => i + 1)
+      continue
+    }
+    const once = lines.flatMap((line, i) =>
+      lines.indexOf(line) === lines.lastIndexOf(line) ? [i] : [],
+    )
+    const replaced = once.filter((_, k) => k % plan.diffBase.stride === 0)
+    base[source] = lines
+      .map((line, i) =>
+        replaced.includes(i) ? `// line ${i + 1} before the change` : line,
+      )
+      .join(`\n`)
+    changed[source] = replaced.map((i) => i + 1)
+  }
+  return { base, changed }
+}
+
 function fixtureFiles(plan, state = initialState(plan)) {
   const manifest = (fields) =>
     `${JSON.stringify({ private: true, type: `module`, ...fields })}\n`
@@ -7859,6 +8031,8 @@ export {
   drawn,
   NO_STOPS,
   NO_LATER_STEPS,
+  NO_FAULTS,
+  faults,
   MIDRUN_EDITORS,
   captureWitness,
   outsideRepository,
@@ -7937,6 +8111,7 @@ export {
   AUTHORED,
   initialState,
   fixtureFiles,
+  diffBaseOf,
   fixturePathOf,
   written,
   writeFixture,

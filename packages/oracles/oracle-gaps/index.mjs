@@ -36,7 +36,8 @@
 //    `not-infected`, and `not-observed` (classify.mjs).
 // 5. With --ordinary, runs a survivor against the ordinary tests that reach
 //    it, for information only: an ordinary test never closes a gap. Without
-//    it, ordinary test files do not run at all.
+//    it, ordinary test files run once, in the first unmutated pass, so the
+//    baseline reports each file's result (with --only, they do not run).
 //
 // Copies of the test files share one realm, so each copy must start from the
 // worker's first globals. To remove the globals a copy defines, the harness
@@ -83,9 +84,11 @@
 //     [--daemon]              (check through the package's daemon)
 //     [--ordinary]            (also run ordinary test files, for information)
 //     [--seed <n>] [--mutants <dir>] [--out <dir>] [--only <id,id>]
-//     [--diff-base <rev>]
+//     [--diff-base <rev>]     (judge only the mutants on lines changed since
+//                              <rev>, every line of an untracked source
+//                              included; the report marks the run as partial)
 //     [--hang-limit <ms>]     (the base of each copy's backstop, which adds
-//                              3 s per second of its file's unmutated time;
+//                              300 times its file's unmutated time;
 //                              default 60000)
 //     [--first-limit <ms>]    (retired: checked and noted, no effect)
 //     [--mutant-limit <ms>]   (retired: checked and noted, no effect)

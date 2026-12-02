@@ -72,6 +72,9 @@ export function applyAuthored(text, mutant) {
     text:
       text.slice(0, at) + mutant.replace + text.slice(at + mutant.find.length),
     line: text.slice(0, at).split(`\n`).length,
+    // The find's last line, which law 16 compares with the diff too.
+    endLine:
+      text.slice(0, at).split(`\n`).length + mutant.find.split(`\n`).length - 1,
     position: at,
   }
 }
