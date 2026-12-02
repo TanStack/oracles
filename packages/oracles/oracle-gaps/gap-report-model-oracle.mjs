@@ -6105,6 +6105,34 @@ const inputEnv = (plan, state) =>
     ? { [INPUT_GATE_VAR]: state.inputOpen ? `open` : `shut` }
     : {}
 
+// The gate kinds whose file the config's plugins, Vite, or the config read in
+// the CLI process, so the session holds them as its inputs (check.mjs,
+// `reading`; pluginWrite is the session's own write, which a hand edit changes).
+export const PLUGIN_INPUT_READS = new Set([
+  `pluginConfig`,
+  `pluginTransform`,
+  `tsconfig`,
+  `configListing`,
+  `pluginWrite`,
+])
+
+// The restart rule (G34, the daemon restarts when a tracked environment or
+// plugin input changes; daemon.mjs `envKey(message.env) !== ownEnv` and
+// `codeIdentity() !== code`, check.mjs `inputsChanged`). A check through the
+// daemon is served by the daemon that its previous check was served by unless
+// one of these changed since that check: the environment its CLI sent, the
+// CLI's code (`cliCode`: the copy, its edited copy, or another install), or
+// the gate file of a plugin input (`inputOpen`, for a plugin gate kind). The
+// e2e oracle judges each pair of consecutive daemon checks that both reported
+// (check.pid) against this rule; a refused check's session is not judged
+// (law 9's limit).
+const envOf = (env) => JSON.stringify(Object.entries(env ?? {}).sort())
+export const restartOwed = (plan, check, previous) =>
+  envOf(check.env) !== envOf(previous.env) ||
+  check.cliCode !== previous.cliCode ||
+  (PLUGIN_INPUT_READS.has(plan.inputRead) &&
+    check.inputOpen !== previous.inputOpen)
+
 function oracleTestFile(plan, file) {
   const sites = sitesOf(plan)
   const entries = [
@@ -7330,7 +7358,15 @@ const placeOf = (dir, path) =>
   path.startsWith(BESIDE)
     ? join(outsideOf(dir), path.slice(BESIDE.length))
     : join(dir, path)
-function writeFixture(dir, files) {
+// The state text a file had at the previous daemon check (`base`, a files map),
+// or undefined where every file is written (a start, a restart or crash step,
+// a cold run). A daemon check writes only the files whose state text changed
+// since that check (R1): a file that a plugin wrote since then keeps the
+// plugin's output, and the harness does not re-apply the hand edit over it as
+// if the history had edited the file again. Nothing else changes: the removal
+// of a file the state lacks, and the stamp of a file that is written.
+const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+function writeFixture(dir, files, base) {
   for (const sub of [
     `src`,
     `tests`,
@@ -7345,6 +7381,7 @@ function writeFixture(dir, files) {
   for (const path of written.get(dir) ?? [])
     if (!(path in files)) removePath(placeOf(dir, path))
   for (const [path, value] of Object.entries(files)) {
+    if (base !== undefined && sameState(base[path], value)) continue
     const at = placeOf(dir, path)
     mkdirSync(dirname(at), { recursive: true })
     // A file may name the modification time it gets back (`keepStamp`).

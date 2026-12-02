@@ -291,6 +291,15 @@
  *    hold released by the daemon's count of accepted requests, so its reach
  *    names a measured overlap, not two processes' timing. A completed check
  *    through the daemon names its own report in its done line.
+ *    The daemon that serves a check is the one that served the check before
+ *    it, unless an environment variable, the CLI's code, or a plugin gate
+ *    file changed in between (the restart rule, G34: model restartOwed). The
+ *    law judges that only on pairs of consecutive daemon checks that both
+ *    reported. Limit: a check that was refused before its session ran is not
+ *    judged, so a plugin gate's restart after a refused start (which a
+ *    session of pluginWrite opens) is outside this law. A mid-run edit restarts
+ *    the daemon of the check it overlaps, so that check and the one after it
+ *    are not judged against the rule (the mid-run family judges the edit).
  * 10. **The runner runs the package as Vitest does.** From any install path
  *    (one with a space and `#` included), for any spelling of `--source`
  *    (`./`, a redundant segment, an absolute path through a symbolic link
@@ -712,6 +721,8 @@ import {
   NO_INPUT_STEPS,
   inputEnv,
   outsideOf,
+  PLUGIN_INPUT_READS,
+  restartOwed,
 } from './gap-report-model-oracle.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -982,7 +993,7 @@ function beforeLastLine(stderr, foreign) {
 }
 
 function runCli(dir, files, how = {}) {
-  writeFixture(dir, files)
+  writeFixture(dir, files, how.fixtureBase)
   const before = new Set(filesUnder(dir))
   const { args, out: outBase } = cliArgs(dir, files, how)
   // Each call has its own output directory: its retention lines are then its own, even when a
@@ -2210,7 +2221,7 @@ const byRole = (a, b) => {
  * starts, so a driver can watch the directory its own call writes.
  */
 async function runClisAtOnce(dir, files, hows, outs = []) {
-  writeFixture(dir, files)
+  writeFixture(dir, files, hows[0]?.fixtureBase)
   return Promise.all(
     hows.map(async (how) => {
       const { args, out: outBase } = cliArgs(dir, files, how)
@@ -2296,6 +2307,19 @@ function namedScratch(text, names) {
   )
 }
 
+// The steps after which a check's daemon is a new process by the step's own
+// act (a start, a kill, a stop), so its pid is not judged against the last
+// one (the restart observable, G34). Every other step's pid is judged.
+const RESTART_NOT_JUDGED = new Set([
+  `start`,
+  `restart`,
+  `crash`,
+  `crashAtOnce`,
+  `reboot`,
+  `reusedPid`,
+  `stopAtOnce`,
+  `dieMidCheck`,
+])
 // The note a CLI writes when its daemon sent nothing within its bound and the
 // check runs cold instead (R39: a cold fallback names its cause).
 const coldFallbackNote =
@@ -2942,6 +2966,20 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // How many runs the daemon computed in a check of a state that nothing
   // changed, where it owes none (undefined elsewhere).
   let unchangedComputed
+  // The daemon check before this one, and the pid and inputs that served it
+  // (the restart observable, G34): undefined after a start or a kill. A pid
+  // is recorded as its ordinal among the daemons this history met (the first
+  // is 1), so the trace repeats between runs, where process ids do not.
+  // The files and step of the previous check (R1: writeFixture writes only what changed).
+  let lastFiles
+  let lastStep
+  let lastDaemon
+  const daemonOrdinals = new Map()
+  const ordinalOf = (pid) => {
+    if (!daemonOrdinals.has(pid))
+      daemonOrdinals.set(pid, daemonOrdinals.size + 1)
+    return daemonOrdinals.get(pid)
+  }
   // The check through the daemon during which a mid-run edit landed, and a
   // cold run of the state before the edit (the `midrun` step).
   let midrunChecks
@@ -2973,8 +3011,19 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         : reportText,
     )
     const files = fixtureFiles(resolveHistory(state.history), state)
+    // R1 (the driver's rule, writeFixture): a daemon check writes only the files
+    // whose state text changed since the previous check. A start, a restart or
+    // crash step, and a check after one write every file (fixtureBase undefined).
+    const previousStep = lastStep
+    const fixtureBase =
+      RESTART_NOT_JUDGED.has(step) || RESTART_NOT_JUDGED.has(previousStep)
+        ? undefined
+        : lastFiles
+    lastFiles = files
+    lastStep = step
     const key = fingerprint(files, state, step === `otherInstall`)
     const how = {
+      fixtureBase,
       seed: state.seed,
       outMode: plan.outMode,
       unsupervised: plan.unsupervised,
@@ -3048,7 +3097,8 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       Number(readFileSync(overlapMark, `utf8`)) >= 2
     if (overlapMark)
       rmSync(dirname(overlapMark), { recursive: true, force: true })
-    if (!cold.has(key)) cold.set(key, runCli(dir, files, how))
+    if (!cold.has(key))
+      cold.set(key, runCli(dir, files, { ...how, fixtureBase: undefined }))
     const coldRun = cold.get(key)
     if (plan.outMode === `default`)
       states.add(`a daemon check with the default output directory`)
@@ -3068,6 +3118,46 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       step === `recheck` && reuseOwed ? computedRuns(daemon) : undefined
     const laterComputed =
       twice && reuseOwed ? computedRuns(others[0]) : undefined
+    // The restart observable (G34): the pid that ran this check (check.pid),
+    // against the pid of the daemon's previous check. A start or a kill has no
+    // previous daemon to compare with, since its pid changes by its own act.
+    const cliCode =
+      step === `otherInstall` ? `other` : state.cliEdited ? `edited` : `copy`
+    // A mid-run edit restarts the daemon of the check it overlaps (midrun), and the
+    // check after it is not judged against the one before: the mid-run family
+    // judges that restart (law 9's limit).
+    const priorDaemon =
+      RESTART_NOT_JUDGED.has(step) ||
+      step === `midrun` ||
+      previousStep === `midrun`
+        ? undefined
+        : lastDaemon
+    lastDaemon =
+      daemon.checkPid === undefined
+        ? undefined
+        : {
+            pid: ordinalOf(daemon.checkPid),
+            env: how.env,
+            cliCode,
+            inputOpen: state.inputOpen,
+            reported: daemon.reported === true,
+          }
+    const restart =
+      daemon.checkPid === undefined
+        ? undefined
+        : {
+            step,
+            pid: ordinalOf(daemon.checkPid),
+            previousPid: priorDaemon?.pid,
+            env: how.env,
+            previousEnv: priorDaemon?.env,
+            cliCode,
+            previousCode: priorDaemon?.cliCode,
+            inputOpen: state.inputOpen,
+            previousInputOpen: priorDaemon?.inputOpen,
+            reported: daemon.reported === true,
+            previousReported: priorDaemon?.reported,
+          }
     for (const [i, run] of [daemon, ...others].entries()) {
       // A daemon's call: the daemon the driver killed during it, if any, or
       // the one that held its check until the CLI fell back, wrote the lines
@@ -3093,6 +3183,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         step: i === 0 ? step : `${step} (a second check at once)`,
         markerStored,
         unchangedComputed: i === 0 ? unchangedComputed : laterComputed,
+        restart: i === 0 ? restart : undefined,
         midrun:
           i === 0 && step === `midrun` && midrunChecks
             ? {
@@ -3202,6 +3293,17 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       states.add(
         `a check through the daemon with a frozen plugin object named it and stored no unit`,
       )
+    // A daemon restart on a changed plugin input (G34): the check whose plugin
+    // gate file changed was served by a new daemon.
+    if (
+      restart?.previousPid !== undefined &&
+      restart.reported &&
+      restart.previousReported &&
+      restart.pid !== restart.previousPid &&
+      PLUGIN_INPUT_READS.has(plan.inputRead) &&
+      restart.inputOpen !== restart.previousInputOpen
+    )
+      states.add(`a daemon restart on a changed plugin input`)
     if (plan.fault === `brokenVitest` && daemon.refusal !== undefined)
       states.add(`a session failure larger than a socket buffer`)
     const after = {
@@ -3628,14 +3730,22 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             `a run edited the ${plan.midrunTarget} it had read, during a check through the daemon`,
           )
       }
-      const next = runCli(dir, files, { ...how, daemon: true })
+      const next = runCli(dir, files, {
+        ...how,
+        daemon: true,
+        fixtureBase: before,
+      })
       // The marker is out of a run's inputs by design; a runner that stored
       // a run under it would let the marker's edit, and not the helper's or
       // the data's, decide whether a run is stored.
       markerStored ||= storedInputs(dir).some((path) =>
         path.endsWith(`/.oracle-gaps-midrun.txt`),
       )
-      midrunChecks = { during, before: runCli(dir, before, how), landed }
+      midrunChecks = {
+        during,
+        before: runCli(dir, before, { ...how, fixtureBase: undefined }),
+        landed,
+      }
       // The check the edit overlapped, through the daemon, and the cold run of
       // the state before the edit: each call's lines are judged as any call's.
       for (const run of [during, midrunChecks.before])
@@ -5284,6 +5394,35 @@ function incrementalCheck(observations, expected, plan) {
               ],
             },
           )
+    }
+    // The restart observable (G34): the pid of a check's daemon changes exactly
+    // where the restart rule owes a restart (model: restartOwed). A surviving
+    // restart and a missing one both fail, and so does a restart at an
+    // unchanged recheck.
+    if (
+      value.restart?.previousPid !== undefined &&
+      value.restart.reported &&
+      value.restart.previousReported
+    ) {
+      const { restart: r } = value
+      const owed = restartOwed(
+        plan,
+        { env: r.env, cliCode: r.cliCode, inputOpen: r.inputOpen },
+        {
+          env: r.previousEnv,
+          cliCode: r.previousCode,
+          inputOpen: r.previousInputOpen,
+        },
+      )
+      const restarted = r.pid !== r.previousPid
+      if (restarted !== owed)
+        return violation(
+          `incremental`,
+          owed
+            ? `the check through the daemon at ${step} kept the daemon that served its previous check (pid ${r.pid}), though a tracked input changed`
+            : `the check through the daemon at ${step} was served by a new daemon (pid ${r.previousPid} to ${r.pid}), though no tracked input changed`,
+          `restart iff a tracked input changed`,
+        )
     }
     if (value.unchangedComputed > 0)
       return violation(
@@ -7655,6 +7794,7 @@ const ownedIncrementalStates = [
   `a hand edit of a file the config's plugin writes was checked through the daemon`,
   `edit inputGate changed the cold result`,
   `an edit that kept a file's size and modification time changed the cold result`,
+  `a daemon restart on a changed plugin input`,
 ]
 // The static states (probe structure and ownership through the reference
 // tree) are gap-report-static-oracle's: it reaches each in every campaign,
@@ -8320,6 +8460,11 @@ const gateKindHistory = ([name, inputRead, keepStamp, reuses = true]) => ({
       ? [
           `an edit that kept a file's size and modification time changed the cold result`,
         ]
+      : []),
+    // A plugin input that the session holds restarts the daemon: the check
+    // after its edit is served by a new daemon (G34, the restart observable).
+    ...(PLUGIN_INPUT_READS.has(inputRead)
+      ? [`a daemon restart on a changed plugin input`]
       : []),
   ],
   build: (generated) => ({
