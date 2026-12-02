@@ -1,6 +1,10 @@
 // One gap check over a package, cold or through the daemon (index.mjs,
 // daemon.mjs).
 //
+// With `--diff-base <rev>`, the mutant phase judges only the mutants on lines
+// changed since `<rev>` (law 16 of the end-to-end oracle, which states the
+// rule); the run is partial, and says so (report.mjs `diffNote`).
+//
 // The evidence of a check is a set of units. A unit is one Vitest run of one
 // test file under one mutant spec: an unmutated pass, an operator mutant, or
 // an authored patch. Its result is plain data, the outcomes of its tests,
@@ -52,6 +56,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { applyAuthored, loadAuthored } from './authored.mjs'
 import {
   authoredKey,
+  diffNote,
   gapsOf,
   keyAndSelect,
   renderReport,
@@ -2418,21 +2423,67 @@ export default async (env) => {
     const ownersOf = (mutant) => owned.at(mutant.source, mutant.position).owners
     // Keys are numbered over every mutant before the selection (report.mjs).
     let queue = keyAndSelect(mutants, options)
+    // Each authored mutant the run selects (every one without --only), with
+    // its patched copy, or none where its edit does not apply.
+    let chosen = authored
+      .filter(
+        (mutant) => !options.only || options.only.has(`authored:${mutant.id}`),
+      )
+      .map((mutant) => {
+        const path = realpathSync(join(pkg, mutant.source))
+        return {
+          mutant,
+          path,
+          patched: applyAuthored(readFileSync(path, `utf8`), mutant),
+        }
+      })
+    // With --diff-base, the run judges only the mutants, operator and
+    // authored, on lines changed since its commit, and says how many of the
+    // run's mutants those are; the baseline still runs every test file.
+    const diffs = new Map()
+    // A mutant is on a changed line when any line from its first to its last
+    // is in the diff (law 16).
+    const inDiff = (source, line, endLine = line) => {
+      if (!options.diffBase) return undefined
+      if (!diffs.has(source))
+        diffs.set(source, diffLines(pkg, options.diffBase, source))
+      const changed = diffs.get(source)
+      for (let at = line; at <= endLine; at += 1)
+        if (changed.has(at)) return true
+      return false
+    }
+    const selectedMutants = queue
+    const selectedAuthored = chosen
+    let judgedOnly
+    if (options.diffBase) {
+      for (const mutant of queue)
+        mutant.inDiff = inDiff(mutant.source, mutant.line, mutant.endLine)
+      const all = queue.length + chosen.length
+      queue = queue.filter((mutant) => mutant.inDiff)
+      // An authored mutant that does not apply has no line, and every run
+      // reports it (law 16: it runs nothing, and it is a gap under law 5).
+      chosen = chosen.filter(
+        ({ mutant, patched }) =>
+          patched === undefined ||
+          inDiff(mutant.source, patched.line, patched.endLine),
+      )
+      judgedOnly = diffNote(
+        options.diffBase,
+        queue.length +
+          chosen.filter(({ patched }) => patched !== undefined).length,
+        all,
+      )
+      log(streamLine(`note`, judgedOnly))
+    }
     // With --only, the baseline runs only the owners of the selected mutants
     // (maintainer disposition G5, 2026-11-11), operator and authored.
     const selectedOwners =
       options.only &&
       new Set([
-        ...queue.flatMap((mutant) => [...ownersOf(mutant)]),
-        ...authored
-          .filter((mutant) => options.only.has(`authored:${mutant.id}`))
-          .flatMap((mutant) => {
-            const path = realpathSync(join(pkg, mutant.source))
-            const patched = applyAuthored(readFileSync(path, `utf8`), mutant)
-            return patched
-              ? [...owned.at(mutant.source, patched.position).owners]
-              : []
-          }),
+        ...selectedMutants.flatMap((mutant) => [...ownersOf(mutant)]),
+        ...selectedAuthored.flatMap(({ mutant, patched }) =>
+          patched ? [...owned.at(mutant.source, patched.position).owners] : [],
+        ),
       ])
     // The first pass runs every test file, ordinary ones too, so the report
     // leads with each file's result (the v20 freeze's one loop: test results
@@ -2667,12 +2718,6 @@ export default async (env) => {
     )
 
     // 3–5. Mutants.
-    const diffs = new Map(
-      options.sources.map((source) => [
-        source,
-        diffLines(pkg, options.diffBase, source),
-      ]),
-    )
     const results = []
     const started = Date.now()
     // Results are appended as they finish, so a stopped survey keeps them.
@@ -2801,7 +2846,6 @@ export default async (env) => {
     async function evaluateGroup(group, slot) {
       const evaluated = Date.now()
       const states = group.map((mutant) => {
-        mutant.inDiff = diffs.get(mutant.source)?.has(mutant.line)
         const owners = ownersOf(mutant)
         const targets = targetsOf(mutant, baseline, owners, oracleFiles)
         const decided = owners.size === 0 || targets.oracleTargets.length === 0
@@ -2898,11 +2942,8 @@ export default async (env) => {
     // function its edit lands in, whole files, still stopping at its first
     // kill.
     const authoredJobs = []
-    for (const mutant of authored) {
+    for (const { mutant, path, patched } of chosen) {
       const id = `authored:${mutant.id}`
-      if (options.only && !options.only.has(id)) continue
-      const path = realpathSync(join(pkg, mutant.source))
-      const patched = applyAuthored(readFileSync(path, `utf8`), mutant)
       const result = {
         id,
         authored: true,
@@ -2916,6 +2957,7 @@ export default async (env) => {
         original: mutant.find,
         replacement: mutant.replace,
         line: patched?.line,
+        inDiff: inDiff(mutant.source, patched?.line, patched?.endLine),
       }
       results.push(result)
       if (!patched) {
@@ -3036,6 +3078,7 @@ export default async (env) => {
         excluded: excluded.map(relative),
         baseline: baselineFiles,
         config: options.config,
+        judgedOnly,
       }),
     )
     if (existsSync(testOutput) && statSync(testOutput).size > 0)
@@ -3108,21 +3151,48 @@ function identityOf(options, authored, testFiles, oracleCount) {
   hash.update(JSON.stringify({ ...decisive, only: [...(options.only ?? [])] }))
   return {
     id: hash.digest(`hex`).slice(0, 12),
-    inputs: `${options.sources.length} source files, ${oracleCount} oracle files, ${testFiles.length - oracleCount} ordinary test files, ${authored.length} authored mutants, seed ${options.seed ?? `(none)`}, pool ${options.pool}${options.only || options.sample !== undefined ? `; a partial run (--only or --sample)` : ``}`,
+    inputs: `${options.sources.length} source files, ${oracleCount} oracle files, ${testFiles.length - oracleCount} ordinary test files, ${authored.length} authored mutants, seed ${options.seed ?? `(none)`}, pool ${options.pool}${options.only || options.sample !== undefined || options.diffBase ? `; a partial run (--only, --sample, or --diff-base)` : ``}`,
   }
 }
 
-// Lines changed relative to the diff base, for diff-scoped summaries.
+/**
+ * The lines of `source` changed since the commit that `--diff-base` names
+ * (`diffBase.commit`, args.mjs): every line of a file that git does not
+ * track, since `git diff` leaves such a file out, and otherwise each line
+ * that `git diff` shows the working tree's file adding or changing. Paths
+ * are literal, so a name with `*` or `:` names one file.
+ */
 function diffLines(pkg, diffBase, source) {
-  if (!diffBase) return undefined
-  const child = spawnSync(`git`, [`diff`, `-U0`, diffBase, `--`, source], {
-    cwd: pkg,
-    encoding: `utf8`,
-  })
+  const git = (...args) => {
+    const child = spawnSync(`git`, [`--literal-pathspecs`, ...args], {
+      cwd: pkg,
+      encoding: `utf8`,
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    if (child.status !== 0)
+      throw new Error(`git ${args.join(` `)} failed: ${child.stderr}`)
+    return child.stdout
+  }
   const lines = new Set()
-  for (const match of child.stdout.matchAll(
-    /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm,
-  )) {
+  if (git(`ls-files`, `-z`, `--`, source) === ``) {
+    const count = readFileSync(join(pkg, source), `utf8`).split(`\n`).length
+    for (let line = 1; line <= count; line += 1) lines.add(line)
+    return lines
+  }
+  for (const match of git(
+    `diff`,
+    `--no-color`,
+    `--no-ext-diff`,
+    `--no-textconv`,
+    `--text`,
+    `-U0`,
+    // A repository's diff.interHunkContext would join two near hunks across
+    // the unchanged lines between them, which -U0 alone does not undo.
+    `--inter-hunk-context=0`,
+    diffBase.commit,
+    `--`,
+    source,
+  ).matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
     const start = Number(match[1])
     for (let line = start; line < start + Number(match[2] ?? 1); line += 1)
       lines.add(line)

@@ -87,11 +87,13 @@
     ["failingLawHook", "4417bd05ca78a981"],
     ["failingLawSpins", "a52fc926e1e1704b"],
     ["faults", "484207f844e32250"],
-    ["inputRead", "e60f722316d29505"],
-    ["keepStamp", "8f39ed756b8c1587"],
-    ["inputSteps", "0c3b8c28396b30de"],
-    ["childWrite", "dfc2c2d5f3dec106"],
-    ["childEnvironment", "39e7d4a78e66adab"]
+    ["diffBase", "12e714e66d263986"],
+    ["authoredSpan", "3259189ca6a54cd5"],
+    ["inputRead", "ae6b3a303b146ee0"],
+    ["keepStamp", "6e084c1e8b33f13d"],
+    ["inputSteps", "c47bf09530d81851"],
+    ["childWrite", "96cd063b1067f34b"],
+    ["childEnvironment", "65a23ef9c722a68d"]
   ],
   "histories": [
     ["functions", "66c0e9c56951c377"],
@@ -181,10 +183,12 @@
     ["failingLawHook", "4417bd05ca78a981"],
     ["failingLawSpins", "a52fc926e1e1704b"],
     ["faults", "484207f844e32250"],
-    ["inputRead", "e60f722316d29505"],
-    ["keepStamp", "8f39ed756b8c1587"],
-    ["inputSteps", "0c3b8c28396b30de"],
-    ["childWrite", "dfc2c2d5f3dec106"],
-    ["childEnvironment", "39e7d4a78e66adab"]
+    ["diffBase", "12e714e66d263986"],
+    ["authoredSpan", "3259189ca6a54cd5"],
+    ["inputRead", "ae6b3a303b146ee0"],
+    ["keepStamp", "6e084c1e8b33f13d"],
+    ["inputSteps", "c47bf09530d81851"],
+    ["childWrite", "96cd063b1067f34b"],
+    ["childEnvironment", "65a23ef9c722a68d"]
   ]
 }
