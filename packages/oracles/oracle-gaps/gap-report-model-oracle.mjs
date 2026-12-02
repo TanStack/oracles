@@ -1160,6 +1160,12 @@ const drawn = fc.record({
       }),
     },
   ),
+  // Whether an `apply` authored mutant's find is two lines: the line before
+  // a push, which occurs more than once in the source, and the push's own
+  // line. Law 16 judges such a mutant on a changed line when any of its
+  // lines changed. Where no such push exists, the find stays one line.
+  // Drawn last (the generator rule).
+  authoredSpan: fc.boolean(),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -3413,21 +3419,61 @@ function resolveHistory(history) {
         .filter((stmt) => [`push`, `if`, `mixed`, `elseIf`].includes(stmt.kind))
         .map((stmt) => ({ fn: fn.id, stmt })),
     )
+  // A span edit (law 16): a push whose line is unique and follows a line that
+  // is also unique, where the commit of `diffBaseOf` replaces the push's line
+  // and not the line before it. Its find is the two lines, so only the span
+  // rule (any line from the first to the last) marks it changed; the start-line
+  // rule does not. Undefined when no such push exists in the source.
+  const spanTarget = (stmt) => {
+    const lines = source.split(`\n`)
+    const once = lines.flatMap((line, i) =>
+      lines.indexOf(line) === lines.lastIndexOf(line) ? [i] : [],
+    )
+    const diffBase = history.diffBase
+    const replaced =
+      typeof diffBase === `object` && !diffBase.untracked
+        ? once.filter((_, k) => k % diffBase.stride === 0)
+        : []
+    for (let k = 0; k < pushes.length; k += 1) {
+      const candidate = pushes[(stmt + k) % pushes.length]
+      const at = source.indexOf(pushText(candidate.stmt))
+      const idx = source.slice(0, at).split(`\n`).length - 1
+      if (idx === 0 || !once.includes(idx) || !once.includes(idx - 1)) continue
+      if (replaced.includes(idx) && !replaced.includes(idx - 1))
+        return {
+          target: candidate,
+          prev: lines[idx - 1],
+          push: lines[idx],
+          indent: lines[idx].slice(
+            0,
+            lines[idx].length - lines[idx].trimStart().length,
+          ),
+        }
+    }
+    return undefined
+  }
   const authoredFrom = (spec, id) => {
-    const target = pushes[spec.stmt % pushes.length]
+    const span =
+      history.authoredSpan === true && spec.kind === `apply`
+        ? spanTarget(spec.stmt)
+        : undefined
+    const target = span?.target ?? pushes[spec.stmt % pushes.length]
     const find =
       spec.kind === `stale`
         ? `out.push('nope');`
         : spec.kind === `ambiguous`
           ? `out.push(`
-          : pushText(target.stmt)
+          : span
+            ? `${span.prev}\n${span.push}`
+            : pushText(target.stmt)
     return {
       id,
       fn: target.fn,
       label: target.stmt.label,
       find,
-      replace:
-        spec.kind === `apply`
+      replace: span
+        ? `${span.prev}\n${span.push.replace(pushText(target.stmt), pushText(target.stmt).replace(`s${target.stmt.label}`, `s${target.stmt.label}!`))}`
+        : spec.kind === `apply`
           ? pushText(target.stmt).replace(
               `s${target.stmt.label}`,
               `s${target.stmt.label}!`,
@@ -3435,6 +3481,10 @@ function resolveHistory(history) {
           : `out.push('x');`,
       applies: source.split(find).length - 1 === 1,
       line: source.slice(0, source.indexOf(find)).split(`\n`).length,
+      endLine:
+        source.slice(0, source.indexOf(find)).split(`\n`).length +
+        find.split(`\n`).length -
+        1,
       kind: spec.kind,
     }
   }
@@ -5444,6 +5494,7 @@ function model(plan) {
       function: site.function,
       fnId: site.fnId,
       line: site.line,
+      endLine: site.line,
       operator: site.operator,
       ordinal: site.ordinal,
       probe: site.probe,
@@ -5474,6 +5525,7 @@ function model(plan) {
             ),
           ),
     line: a.applies ? a.line : undefined,
+    endLine: a.applies ? a.endLine : undefined,
   }))
   const authored = authoredAll[0]?.kind
   const isGap = (kind) =>
@@ -5511,7 +5563,11 @@ function model(plan) {
       ((changed) =>
         [...mutants, ...authoredAll.map((a) => ({ ...a, source: SOURCE }))]
           .filter(
-            (m) => m.line !== undefined && changed[m.source].includes(m.line),
+            (m) =>
+              m.line !== undefined &&
+              changed[m.source].some(
+                (line) => line >= m.line && line <= m.endLine,
+              ),
           )
           .map((m) => m.key)
           .sort())(diffBaseOf(plan, fixtureFiles(plan)).changed),

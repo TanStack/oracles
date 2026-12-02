@@ -429,25 +429,36 @@
  *    all, no line and no stream log.
  * 16. **Diff base.** A run with `--diff-base <rev>` runs the baseline of
  *    every test file that the run without the option runs, and then judges
- *    only the mutants, operator and authored, whose line changed since the
+ *    only the mutants, operator and authored, on lines changed since the
  *    commit `<rev>` names: each is marked `inDiff: true` in results.json and
- *    judged as the run without the option judges it, and no other mutant is
- *    in the report, except an authored mutant that does not apply: it has no
- *    line, so every run with the option reports it as `does-not-apply` (law 5,
- *    where that outcome is a gap), and judges nothing. A line has changed when its source holds it and the
- *    commit's file does not hold it at that place, and every line of a
- *    source the commit lacks, which git does not track, has changed: `git
- *    diff` leaves an untracked file out, and a new file is new code. The run
- *    says so once on its stream, `oracle-gaps: note --diff-base <rev>: <n> of
- *    <m> mutants are on changed lines; the others are not judged in this
- *    run`, with the same sentence in summary.md, where `<m>` counts the
- *    mutants of the run without the option, and its results.json inputs say
- *    it is a partial run, as an `--only` run's do. The driver makes the
- *    package a repository whose one commit holds the sources with every
- *    `stride`-th line that occurs once in its file replaced by a comment,
- *    so those lines, and no others, differ (diffBaseOf); with `untracked`,
- *    the commit lacks the source under test. Status: proposed; the maintainer
- *    has not adopted this law (it changes what `--diff-base` promised before).
+ *    judged as the run without the option judges it. A mutant is on a changed
+ *    line when any line from its first line to its last is changed. The
+ *    oracle witnesses that for an authored find, which can span lines; an
+ *    operator site is one line in the generator, so its last line is its
+ *    first, and no history witnesses a multi-line site. No other mutant is in
+ *    the report, except an authored mutant that does not apply: it has no
+ *    line, so every run with the option reports it as `does-not-apply` (law
+ *    5, where that outcome is a gap), and judges nothing. A line has changed
+ *    when its source holds it and the commit's file does not hold it at that
+ *    place, and every line of a source the commit lacks, which git does not
+ *    track, has changed: `git diff` leaves an untracked file out, and a new
+ *    file is new code. The run says so once on its stream, `oracle-gaps: note
+ *    --diff-base <rev>: <n> of <m> mutants are on changed lines; the others
+ *    are not judged in this run`, with the same sentence in summary.md. `<n>`
+ *    counts the mutants the run judges on changed lines, and `<m>` counts the
+ *    mutants of the same run without `--diff-base`, with the same `--only` or
+ *    `--sample`. Its results.json inputs say it is a partial run, as an
+ *    `--only` run's do. Through the daemon (`--daemon`) the run reports what
+ *    the cold run reports, and with `--only` the baseline runs the owners of
+ *    every selected mutant, as the run without the option does. The driver
+ *    makes the package a repository whose one commit holds the sources with
+ *    every `stride`-th line that occurs once in its file replaced by a
+ *    comment, so those lines, and no others, differ (diffBaseOf); with
+ *    `untracked`, the commit lacks the source under test.
+ *
+ *    Adopted 2026-12-01 by the maintainer (Kyle Mathews, KyleAMathews). It
+ *    replaces the earlier promise, under which `--diff-base` only annotated
+ *    each operator mutant and every mutant still ran.
  *
  * Authority: the maintainer's decisions in the gap-check design runs v11, v14,
  * and v19 (2026-11-04 and 2026-11-05; the design notes are kept by the project
@@ -1059,7 +1070,7 @@ function commitDiffBase(dir, plan, files) {
   git(`init`, `-q`)
   git(`config`, `core.autocrlf`, `false`)
   git(`config`, `core.hooksPath`, `.git/no-hooks`)
-  git(`add`, `--`, ...Object.keys(base))
+  git(`add`, `--force`, `--`, ...Object.keys(base))
   git(`-c`, `commit.gpgsign=false`, `commit`, `-q`, `--no-verify`, `-m`, `base`)
   writeFixture(dir, files)
 }
@@ -3960,6 +3971,7 @@ async function driver(plan, observe) {
         const run = runCli(dir, files, {
           ...how,
           diffBase: `HEAD`,
+          psMissing: false,
           outName: `out-diff`,
         })
         observe(`diff base`, {
@@ -3979,6 +3991,73 @@ async function driver(plan, observe) {
             kind: m.class ?? m.outcome,
           })),
         })
+        // Law 16 through the daemon (292-6): the same check, once the cold
+        // run has judged the commit, must report what the cold run reports.
+        try {
+          const daemonRun = runCli(dir, files, {
+            ...how,
+            daemon: true,
+            diffBase: `HEAD`,
+            psMissing: false,
+            outName: `out-diff-daemon`,
+          })
+          observe(`diff base daemon`, {
+            exit: daemonRun.exit,
+            stderr: daemonRun.stderr,
+            baselineFiles: daemonRun.baselineFiles,
+            notes: daemonRun.diffNotes,
+            inputs: daemonRun.report?.run?.inputs,
+            summary: (daemonRun.report?.summary ?? ``)
+              .split(`\n`)
+              .filter((line) => line.includes(`--diff-base`)),
+            mutants: daemonRun.mutants.map((m) => ({
+              key: m.key,
+              authored: m.authored,
+              inDiff: m.inDiff,
+              kind: m.class ?? m.outcome,
+            })),
+          })
+          if (daemonRun.exit === 0)
+            states.add(`a run with --diff-base through the daemon`)
+        } finally {
+          spawnSync(
+            process.execPath,
+            [join(here, `index.mjs`), `--stop-daemon`, `--package`, dir],
+            { cwd: repo, encoding: `utf8`, timeout: 60_000, env: cleanEnv() },
+          )
+        }
+        // Law 16 with --only (292-4): the same function's mutants as the
+        // partial run, judged with the commit's lines; its note counts that run.
+        if (plan.onlyRun && chosen) {
+          const onlyIds = cli.mutants
+            .filter((m) => !m.authored && m.function === chosen.function)
+            .map((m) => m.id)
+          const diffOnly = runCli(dir, files, {
+            ...how,
+            only: onlyIds,
+            diffBase: `HEAD`,
+            psMissing: false,
+            outName: `out-diff-only`,
+          })
+          observe(`diff base only`, {
+            exit: diffOnly.exit,
+            stderr: diffOnly.stderr,
+            baselineFiles: diffOnly.baselineFiles,
+            notes: diffOnly.diffNotes,
+            inputs: diffOnly.report?.run?.inputs,
+            summary: (diffOnly.report?.summary ?? ``)
+              .split(`\n`)
+              .filter((line) => line.includes(`--diff-base`)),
+            mutants: diffOnly.mutants.map((m) => ({
+              key: m.key,
+              authored: m.authored,
+              inDiff: m.inDiff,
+              kind: m.class ?? m.outcome,
+            })),
+          })
+          if (diffOnly.exit === 0)
+            states.add(`a run with --diff-base and --only`)
+        }
         // Whether the commit changed some operator mutants' lines and left
         // others, by the full run's lines (law 1 judges them).
         const { changed } = diffBaseOf(plan, files)
@@ -4026,6 +4105,24 @@ async function driver(plan, observe) {
         )
           states.add(
             `a run with --diff-base and an authored mutant on a changed line`,
+          )
+        // A find of more than one line, whose first line is unchanged and a
+        // later line changed: the span rule judges it changed.
+        if (
+          run.exit === 0 &&
+          applied.some(
+            (m) =>
+              m.original?.includes(`\n`) &&
+              !changed[m.source ?? SOURCE]?.includes(m.line) &&
+              m.original
+                .split(`\n`)
+                .some((_, k) =>
+                  changed[m.source ?? SOURCE]?.includes(m.line + k),
+                ),
+          )
+        )
+          states.add(
+            `a run with --diff-base and a multi-line authored mutant whose later line changed`,
           )
         if (run.exit === 0 && plan.diffBase.untracked)
           states.add(`a run with --diff-base and an untracked source`)
@@ -5759,6 +5856,29 @@ function check(plan, observations, expected) {
   if (lead) return lead
   const diffed = diffBaseBreach(cli, observations, expected)
   if (diffed) return diffed
+  // The daemon's run must report what the cold run reports (292-6).
+  const daemonDiffed = diffBaseBreach(
+    cli,
+    observations,
+    expected,
+    `diff base daemon`,
+  )
+  if (daemonDiffed) return daemonDiffed
+  // The --only run is compared with the partial run it narrows: the same
+  // selection, and the note counts that run's mutants (292-4).
+  const partial = observations.find((o) => o.checkpoint === `partial`)?.value
+  if (partial && observations.some((o) => o.checkpoint === `diff base only`)) {
+    const onlyDiffed = diffBaseBreach(
+      partial,
+      observations,
+      {
+        ...expected,
+        counts: { ...expected.counts, mutants: partial.mutants.length },
+      },
+      `diff base only`,
+    )
+    if (onlyDiffed) return onlyDiffed
+  }
   const moved = observations.find((o) => o.checkpoint === `stability`)?.value
   if (moved) {
     if (moved.exit !== 0 || !moved.reported)
@@ -6260,12 +6380,12 @@ function leadBreach(plan, cli, observations, expected) {
  * the option judged it, and says on its stream, in summary.md, and in
  * results.json that it judged only those.
  */
-function diffBaseBreach(cli, observations, expected) {
-  const run = observations.find((o) => o.checkpoint === `diff base`)?.value
+function diffBaseBreach(cli, observations, expected, checkpoint = `diff base`) {
+  const run = observations.find((o) => o.checkpoint === checkpoint)?.value
   if (!run) return undefined
   if (run.exit !== 0)
     return violation(
-      `diff base`,
+      checkpoint,
       `the run with --diff-base exited ${run.exit}: ${run.stderr ?? `no stderr`}`,
       `completion`,
     )
@@ -6275,9 +6395,9 @@ function diffBaseBreach(cli, observations, expected) {
   const unmarked = run.mutants.find((m) => m.inDiff !== changed.has(m.key))
   if (unmarked)
     return violation(
-      `diff base`,
+      checkpoint,
       `the run with --diff-base marked ${unmarked.key} inDiff ${unmarked.inDiff}, owed ${changed.has(unmarked.key)}`,
-      `diff base`,
+      checkpoint,
     )
   const judged = (mutants) =>
     mutants.map((m) => `${m.key} ${m.class ?? m.outcome ?? m.kind}`).sort()
@@ -6285,38 +6405,40 @@ function diffBaseBreach(cli, observations, expected) {
   const diffed = judged(run.mutants)
   if (JSON.stringify(diffed) !== JSON.stringify(owed))
     return violation(
-      `diff base`,
+      checkpoint,
       `the run with --diff-base judged other mutants or outcomes than the run without it judged on the changed lines`,
-      `diff base`,
+      checkpoint,
       { actual: diffed, expected: owed },
     )
   if (JSON.stringify(run.baselineFiles) !== JSON.stringify(cli.baselineFiles))
     return violation(
-      `diff base`,
+      checkpoint,
       `the run with --diff-base ran the baseline of ${JSON.stringify(run.baselineFiles)}, and the run without it ${JSON.stringify(cli.baselineFiles)}`,
-      `diff base`,
+      checkpoint,
       { actual: run.baselineFiles, expected: cli.baselineFiles },
     )
-  const said = `--diff-base HEAD: ${changed.size} of ${expected.counts.mutants} mutants are on changed lines; the others are not judged in this run`
+  // The changed mutants the reference run judges (all of them, without --only).
+  const onChanged = cli.mutants.filter((m) => changed.has(m.key)).length
+  const said = `--diff-base HEAD: ${onChanged} of ${expected.counts.mutants} mutants are on changed lines; the others are not judged in this run`
   if (
     JSON.stringify(run.notes) !== JSON.stringify([`oracle-gaps: note ${said}`])
   )
     return violation(
-      `diff base`,
+      checkpoint,
       `the run with --diff-base noted ${JSON.stringify(run.notes)}, owed one note: ${said}`,
-      `diff base`,
+      checkpoint,
     )
   if (!run.summary.some((line) => line.includes(`${said}.`)))
     return violation(
-      `diff base`,
+      checkpoint,
       `the run with --diff-base's summary.md does not say: ${said}`,
-      `diff base`,
+      checkpoint,
     )
   if (!run.inputs?.includes(`a partial run (--only, --sample, or --diff-base)`))
     return violation(
-      `diff base`,
+      checkpoint,
       `the run with --diff-base's results.json does not say that it is a partial run: ${run.inputs}`,
-      `diff base`,
+      checkpoint,
     )
   return undefined
 }
@@ -6486,6 +6608,21 @@ const corruptDiffBase = (change) => (trace) => {
 }
 // Law 16's kept and marked mutants: what each wrong run drops or marks.
 calibrations.push(
+  {
+    name: `a run with --diff-base judges a multi-line authored mutant by its first line`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and a multi-line authored mutant whose later line changed`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const index = value.mutants.findIndex(
+        (m) => m.authored && m.inDiff && m.kind !== `does-not-apply`,
+      )
+      if (index < 0) return undefined
+      value.mutants.splice(index, 1)
+      return value
+    }),
+  },
   {
     name: `a run with --diff-base drops a does-not-apply mutant`,
     law: `diff base`,
@@ -7357,6 +7494,9 @@ const diffBaseStates = [
   `a run with --diff-base on changed and unchanged lines of one function`,
   `a run with --diff-base and an authored mutant that does not apply`,
   `a run with --diff-base and an authored mutant on a changed line`,
+  `a run with --diff-base and a multi-line authored mutant whose later line changed`,
+  `a run with --diff-base through the daemon`,
+  `a run with --diff-base and --only`,
 ]
 const required = [
   // The warm stops whose config service dies (#139): a forced kill of the
@@ -8139,6 +8279,7 @@ oracleProperty({
           failingLawHook: `none`,
           failingLawSpins: false,
           diffBase: `none`,
+          authoredSpan: false,
           stopRuns: NO_STOPS,
           laterSteps: NO_LATER_STEPS,
         },
@@ -8349,6 +8490,7 @@ oracleProperty({
           failingLawHook: 'none',
           failingLawSpins: false,
           diffBase: `none`,
+          authoredSpan: false,
         },
       },
       {
@@ -8515,6 +8657,7 @@ oracleProperty({
           failingLawHook: 'none',
           failingLawSpins: false,
           diffBase: `none`,
+          authoredSpan: false,
         },
       },
       {
@@ -8708,6 +8851,7 @@ oracleProperty({
           failingLawHook: 'none',
           failingLawSpins: false,
           diffBase: `none`,
+          authoredSpan: false,
         },
       },
     ],
@@ -11696,15 +11840,28 @@ oracleProperty({
           { stride: 1, untracked: false },
           { stmt: 0, kind: `apply` },
         ],
-      ].map(([state, diffBase, authored]) => ({
+        [
+          diffBaseStates[5],
+          { stride: 2, untracked: false },
+          { stmt: 0, kind: `apply` },
+          true,
+        ],
+        [diffBaseStates[6], { stride: 2, untracked: false }, null],
+        [diffBaseStates[7], { stride: 2, untracked: false }, null, false, true],
+      ].map(([state, diffBase, authored, spanned = false, only = false]) => ({
         name: state.replace(`a run with`, `a check with`),
         enters: [state],
         build: (generated) => ({
           ...generated,
-          functions: [
-            [kill, push],
-            [push, { kind: `if`, op: `<`, k: 2, not: true, quote: `'` }],
-          ],
+          functions: spanned
+            ? [
+                [{ kind: `if`, op: `<`, k: 2, not: true, quote: `'` }, push],
+                [push, { kind: `if`, op: `>`, k: 4, not: false, quote: `'` }],
+              ]
+            : [
+                [kill, push],
+                [push, { kind: `if`, op: `<`, k: 2, not: true, quote: `'` }],
+              ],
           containers: [],
           overloads: [],
           owners: [`a`, `b`],
@@ -11720,9 +11877,10 @@ oracleProperty({
           steps: null,
           laterSteps: NO_LATER_STEPS,
           stopRuns: NO_STOPS,
-          onlyRun: false,
+          onlyRun: only,
           logBlocked: false,
           diffBase,
+          authoredSpan: spanned,
         }),
       })),
     ]),

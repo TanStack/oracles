@@ -913,6 +913,9 @@ export const partitions = {
         'a check with --diff-base on changed and unchanged lines of one function',
         'a check with --diff-base and an authored mutant that does not apply',
         'a check with --diff-base and an authored mutant on a changed line',
+        'a check with --diff-base and a multi-line authored mutant whose later line changed',
+        'a check with --diff-base through the daemon',
+        'a check with --diff-base and --only',
       ]),
       8: anyOf([
         'a declaration fault: brokenVitest',

@@ -2153,23 +2153,31 @@ export default async (env) => {
     // authored, on lines changed since its commit, and says how many of the
     // run's mutants those are; the baseline still runs every test file.
     const diffs = new Map()
-    const inDiff = (source, line) => {
+    // A mutant is on a changed line when any line from its first to its last
+    // is in the diff (law 16).
+    const inDiff = (source, line, endLine = line) => {
       if (!options.diffBase) return undefined
       if (!diffs.has(source))
         diffs.set(source, diffLines(pkg, options.diffBase, source))
-      return diffs.get(source).has(line)
+      const changed = diffs.get(source)
+      for (let at = line; at <= endLine; at += 1)
+        if (changed.has(at)) return true
+      return false
     }
+    const selectedMutants = queue
+    const selectedAuthored = chosen
     let judgedOnly
     if (options.diffBase) {
       for (const mutant of queue)
-        mutant.inDiff = inDiff(mutant.source, mutant.line)
+        mutant.inDiff = inDiff(mutant.source, mutant.line, mutant.endLine)
       const all = queue.length + chosen.length
       queue = queue.filter((mutant) => mutant.inDiff)
       // An authored mutant that does not apply has no line, and every run
       // reports it (law 16: it runs nothing, and it is a gap under law 5).
       chosen = chosen.filter(
         ({ mutant, patched }) =>
-          patched === undefined || inDiff(mutant.source, patched.line),
+          patched === undefined ||
+          inDiff(mutant.source, patched.line, patched.endLine),
       )
       judgedOnly = diffNote(
         options.diffBase,
@@ -2184,8 +2192,8 @@ export default async (env) => {
     const selectedOwners =
       options.only &&
       new Set([
-        ...queue.flatMap((mutant) => [...ownersOf(mutant)]),
-        ...chosen.flatMap(({ mutant, patched }) =>
+        ...selectedMutants.flatMap((mutant) => [...ownersOf(mutant)]),
+        ...selectedAuthored.flatMap(({ mutant, patched }) =>
           patched ? [...owned.at(mutant.source, patched.position).owners] : [],
         ),
       ])
@@ -2661,7 +2669,7 @@ export default async (env) => {
         original: mutant.find,
         replacement: mutant.replace,
         line: patched?.line,
-        inDiff: inDiff(mutant.source, patched?.line),
+        inDiff: inDiff(mutant.source, patched?.line, patched?.endLine),
       }
       results.push(result)
       if (!patched) {
