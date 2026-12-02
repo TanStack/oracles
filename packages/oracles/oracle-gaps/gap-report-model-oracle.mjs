@@ -5086,11 +5086,20 @@ const runsHooks = (plan, file) =>
   (plan.midrun && file === plan.midrunBy) ||
   (file === `a` && plan.consoleOutput)
 /**
- * Whether oracle file `file`'s file-level `afterAll` assertion fails
- * (`hookFails`) and runs, so the file is a broken owner file.
+ * Whether the history gives oracle file `file` a file-level `afterAll` whose
+ * assertion is false (`hookFails`): what the fixture writes, whether or not
+ * the hook runs.
+ */
+const hookFailsIn = (plan, file) =>
+  plan.hookAsserts === file && plan.hookFails === true
+/**
+ * Whether that failing hook runs, so the file is a broken owner file: the
+ * model's prediction, kept apart from what the fixture writes, so a Vitest
+ * that ran the hooks of an all-skipped file would fail the baseline the model
+ * owes (CodeRabbit's finding on #322).
  */
 const brokenByHook = (plan, file) =>
-  plan.hookAsserts === file && plan.hookFails === true && runsHooks(plan, file)
+  hookFailsIn(plan, file) && runsHooks(plan, file)
 // How often a heavy failing law calls production: past the call floor
 // (check.mjs CALL_FLOOR, 100,000 site evaluations) in its own test.
 const HEAVY_CALLS = 110_000
@@ -5923,7 +5932,9 @@ function oracleTestFile(plan, file) {
   // a test throws nothing, which the hook reports. Neither hook calls the
   // source under test. Where the history names the `afterAll` as failing
   // (`hookFails`), it rethrows its assertion's failure as FILE_HOOK_ERROR, so
-  // the file fails outside its tests with a message the baseline names.
+  // the file fails outside its tests with a message the baseline names. The
+  // fixture writes that hook whether or not it runs: whether it runs is the
+  // model's prediction (`brokenByHook`), kept apart from the fixture.
   if (holdsHookAssertion(plan, file))
     out.push(
       ...[`beforeAll`, `afterAll`].flatMap((hook) => [
@@ -5933,7 +5944,7 @@ function oracleTestFile(plan, file) {
         `    expect(shared.value).toBe(-1)`,
         `  } catch (error) {`,
         `    if ((error as { name?: string }).name !== 'AssertionError') throw error`,
-        ...(hook === `afterAll` && brokenByHook(plan, file)
+        ...(hook === `afterAll` && hookFailsIn(plan, file)
           ? [`    throw new Error('${FILE_HOOK_ERROR}')`]
           : [`    threw = true`]),
         `  }`,
