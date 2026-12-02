@@ -1,8 +1,9 @@
 // Packs the end-to-end gap oracle's CI jobs from the test durations that CI
-// measured, so each job stays under 9 minutes.
+// measured, so each job stays under 9 minutes, against the maintainer's
+// decision "Pack CI jobs to about 9 min" (2026-11-17; P12: never over 10).
 //
 // The durations come from the verbose Vitest output in the job logs of
-// recent pull-request runs. `fetch` reads those logs and writes them to
+// recent CI runs. `fetch` reads those logs and writes them to
 // scripts/ci-durations.json, one entry per job, with the run ids. `pack`
 // reads that file, takes each test's longest measured time across the runs,
 // adds each job's measured setup time, and packs the tests longest-first into
@@ -17,13 +18,24 @@
 //                                        packs from scripts/ci-durations.json
 //                                        and prints each job's predicted time
 //
+// A test's time varies from run to run: a random unit's cost follows its
+// drawn seed, and runners differ in speed. So a job can run past the sum of
+// its tests' longest measured times. Each partition's prediction is
+// calibrated by the worst error that the same rule makes on a run it has not
+// seen: each run in turn is predicted from the other runs, and the largest
+// ratio of a job's Vitest duration to its tests' charges (at least 1)
+// multiplies the tests' time in every prediction of the partition. So
+// `fetch` needs at least two runs of each partition.
+//
 // A partition keeps its current shard count (its floor) unless a job is
 // predicted to run past the target; then the partition gets one more shard
-// until every job is under it. A partition whose jobs printed no test times
-// is not packed, and pr-shards.mjs keeps its hand-written shards. After
-// `pack`, update the matrices of the end-to-end jobs in
-// .github/workflows/pr.yml to the printed counts, then run
-// `node scripts/pr-shards.mjs check`.
+// until every job is under it. A test predicted past the target by itself
+// gets a shard of its own (more shards cannot shorten it), and `pack` names
+// it, and says so when its prediction is past the 10 min limit too. A
+// partition whose jobs printed no test times is not packed, and
+// pr-shards.mjs keeps its hand-written shards. After `pack`, update the
+// matrices of the end-to-end jobs in .github/workflows/pr.yml to the printed
+// counts, then run `node scripts/pr-shards.mjs check`.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -39,9 +51,9 @@ const suite = `oracle-gaps.report > `
 // Each partition of pr-shards.mjs: the name prefix its tests share, and the
 // shard count it has today (its floor).
 const partitions = {
-  'oracle-gaps-fixed-seed': { select: `fixed seed 20261105: `, floor: 6 },
-  'oracle-gaps-random': { select: `random seed: `, floor: 7 },
-  'oracle-gaps-determinism': { select: `determinism: `, floor: 14 },
+  'oracle-gaps-fixed-seed': { select: `fixed seed 20261105: `, floor: 9 },
+  'oracle-gaps-random': { select: `random seed: `, floor: 12 },
+  'oracle-gaps-determinism': { select: `determinism: `, floor: 19 },
   'oracle-gaps-fixed-seed-windows': {
     select: `fixed seed 20261105: `,
     floor: 11,
@@ -60,8 +72,10 @@ const borrowed = (name, measured) => {
   return undefined
 }
 
-// A job's time limit, in milliseconds.
-const targetMs = 9 * 60 * 1000
+// A job's target, in milliseconds ("Pack CI jobs to about 9 min"), and its
+// limit (P12: never over 10 min).
+export const targetMs = 9 * 60 * 1000
+export const limitMs = 10 * 60 * 1000
 // Vitest's verbose reporter prints a test's duration only above its slow
 // threshold (300 ms), so a test with no printed time is charged at most that.
 const unprintedMs = 300
@@ -112,36 +126,57 @@ export function parseLog(raw) {
   return { tests, failed, vitestMs }
 }
 
+// GitHub's API answers some reads with a 5xx; such a read is tried again,
+// up to four times, after a pause.
 function gh(args) {
-  return execFileSync(`gh`, args, {
-    encoding: `utf8`,
-    maxBuffer: 256 * 1024 * 1024,
-  })
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return execFileSync(`gh`, args, {
+        encoding: `utf8`,
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: [`ignore`, `pipe`, `pipe`],
+      })
+    } catch (error) {
+      if (attempt === 4 || !/HTTP 5\d\d/.test(String(error.stderr))) throw error
+      process.stderr.write(`gh ${args.join(` `)}: ${error.stderr}`)
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)),
+        0,
+        0,
+        5000 * attempt,
+      )
+    }
+  }
 }
 
 function fetchRuns(runIds) {
   const runs = []
   const jobs = []
   for (const runId of runIds) {
-    const run = JSON.parse(
+    const run = JSON.parse(gh([`api`, `repos/${repo}/actions/runs/${runId}`]))
+    // The jobs, a page of 30 at a time: GitHub's API has answered a page
+    // of 100 of this workflow's jobs with a 502 again and again.
+    const runJobs = JSON.parse(
       gh([
-        `run`,
-        `view`,
-        runId,
-        `--repo`,
-        repo,
-        `--json`,
-        `headSha,createdAt,jobs`,
+        `api`,
+        `--paginate`,
+        `--slurp`,
+        `repos/${repo}/actions/runs/${runId}/jobs?per_page=30`,
       ]),
-    )
+    ).flatMap((page) => page.jobs)
     runs.push({
       id: Number(runId),
-      headSha: run.headSha,
-      createdAt: run.createdAt,
+      headSha: run.head_sha,
+      createdAt: run.created_at,
     })
-    for (const job of run.jobs) {
+    for (const job of runJobs) {
       const where = partitionOf(job.name)
       if (where === undefined || job.conclusion === `skipped`) continue
+      // A cancelled job's log ends before Vitest prints its duration.
+      if (job.conclusion === `cancelled`) {
+        process.stderr.write(`${runId} ${job.name}: cancelled, skipped\n`)
+        continue
+      }
       const log = gh([
         `run`,
         `view`,
@@ -149,14 +184,14 @@ function fetchRuns(runIds) {
         `--repo`,
         repo,
         `--job`,
-        String(job.databaseId),
+        String(job.id),
         `--log`,
       ])
       const { tests, failed, vitestMs } = parseLog(log)
-      const wallMs = Date.parse(job.completedAt) - Date.parse(job.startedAt)
+      const wallMs = Date.parse(job.completed_at) - Date.parse(job.started_at)
       jobs.push({
         run: Number(runId),
-        job: job.databaseId,
+        job: job.id,
         name: job.name,
         conclusion: job.conclusion,
         partition: where.partition,
@@ -196,6 +231,101 @@ export function pack(weights, count) {
   return shards
 }
 
+// Each test's longest time across the given jobs, with its partition prefix
+// removed, as pr-shards.mjs names the tests. A test that failed in a run is
+// charged its time only when no run passed it: a failure's time is the
+// failure's own work (a counterexample's search, the replay), not the test's
+// cost on a passing run.
+export function chargesOf(jobs, select) {
+  const passed = new Map()
+  const failedTimes = new Map()
+  for (const job of jobs)
+    for (const [full, ms] of Object.entries(job.tests)) {
+      if (!full.startsWith(select))
+        throw new Error(`${JSON.stringify(full)} is not a ${select} test`)
+      const name = full.slice(select.length)
+      const times = job.failed.includes(full) ? failedTimes : passed
+      times.set(name, Math.max(times.get(name) ?? 0, ms ?? unprintedMs))
+    }
+  return new Map(
+    [...new Set([...passed.keys(), ...failedTimes.keys()])].map((name) => [
+      name,
+      passed.get(name) ?? failedTimes.get(name),
+    ]),
+  )
+}
+
+const meanOf = (charges) =>
+  [...charges.values()].reduce((sum, ms) => sum + ms, 0) / charges.size
+
+// The job's setup, the longest measured across the given jobs.
+const overheadOf = (jobs) => Math.max(...jobs.map((job) => job.overheadMs))
+
+// The partition's calibration, a factor on its tests' time: each run in turn
+// is predicted from the other runs' charges (a test the other runs did not
+// measure at their mean), and the factor is the largest ratio of a passing
+// job's Vitest duration to the sum of its tests' charges, at least 1. A
+// failed job is left out, as its failure's work is not its tests' cost. The
+// setup is not scaled: it is charged at its longest measured time.
+export function calibrationOf(jobs, select) {
+  const runs = [...new Set(jobs.map((job) => job.run))]
+  if (runs.length < 2)
+    throw new Error(
+      `${select}: the calibration needs jobs from two runs or more; fetch more runs`,
+    )
+  /** @type {{ factor: number, worst?: { run: number, name: string, vitestMs: number }, predictedMs?: number }} */
+  let calibration = { factor: 1 }
+  for (const run of runs) {
+    const charges = chargesOf(
+      jobs.filter((job) => job.run !== run),
+      select,
+    )
+    const meanMs = meanOf(charges)
+    for (const job of jobs) {
+      if (job.run !== run || job.conclusion !== `success`) continue
+      // A job that printed no test times has nothing to calibrate.
+      if (Object.keys(job.tests).length === 0) continue
+      const predictedMs = Object.keys(job.tests).reduce(
+        (sum, full) => sum + (charges.get(full.slice(select.length)) ?? meanMs),
+        0,
+      )
+      const factor = job.vitestMs / predictedMs
+      if (factor > calibration.factor)
+        calibration = { factor, worst: job, predictedMs }
+    }
+  }
+  return calibration
+}
+
+// Packs one partition's tests into its floor of shards, then one more shard
+// at a time until no job of two tests or more is predicted past the target.
+// A job's prediction is its setup plus its tests' charges times the
+// calibration factor. A test predicted past the target by itself is left in a
+// shard of its own, since more shards cannot shorten it, and is returned in
+// `alone` with its prediction, so `pack` names it.
+export function packPartition(
+  weights,
+  { floor, overheadMs, factor, target = targetMs },
+) {
+  const predict = (ms) => overheadMs + factor * ms
+  const alone = [...weights]
+    .filter(([, ms]) => predict(ms) > target)
+    .map(([name, ms]) => ({ name, predictedMs: predict(ms) }))
+  let count = floor
+  let shards = pack(weights, count)
+  while (
+    count < weights.size &&
+    shards.some((shard) => shard.names.length > 1 && predict(shard.ms) > target)
+  )
+    shards = pack(weights, (count += 1))
+  return {
+    count,
+    shards,
+    predictedMs: shards.map((shard) => predict(shard.ms)),
+    alone,
+  }
+}
+
 function packAll(data) {
   const packed = {}
   for (const [partition, { select, floor }] of Object.entries(partitions)) {
@@ -203,35 +333,14 @@ function packAll(data) {
     // A job that printed no test times (no verbose reporter) leaves its
     // partition's shards as they are.
     if (jobs.every((job) => Object.keys(job.tests).length === 0)) continue
-    // Each test's longest time across the runs, with its partition prefix
-    // removed, as pr-shards.mjs names the tests. A test that failed in a run
-    // is charged its time only when no run passed it: a failure's time is
-    // the failure's own work (a counterexample's search, the replay), not
-    // the test's cost on a passing run.
-    const passed = new Map()
-    const failedTimes = new Map()
-    for (const job of jobs)
-      for (const [full, ms] of Object.entries(job.tests)) {
-        if (!full.startsWith(select))
-          throw new Error(`${JSON.stringify(full)} is not a ${partition} test`)
-        const name = full.slice(select.length)
-        const times = job.failed.includes(full) ? failedTimes : passed
-        times.set(name, Math.max(times.get(name) ?? 0, ms ?? unprintedMs))
-      }
-    const measured = new Map(
-      [...new Set([...passed.keys(), ...failedTimes.keys()])].map((name) => [
-        name,
-        passed.get(name) ?? failedTimes.get(name),
-      ]),
-    )
+    const measured = chargesOf(jobs, select)
     // The partition's tests are the names that e2e-shards.mjs lists (its
     // check keeps that list equal to `vitest list`), not the names that CI
     // measured: a test added since the measured runs has no time yet and
     // would otherwise be in no shard. Such a test is charged the time of the
     // test whose work it repeats (`weighsAs`), or else the mean measured
     // time, until a later `fetch` measures it.
-    const meanMs =
-      [...measured.values()].reduce((sum, ms) => sum + ms, 0) / measured.size
+    const meanMs = meanOf(measured)
     const unmeasured = []
     const weights = new Map(
       Object.values(e2eShards)
@@ -246,18 +355,18 @@ function packAll(data) {
           ]
         }),
     )
-    // The job's setup, the longest measured across its runs.
-    const overheadMs = Math.max(...jobs.map((job) => job.overheadMs))
-    let count = floor
-    let shards = pack(weights, count)
-    while (overheadMs + Math.max(...shards.map((shard) => shard.ms)) > targetMs)
-      shards = pack(weights, (count += 1))
-    const observedMs = Math.max(...jobs.map((job) => job.wallMs))
-    packed[partition] = {
-      count,
+    const overheadMs = overheadOf(jobs)
+    const calibration = calibrationOf(jobs, select)
+    const result = packPartition(weights, {
+      floor,
       overheadMs,
-      observedMs,
-      shards,
+      factor: calibration.factor,
+    })
+    packed[partition] = {
+      ...result,
+      overheadMs,
+      calibration,
+      observedMs: Math.max(...jobs.map((job) => job.wallMs)),
       tests: weights.size,
       unmeasured,
     }
@@ -289,11 +398,14 @@ function render(packed) {
 
 const seconds = (ms) => `${(ms / 1000).toFixed(0)}s`
 
-const [command, ...operands] = process.argv.slice(2)
-if (command === `fetch`) {
+const main = process.argv[1] === fileURLToPath(import.meta.url)
+const [command, ...operands] = main ? process.argv.slice(2) : []
+if (!main) {
+  // Imported (by its tests): no command runs.
+} else if (command === `fetch`) {
   if (operands.length === 0) throw new Error(`usage: fetch <runId>...`)
   const data = {
-    source: `${repo} pull request CI logs`,
+    source: `${repo} CI logs`,
     ...fetchRuns(operands),
   }
   writeFileSync(durationsFile, `${JSON.stringify(data, null, 1)}\n`)
@@ -302,13 +414,27 @@ if (command === `fetch`) {
   const data = JSON.parse(readFileSync(durationsFile, `utf8`))
   const packed = packAll(data)
   writeFileSync(packedFile, render(packed))
-  for (const [partition, info] of Object.entries(packed))
+  for (const [partition, info] of Object.entries(packed)) {
+    const { factor, worst, predictedMs } = info.calibration
     process.stdout.write(
       `${partition}: ${info.count} shards for ${info.tests} tests; setup ${seconds(info.overheadMs)}; ` +
-        `predicted ${info.shards.map((shard) => seconds(info.overheadMs + shard.ms)).join(` `)}; ` +
+        `calibration x${factor.toFixed(2)}` +
+        (worst === undefined
+          ? ``
+          : ` (${worst.name} in run ${worst.run}: Vitest ${seconds(worst.vitestMs)} against ${seconds(predictedMs)} from the other runs)`) +
+        `; predicted ${info.predictedMs.map(seconds).join(` `)}; ` +
         `slowest observed job ${seconds(info.observedMs)}\n` +
+        info.alone
+          .map(
+            ({ name, predictedMs }) =>
+              `  predicted ${seconds(predictedMs)} by itself, past the target` +
+              (predictedMs > limitMs ? ` and the 10 min limit (P12)` : ``) +
+              `, in a shard of its own: ${name}\n`,
+          )
+          .join(``) +
         info.unmeasured.map((name) => `  not yet measured: ${name}\n`).join(``),
     )
+  }
   process.stdout.write(`wrote ${packedFile}\n`)
 } else {
   process.stderr.write(
