@@ -218,7 +218,7 @@ const isRunnerFile = (path) =>
   /\/\.oracle-gaps-\d+[-/]/.test(path) ||
   path.endsWith(`/.oracle-gaps-midrun.txt`) ||
   /\/node_modules\/\.vite\/vitest\//.test(path) ||
-  /\/node_modules\/\.vitest-cache\//.test(path)
+  /\/node_modules\/\.vitest-cache\/_metadata\.json$/.test(path)
 
 /**
  * A wrapper keeps every own property of the function it wraps (its name
