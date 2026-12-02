@@ -2935,6 +2935,16 @@ const waitGone = async (pid) => {
  * The paths that the package's daemon stored any run under, from its
  * evidence store (evidence.mjs), or none when it has stored nothing.
  */
+// Whether the package's store holds no unit. A store that cannot be read (the
+// corruptStore step overwrites it) decides no state: false, not a guess.
+function storedNoneReadable(dir) {
+  try {
+    return storedUnits(stateDirOf(realpathSync(dir))).length === 0
+  } catch {
+    return false
+  }
+}
+
 function storedInputs(dir) {
   return storedUnits(stateDirOf(realpathSync(dir))).flatMap((row) =>
     row.variants.flatMap((variant) => variant.inputs.map(([path]) => path)),
@@ -3337,7 +3347,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     if (
       plan.frozenPlugin &&
       daemon.stream.notes.some((note) => frozenPluginNote.test(note)) &&
-      storedUnits(stateDirOf(realpathSync(dir))).length === 0
+      storedNoneReadable(dir)
     )
       states.add(
         `a check through the daemon with a frozen plugin object named it and stored no unit`,
