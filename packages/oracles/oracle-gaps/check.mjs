@@ -1836,6 +1836,15 @@ export default async (env) => {
     try {
       return await checkIn(...args)
     } finally {
+      // A file the session wrote and then removed (Vite deletes the config it
+      // bundles into a temporary file once it has loaded it) is no longer the
+      // session's to keep: it is stored as missing, so the removal is not a
+      // change that restarts the daemon. An edit that keeps the file in place
+      // is still seen, since its hash stays the one taken when it was written
+      // (CR-14, and the regression that the write-time hash caused).
+      for (const key of wrote)
+        if (key.startsWith(`fs:`) && inputHash(key) === `missing`)
+          written.set(key, `missing`)
       // The session's hook log, for units that later sessions look up, once
       // it has grown: a put marks the store to be written again, whole.
       if (hookLog.length > hookLogStored) {
