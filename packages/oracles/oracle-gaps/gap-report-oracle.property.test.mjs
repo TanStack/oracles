@@ -1,3 +1,4 @@
+import { appendFileSync as __appendFileSync } from 'node:fs'
 /**
  * # What does the gap report owe the oracle author?
  *
@@ -290,9 +291,14 @@
  *    The daemon that serves a check is the one that served the check before
  *    it, unless an environment variable, the CLI's code, or a plugin gate
  *    file changed in between (the restart rule, G34: model restartOwed). The
- *    law judges that only on pairs of consecutive daemon checks that both
- *    reported. Limit: a check that was refused before its session ran is not
- *    judged, so a plugin gate's restart after a refused start (which a
+ *    law judges a pair of consecutive daemon checks only when both reported,
+ *    neither check's step ends its daemon by its own act (a stop, kill or
+ *    reset after the check, a start, a restart, a crash, a mid-run edit), and
+ *    the CLI's daemon protocol did not replace the daemon between them: no
+ *    cold fallback in either check (a start past the bound, a daemon that
+ *    stopped answering, a held reply, a daemon that sent nothing; model
+ *    restartJudged). Limit: a check that was refused before its session ran
+ *    is not judged, so a plugin gate's restart after a refused start (which a
  *    session of pluginWrite opens) is outside this law. The mid-run scoping is
  *    accepted 2026-12-02 (coordinator): a mid-run edit restarts the daemon of
  *    the check it overlaps, so that check and the one after it are not judged
@@ -731,6 +737,8 @@ import {
   inputEnv,
   outsideOf,
   PLUGIN_INPUT_READS,
+  RESTART_NOT_JUDGED,
+  restartJudged,
   restartOwed,
 } from './gap-report-model-oracle.mjs'
 
@@ -2327,20 +2335,6 @@ function namedScratch(text, names) {
   )
 }
 
-// The steps after which a check's daemon is a new process by the step's own
-// act (a start, a kill, a stop), so its pid is not judged against the last
-// one (the restart observable, G34). Every other step's pid is judged.
-const RESTART_NOT_JUDGED = new Set([
-  `start`,
-  `restart`,
-  `crash`,
-  `crashAtOnce`,
-  `reboot`,
-  `reusedPid`,
-  `stopAtOnce`,
-  `dieMidCheck`,
-  `resetBeforeRead`,
-])
 // The note a CLI writes when its daemon sent nothing within its bound and the
 // check runs cold instead (R39: a cold fallback names its cause).
 const coldFallbackNote =
@@ -3195,12 +3189,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // A mid-run edit restarts the daemon of the check it overlaps (midrun), and the
     // check after it is not judged against the one before: the mid-run family
     // judges that restart (law 9's limit).
-    const priorDaemon =
-      RESTART_NOT_JUDGED.has(step) ||
-      step === `midrun` ||
-      previousStep === `midrun`
-        ? undefined
-        : lastDaemon
+    const priorDaemon = lastDaemon
+    // Whether the CLI's protocol ran this check cold, after its daemon held it
+    // or sent nothing (heldPhase, slowOpen, a cold fallback, R39).
+    const fellBack =
+      daemon.held === true ||
+      daemon.stream.notes.some((note) => coldFallbackNote.test(note))
     lastDaemon =
       daemon.checkPid === undefined
         ? undefined
@@ -3210,12 +3204,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             cliCode,
             inputOpen: state.inputOpen,
             reported: daemon.reported === true,
+            fellBack,
+            step,
           }
     const restart =
       daemon.checkPid === undefined
         ? undefined
         : {
             step,
+            previousStep,
             pid: ordinalOf(daemon.checkPid),
             previousPid: priorDaemon?.pid,
             env: how.env,
@@ -3226,16 +3223,25 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             previousInputOpen: priorDaemon?.inputOpen,
             reported: daemon.reported === true,
             previousReported: priorDaemon?.reported,
+            fellBack,
+            previousFellBack: priorDaemon?.fellBack,
           }
     // The restart observation is recorded only where the restart law judges
-    // it: this check and its predecessor both reported. A refused check's
-    // daemon pid depends on when the previous daemon exits, so recording it
-    // makes the trace nondeterministic (law 9's determinism; S-3(a)).
-    const restartJudged =
+    // it (model: restartJudged): a refused check's daemon pid depends on when
+    // the previous daemon exits, and a held check's on the CLI's fallback, so
+    // recording either would make the trace nondeterministic (law 9; S-3(a)).
+    __appendFileSync(
+      '/tmp/gap-pr/bv-trace.log',
+      `CHECK step=${step} prev=${previousStep} fault=${plan.fault} checkPid=${daemon.checkPid} reported=${daemon.reported} held=${daemon.held} refusal=${daemon.refusal !== undefined} exit=${daemon.exit} prevPid=${lastDaemon?.pid} notes=${JSON.stringify(daemon.stream?.notes?.slice(0, 2)?.map((n) => String(n).slice(0, 70)))} inputOpen=${state.inputOpen} steps=${plan.steps?.join(',')}\n`,
+    )
+    const judged =
       restart !== undefined &&
-      restart.previousPid !== undefined &&
-      restart.reported &&
-      restart.previousReported
+      restartJudged(
+        step,
+        previousStep,
+        { reported: restart.reported, fellBack },
+        priorDaemon,
+      )
     for (const [i, run] of [daemon, ...others].entries()) {
       // A daemon's call: the daemon the driver killed during it, if any, or
       // the one that held its check until the CLI fell back, wrote the lines
@@ -3261,7 +3267,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         step: i === 0 ? step : `${step} (a second check at once)`,
         markerStored,
         unchangedComputed: i === 0 ? unchangedComputed : laterComputed,
-        restart: i === 0 && restartJudged ? restart : undefined,
+        restart: i === 0 && judged ? restart : undefined,
         midrun:
           i === 0 && step === `midrun` && midrunChecks
             ? {
@@ -3377,9 +3383,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // A daemon restart on a changed plugin input (G34): the check whose plugin
     // gate file changed was served by a new daemon.
     if (
-      restart?.previousPid !== undefined &&
-      restart.reported &&
-      restart.previousReported &&
+      judged &&
       restart.pid !== restart.previousPid &&
       PLUGIN_INPUT_READS.has(plan.inputRead) &&
       restart.inputOpen !== restart.previousInputOpen
@@ -5999,22 +6003,28 @@ function incrementalCheck(observations, expected, plan) {
     // the trace must not carry it (the driver records it only where judged).
     if (
       value.restart !== undefined &&
-      !(
-        value.restart.previousPid !== undefined &&
-        value.restart.reported &&
-        value.restart.previousReported
+      !restartJudged(
+        value.restart.step,
+        value.restart.previousStep,
+        {
+          reported: value.restart.reported,
+          fellBack: value.restart.fellBack,
+        },
+        value.restart.previousPid === undefined
+          ? undefined
+          : {
+              pid: value.restart.previousPid,
+              reported: value.restart.previousReported,
+              fellBack: value.restart.previousFellBack,
+            },
       )
     )
       return violation(
         `incremental`,
-        `the check through the daemon at ${step} recorded its daemon's pid, though it or its predecessor did not report: no law judges that pid, and it depends on timing`,
+        `the check through the daemon at ${step} recorded its daemon's pid, though no pair judges it (a fault, a held or cold-fallback check, or a check that did not report): the pid depends on timing`,
         `restart iff a tracked input changed`,
       )
-    if (
-      value.restart?.previousPid !== undefined &&
-      value.restart.reported &&
-      value.restart.previousReported
-    ) {
+    if (value.restart !== undefined) {
       const { restart: r } = value
       const owed = restartOwed(
         plan,

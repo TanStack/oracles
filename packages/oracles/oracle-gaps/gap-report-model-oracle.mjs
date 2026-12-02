@@ -6979,6 +6979,51 @@ export const restartOwed = (plan, check, previous) =>
   (PLUGIN_INPUT_READS.has(plan.inputRead) &&
     check.inputOpen !== previous.inputOpen)
 
+// The steps after which a check's daemon is a new process by the step's own
+// act (a start, a kill, a stop, a reset, a mid-run edit): the restart law
+// does not judge that check's pid. Every other step's pid is judged.
+export const RESTART_NOT_JUDGED = new Set([
+  `start`,
+  `restart`,
+  `crash`,
+  `crashAtOnce`,
+  `reboot`,
+  `reusedPid`,
+  `stopAtOnce`,
+  `dieMidCheck`,
+  `resetBeforeRead`,
+])
+// The steps that end the daemon which ran their check, after the check ran (a
+// kill or a stop of the held or reset daemon, a mid-run edit's restart): the
+// pair that starts after one of them is not judged.
+const ENDS_DAEMON_AFTER = new Set([
+  `dieMidCheck`,
+  `resetBeforeRead`,
+  `stopAtOnce`,
+  `midrun`,
+])
+/**
+ * Whether the restart law judges the pid of `check` against the pid of the
+ * check before it (`previous`, undefined when none has a pid). The law's rule
+ * (law 9): it judges a pair of consecutive daemon checks only when both
+ * reported, neither check's step ends or replaces its daemon by its own act
+ * (RESTART_NOT_JUDGED, ENDS_DAEMON_AFTER), and the CLI's daemon protocol did
+ * not replace the daemon between them: neither check fell back to a cold run
+ * (`fellBack`: its daemon held it past the CLI's bound, or sent nothing, so
+ * the CLI started a fresh daemon or ran cold; a start past the bound is one
+ * such check). A start is no end: the daemon it makes serves the next check.
+ */
+export const restartJudged = (step, previousStep, check, previous) =>
+  previous !== undefined &&
+  previous.pid !== undefined &&
+  !RESTART_NOT_JUDGED.has(step) &&
+  step !== `midrun` &&
+  !ENDS_DAEMON_AFTER.has(previousStep) &&
+  check.reported &&
+  previous.reported &&
+  !check.fellBack &&
+  !previous.fellBack
+
 function oracleTestFile(plan, file) {
   const sites = sitesOf(plan)
   const entries = [
