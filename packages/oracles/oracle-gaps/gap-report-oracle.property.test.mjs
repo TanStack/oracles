@@ -234,7 +234,10 @@
  *    state reports: the same exit status and refusal cause, the same run
  *    identity, results, and summary. Only how the result was produced may
  *    differ: durations, the options that name the output directory and the
- *    daemon, and the counts of reused and computed evidence. The edits change
+ *    daemon, and the counts of reused and computed evidence. A check through
+ *    the daemon whose plugin hook cannot be recorded (a frozen hook object) is
+ *    computed as a cold run computes it and stores no unit of it; its stream
+ *    note names the plugin. The edits change
  *    a test, a source statement, the source's line numbers, an owns list,
  *    the authored mutant, a helper module that one oracle file imports, a
  *    module that a test imports only where its output differs, the
@@ -2297,6 +2300,10 @@ function namedScratch(text, names) {
 // check runs cold instead (R39: a cold fallback names its cause).
 const coldFallbackNote =
   /^oracle-gaps: note the package's daemon sent nothing for \d+ s; this check runs cold/
+// The note a CLI writes for a plugin whose hook object is frozen, so that its
+// hooks cannot be recorded: the check runs cold and stores no unit (CR-2).
+const frozenPluginNote =
+  /^oracle-gaps: note plugin gap-frozen has a frozen hook object: this check runs cold and stores no unit of it$/
 
 // A run's own output directory, `out`, named `<out>` in each
 // spelling the stack may use, wherever it is a whole path: not followed by
@@ -3054,7 +3061,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // after the daemon's earlier check of the same state, whose evidence is
     // stored before it replies. So one of the two computes and the other
     // reuses, whichever order the daemon took them in.
-    const reuseOwed = plan.tests.every((t) => !t.flaky)
+    // A plugin whose hook cannot be recorded stores no unit, so its rechecks
+    // reuse nothing and compute as a cold run does (law 9, CR-2).
+    const reuseOwed = plan.tests.every((t) => !t.flaky) && !plan.frozenPlugin
     unchangedComputed =
       step === `recheck` && reuseOwed ? computedRuns(daemon) : undefined
     const laterComputed =
@@ -3183,6 +3192,16 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       [daemon, ...others].every((run) => run.refusal !== undefined)
     )
       states.add(`two checks at once on a session that cannot open`)
+    // A frozen plugin object (CR-2): the check named the plugin, and the store
+    // holds no unit of it (stored units are the session's, storedUnits).
+    if (
+      plan.frozenPlugin &&
+      daemon.stream.notes.some((note) => frozenPluginNote.test(note)) &&
+      storedUnits(stateDirOf(realpathSync(dir))).length === 0
+    )
+      states.add(
+        `a check through the daemon with a frozen plugin object named it and stored no unit`,
+      )
     if (plan.fault === `brokenVitest` && daemon.refusal !== undefined)
       states.add(`a session failure larger than a socket buffer`)
     const after = {
@@ -7924,6 +7943,7 @@ const required = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
   `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
@@ -8072,6 +8092,7 @@ const separate = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
   // Each has its own constructed history (#179; own writes of the test's
@@ -8529,6 +8550,7 @@ oracleProperty({
             contexts: 4,
             steps: null,
             scratchPlugin: false,
+            frozenPlugin: false,
             dataOwners: ['b', 'a'],
             exportOwners: ['b', 'b', 'b', 'b', 'a', 'none'],
             importer: 'a',
@@ -8573,6 +8595,7 @@ oracleProperty({
           childEnvironment: `node`,
           midrunGate: false,
           scratchPlugin: false,
+          frozenPlugin: false,
           failingLaw: `none`,
           failingLawAt: `end`,
           failingLawCalls: `none`,
@@ -8798,6 +8821,7 @@ oracleProperty({
           childEnvironment: `node`,
           midrunGate: false,
           scratchPlugin: false,
+          frozenPlugin: false,
         },
       },
       {
@@ -8972,6 +8996,7 @@ oracleProperty({
           childEnvironment: `node`,
           midrunGate: false,
           scratchPlugin: false,
+          frozenPlugin: false,
         },
       },
       {
@@ -9173,6 +9198,7 @@ oracleProperty({
           childEnvironment: `node`,
           midrunGate: false,
           scratchPlugin: false,
+          frozenPlugin: false,
         },
       },
     ],
@@ -12599,6 +12625,57 @@ oracleProperty({
           laterSteps: NO_LATER_STEPS,
           steps: [`recheck`],
           scratchPlugin: true,
+          configPlace: `discovered`,
+          configFile: `vite.config.mjs`,
+          config: `object`,
+        }),
+      },
+      {
+        // A config whose plugin object is frozen: its hooks cannot take the runner's
+        // wrapper, so the check names the plugin and stores no unit of it, and
+        // computes each unit as a cold run does (CR-2).
+        name: `a check through the daemon of a config whose plugin object is frozen`,
+        enters: [
+          `a check through the daemon with a frozen plugin object named it and stored no unit`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          laterSteps: NO_LATER_STEPS,
+          steps: [`recheck`],
+          frozenPlugin: true,
           configPlace: `discovered`,
           configFile: `vite.config.mjs`,
           config: `object`,

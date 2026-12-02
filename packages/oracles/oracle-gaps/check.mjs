@@ -241,14 +241,14 @@ class KeepOrder {
  * a function or an object with a `handler`, as Vite takes it.
  */
 const hooked = new WeakSet()
-function pluginHooks(plugins, reading) {
+function pluginHooks(plugins, reading, unrecorded) {
   for (const option of plugins) {
     if (option.name === `oracle-gaps-schemata` || hooked.has(option)) continue
     hooked.add(option)
-    hookPlugin(option, reading)
+    hookPlugin(option, reading, unrecorded)
   }
 }
-function hookPlugin(option, reading) {
+function hookPlugin(option, reading, unrecorded) {
   for (const [name, hook] of Object.entries(option)) {
     const handler = typeof hook === `function` ? hook : hook?.handler
     if (typeof handler !== `function`) continue
@@ -266,8 +266,16 @@ function hookPlugin(option, reading) {
         () => handler.apply(this, args),
       )
     }
-    option[name] =
-      typeof hook === `function` ? watched : { ...hook, handler: watched }
+    // A frozen plugin object cannot take the wrapper: its assignment throws
+    // in this module's strict code. Its hooks are not recorded, so the check
+    // stores no unit of them, and names the plugin (CR-2).
+    try {
+      option[name] =
+        typeof hook === `function` ? watched : { ...hook, handler: watched }
+    } catch {
+      unrecorded.add(String(option.name))
+      return
+    }
   }
 }
 
@@ -584,8 +592,12 @@ export async function openSession(pkg, pause = async () => {}) {
       at.done = true
     }
   }
+  // The plugins whose hooks could not be recorded (hookPlugin). While any is
+  // here, the session keeps no unit: each check computes every unit, as a cold
+  // run does, and names each plugin on its stream (CR-2).
+  const unrecorded = new Set()
   globalThis.__oracleGapsPluginHooks = (plugins) =>
-    pluginHooks(plugins, reading)
+    pluginHooks(plugins, reading, unrecorded)
   const requireTarget = createRequire(join(pkg, `package.json`))
   let createVitest
   try {
@@ -1833,9 +1845,26 @@ export default async (env) => {
 
   // A check, after which each file the session wrote is known by its text.
   async function check(...args) {
+    const store = args[1]
+    const log = args[2] ?? console.error
+    const unstored = () => unrecorded.size > 0
+    const kept = {
+      get: (id) => (unstored() ? undefined : store.get(id)),
+      put: (id, entry) => {
+        if (!unstored()) store.put(id, entry)
+      },
+      flush: () => store.flush?.(),
+    }
     try {
-      return await checkIn(...args)
+      return await checkIn(args[0], kept, ...args.slice(2))
     } finally {
+      for (const name of unrecorded)
+        log(
+          streamLine(
+            `note`,
+            `plugin ${escapeControls(name)} has a frozen hook object: this check runs cold and stores no unit of it`,
+          ),
+        )
       // A file the session wrote and then removed (Vite deletes the config it
       // bundles into a temporary file once it has loaded it) is no longer the
       // session's to keep: it is stored as missing, so the removal is not a
@@ -1847,8 +1876,8 @@ export default async (env) => {
           written.set(key, `missing`)
       // The session's hook log, for units that later sessions look up, once
       // it has grown: a put marks the store to be written again, whole.
-      if (hookLog.length > hookLogStored) {
-        args[1]?.put(`hook-log:${hookLogId}`, {
+      if (hookLog.length > hookLogStored && !unstored()) {
+        store.put(`hook-log:${hookLogId}`, {
           inputs: [...hookLog],
           unit: null,
         })

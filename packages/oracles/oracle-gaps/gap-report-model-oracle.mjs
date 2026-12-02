@@ -1326,6 +1326,8 @@ const drawn = fc.record({
   // Drawn last (CR-3): a config plugin that writes a scratch file beside the
   // config, tests it, and removes it at each resolve (`scratchPlugin`).
   scratchPlugin: fc.constantFrom(false, false, false, false, true),
+  // Drawn last (CR-2): the config's plugin object is frozen, so the runner cannot wrap its hooks (`frozenPlugin`).
+  frozenPlugin: fc.constantFrom(false, false, false, false, true),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -3775,6 +3777,7 @@ function resolveHistory(history) {
     config: history.config ?? `object`,
     prePlugin: history.prePlugin === true,
     scratchPlugin: history.scratchPlugin === true,
+    frozenPlugin: history.frozenPlugin === true,
     tornRows: history.tornRows === true,
     ...configOf(history),
     configEnv: history.configEnv === true,
@@ -6720,6 +6723,8 @@ const LOAD_PLUGIN = `{ name: 'gap-own-load', load(id) { const path = id.split('?
 // The config's own plugin that writes a scratch file beside the config, tests
 // whether it exists, and removes it, at each resolve (`scratchPlugin`). The
 // stat of the session's own write is no input (check.mjs, ownWrite; CR-3).
+// The config's own plugin, frozen (`frozenPlugin`): a runner's wrapper cannot be assigned to its hooks (CR-2).
+const FROZEN_PLUGIN = `{ name: 'gap-frozen', transform(code) { return undefined } }`
 const SCRATCH_PLUGIN = `{ name: 'gap-scratch', configResolved() { const path = new URL('./gap-scratch.txt', import.meta.url); writeScratch(path, 'scratch\\n'); if (scratchExists(path)) removeScratch(path) } }`
 // The config's own plugin that reads the gate file (`inputRead`
 // `pluginConfig` or `pluginTransform`) and writes its word in place of
@@ -6755,6 +6760,7 @@ function configText(plan, test, configPath = plan.configPath) {
   const plugins = [
     ...(plan.prePlugin ? [PRE_PLUGIN] : []),
     ...(plan.scratchPlugin ? [SCRATCH_PLUGIN] : []),
+    ...(plan.frozenPlugin ? [`Object.freeze(${FROZEN_PLUGIN})`] : []),
     ...(plan.loadPlugin ? [LOAD_PLUGIN] : []),
     ...(pluginGated(plan) || plan.inputRead === `pluginWrite`
       ? [gatePlugin(plan)]
