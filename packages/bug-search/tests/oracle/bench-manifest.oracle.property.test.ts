@@ -329,8 +329,11 @@ function judgeBench(
       differs(`bench`, law, `no repos or failed list`, `repos and failed`) ??
       pass
     )
-  const acc = b.repos.map(canonical).sort()
-  const want = expected.accepted.map(canonical).sort()
+  // The repos in the order the loader gives them: by name (code units), whatever order the folders are on disk.
+  const acc = b.repos.map(canonical)
+  const want = [...expected.accepted]
+    .sort((x, y) => (String(x.name) < String(y.name) ? -1 : 1))
+    .map(canonical)
   const named = b.failed
     .map((f) => {
       const w = expected.rejected.find((r) => r.name === f.name)
@@ -835,8 +838,8 @@ const benchReached = (p: Plan) => {
 oracleProperty({
   id: `bug-search.bench.manifest`,
   law: {
-    statement: `For every bench folder with a manifest.json, loading gives a repo named after the folder, with a 40-character lowercase-hex cutoff and split train or test, or fails naming the file and the field.`,
-    authority: `packages/bug-search/docs/adding-a-benchmark.md, the manifest table (name, cutoff, split, and the other fields' types); packages/bug-search/README.md, the manifest table (treeSetup, setupTimeoutSec). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the loader fails a repo it cannot read, and names the field.`,
+    statement: `For every bench folder with a manifest.json, loading gives a repo named after the folder, with a 40-character lowercase-hex cutoff and split train or test, or fails naming the file and the field; the repos come back in name order.`,
+    authority: `packages/bug-search/docs/adding-a-benchmark.md, the manifest table (name, cutoff, split, and the other fields' types); packages/bug-search/README.md, the manifest table (treeSetup, setupTimeoutSec). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the loader fails a repo it cannot read, and names the field. src/repos.ts, loadBench ("Every bench folder with a manifest.json, sorted by name"); Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the documented behaviors become laws.`,
     limits: `Required fields are the table's, and optional fields default as the loader always has. A single edit per folder, so each rejection names the edited field. The manifest's own live patches are checked here only for presence (one repo fails alone).`,
   },
   owns: [`src/repos.ts#loadBench`],
@@ -1273,6 +1276,10 @@ const knobArb = fc.oneof(
     `1_000`,
     `abc`,
     `١٢`,
+    // Past the safe integer range: digits that no number holds exactly.
+    `9007199254740992`,
+    `12345678901234567890`,
+    `1${`0`.repeat(309)}`,
   ),
 )
 const knobsArb = fc.record({ repro: knobArb, judge: knobArb })
@@ -1281,6 +1288,7 @@ const knobStates = [
   `a value with an exponent`,
   `an unset knob`,
   `a value of one`,
+  `a value past the safe integer range`,
 ]
 const knobsConstructed = [
   {
@@ -1303,6 +1311,11 @@ const knobsConstructed = [
     enters: [knobStates[3]!],
     build: () => ({ repro: `1`, judge: `1` }),
   },
+  {
+    name: knobStates[4]!,
+    enters: [knobStates[4]!],
+    build: () => ({ repro: `1${`0`.repeat(309)}`, judge: `9007199254740992` }),
+  },
 ]
 const NAMES = {
   repro: `BUG_SEARCH_REPRO_PROCS`,
@@ -1314,7 +1327,8 @@ type KnobPlan = { repro: string | null; judge: string | null }
 function expectKnob(knob: keyof typeof NAMES, v: string | null): string {
   if (v === null || v === ``)
     return knob === `repro` ? `value no cap` : `value 6`
-  if (/^[0-9]+$/.test(v) && Number(v) >= 1) return `value ${Number(v)}`
+  if (/^[0-9]+$/.test(v) && Number(v) >= 1 && Number.isSafeInteger(Number(v)))
+    return `value ${Number(v)}`
   return `error names ${NAMES[knob]}`
 }
 
@@ -1332,9 +1346,9 @@ const normalize = (knob: keyof typeof NAMES, o: unknown): string => {
 oracleProperty({
   id: `bug-search.bench.knobs`,
   law: {
-    statement: `For every remaining environment knob, the value is a positive integer written in digits, or the run fails naming the knob.`,
-    authority: `packages/bug-search/README.md, environment knobs (BUG_SEARCH_REPRO_PROCS caps repro processes; AR_JUDGE_PARALLEL sets judge batches in parallel). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: drop Python parity, and keep only the knobs a PR-1 command reads.`,
-    limits: `Empty counts as unset, as production has always done. A value beyond the safe integer range is not generated. Only the two remaining knobs are judged; a removed knob's value has no effect and is not checked.`,
+    statement: `For every remaining environment knob, the value is a positive integer written in digits that a number holds exactly (a safe integer), or the run fails naming the knob.`,
+    authority: `packages/bug-search/README.md, environment knobs (BUG_SEARCH_REPRO_PROCS caps repro processes; AR_JUDGE_PARALLEL sets judge batches in parallel). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: drop Python parity, and keep only the knobs a PR-1 command reads. README.md, Commands: a bad value names the problem (a value past the safe integer range is one: as a number it is no longer the value written).`,
+    limits: `Empty counts as unset, as production has always done. Only the two remaining knobs are judged; a removed knob's value has no effect and is not checked.`,
   },
   owns: [`src/config.ts#knobsFromEnv`],
   histories: {
@@ -1358,6 +1372,13 @@ oracleProperty({
     if (p.judge === `1e3`) states.push(knobStates[1]!)
     if (p.repro === null && p.judge === null) states.push(knobStates[2]!)
     if (p.repro === `1` && p.judge === `1`) states.push(knobStates[3]!)
+    if (
+      [p.repro, p.judge].some(
+        (v) =>
+          v !== null && /^[0-9]+$/.test(v) && !Number.isSafeInteger(Number(v)),
+      )
+    )
+      states.push(knobStates[4]!)
     return states
   },
   driver: (p: KnobPlan, observe) => {

@@ -126,6 +126,8 @@ const C2: Entries = [
   [`src/index.ts`, { file: `export const one = 2\n` }],
   [`bin/run.sh`, { file: `#!/bin/sh\necho bye\n` }],
   [`new/dir/file.txt`, { file: `n\n` }],
+  // A path the tree builder might use for its own archive file: a commit may track it, and its tree holds it.
+  [`.bug-search-archive.tar`, { file: `tracked, not an archive\n` }],
   [`packages/a/index.js`, { file: `a2\n` }],
   [`packages/a/cli.js`, { file: `cli2\n` }],
   [`packages/b/index.js`, { file: `b2\n` }],

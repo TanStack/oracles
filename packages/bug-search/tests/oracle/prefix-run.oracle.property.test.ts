@@ -35,7 +35,8 @@
  * exactly the distinct (property, shrunk history) pairs of its law violations,
  * each with its expected and actual values and its replay: the seed, path,
  * property and unit the framework printed, and a test pattern that selects
- * that one test, inside any suites, whatever its names hold (failures). A
+ * that one test, inside any suites, whatever its names hold, unless another
+ * test's names join to the same string under vitest's filter (failures). A
  * load failure, an error outside any test, the time limit, or a failed test
  * whose error is not a law violation makes the run couldn't-run, with its
  * reason (couldn't run). An exploration runs with multiplier 50 and the given
@@ -823,7 +824,7 @@ oracleProperty({
   law: {
     statement: `For every run record that ran, its failures are exactly the distinct (property, shrunk history) pairs of its law violations, each with its expected and actual values and the replay of one of its failing tests.`,
     authority: `${README}, prefix: "Each failure it finds (a law, its shrunk history, the expected and actual values)"; the framework's OracleViolation carries the law, the history and the values, and a campaign's error prints its replay.`,
-    limits: `Run records as the runner's reporter writes them.`,
+    limits: `Run records as the runner's reporter writes them. Two tests whose names join to the same string under vitest's -t filter are one name to it, so a replay cannot select one of them alone.`,
   },
   owns: [`src/prefix/run.ts#exploration`],
   histories: recordHistories,

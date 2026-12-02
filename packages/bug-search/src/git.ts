@@ -1,6 +1,5 @@
 /** The git operations the scorer and the snapshot command need. */
 import { rmSync } from 'node:fs'
-import { join } from 'node:path'
 import { LIVE_REF } from './live.ts'
 import { runCapture } from './proc.ts'
 import type { RunResult } from './proc.ts'
@@ -53,23 +52,27 @@ export async function revParse(full: string, rev: string): Promise<string> {
 }
 
 /**
- * Extracts the tree of `sha` into `dir`: `git archive` to a tar file inside
- * it, `tar -x`, then the tar file is removed. On a failure the caller removes
- * `dir`.
+ * Extracts the tree of `sha` into `dir`: `git archive` to a tar file beside
+ * it (not in it, so no path the commit tracks is the archive's), `tar -x`,
+ * then the tar file is removed, also on a failure. On a failure the caller
+ * removes `dir`.
  */
 export async function archiveInto(
   full: string,
   sha: string,
   dir: string,
 ): Promise<void> {
-  const tarFile = join(dir, `.bug-search-archive.tar`)
-  await must(
-    `git archive ${sha}`,
-    git(full, [`archive`, `--format=tar`, `-o`, tarFile, sha]),
-  )
-  await must(
-    `tar for ${sha}`,
-    runCapture(`tar`, [`-x`, `-f`, tarFile, `-C`, dir]),
-  )
-  rmSync(tarFile)
+  const tarFile = `${dir}.archive.tar`
+  try {
+    await must(
+      `git archive ${sha}`,
+      git(full, [`archive`, `--format=tar`, `-o`, tarFile, sha]),
+    )
+    await must(
+      `tar for ${sha}`,
+      runCapture(`tar`, [`-x`, `-f`, tarFile, `-C`, dir]),
+    )
+  } finally {
+    rmSync(tarFile, { force: true })
+  }
 }

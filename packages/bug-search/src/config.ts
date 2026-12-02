@@ -28,7 +28,10 @@ export interface Knobs {
   judgeParallel: number
 }
 
-/** A positive integer written in digits, from an environment variable, or the fallback when it is unset or empty. */
+/**
+ * A positive integer written in digits that a number holds exactly (a safe integer), from an environment variable,
+ * or the fallback when it is unset or empty.
+ */
 function positiveInt(
   env: NodeJS.ProcessEnv,
   name: string,
@@ -36,11 +39,12 @@ function positiveInt(
 ): number {
   const v = env[name]
   if (v === undefined || v === ``) return fallback
-  if (!/^[0-9]+$/.test(v) || Number(v) < 1)
+  const n = Number(v)
+  if (!/^[0-9]+$/.test(v) || n < 1 || !Number.isSafeInteger(n))
     throw new Error(
-      `${name} must be a positive integer written in digits, got "${v}"`,
+      `${name} must be a positive integer written in digits, at most ${Number.MAX_SAFE_INTEGER}, got "${v}"`,
     )
-  return Number(v)
+  return n
 }
 
 export function knobsFromEnv(env: NodeJS.ProcessEnv = process.env): Knobs {
