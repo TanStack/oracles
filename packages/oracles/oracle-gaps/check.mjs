@@ -2888,6 +2888,9 @@ function diffLines(pkg, diffBase, source) {
     `--no-textconv`,
     `--text`,
     `-U0`,
+    // A repository's diff.interHunkContext would join two near hunks across
+    // the unchanged lines between them, which -U0 alone does not undo.
+    `--inter-hunk-context=0`,
     diffBase.commit,
     `--`,
     source,
