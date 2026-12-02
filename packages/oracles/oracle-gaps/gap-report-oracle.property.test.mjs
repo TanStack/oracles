@@ -7132,6 +7132,53 @@ calibrations.push(
 // holds only when the edit landed (fourth review of #55, F-C1): with no
 // edit, that check reads one state, so a mutant of file b that it reports
 // as neither cold run does, killed for survived, is a violation.
+// The restart observable (G34, law 9's restart rule): a check that a changed
+// plugin input owes a new daemon, and that kept its daemon, is named; and a
+// check at an unchanged recheck that a new daemon served is named.
+calibrations.push({
+  name: `the check that a changed plugin input reached kept the daemon of the check before it`,
+  law: `restart iff a tracked input changed`,
+  history: {
+    constructed: `an edit to a file the config's plugin reads when the config resolves`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) =>
+        o.checkpoint === `incremental` &&
+        o.value.restart?.previousPid !== undefined &&
+        o.value.restart.reported &&
+        o.value.restart.previousReported &&
+        o.value.restart.pid !== o.value.restart.previousPid,
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    value.restart.pid = value.restart.previousPid
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
+calibrations.push({
+  name: `the unchanged recheck that a new daemon served is named`,
+  law: `restart iff a tracked input changed`,
+  history: {
+    constructed: `an unchanged check through the daemon while a config's plugin writes, stats and removes a scratch file`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) =>
+        o.checkpoint === `incremental` &&
+        o.value.step === `recheck` &&
+        o.value.restart?.previousPid !== undefined &&
+        o.value.restart.reported &&
+        o.value.restart.previousReported,
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    value.restart.pid = value.restart.previousPid + 1000
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
 calibrations.push({
   name: `the check a mid-run edit did not reach flips a mutant of the editing file`,
   law: `incremental equals cold`,
