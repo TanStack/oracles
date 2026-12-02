@@ -2974,6 +2974,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // that throws before its end leaves none behind.
   const markDir = (prefix) => {
     const marks = mkdtempSync(join(realpathSync(tmpdir()), prefix))
+    markDirs.push(marks)
     return marks
   }
   // How many runs the daemon computed in a check of a state that nothing
