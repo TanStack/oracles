@@ -6934,13 +6934,14 @@ const OWN_OUTPUT_READS = {
     `ownRemove(ownCopyDirectory, { recursive: true, force: true })`,
   ],
   listed: [
-    `import { mkdtempSync as ownMake, readdirSync as ownList, rmSync as ownRemove, writeFileSync as ownWrite } from 'node:fs'`,
+    `import { existsSync as ownExists, mkdtempSync as ownMake, readdirSync as ownList, rmSync as ownRemove, writeFileSync as ownWrite } from 'node:fs'`,
     `import { tmpdir as ownTmp } from 'node:os'`,
     `import { join as ownJoin } from 'node:path'`,
     `const ownListDirectory = ownMake(ownJoin(ownTmp(), 'gap-list-'))`,
     `if (ownList(ownListDirectory).length !== 0) throw new Error('the new directory held entries')`,
     `ownWrite(ownJoin(ownListDirectory, 'report.json'), '{}')`,
     `if (ownList(ownListDirectory).length !== 1) throw new Error('the directory did not hold the report')`,
+    `if (!ownExists(ownListDirectory)) throw new Error('the directory the test made was gone')`,
     `ownRemove(ownListDirectory, { recursive: true, force: true })`,
   ],
 }

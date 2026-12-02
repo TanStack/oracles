@@ -63,6 +63,13 @@ const copies = [
   [fs, [`copyFileSync`, `cpSync`]],
   [fs.promises, [`copyFile`, `cp`]],
 ]
+// The calls that make a directory: its path (mkdir) or the one it returns
+// (mkdtemp) is the run's own output from the call's success, so a read of it
+// after that is no input (a test's temporary directory, removed at the end).
+const makes = [
+  [fs, [`mkdirSync`, `mkdtempSync`]],
+  [fs.promises, [`mkdir`, `mkdtemp`]],
+]
 const original = (globalThis.__oracleGapsOriginalFs ??= {
   readFileSync: fs.readFileSync,
   statSync: fs.statSync,
@@ -352,6 +359,26 @@ export function watchReads(record) {
           return result
         })
       }
+  for (const [owner, names] of makes)
+    for (const name of names) {
+      const call = owner[name]
+      const returned = name.startsWith(`mkdtemp`)
+      const made = (path) => {
+        if (path === undefined) return
+        const mark = watched(path, `write`, [], name)
+        if (mark !== undefined) mark()
+      }
+      owner[name] = keepProperties(call, function (target, ...rest) {
+        const result = call.call(this, target, ...rest)
+        if (result && typeof result.then === `function`)
+          return result.then((value) => {
+            made(returned ? value : target)
+            return value
+          })
+        made(returned ? result : target)
+        return result
+      })
+    }
   syncBuiltinESMExports()
   // A variable read by name, a test of whether it is set, and a listing of
   // the names, which reads the set of names.
