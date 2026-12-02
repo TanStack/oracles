@@ -314,6 +314,10 @@ function hookPlugin(option, reading, unrecorded) {
             typeof id === `string`
               ? `fs:${posix(id.split(`?`)[0])}`
               : undefined,
+          // Vite's own plugins stat a path to learn only whether it is a file
+          // (resolution, as inputs.mjs's stat family says), so their metadata
+          // reads are kind reads: an edit of the file keeps its kind.
+          kindOnly: option.name.startsWith(`vite:`),
         },
         () => handler.apply(this, args),
       )
@@ -602,8 +606,12 @@ export async function openSession(pkg, pause = async () => {}) {
   const wrote = new Set()
   const written = new Map()
   const reading = new AsyncLocalStorage()
-  watchReads((key, write) => {
+  watchReads((read, write) => {
     const at = reading.getStore()
+    const key =
+      at?.kindOnly && read.startsWith(`statx:`)
+        ? `stat:${read.slice(`statx:`.length)}`
+        : read
     if (write === true && key.startsWith(`env:`)) wrote.add(key)
     const reads = at?.hook || at?.done ? hookReads : warmReads
     if (at === undefined || at.discovery || key === at.module) return
