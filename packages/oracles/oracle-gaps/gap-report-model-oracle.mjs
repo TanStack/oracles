@@ -4033,7 +4033,8 @@ function sitesOf(plan) {
           call(stmt.line + 2)
         }
         if (stmt.variant === `outer`) {
-          at(stmt.line, `delete-call`, whole)
+          // The IIFE spans three lines; its span ends at the closing line (law 16).
+          at(stmt.line, `delete-call`, whole, { endLine: stmt.line + 2 })
           call(stmt.line + 1)
         }
       }
@@ -5494,7 +5495,7 @@ function model(plan) {
       function: site.function,
       fnId: site.fnId,
       line: site.line,
-      endLine: site.line,
+      endLine: site.endLine ?? site.line,
       operator: site.operator,
       ordinal: site.ordinal,
       probe: site.probe,

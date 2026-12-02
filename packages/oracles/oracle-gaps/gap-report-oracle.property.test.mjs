@@ -4013,6 +4013,7 @@ async function driver(plan, observe) {
           observe(`diff base daemon`, {
             exit: daemonRun.exit,
             stderr: daemonRun.stderr,
+            noteBeforeBaseline: daemonRun.noteBeforeBaseline,
             baselineFiles: daemonRun.baselineFiles,
             notes: daemonRun.diffNotes,
             inputs: daemonRun.report?.run?.inputs,
@@ -4051,6 +4052,7 @@ async function driver(plan, observe) {
           observe(`diff base only`, {
             exit: diffOnly.exit,
             stderr: diffOnly.stderr,
+            noteBeforeBaseline: diffOnly.noteBeforeBaseline,
             baselineFiles: diffOnly.baselineFiles,
             notes: diffOnly.diffNotes,
             inputs: diffOnly.report?.run?.inputs,
@@ -6443,12 +6445,7 @@ function diffBaseBreach(cli, observations, expected, checkpoint = `diff base`) {
       `the run with --diff-base's summary.md does not say: ${said}`,
       checkpoint,
     )
-  // The stream order is judged for the cold run only. The daemon run's observation
-  // (`diff base daemon`) does not yet carry noteBeforeBaseline, so its check reads
-  // undefined and fails; the captured stderr of the daemon run shows the note
-  // before the baseline, so this is an open wiring question, not a verified defect.
-  // Which sink the observation reads is unresolved (see the report).
-  if (checkpoint === `diff base` && run.noteBeforeBaseline !== true)
+  if (run.noteBeforeBaseline !== true)
     return violation(
       checkpoint,
       `the run with --diff-base wrote its note after the baseline's first line, or not at all`,

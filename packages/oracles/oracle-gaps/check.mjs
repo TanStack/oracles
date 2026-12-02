@@ -2885,6 +2885,8 @@ function diffLines(pkg, diffBase, source) {
     `diff`,
     `--no-color`,
     `--no-ext-diff`,
+    `--no-textconv`,
+    `--text`,
     `-U0`,
     diffBase.commit,
     `--`,
