@@ -74,6 +74,7 @@ import {
   baseOf,
   isWithin,
   posix,
+  raiseCount,
   writeWhole,
   realPathOf,
   relativeWithin,
@@ -1383,13 +1384,15 @@ export default async (env) => {
     let cutMs
     const beat = heartbeat()
     // Each poll counts itself, after it has read the capture (the hold in
-    // capture-setup.mjs waits for two of these).
-    let polls = 0
+    // capture-setup.mjs waits for two of these). The count is raised by an
+    // append, never a rename: the hold reads the file while the watchdog
+    // raises it, and on win32 a rename onto a file open elsewhere fails
+    // (#211).
     let timer
     const watchdog = new Promise((resolve) => {
       const poll = () => {
         const running = readRows()
-        if (hold !== undefined) writeWhole(`${hold}.polls`, String(++polls))
+        if (hold !== undefined) raiseCount(`${hold}.polls`)
         // Every copy is accounted for: no copy is still running, and none
         // can start after the run's last copy, so the watchdog is done.
         if (

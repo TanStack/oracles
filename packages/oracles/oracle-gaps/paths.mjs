@@ -6,7 +6,14 @@
 // real path, `realpathSync.native`, is taken on both sides of a comparison:
 // the JavaScript `realpathSync` keeps an 8.3 short name (RUNNER~1), which the
 // native call expands, so the two never agree on Windows.
-import { realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join, relative } from 'node:path'
 
 /**
@@ -31,6 +38,26 @@ export function writeWhole(file, text) {
   const temporary = `${file}.${process.pid}.tmp`
   writeFileSync(temporary, text)
   renameSync(temporary, file)
+}
+
+/**
+ * Raises the count in `file` by one: one byte appended, so the count is the
+ * file's size (`countOf`). A count that one process raises while another
+ * reads it is never written with `writeWhole`. On win32 a rename onto a file
+ * that another process has open fails (EPERM), so a raise beside a reader
+ * that polls the file would throw. That happened to the torn-row hold's polls
+ * (#211) and to the sampler's samples (#311). An append replaces nothing, so a
+ * reader cannot block it, and a reader sees every raise in order.
+ */
+export const raiseCount = (file) => appendFileSync(file, `.`)
+
+/** The count that `raiseCount` raised in `file`, or 0 if it has none yet. */
+export function countOf(file) {
+  try {
+    return statSync(file).size
+  } catch {
+    return 0
+  }
 }
 
 /** The real path of `path`, in forward slashes. */

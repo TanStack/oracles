@@ -198,7 +198,9 @@ export function backstopOf(history) {
 // given the sampler's count file and a count): it writes to its stdout once
 // the count has risen by that many samples, and gives up after 60 s, a
 // backstop that leaves the read pending, so the witness then fails loudly.
-const SAMPLE_HOLD = `const read = () => { try { return Number(require('fs').readFileSync(process.argv[1], 'utf8')) } catch { return 0 } }; const from = read(); setInterval(() => { if (read() >= from + Number(process.argv[2])) process.stdout.write('go', () => process.exit(0)) }, 10); setTimeout(() => process.exit(1), 60000)`
+// The count is the file's size: the sampler raises it by an append, which
+// this poll cannot block on win32 as it blocked a rename (#311).
+const SAMPLE_HOLD = `const read = () => { try { return require('fs').statSync(process.argv[1]).size } catch { return 0 } }; const from = read(); setInterval(() => { if (read() >= from + Number(process.argv[2])) process.stdout.write('go', () => process.exit(0)) }, 10); setTimeout(() => process.exit(1), 60000)`
 // How many of the sampler's samples each pipe read holds: the `test` witness's
 // read waits past the 500 ms idle window, and a `short` read only two samples,
 // so the sampler sees it once or twice.
