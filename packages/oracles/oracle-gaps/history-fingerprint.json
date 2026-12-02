@@ -94,7 +94,8 @@
     ["inputSteps", "c47bf09530d81851"],
     ["childWrite", "96cd063b1067f34b"],
     ["childEnvironment", "65a23ef9c722a68d"],
-    ["midrunGate", "3dbf515a001458e2"]
+    ["midrunGate", "3dbf515a001458e2"],
+    ["scratchPlugin", "5e372e55093ca141"]
   ],
   "histories": [
     ["functions", "66c0e9c56951c377"],
@@ -191,6 +192,7 @@
     ["inputSteps", "c47bf09530d81851"],
     ["childWrite", "96cd063b1067f34b"],
     ["childEnvironment", "65a23ef9c722a68d"],
-    ["midrunGate", "3dbf515a001458e2"]
+    ["midrunGate", "3dbf515a001458e2"],
+    ["scratchPlugin", "5e372e55093ca141"]
   ]
 }

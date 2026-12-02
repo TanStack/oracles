@@ -147,6 +147,7 @@
     "an edit to a file a test opens for update, then reads",
     "an edit to a file that a child process reads when its own log fails",
     "an edit to a file a test reads through a link and dot-dot",
-    "an edit to a file a test reads in a worker with strict mode"
+    "an edit to a file a test reads in a worker with strict mode",
+    "an unchanged check through the daemon while a config's plugin writes, stats and removes a scratch file"
   ]
 }

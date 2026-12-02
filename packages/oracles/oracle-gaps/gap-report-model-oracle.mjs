@@ -1323,6 +1323,9 @@ const drawn = fc.record({
     false,
     true,
   ),
+  // Drawn last (CR-3): a config plugin that writes a scratch file beside the
+  // config, tests it, and removes it at each resolve (`scratchPlugin`).
+  scratchPlugin: fc.constantFrom(false, false, false, false, true),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -3771,6 +3774,7 @@ function resolveHistory(history) {
     matcherOwns: history.matcherOwns ?? `none`,
     config: history.config ?? `object`,
     prePlugin: history.prePlugin === true,
+    scratchPlugin: history.scratchPlugin === true,
     tornRows: history.tornRows === true,
     ...configOf(history),
     configEnv: history.configEnv === true,
@@ -6713,6 +6717,10 @@ const PRE_PLUGIN = `{ name: 'gap-pre-rewrite', enforce: 'pre', transform(code, i
 // memory, so only the runner's own \`load\` can answer for it (review of #103).
 const LOAD_PLUGIN = `{ name: 'gap-own-load', load(id) { const path = id.split('?')[0]; return path.endsWith('.test.ts') ? readFileSync(path, 'utf8') : undefined } }`
 
+// The config's own plugin that writes a scratch file beside the config, tests
+// whether it exists, and removes it, at each resolve (`scratchPlugin`). The
+// stat of the session's own write is no input (check.mjs, ownWrite; CR-3).
+const SCRATCH_PLUGIN = `{ name: 'gap-scratch', configResolved() { const path = new URL('./gap-scratch.txt', import.meta.url); writeScratch(path, 'scratch\\n'); if (scratchExists(path)) removeScratch(path) } }`
 // The config's own plugin that reads the gate file (`inputRead`
 // `pluginConfig` or `pluginTransform`) and writes its word in place of
 // `__GAP_INPUT_GATE__` in each test file it transforms. It finds the file
@@ -6746,6 +6754,7 @@ function configText(plan, test, configPath = plan.configPath) {
   const commonjs = plan.configSyntax === `cjs`
   const plugins = [
     ...(plan.prePlugin ? [PRE_PLUGIN] : []),
+    ...(plan.scratchPlugin ? [SCRATCH_PLUGIN] : []),
     ...(plan.loadPlugin ? [LOAD_PLUGIN] : []),
     ...(pluginGated(plan) || plan.inputRead === `pluginWrite`
       ? [gatePlugin(plan)]
@@ -6783,6 +6792,11 @@ function configText(plan, test, configPath = plan.configPath) {
       : [`import { fileURLToPath } from 'node:url'`]),
     // Only a config in ES module syntax has the load plugin (`loadPluginOf`).
     ...(plan.loadPlugin ? [`import { readFileSync } from 'node:fs'`] : []),
+    ...(plan.scratchPlugin && !commonjs
+      ? [
+          `import { writeFileSync as writeScratch, existsSync as scratchExists, unlinkSync as removeScratch } from 'node:fs'`,
+        ]
+      : []),
     ...(configGated(plan)
       ? commonjs
         ? [
