@@ -4517,6 +4517,19 @@ async function driver(plan, observe) {
       )
     )
       states.add(`a broken owner file left its mutants to another owner`)
+    // Vitest runs no hook of a file whose every test is skipped (the fixture's
+    // placeholder alone), so such a file's failing hook fails nothing, and the
+    // file passes (CodeRabbit's finding on #322).
+    if (
+      cli.exit === 0 &&
+      hookBroken &&
+      cli.lead.some((line) =>
+        line.startsWith(
+          `oracle-gaps: baseline pass tests/${plan.hookAsserts}.test.ts: `,
+        ),
+      )
+    )
+      states.add(`an all-skipped file's failing hook ran nothing`)
     // A failing law that spins under a mutant still runs, before the passing
     // law that would kill it, so the count cut it causes is a gap ("An
     // excluded test still runs", 2026-11-23): the mutant is blocked by that
@@ -7716,6 +7729,7 @@ const required = [
   // history, "a file-level hook that fails beside another owner").
   `blocked by a failing file-level hook`,
   `a broken owner file left its mutants to another owner`,
+  `an all-skipped file's failing hook ran nothing`,
   // A failing law still runs ("An excluded test still runs", 2026-11-23).
   `a failing law that spins under a mutant cut its copy`,
   // #204's census under per-law blocking (#186).
@@ -7949,6 +7963,7 @@ const separate = [
   `a failing describe hook made its laws fail`,
   `blocked by a failing file-level hook`,
   `a broken owner file left its mutants to another owner`,
+  `an all-skipped file's failing hook ran nothing`,
   `a failing law that spins under a mutant cut its copy`,
   `the failing owner's passing pair judged module data beside its failing law`,
   `a partial run of one function`,
@@ -12066,6 +12081,24 @@ oracleProperty({
             hookAsserts: `a`,
             hookFails: true,
             consoleOutput: true,
+          }),
+      },
+      {
+        // File b owns the second function and holds no test, so its only
+        // test is the fixture's skipped placeholder. Vitest runs no hook of
+        // such a file, so file b's failing `afterAll` fails nothing and the
+        // file passes (CodeRabbit's finding on #322). A model that predicted
+        // a broken owner file here would reject the baseline. Appended at
+        // the end of the list.
+        name: `an all-skipped file whose failing hook does not run`,
+        enters: [`an all-skipped file's failing hook ran nothing`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            functions: [[kill], [kill]],
+            owners: [`a`, `b`],
+            tests: [{ ...judging(`a`, `fixed seed`, 7), fn: 0 }],
+            hookAsserts: `b`,
+            hookFails: true,
           }),
       },
     ]),

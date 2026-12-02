@@ -909,6 +909,7 @@ export const partitions = {
         'a failing law that spins under a mutant before a passing law',
         "module data that only the failing owner's passing pair judges",
         'a file-level hook that fails beside another owner',
+        'an all-skipped file whose failing hook does not run',
         'a check with --diff-base on changed and unchanged lines',
         'a check with --diff-base and an untracked source',
         'a check with --diff-base on changed and unchanged lines of one function',

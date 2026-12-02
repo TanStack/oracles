@@ -5071,9 +5071,26 @@ const HOOK_ERROR = `this hook fails with no mutant active`
 // rethrows in place of the assertion's own message, so the baseline's text is
 // one the model knows.
 const FILE_HOOK_ERROR = `this file-level hook fails with no mutant active`
-/** Whether oracle file `file`'s file-level `afterAll` assertion fails (`hookFails`). */
+/**
+ * Whether oracle file `file` runs a test, so that its file-level hooks run:
+ * Vitest runs no hook of a file whose every test is skipped, which the
+ * fixture's placeholder alone leaves (CodeRabbit's finding on #322). The
+ * tests that run: the plan's, the failing law's (a describe's hook may skip
+ * it, and the file's hooks still run), the failing owner's suite, the mid-run
+ * editor's, and the console test.
+ */
+const runsHooks = (plan, file) =>
+  plan.tests.some((t) => t.file === file) ||
+  holdsFailingLaw(plan, file) ||
+  (file === `b` && plan.fault === `brokenOwner`) ||
+  (plan.midrun && file === plan.midrunBy) ||
+  (file === `a` && plan.consoleOutput)
+/**
+ * Whether oracle file `file`'s file-level `afterAll` assertion fails
+ * (`hookFails`) and runs, so the file is a broken owner file.
+ */
 const brokenByHook = (plan, file) =>
-  plan.hookAsserts === file && plan.hookFails === true
+  plan.hookAsserts === file && plan.hookFails === true && runsHooks(plan, file)
 // How often a heavy failing law calls production: past the call floor
 // (check.mjs CALL_FLOOR, 100,000 site evaluations) in its own test.
 const HEAVY_CALLS = 110_000
