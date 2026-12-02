@@ -2339,6 +2339,7 @@ const RESTART_NOT_JUDGED = new Set([
   `reusedPid`,
   `stopAtOnce`,
   `dieMidCheck`,
+  `resetBeforeRead`,
 ])
 // The note a CLI writes when its daemon sent nothing within its bound and the
 // check runs cold instead (R39: a cold fallback names its cause).
