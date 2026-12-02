@@ -1008,7 +1008,10 @@ export default async (env) => {
     let timer
     let poller
     // A run past its call budget (capture-setup.mjs) is cut off once it has
-    // had IDLE_MS to end on its own, as in a batch.
+    // had IDLE_MS to end on its own, as in a batch. The grace is an
+    // implementation choice (see the batch's `spunAt`): the spin row has
+    // already decided the outcome, and IDLE_MS only bounds how long the run
+    // keeps going.
     const spinRow = () =>
       existsSync(capture)
         ? readFileSync(capture, `utf8`)
@@ -1338,6 +1341,18 @@ export default async (env) => {
     // When each copy's spin row was first seen. The budget's throw usually
     // ends the loop and the copy finishes on its own; a copy still running
     // IDLE_MS after it spun swallowed the throw and is cut off.
+    // The grace is an implementation choice, not a law. By the time it starts,
+    // the count has decided the outcome: the spin row names the test and route
+    // the cut ends and whether its count could follow the clock (M 2026-11-16,
+    // "Spin, no progress and the work budget are kills" and "Count-only
+    // kills"). The classification reads that row and the verdicts recorded
+    // before it, and the cut is clocked only by what came before it (C
+    // 2026-11-29, "A cut is clocked only by what happened before it"). IDLE_MS
+    // only bounds how long a copy that swallowed its budget's throw keeps
+    // running before it is stopped. How long that takes
+    // is a wall-clock reading, and it never sets an outcome (#99, "no
+    // wall-clock cut decides an outcome"). It reuses the idle window because a
+    // copy that ran 500 ms past its throw is not ending on its own.
     const spunAt = new Map()
     const closed = new Set()
     // Each copy's start, as the first poll that reads its start row saw it.
