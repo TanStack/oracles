@@ -331,11 +331,33 @@ function ownOutput(key) {
   foldChildren()
   return wrote.has(key.replace(/^(stat|statx):/, `fs:`))
 }
+// Rule: an append to the run's own capture rows or test-output.log reads
+// nothing first, since the runner created that file for this run, so its
+// text is the run's own output and not an input. The reuse miss of #133: the
+// log's first pre-read was recorded as missing, the log grew while the run
+// settled, so the unit was never stored. A plain read of either file is
+// still an input.
+const posixOf = (path) =>
+  process.platform === `win32` ? path.replaceAll(`\\`, `/`) : path
+function isRunnerOwnAppend(key, write) {
+  if (write !== `append` || !state.capture || key.startsWith(`env:`))
+    return false
+  const own = [state.capture, join(dirname(state.capture), `test-output.log`)]
+  const path = key.slice(key.indexOf(`:`) + 1)
+  return own.some((file) => path === posixOf(file))
+}
 watchReads((key, write) => {
   const reads = globalThis.__oracleGapsReads
   // A read, or the read that an append makes of the text it adds to (133-3),
-  // is an input unless the copy or its process tree wrote the file first.
-  if (write !== true && !reads.has(key) && !wrote.has(key) && !ownOutput(key))
+  // is an input unless the copy or its process tree wrote the file first, or
+  // the append is the runner's own (isRunnerOwnAppend).
+  if (
+    write !== true &&
+    !isRunnerOwnAppend(key, write) &&
+    !reads.has(key) &&
+    !wrote.has(key) &&
+    !ownOutput(key)
+  )
     reads.set(key, key.startsWith(`env:`) ? null : inputHash(key))
   if (write) {
     // The child reads before this write come first, so they are inputs.
