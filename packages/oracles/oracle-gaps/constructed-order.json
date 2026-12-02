@@ -108,6 +108,14 @@
     "a stop after the run's ending is written, while its exit is held",
     "an internal error after the run's ending is answered",
     "a supervisor killed while its child, with no process left, awaits its answer",
-    "an internal error after the run's ending is written, before the supervisor has it"
+    "an internal error after the run's ending is written, before the supervisor has it",
+    "a check with --diff-base on changed and unchanged lines",
+    "a check with --diff-base and an untracked source",
+    "a check with --diff-base on changed and unchanged lines of one function",
+    "a check with --diff-base and an authored mutant that does not apply",
+    "a check with --diff-base and an authored mutant on a changed line",
+    "a check with --diff-base and a multi-line authored mutant whose later line changed",
+    "a check with --diff-base through the daemon",
+    "a check with --diff-base and --only"
   ]
 }

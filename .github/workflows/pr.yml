@@ -373,12 +373,16 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles run build
       # The same partition of the static oracle that Linux runs, by pattern.
+      # Vitest runs through node, not `pnpm exec`: on Windows the latter goes
+      # through cmd.exe, whose command line holds 8191 characters, and a
+      # shard's pattern of test names passed that with #290's tests ("The
+      # command line is too long").
       - name: Gap report static oracle
         shell: bash
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
-        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static-windows "$SHARD")"
+        run: node node_modules/vitest/vitest.mjs --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static-windows "$SHARD")"
   windows-gap-classify:
     name: Windows gap report classify, probe-form, and mutant-validity oracles
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
@@ -426,7 +430,8 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         # The verbose reporter prints each test with its duration, which sizes the shards.
-        run: pnpm exec vitest --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed-windows "$SHARD")"
+        # Through node, not `pnpm exec`, for cmd.exe's command-line length (see the static job).
+        run: node node_modules/vitest/vitest.mjs --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed-windows "$SHARD")"
   windows-gap-cli:
     name: Windows gap CLI on a fixture
     # Gated: runs when framework or gaps changed (scripts/classify-changes.sh).
