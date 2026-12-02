@@ -32,8 +32,8 @@
 // until every job is under it. A test predicted past the target by itself
 // gets a shard of its own (more shards cannot shorten it), and `pack` names
 // it, and says so when its prediction is past the 10 min limit too. A
-// partition whose jobs printed no test times is not packed, and
-// pr-shards.mjs keeps its hand-written shards. After `pack`, update the
+// partition whose jobs printed no test times fails the pack: pr-shards.mjs
+// reads every partition's shards from the packed file. After `pack`, update the
 // matrices of the end-to-end jobs in .github/workflows/pr.yml to the printed
 // counts, then run `node scripts/pr-shards.mjs check`.
 import { execFileSync } from 'node:child_process'
@@ -126,8 +126,8 @@ export function parseLog(raw) {
   return { tests, failed, vitestMs }
 }
 
-// GitHub's API answers some reads with a 5xx; such a read is tried again,
-// up to four times, after a pause.
+// GitHub's API answers some reads with a 5xx; such a read is tried up to
+// three more times, after a pause.
 function gh(args) {
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -173,6 +173,11 @@ function fetchRuns(runIds) {
       const where = partitionOf(job.name)
       if (where === undefined || job.conclusion === `skipped`) continue
       // A cancelled job's log ends before Vitest prints its duration.
+      // A job still running has no end time and no duration yet.
+      if (job.status !== `completed`) {
+        process.stderr.write(`${runId} ${job.name}: ${job.status}, skipped\n`)
+        continue
+      }
       if (job.conclusion === `cancelled`) {
         process.stderr.write(`${runId} ${job.name}: cancelled, skipped\n`)
         continue
@@ -289,6 +294,9 @@ export function calibrationOf(jobs, select) {
         (sum, full) => sum + (charges.get(full.slice(select.length)) ?? meanMs),
         0,
       )
+      // Every printed time is at least Vitest's 300 ms slow threshold, so
+      // a prediction of 0 means no measured time to compare.
+      if (!(predictedMs > 0)) continue
       const factor = job.vitestMs / predictedMs
       if (factor > calibration.factor)
         calibration = { factor, worst: job, predictedMs }
@@ -311,7 +319,8 @@ export function packPartition(
   const alone = [...weights]
     .filter(([, ms]) => predict(ms) > target)
     .map(([name, ms]) => ({ name, predictedMs: predict(ms) }))
-  let count = floor
+  // No more shards than tests: a shard with no test would be an empty job.
+  let count = Math.min(floor, weights.size)
   let shards = pack(weights, count)
   while (
     count < weights.size &&
@@ -330,9 +339,13 @@ function packAll(data) {
   const packed = {}
   for (const [partition, { select, floor }] of Object.entries(partitions)) {
     const jobs = data.jobs.filter((job) => job.partition === partition)
-    // A job that printed no test times (no verbose reporter) leaves its
-    // partition's shards as they are.
-    if (jobs.every((job) => Object.keys(job.tests).length === 0)) continue
+    // A partition whose jobs printed no test times (no verbose reporter)
+    // cannot be packed, and pr-shards.mjs reads every partition from the
+    // packed file, so the pack fails.
+    if (jobs.every((job) => Object.keys(job.tests).length === 0))
+      throw new Error(
+        `${partition}: no fetched job printed its test times; fetch runs whose ${partition} jobs ran with the verbose reporter`,
+      )
     const measured = chargesOf(jobs, select)
     // The partition's tests are the names that e2e-shards.mjs lists (its
     // check keeps that list equal to `vitest list`), not the names that CI

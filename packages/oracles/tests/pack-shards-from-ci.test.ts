@@ -85,6 +85,15 @@ describe(`the CI shard packer`, () => {
     )
   })
 
+  test(`a floor above the test count packs no empty shard`, () => {
+    const packed = packPartition(new Map([[`only`, minutes(1)]]), {
+      floor: 3,
+      overheadMs: 0,
+      factor: 1,
+    })
+    expect(packed.shards.map((shard) => shard.names)).toEqual([[`only`]])
+  })
+
   test(`the calibration factor scales the tests' time, so more shards are packed`, () => {
     const weights = new Map(
       Array.from({ length: 12 }, (_, index) => [`t${index}`, minutes(2)]),
