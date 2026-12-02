@@ -165,7 +165,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's fixed-seed units, in five shards. Its random
+      # The end-to-end oracle's fixed-seed units, in six shards. Its random
       # units and determinism units run in their own jobs, and its
       # calibrations run locally. The verbose reporter prints each unit's
       # duration, which pack-shards-from-ci.mjs reads from the log.
@@ -193,7 +193,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's random units, in four weighted shards. Each run
+      # The end-to-end oracle's random units, in seven weighted shards. Each run
       # draws a fresh campaign seed (the ORACLE_SEED line in the log). A failing
       # unit prints its Replay line and its history, cut at 2,000 characters
       # (#81), and does not shrink (GAP_E2E_SHRINKS=0; the maintainer's decision
@@ -227,7 +227,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's determinism units, in ten shards, the witness
+      # The end-to-end oracle's determinism units, in fourteen shards, the witness
       # module's two halves among them (the maintainer's decision "#90 job
       # stays blocking", 2026-11-16). Each unit runs a history twice and
       # compares the results and fixed lines; heartbeats are checked for shape.
