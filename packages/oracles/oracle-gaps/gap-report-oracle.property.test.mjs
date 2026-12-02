@@ -10086,6 +10086,12 @@ oracleProperty({
           // seed's base drew a replaced one and lost "a warm daemon's
           // connection was reset", which this history gates.
           warmReplaced: false,
+          // A drawn diff base (`diffBase`, #290) runs a `--diff-base` check
+          // through the daemon in the cold phase, before the checks at once,
+          // and that check fills the daemon's store, so the first of the two
+          // would compute nothing. Pinned to its neutral value, as the other
+          // constructed histories pin it.
+          diffBase: `none`,
           laterSteps: NO_LATER_STEPS,
           steps: [
             `helper`,
@@ -10435,6 +10441,7 @@ oracleProperty({
                 laterSteps: NO_LATER_STEPS,
                 steps: [`restart`, `fixSession`],
                 concurrentStart: true,
+                diffBase: `none`,
                 // A history with the witness module takes no other steps.
                 witness: false,
               }
@@ -13698,6 +13705,7 @@ oracleProperty({
             pragma: true,
             cliPath: 'spaced',
             concurrentStart: true,
+            diffBase: `none`,
             configFile: 'vite.config.cts',
             configPlace: 'discovered',
             packageType: 'commonjs',
@@ -13935,6 +13943,7 @@ oracleProperty({
           pragma: true,
           cliPath: 'spaced',
           concurrentStart: true,
+          diffBase: `none`,
           configFile: 'vitest.config.ts',
           configPlace: 'discovered',
           packageType: 'module',
@@ -14178,6 +14187,7 @@ oracleProperty({
           pragma: true,
           cliPath: 'spaced',
           concurrentStart: true,
+          diffBase: `none`,
           configFile: 'vitest.config.ts',
           configPlace: 'discovered',
           packageType: 'module',
@@ -14545,6 +14555,7 @@ oracleProperty({
           pragma: true,
           cliPath: 'spaced',
           concurrentStart: true,
+          diffBase: `none`,
           configFile: 'vite.config.cts',
           configPlace: 'none',
           packageType: 'commonjs',
@@ -14846,6 +14857,7 @@ oracleProperty({
           pragma: true,
           cliPath: 'spaced',
           concurrentStart: true,
+          diffBase: `none`,
           configFile: 'vitest.config.ts',
           configPlace: 'discovered',
           packageType: 'module',
