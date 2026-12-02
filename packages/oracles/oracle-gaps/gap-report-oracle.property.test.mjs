@@ -32,6 +32,8 @@
  *    and are still two functions. In a Svelte module (`.svelte.ts`) a rune
  *    call that Svelte allows in one place only is no site of its own, so
  *    instrumentation does not move it.
+ *    The fixture exports `devBuild`, so its exact return is public even when
+ *    its generated callers demand only a Boolean value.
  * 2. **Probe-only code.** A mutant is left out as probe code exactly when its
  *    site is probe-only code: the probe guard, a declaration
  *    `const probing = typeof process === 'undefined' ? false :
@@ -335,11 +337,13 @@
  *    does not load, a config that throws when it loads or has no default
  *    export) exits 2 and
  *    prints `refused: <cause>` and then `fix: <directive>`, with no stack
- *    frames; the directive offers no way around the fix. The block names the
- *    run's output directory, which holds a results.json with status
+ *    frames; the directive offers no way around the fix. After argument
+ *    resolution succeeds, the block names the run's output directory, which
+ *    holds a results.json with status
  *    `refused`, the same cause and directive, and a summary.md. A refusal
  *    through the daemon ends the same way, in the output directory of the
- *    CLI that asked. Any other error is an internal error, a bug in the
+ *    CLI that asked. Malformed arguments leave output unresolved and need
+ *    only the clear refusal. Any other error is an internal error, a bug in the
  *    CLI: it exits 3, says so in one `oracle-gaps: error` line on stderr
  *    with no stack frames, and keeps its stack in the error.log of the
  *    run's output directory (ending.mjs).
@@ -5790,12 +5794,12 @@ function incrementalCheck(observations, expected, plan) {
         `incremental equals cold`,
         { actual: daemon, expected: cold },
       )
-    // A refusal through the daemon ends as a cold refusal does (law 12):
-    // the CLI that asked the daemon writes it to its own output directory.
+    // A refusal through the daemon ends as a cold refusal does (law 12).
+    // Only successful argument resolution gives either run a report directory.
     if (cold.refusal !== undefined) {
       // As the cold refusal: the default directory is predicted by its rule.
       const breach = refusalBreach(daemon.ending, {
-        outKnown: true,
+        outKnown: !expected.refused.arguments,
         defaultOut: plan.outMode === `default`,
         logNote: owesNote(expected) ? logNoteOf(daemon) : undefined,
       })
@@ -6126,15 +6130,13 @@ function check(plan, observations, expected) {
         `the refusal does not give the failing test's error, ${expected.refused.detail}: ${cli.stderr}`,
         `ownership`,
       )
-    // Law 12: the refusal is one block with its fix, and the output
-    // directory the run was given holds it.
-    // Every e2e run names its output directory (`--out`), so even a
-    // refusal of its arguments is written there.
+    // Law 12: the refusal is one block with its fix. Argument resolution
+    // leaves output unresolved; only a check that started owes a report.
     // A run with the default output directory (`--out` left out) has its
     // directory predicted by the default rule, not named by the driver.
     const breach = refusalBreach(cli.ending, {
       cause: expected.refused.cause,
-      outKnown: true,
+      outKnown: !expected.refused.arguments,
       defaultOut: plan.outMode === `default`,
       logNote: expected.refused.arguments ? undefined : logNoteOf(cli),
     })

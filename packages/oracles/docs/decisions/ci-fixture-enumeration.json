@@ -1,0 +1,163 @@
+{
+  "recordedAt": "2026-12-02T22:30:23.916316+00:00",
+  "baseCommit": "0e77bbc5869f90c8966e24ebb13e4a9d88bd173e",
+  "authority": "Kyle Mathews (GitHub KyleAMathews), 2026-12-02: continue after the concrete fixture-export proposal. The malformed-command rule was approved on 2026-12-01.",
+  "sourceSnapshot": {
+    "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "7ea5bd8d1b7d4be1b24431258e430b7bafa36ebf8401d7dc23dc81f140975a5e",
+    "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": "0325fa0b3458e8f1c19af90249a1baae88288cf89e6706d80ac6eac37f0b1091",
+    "packages/oracles/oracle-gaps/gap-report-oracle.property.test.mjs": "31295ac5442e3e7ce85b9be8b7d17bb8db059caca07d06fa3894638a08e89677"
+  },
+  "ciRed": {
+    "run": 46974678709,
+    "enumerationJob": 143799614729,
+    "argumentRefusalJob": 143799614858,
+    "setupThrowsJob": 143799614898
+  },
+  "replays": [
+    {
+      "case": "static-replay-1",
+      "runId": "e83ebf853035",
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 214
+        }
+      ],
+      "provisional": false,
+      "mutantsJudged": 0,
+      "mutationCoverage": "The sampled report formatter mutant was unowned. This receipt establishes the named baseline replay only."
+    },
+    {
+      "case": "static-replay-2",
+      "runId": "e83ebf853035",
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 214
+        }
+      ],
+      "provisional": false,
+      "mutantsJudged": 0,
+      "mutationCoverage": "The sampled report formatter mutant was unowned. This receipt establishes the named baseline replay only."
+    },
+    {
+      "case": "replay-v2-outsideSource",
+      "runId": "dfc0ae250200",
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": false,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 558
+        },
+        {
+          "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 0,
+          "failed": 0,
+          "skipped": 215
+        }
+      ],
+      "provisional": false,
+      "mutantsJudged": 0,
+      "mutationCoverage": "The sampled report formatter mutant was unowned. This receipt establishes the named baseline replay only."
+    },
+    {
+      "case": "replay-v2-setupThrows",
+      "runId": "dfc0ae250200",
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": false,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 558
+        },
+        {
+          "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 0,
+          "failed": 0,
+          "skipped": 215
+        }
+      ],
+      "provisional": false,
+      "mutantsJudged": 0,
+      "mutationCoverage": "The sampled report formatter mutant was unowned. This receipt establishes the named baseline replay only."
+    }
+  ],
+  "publicReturnProbe": [
+    {
+      "exposed": false,
+      "helperLine": 5,
+      "sites": [
+        {
+          "operator": "bool-flip",
+          "original": "false",
+          "line": 5,
+          "position": 111
+        }
+      ],
+      "baseline": {
+        "run": false,
+        "helperReturn": "(private)"
+      },
+      "mutant": {
+        "run": false,
+        "helperReturn": "(private)"
+      }
+    },
+    {
+      "exposed": true,
+      "helperLine": 5,
+      "sites": [
+        {
+          "operator": "return-undefined",
+          "original": "false",
+          "line": 5,
+          "position": 118
+        },
+        {
+          "operator": "bool-flip",
+          "original": "false",
+          "line": 5,
+          "position": 118
+        }
+      ],
+      "baseline": {
+        "run": false,
+        "helperReturn": "false"
+      },
+      "mutant": {
+        "run": false,
+        "helperReturn": "undefined"
+      }
+    }
+  ],
+  "fullStaticAttempt": {
+    "status": "budget exceeded before a complete gap report",
+    "budgetSeconds": 590,
+    "exitCode": 124,
+    "coverage": "No passing full-static-suite or mutation-closure claim follows from this attempt."
+  },
+  "lint": "ESLint, Prettier and git diff --check passed on the changed oracle modules.",
+  "limits": [
+    "Four saved counterexamples, not a full compatibility inventory.",
+    "Replay invocations select one test by the printed replay variables. Other tests stand aside only for those invocations; shipped seeds, histories, checks and budgets are retained.",
+    "Windows daemon determinism still exceeds its unchanged 12000ms bound.",
+    "Subprocess mutation transport and broader framework gaps remain open."
+  ]
+}

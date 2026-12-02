@@ -26,7 +26,8 @@
  *   Svelte's placement rule (the compiler's `state_invalid_placement` and
  *   `effect_invalid_placement` errors), restated over the instrumented text.
  * - **Enumeration.** The mutant set is the model's: each site by its source,
- *   function, line, operator, and order on the line.
+ *   function, line, operator, and order on the line. The fixture exports
+ *   `devBuild`, so its exact return is part of that module's public behavior.
  * - **Probe-only code.** Each mutant is marked as probe code exactly when the
  *   model says its site is probe-only code.
  * - **Ownership.** A mutant's function has an owner exactly when the model
@@ -1504,6 +1505,12 @@ const required = [
 
 oracleProperty({
   id: `oracle-gaps.report-static`,
+  owns: [
+    `oracle-gaps/analysis.mjs#analyze`,
+    `oracle-gaps/report.mjs#keyAndSelect`,
+    `oracle-gaps/args.mjs#parseArgs`,
+    `oracle-gaps/schemata.mjs#instrument`,
+  ],
   law: {
     statement: `The gap report's static half keeps every Svelte rune where Svelte allows it, gives each run's default output a directory of its own under its package's state, so runs of one package and of two packages never collide, enumerates the promised operator mutants, marks exactly the probe-only code, refuses broken owns declarations, reads no owns from an assertion's arguments (an expect chain, Vitest's assert or chai, or expectTypeOf), gives each function the owners whose call trees contain it, anchors each mutant's key, keeps keys, probe marks, and ownership stable under unrelated edits, and keeps each derived class's \`super(...)\` call unconditional. In a derived constructor, no mutant site lies before the first statement that calls super or inside that statement (an arrow inherits super, so an arrow's call counts), and statements after it keep their sites. So no mutant, when active, prevents or delays the super call. With no mutant active the instrumented class behaves as its source does, and under every mutant the constructor completes with its base class's tag unless an early return ends it first. Bad arguments (a missing --package or --source, a --package that does not exist, a source outside the package, a bad --env-prefix, --seed, count, or limit, an unknown --pool, a --mutants directory that does not exist, an option with no value, an unknown option, one long past a pipe's buffer included, a --source that is missing or is a directory, a --config that is missing or is a directory, a --mutants file that is not JSON, lacks a field, or repeats an id, and a --diff-base that names no commit of the git repository that holds the package) refuse the real CLI, cold or with --daemon, with exit 2 and a refused: block that names the cause, then one fix: directive that offers no way around the fix, and no stack trace, and a last line oracle-gaps: done refused; malformed commands do not recover --out or change an earlier report.`,
     authority: `The maintainer's gap-check decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), as for oracle-gaps.report; the frozen design's plan for an oracle over the checker's pure core (v19 P10, F4); the maintainer's few-seconds budget for an incremental test run (2026-11-05); for rune placement, Svelte 5's placement rule for runes (state_invalid_placement, effect_invalid_placement) and the maintainer's report of svelte-db's useLiveQuery.svelte.ts failing to compile under instrumentation (2026-11-08); for derived classes, the gap report's contract that instrumentation with no mutant active does not change behavior and that a mutant is a legal program variant (the operator contract in schemata.mjs), ECMAScript's rule that a derived constructor calls \`super\` before it reads \`this\` and before it returns, the maintainer's report of TanStack DB's subscription.ts failing with no mutant active (G11, 2026-11-09), and the maintainer's decision of 2026-11-09 on the derived constructor's site region (every shape of super, including an early return before it, is covered by the one rule); for the report-shaped ending, the maintainer's decision of 2026-11-10 ("we should never just crash -- the cli should also return something sensible") and the usage text in args.mjs, the CLI's documented interface; for the done line, the maintainer's request for a greppable stream (2026-11-12, relayed by the coordinator).; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: use Node built-in parsing and require only a clear error for malformed commands, without recovering report output.`,
