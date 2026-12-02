@@ -442,6 +442,7 @@ export const shards = {
     `fixed seed 20261105: a check with --diff-base and --only`,
     `random seed: a check with --diff-base and --only`,
     `determinism: constructed history: a check with --diff-base and --only`,
+    `calibration: a run with --diff-base writes its note after the baseline`,
     `calibration: a run with --diff-base judges a multi-line authored mutant by its first line`,
     // The filed history of a stale authored mutant's fourth base (about 12 s).
     `fixed history: a filed base whose owner reads an absent object through ?.`,

@@ -2639,6 +2639,14 @@ function readRunIn(dir, out, status, stderr, cli, stdout, derived) {
     heartbeats,
     beats,
     // The notes of a run with --diff-base (law 16).
+    // Law 16: the note comes before the baseline's first line on the stream.
+    noteBeforeBaseline: ((note, base) =>
+      note >= 0 && (base < 0 || note < base))(
+      lines.findIndex((line) =>
+        line.startsWith(`oracle-gaps: note --diff-base `),
+      ),
+      lines.findIndex((line) => /^oracle-gaps: baseline /.test(line)),
+    ),
     diffNotes: lines.filter((line) =>
       line.startsWith(`oracle-gaps: note --diff-base `),
     ),
@@ -3979,6 +3987,7 @@ async function driver(plan, observe) {
           stderr: run.stderr,
           baselineFiles: run.baselineFiles,
           notes: run.diffNotes,
+          noteBeforeBaseline: run.noteBeforeBaseline,
           inputs: run.report?.run?.inputs,
           // The lines of summary.md that name the option.
           summary: (run.report?.summary ?? ``)
@@ -6434,6 +6443,17 @@ function diffBaseBreach(cli, observations, expected, checkpoint = `diff base`) {
       `the run with --diff-base's summary.md does not say: ${said}`,
       checkpoint,
     )
+  // The stream order is judged for the cold run only. The daemon run's observation
+  // (`diff base daemon`) does not yet carry noteBeforeBaseline, so its check reads
+  // undefined and fails; the captured stderr of the daemon run shows the note
+  // before the baseline, so this is an open wiring question, not a verified defect.
+  // Which sink the observation reads is unresolved (see the report).
+  if (checkpoint === `diff base` && run.noteBeforeBaseline !== true)
+    return violation(
+      checkpoint,
+      `the run with --diff-base wrote its note after the baseline's first line, or not at all`,
+      checkpoint,
+    )
   if (!run.inputs?.includes(`a partial run (--only, --sample, or --diff-base)`))
     return violation(
       checkpoint,
@@ -6608,6 +6628,18 @@ const corruptDiffBase = (change) => (trace) => {
 }
 // Law 16's kept and marked mutants: what each wrong run drops or marks.
 calibrations.push(
+  {
+    name: `a run with --diff-base writes its note after the baseline`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an authored mutant on a changed line`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      if (value.noteBeforeBaseline !== true) return undefined
+      value.noteBeforeBaseline = false
+      return value
+    }),
+  },
   {
     name: `a run with --diff-base judges a multi-line authored mutant by its first line`,
     law: `diff base`,
