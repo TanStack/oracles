@@ -293,9 +293,10 @@
  *    law judges that only on pairs of consecutive daemon checks that both
  *    reported. Limit: a check that was refused before its session ran is not
  *    judged, so a plugin gate's restart after a refused start (which a
- *    session of pluginWrite opens) is outside this law. A mid-run edit restarts
- *    the daemon of the check it overlaps, so that check and the one after it
- *    are not judged against the rule (the mid-run family judges the edit).
+ *    session of pluginWrite opens) is outside this law. The mid-run scoping is
+ *    accepted 2026-12-02 (coordinator): a mid-run edit restarts the daemon of
+ *    the check it overlaps, so that check and the one after it are not judged
+ *    against the rule; the mid-run family judges the edit instead.
  * 10. **The runner runs the package as Vitest does.** From any install path
  *    (one with a space and `#` included), for any spelling of `--source`
  *    (`./`, a redundant segment, an absolute path through a symbolic link
