@@ -364,7 +364,7 @@ if (!globalThis.__oracleGapsStreams) {
 if (unit && state.capture)
   appendFileSync(
     state.capture,
-    `${JSON.stringify({ file: globalThis.__vitest_worker__?.filepath, started: true })}\n`,
+    `${JSON.stringify({ file: globalThis.__vitest_worker__?.filepath, started: true, at: realNow() })}\n`,
   )
 // The seed travels with each run's state, so a worker that a warm context
 // started under an earlier check's seed runs under this run's seed.
@@ -1175,6 +1175,6 @@ afterAll(() => {
     ]),
   )
   appendClosingRow(
-    `${JSON.stringify({ file: thisFile, closed: true, loaded, readAt, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
+    `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
   )
 })

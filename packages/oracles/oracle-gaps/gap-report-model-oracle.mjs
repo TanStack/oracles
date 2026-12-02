@@ -522,6 +522,16 @@ const edits = [
 // `laterSteps` (the generator rule: new draws go last).
 const laterEdits = [`fsData`, `midrun`]
 const earlierEdits = edits.filter((edit) => !laterEdits.includes(edit))
+// The faults that strike the daemon's state between checks, added after the
+// later edits were drawn, so a history takes them after its later steps
+// (`laterStepsOf`; the generator rule again). `corruptStore` overwrites the
+// daemon's evidence store (its database, write-ahead log and shared memory,
+// or its unit files) while the daemon holds it open: the store is a cache,
+// so the next check reports what a cold run reports and the store starts
+// over (law 9; review of #314, F1).
+const faults = [`corruptStore`]
+// A history's no faults, one value, as `NO_LATER_STEPS`.
+const NO_FAULTS = Object.freeze([])
 // A history's no later edits, one value, so `histories` can take it back
 // (fc.constant takes back only its own reference).
 const NO_LATER_STEPS = Object.freeze([])
@@ -532,7 +542,7 @@ const NO_STOPS = Object.freeze([])
 // witness module that has steps.
 const laterStepsOf = (history) =>
   history.witness === false && history.steps != null
-    ? (history.laterSteps ?? [])
+    ? [...(history.laterSteps ?? []), ...(history.faults ?? [])]
     : []
 // The steps that act on the daemon and change no file.
 const daemonEvents = new Set([
@@ -546,6 +556,7 @@ const daemonEvents = new Set([
   `otherInstall`,
   `cleanState`,
   `recheck`,
+  `corruptStore`,
 ])
 const drawn = fc.record({
   functions: fc.array(fc.array(statement, { minLength: 1, maxLength: 5 }), {
@@ -1145,11 +1156,27 @@ const drawn = fc.record({
   // a gap (the maintainer's decision "An excluded test still runs",
   // 2026-11-23). Drawn last (the generator rule).
   failingLawSpins: fc.boolean(),
+  // The faults that strike the daemon's state between checks (`faults`),
+  // which a history takes after its later steps. Most histories take none.
+  // Drawn, as every new field that changes what runs (randomness wins,
+  // 2026-11-16; v21.2 R54): the earlier fields keep their draws. Drawn before
+  // the two fields below, which came to main after it.
+  faults: fc.oneof(
+    { weight: 9, arbitrary: fc.constant(NO_FAULTS) },
+    {
+      weight: 1,
+      arbitrary: fc.array(fc.constantFrom(...faults), {
+        minLength: 1,
+        maxLength: 1,
+      }),
+    },
+  ),
   // A run with `--diff-base` against a commit of the package's sources in
   // which some lines differ (law 16, `diffBaseOf`): none, or every `stride`-th
   // line that occurs once in its file, with the source under test also left
   // out of the commit and of git's index when `untracked`. It costs a run of
-  // its own, so most histories take none. Drawn last (the generator rule).
+  // its own, so most histories take none. Drawn after `faults` (the generator
+  // rule: a field goes after every field that was on main before it).
   diffBase: fc.oneof(
     { weight: 7, arbitrary: fc.constant(`none`) },
     {
@@ -1312,13 +1339,25 @@ const histories = drawn.map(
       tests === history.tests
         ? whole
         : { ...whole, stopRuns, steps, tests }
+    // A constructed history may hold a later edit or a fault among its
+    // steps, which the steps grammar cannot draw: each moves to its own
+    // field. One that names no faults is read as the drawn constant.
+    const struck = (steps ?? []).filter((step) => faults.includes(step))
+    const faulted =
+      struck.length > 0
+        ? { ...taken, faults: struck }
+        : taken.faults === undefined
+          ? { ...taken, faults: NO_FAULTS }
+          : taken
     const later = (steps ?? []).filter((step) => laterEdits.includes(step))
-    if (later.length === 0) return taken
-    const earlier = steps.filter((step) => !laterEdits.includes(step))
+    const remaining = (steps ?? []).filter(
+      (step) => !laterEdits.includes(step) && !faults.includes(step),
+    )
+    if (later.length === 0 && struck.length === 0) return faulted
     return {
-      ...taken,
-      steps: earlier.length > 0 ? earlier : null,
-      laterSteps: later,
+      ...faulted,
+      steps: remaining.length > 0 ? remaining : null,
+      ...(later.length > 0 ? { laterSteps: later } : {}),
     }
   },
 )
@@ -7083,6 +7122,8 @@ export {
   drawn,
   NO_STOPS,
   NO_LATER_STEPS,
+  NO_FAULTS,
+  faults,
   MIDRUN_EDITORS,
   captureWitness,
   outsideRepository,

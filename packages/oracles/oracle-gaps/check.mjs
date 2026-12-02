@@ -1305,9 +1305,12 @@ export default async (env) => {
       // Each copy's closing row: the files of the modules it evaluated, and the
       // files it read with their hashes.
       const closings = new Map()
+      // When each copy began, from its starting row, for the profile.
+      const startings = new Map()
       const rowsOf = (partial) => {
         const rows = new Map(copies.map((copy) => [copy, []]))
         closings.clear()
+        startings.clear()
         if (existsSync(capture))
           for (const line of captureLines(capture, { partial })) {
             const row = JSON.parse(line)
@@ -1317,6 +1320,7 @@ export default async (env) => {
                 posix(row.file ?? ``) === c,
             )
             if (copy && row.skipped) skipped.add(copy)
+            if (copy && row.started) startings.set(copy, row.at)
             if (copy && row.closed) closings.set(copy, row)
             if (copy && row.spin) {
               spun.add(copy)
@@ -1328,6 +1332,31 @@ export default async (env) => {
         return rows
       }
       const skippedUnit = (item) => ({ file: item.file, skipped: true })
+      // Each copy's own span (ORACLE_GAPS_PROFILE): from its starting row to
+      // its closing row, with the tests that ran in it. The copies of a batch
+      // run one at a time in one worker, so the spans do not overlap. A copy
+      // that started and never closed (its file failed to load, or the batch
+      // was cut off in it) has no `ms` and `closed: false`.
+      const copySpans = (rows) => {
+        if (!profileFile) return
+        copies.forEach((copy, i) => {
+          const begun = startings.get(copy)
+          if (begun === undefined) return
+          const ended = closings.get(copy)?.at
+          span(`copy`, begun, {
+            ms: ended === undefined ? null : ended - begun,
+            closed: ended !== undefined,
+            file: posix(relativePath(pkg, items[i].file)),
+            mutant: items[i].mutant ?? null,
+            label: items[i].label ?? `baseline`,
+            select: items[i].select?.length ?? null,
+            tests: rows
+              .get(copy)
+              .filter((row) => !row.background && row.state !== `skip`).length,
+            skipped: skipped.has(copy),
+          })
+        })
+      }
       if (result === undefined) {
         // Cancelled without waiting; the caller replaces the context (see
         // runUnit).
@@ -1344,6 +1373,7 @@ export default async (env) => {
         // A cut-off copy may still be appending its closing row, so the last
         // fragment is dropped (issue #83).
         const rows = rowsOf(true)
+        copySpans(rows)
         return {
           units: items.slice(0, current).map((item, i) => {
             if (!closed.has(copies[i])) return undefined
@@ -1399,6 +1429,7 @@ export default async (env) => {
       if ((result.unhandledErrors ?? []).length > 0)
         return { units: [], unattributed: true }
       const rows = rowsOf(false)
+      copySpans(rows)
       span(`run`, started, { file: `batch`, items: items.length })
       return {
         units: items.map((item, i) => {
