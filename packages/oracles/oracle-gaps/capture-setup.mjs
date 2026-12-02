@@ -811,6 +811,11 @@ function render(value, seen = new Set(), depth = 0) {
 // once per worker and call the hooks of the copy now running.
 globalThis.__oracleGapsHooks = {
   matcher(name, assertion) {
+    // Outside any test (a file-level hook, or async work that outlived its
+    // test) there is no row: the last one closed its hash (finishTest), and
+    // updating it throws out of the hook (#188). The assertion still runs,
+    // so a failing one still fails the file.
+    if (!inTest) return
     try {
       const rendered = `${name}(${render(chai.util.flag(assertion, `object`))})\n`
       digest.update(rendered)
