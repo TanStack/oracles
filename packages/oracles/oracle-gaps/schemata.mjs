@@ -221,6 +221,9 @@ export function instrument(ts, path, text, source, offset = 0) {
       number: id,
       source,
       line: lineOf(at.getStart(file)),
+      // The last line of the site: a diff base marks the mutant changed when
+      // any line from its line to this one is in the diff (law 16).
+      endLine: lineOf(at.getEnd()),
       // Where the site starts, which names its function (owners.mjs).
       position: at.getStart(file),
       operator,

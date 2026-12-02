@@ -26,10 +26,20 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { packedShards } from './ci-packed-shards.mjs'
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
 const anyOf = (names) => `(?:${names.map(escape).join(`|`)})`
 const rest = Symbol(`rest`)
+// A partition's shards as packed from CI's measured durations
+// (scripts/pack-shards-from-ci.mjs writes ci-packed-shards.mjs).
+const packed = (partition) =>
+  Object.fromEntries(
+    Object.entries(packedShards[partition]).map(([shard, names]) => [
+      shard,
+      anyOf(names),
+    ]),
+  )
 
 // The self-oracle's test names, split by the start of the name after its
 // kind (`determinism: fixed history: `, `fixed history: `, `calibration: `):
@@ -290,23 +300,197 @@ export const partitions = {
     suite: `oracle-gaps.report-static`,
     select: ``,
     shards: {
-      1: `(?:fixed seed 20261105: generated|random seed: generated|calibration: .*)`,
-      2: rest,
+      // 288 s of measured weight (CI run 45385441692).
+      1: anyOf([
+        `calibration: a refusal exits 1, as a crash does`,
+        `calibration: a refusal names another cause`,
+        `calibration: a refusal prints a stack trace, as a crash does`,
+        `calibration: an owned mutant is reported unowned`,
+        `determinism: constructed history: an owns that is not a literal in a chai assertion refuses nothing`,
+        `determinism: constructed history: an owns that is not a literal in a node-assert-namespace assertion refuses nothing`,
+        `determinism: constructed history: bad arguments: badMutantJson`,
+        `determinism: constructed history: bad arguments: directorySource`,
+        `determinism: constructed history: bad arguments: mutantLacksField`,
+        `determinism: constructed history: bad arguments: noSource`,
+        `determinism: constructed history: bad arguments: outsideSource`,
+        `determinism: constructed history: bad arguments: pool`,
+        `determinism: constructed history: no owns entry refuses the run`,
+        `determinism: constructed history: owns read from both declarations`,
+        `determinism: generated 0`,
+        `fixed seed 20261105: a bad entry in a run with no owner names the bad entry`,
+        `fixed seed 20261105: a derived class calling super after ||`,
+        `fixed seed 20261105: a source through a link to the package`,
+        `fixed seed 20261105: an owns that is not a literal in a assert assertion refuses nothing`,
+        `fixed seed 20261105: an owns that is not a literal in a expect assertion refuses nothing`,
+        `fixed seed 20261105: an owns that is not a literal in a expect-computed assertion refuses nothing`,
+        `fixed seed 20261105: an owns that is not a literal in a node-assert-default assertion refuses nothing`,
+        `fixed seed 20261105: an owns that is not a literal in a node-assert-namespace assertion refuses nothing`,
+        `fixed seed 20261105: bad arguments: count`,
+        `fixed seed 20261105: bad arguments: directorySource`,
+        `fixed seed 20261105: bad arguments: noSource`,
+        `fixed seed 20261105: generated`,
+        `fixed seed 20261105: module data owned by readers and by name`,
+        `fixed seed 20261105: owns read from oracleProperty`,
+        `random seed: a derived class calling super after &&`,
+        `random seed: a derived class calling super in an arrow`,
+        `random seed: an owns that is not a literal in a assert assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a chai assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a expect-aliased assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a expect-computed assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a expect-not assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a expect-soft assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a node-assert-default assertion refuses nothing`,
+        `random seed: bad arguments: directorySource`,
+        `random seed: bad arguments: missingMutants`,
+        `random seed: bad arguments: missingPackage`,
+        `random seed: bad arguments: mutantLacksField`,
+        `random seed: bad arguments: noPackage`,
+        `random seed: owns read from oracleProperty`,
+      ]),
+      // 288 s of measured weight (CI run 45385441692).
+      2: anyOf([
+        `calibration: a derived class's super call is made conditional`,
+        `calibration: a key drops its statement`,
+        `calibration: a rune is moved from its place`,
+        `calibration: an edit moves a key`,
+        `calibration: production code is marked as probe code`,
+        `calibration: the instrumented derived class differs with no mutant active`,
+        `determinism: constructed history: a declaration fault: badEntry`,
+        `determinism: constructed history: a source through a link to the package`,
+        `determinism: constructed history: a whole-file owner`,
+        `determinism: constructed history: an owns that is not a literal in a expect assertion refuses nothing`,
+        `determinism: constructed history: an owns that is not a literal in a expect-not assertion refuses nothing`,
+        `determinism: constructed history: an owns that is not a literal in a expect-soft assertion refuses nothing`,
+        `determinism: constructed history: an owns that is not a literal in a node-assert-default assertion refuses nothing`,
+        `determinism: constructed history: an owns that is not a literal in a node-assert-named assertion refuses nothing`,
+        `determinism: constructed history: bad arguments: count`,
+        `determinism: constructed history: bad arguments: missingMutants`,
+        `determinism: constructed history: bad arguments: missingPackage`,
+        `determinism: constructed history: bad arguments: noValue`,
+        `determinism: constructed history: every static state`,
+        `determinism: constructed history: owns read from oracleProperty`,
+        `fixed seed 20261105: a declaration fault: badEntry`,
+        `fixed seed 20261105: a derived class calling super after &&`,
+        `fixed seed 20261105: a whole-file owner`,
+        `fixed seed 20261105: an owns that is not a literal in a expect-not assertion refuses nothing`,
+        `fixed seed 20261105: an owns that is not a literal in a node-assert-named assertion refuses nothing`,
+        `fixed seed 20261105: bad arguments: directoryConfig`,
+        `fixed seed 20261105: bad arguments: missingConfig`,
+        `fixed seed 20261105: bad arguments: missingMutants`,
+        `fixed seed 20261105: bad arguments: missingPackage`,
+        `fixed seed 20261105: bad arguments: noPackage`,
+        `fixed seed 20261105: bad arguments: noValue`,
+        `fixed seed 20261105: bad arguments: outsideSource`,
+        `fixed seed 20261105: bad arguments: pool`,
+        `fixed seed 20261105: bad arguments: repeatedMutantIds`,
+        `fixed seed 20261105: bad arguments: unknownDiffBase`,
+        `fixed seed 20261105: bad arguments: seed`,
+        `fixed seed 20261105: owns read from both declarations`,
+        `random seed: an owns that is not a literal in a expect-type-of assertion refuses nothing`,
+        `random seed: bad arguments: absentSource`,
+        `random seed: bad arguments: count`,
+        `random seed: bad arguments: directoryConfig`,
+        `random seed: bad arguments: noSource`,
+        `random seed: bad arguments: pool`,
+        `random seed: bad arguments: unknown`,
+        `random seed: generated`,
+        `random seed: module data named by an entry leaves its methods to their callers`,
+      ]),
+      // 288 s of measured weight (CI run 45385441692).
+      3: anyOf([
+        `calibration: a mutant is dropped`,
+        `calibration: a refusal ends without its done line`,
+        `calibration: a refusal gives no fix`,
+        `calibration: a refusal's fix offers a way around it`,
+        `determinism: constructed history: a bad entry in a run with no owner names the bad entry`,
+        `determinism: constructed history: a derived class calling super after &&`,
+        `determinism: constructed history: an owns that is not a literal in a assert assertion refuses nothing`,
+        `determinism: constructed history: an owns that is not a literal in a expect-aliased assertion refuses nothing`,
+        `determinism: constructed history: an owns that is not a literal in a expect-argument assertion refuses nothing`,
+        `determinism: constructed history: an owns that is not a literal in a expect-computed assertion refuses nothing`,
+        `determinism: constructed history: bad arguments: absentSource`,
+        `determinism: constructed history: bad arguments: missingConfig`,
+        `determinism: constructed history: bad arguments: repeatedMutantIds`,
+        `determinism: constructed history: bad arguments: unknownDiffBase`,
+        `determinism: constructed history: bad arguments: unknown`,
+        `determinism: constructed history: module data owned by readers and by name`,
+        `determinism: generated 1`,
+        `determinism: generated 2`,
+        `fixed seed 20261105: a plain-parameter derived class`,
+        `fixed seed 20261105: an owns that is not a literal in a chai assertion refuses nothing`,
+        `fixed seed 20261105: an owns that is not a literal in a expect-aliased assertion refuses nothing`,
+        `fixed seed 20261105: an owns that is not a literal in a expect-argument assertion refuses nothing`,
+        `fixed seed 20261105: an owns that is not a literal in a expect-soft assertion refuses nothing`,
+        `fixed seed 20261105: bad arguments: absentSource`,
+        `fixed seed 20261105: bad arguments: badMutantJson`,
+        `fixed seed 20261105: bad arguments: mutantLacksField`,
+        `fixed seed 20261105: bad arguments: unknown`,
+        `fixed seed 20261105: every static state`,
+        `fixed seed 20261105: no owns entry refuses the run`,
+        `fixed seed 20261105: unnamed exports owned through an import`,
+        `random seed: a bad entry in a run with no owner names the bad entry`,
+        `random seed: a declaration fault: badEntry`,
+        `random seed: a plain-parameter derived class`,
+        `random seed: a source through a link to the package`,
+        `random seed: an owns that is not a literal in a expect assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a expect-argument assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a node-assert-named assertion refuses nothing`,
+        `random seed: an owns that is not a literal in a node-assert-namespace assertion refuses nothing`,
+        `random seed: bad arguments: badMutantJson`,
+        `random seed: bad arguments: envPrefix`,
+        `random seed: bad arguments: missingConfig`,
+        `random seed: bad arguments: noValue`,
+        `random seed: bad arguments: outsideSource`,
+        `random seed: bad arguments: repeatedMutantIds`,
+        `random seed: bad arguments: unknownDiffBase`,
+        `random seed: every static state`,
+        `random seed: owns read from both declarations`,
+        `fixed seed 20261105: module data named by an entry leaves its methods to their callers`,
+        `fixed seed 20261105: a derived class calling super in an arrow`,
+        `fixed seed 20261105: a source in another letter case`,
+        `fixed seed 20261105: a declaration fault: missingSource`,
+        `fixed seed 20261105: a declaration fault: nonLiteral`,
+        `fixed seed 20261105: a declaration fault: outsideSource`,
+        `fixed seed 20261105: no oracle file refuses the run`,
+        `fixed seed 20261105: bad arguments: envPrefix`,
+        `fixed seed 20261105: a literal owns in an assertion makes no oracle file`,
+        `fixed seed 20261105: an owns that is not a literal in a expect-type-of assertion refuses nothing`,
+        `random seed: a whole-file owner`,
+        `random seed: module data owned by readers and by name`,
+        `random seed: unnamed exports owned through an import`,
+        `random seed: a derived class calling super after ||`,
+        `random seed: a source in another letter case`,
+        `random seed: a declaration fault: missingSource`,
+        `random seed: a declaration fault: nonLiteral`,
+        `random seed: a declaration fault: outsideSource`,
+        `random seed: no oracle file refuses the run`,
+        `random seed: no owns entry refuses the run`,
+        `random seed: bad arguments: seed`,
+        `random seed: a literal owns in an assertion makes no oracle file`,
+        `determinism: constructed history: module data named by an entry leaves its methods to their callers`,
+        `determinism: constructed history: unnamed exports owned through an import`,
+        `determinism: constructed history: a plain-parameter derived class`,
+        `determinism: constructed history: a derived class calling super in an arrow`,
+        `determinism: constructed history: a derived class calling super after ||`,
+        `determinism: constructed history: a source in another letter case`,
+        `determinism: constructed history: a declaration fault: missingSource`,
+        `determinism: constructed history: a declaration fault: nonLiteral`,
+        `determinism: constructed history: a declaration fault: outsideSource`,
+        `determinism: constructed history: no oracle file refuses the run`,
+        `determinism: constructed history: bad arguments: noPackage`,
+        `determinism: constructed history: bad arguments: envPrefix`,
+        `determinism: constructed history: bad arguments: seed`,
+        `determinism: constructed history: bad arguments: directoryConfig`,
+        `determinism: constructed history: a literal owns in an assertion makes no oracle file`,
+        `determinism: constructed history: an owns that is not a literal in a expect-type-of assertion refuses nothing`,
+      ]),
     },
   },
   // The end-to-end gap oracle's fixed-seed units, which a pull request runs
-  // (`-t "fixed seed"`): 87 units, packed longest first into four shards of
-  // 401 s of weight: about 7 minutes a job. Three shards would reach 533 s
-  // (main's own third shard ran 11.2 minutes with #131's units). The CI
-  // times come from each unit's reach line, since this job's reporter
-  // prints no durations.
-  // Weights (merged with main at 9881146, #131): each unit weighs the larger
-  // of its longest CI time in runs 44200775802, 44216367366, 44221410343 and
-  // 44225053167 and its longest passing time on the Arca pool at 7e0d436
-  // (tags r90e-*; and r90b-* at 7418dcc) times the median CI/Arclet ratio of
-  // its kind (1.9). A packing is judged by its worst shard under each measured
-  // seed (CI as measured, Arclet times the ratio), against the maintainer's
-  // decision "Pack CI jobs to about 9 min" (2026-11-17; P12: never over 10).
+  // (`-t "fixed seed"`), in five jobs packed longest-first from the durations
+  // CI measured (the job runs with the verbose reporter, so its log prints
+  // each test's time), against the maintainer's decision "Pack CI jobs to
+  // about 9 min" (2026-11-17; P12: never over 10).
   'oracle-gaps-fixed-seed': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-oracle`],
     suite: `oracle-gaps.report`,
@@ -314,209 +498,39 @@ export const partitions = {
     // The tests that one job selected before: the shards together must
     // select exactly these.
     previously: `fixed seed`,
-    shards: {
-      // 401 s of weight.
-      1: anyOf([
-        `every outcome class`,
-        `a declaration fault: brokenOwner`,
-        `a check abandoned while a context warms in place of a cut one`,
-        `an edit that changed the cold result after a hang replaced the only context`,
-        `a test edits the helper it read, during a check through the daemon`,
-        `an edit to data a test reads through fs (sync)`,
-        `an edit to data that only a copy spun alone reads`,
-        `an edit to data a test reads through fs (callback)`,
-        `a config whose test root is a symbolic link`,
-        `a stop as the CLI starts`,
-        `a stop by SIGTERM as the CLI starts`,
-        `an ambiguous authored mutant`,
-        `a config whose test root is above the package`,
-        `a config whose test root is a subdirectory that holds the tests`,
-        `two batches each read a capture row while its worker wrote it`,
-        `a batch whose run rejects`,
-        `a config that --config names`,
-        `two runs on one output directory`,
-        `a declaration fault: configNull`,
-        `a refused run beside the CLI's directory, under a name that extends it`,
-        `a declaration fault: missingSource`,
-        `a stream log that cannot be written`,
-      ]),
-      // 400 s of weight.
-      2: anyOf([
-        `a check through the daemon that works past the bound`,
-        `a second daemon check of the budget witness`,
-        `a daemon pause that cannot engage`,
-        `a check whose daemon stops answering`,
-        `every outcome class, the abort stop`,
-        `generated`,
-        `a daemon check with the default output directory, unsupervised`,
-        `an unchanged check through the daemon under a config's pre plugin`,
-        `a declaration fault: apiLessTypescript`,
-        `two authored mutants`,
-        `a stop before the CLI starts`,
-        `a load failure beside a hang`,
-        `a capture row read while the worker wrote it`,
-        `a start refuses an unreadable claim`,
-        `a failing owner under its parent's config`,
-        `a .ts config in a package with no module type that calls require`,
-        `a start refuses a stale claim`,
-        `ordinary tests left out by default`,
-        `a declaration fault: setupThrows`,
-        `a declaration fault: badEntry`,
-        `a declaration fault: projects`,
-      ]),
-      // 401 s of weight.
-      3: anyOf([
-        `an edit sequence over the witness module, the second half`,
-        `a declaration fault: noTypescript`,
-        `a lazy module loaded before a hang in the same batch`,
-        `a daemon start slower than the bound`,
-        `a reset check after its warm daemon was replaced`,
-        `an edit to a module that only mutated runs load`,
-        `a daemon check with the default output directory`,
-        `an edit to data a test reads through fs (promise)`,
-        `an unchanged check through the daemon while a test reads a source through fs`,
-        `a failing owner under a config that --config names`,
-        `an unsupervised run stopped after its note`,
-        `an awaiting config in a package with no module type`,
-        `a probe branch under a generated test's work bound`,
-        `a start refuses an empty claim`,
-        `a config whose test root holds no test file`,
-        `a run with eleven contexts`,
-        `a package whose parent directory has its config`,
-        `a supervised check with no ps on its PATH`,
-        `a declaration fault: configNoDefault`,
-        `a declaration fault: outsideSource`,
-        `test.projects in a parent's config`,
-        `a declaration fault: nonLiteral`,
-      ]),
-      // The rest: 401 s of weight, and any unit added later.
-      4: rest,
-    },
+    // Every name is checked against the listed tests (partitionErrors).
+    exactNames: true,
+    // Packed from the durations CI measured (scripts/ci-durations.json),
+    // by scripts/pack-shards-from-ci.mjs.
+    shards: packed('oracle-gaps-fixed-seed'),
   },
   // The end-to-end gap oracle's random units, which every pull request runs
   // (maintainer decision CI-1; v21.2 P4, R26): each run draws a fresh
   // campaign seed, and a failing unit prints its replay line and its
-  // history. 87 units, packed longest first into four shards of 560 s of
-  // weight. Under the 12 measured seeds the worst shard is 475 s of tests,
-  // about 8.4 minutes a job. Three shards were too few: under seed
-  // 1047281476 one took 570 s of tests and its job 10:00 (run 44221410343).
-  // CI's random units do not shrink (GAP_E2E_SHRINKS=0, pr.yml), so a
-  // failing seed's job takes about its passing time.
-  // Weights (merged with main at 9881146, #131): each unit weighs the larger
-  // of its longest CI time in runs 44200775802, 44216367366, 44221410343 and
-  // 44225053167 and its longest passing time on the Arca pool at 7e0d436
-  // (tags r90e-*; and r90b-* at 7418dcc) times the median CI/Arclet ratio of
-  // its kind (1.22). A packing is judged by its worst shard under each measured
-  // seed (CI as measured, Arclet times the ratio), against the maintainer's
-  // decision "Pack CI jobs to about 9 min" (2026-11-17; P12: never over 10).
+  // history. The shards are packed longest-first from the durations CI
+  // measured (scripts/pack-shards-from-ci.mjs, scripts/ci-durations.json), so
+  // each job is predicted under the maintainer's decision "Pack CI jobs to
+  // about 9 min" (2026-11-17; P12: never over 10). A unit's cost follows its
+  // seed, so each unit takes its longest time across the runs. CI's random
+  // units do not shrink (GAP_E2E_SHRINKS=0, pr.yml).
   'oracle-gaps-random': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-oracle`],
     suite: `oracle-gaps.report`,
     select: `random seed: `,
     // Every name is checked against the listed tests (partitionErrors).
     exactNames: true,
-    shards: {
-      // 560 s of weight.
-      1: anyOf([
-        // Block per law (#176): file b's passing laws now judge the mutants
-        // it owns, so this unit runs them: 238 s in shard 1 at fd69ea2e
-        // (10m26s), then 182 s in shard 2 at a81892cc beside a 187 s
-        // apiLessTypescript base (9m13s). Shard 1 took 4m40s there.
-        `a declaration fault: brokenOwner`,
-        `every outcome class`,
-        `an edit sequence over the witness module, the first half`,
-        `a check abandoned while a context warms in place of a cut one`,
-        `a lazy module loaded before a hang in the same batch`,
-        `a check whose daemon stops answering`,
-        `an edit during a check through the daemon`,
-        `an edit to data that only a copy spun alone reads`,
-        `a declaration fault: setupThrows`,
-        `an edit to data that only a spun copy reads`,
-        `a stream log lost after its note, then stopped`,
-        `a load failure beside a hang`,
-        `a config whose test root is a symbolic link`,
-        `a config whose test root is above the package`,
-        `a config whose test root is a subdirectory that holds the tests`,
-        `a .ts config in a package with no module type that calls require`,
-        `a config that --config names`,
-        `a package with no config`,
-        `a config whose test root holds no test file`,
-        `a declaration fault: configSyntax`,
-        `a refused run beside the CLI's directory, under a name that extends it`,
-        `a declaration fault: outsideSource`,
-        `a stream log that cannot be written`,
-      ]),
-      // 560 s of weight.
-      2: anyOf([
-        `a declaration fault: apiLessTypescript`,
-        `a second daemon check of the budget witness`,
-        `a declaration fault: brokenVitest`,
-        `a reset check after its warm daemon was replaced`,
-        `a stop before the CLI starts`,
-        `an edit that changed the cold result after a hang replaced the only context`,
-        `every outcome class, the abort stop`,
-        `a test edits the helper it read, during a check through the daemon`,
-        `an unchanged check through the daemon while a test reads a source through fs`,
-        `an edit to a module that only mutated runs load`,
-        `a stop with the default output directory`,
-        `a supervised child exits when its supervisor is killed`,
-        `an unsupervised run stopped after its note`,
-        `every outcome class, the warm stop`,
-        `a start refuses a stale claim`,
-        `a capture row read while the worker wrote it`,
-        `two runs on one output directory`,
-        `two starts race for a stale claim`,
-        `a start refuses an empty claim`,
-        `a .cjs config that calls require`,
-        `a declaration fault: configNull`,
-        `a declaration fault: missingSource`,
-        `a config fault in a run that owns nothing`,
-      ]),
-      // 560 s of weight.
-      3: anyOf([
-        `an edit sequence over the witness module, the second half`,
-        `generated`,
-        `a stale authored mutant and a reformat`,
-        `a daemon pause that cannot engage`,
-        `a daemon check with the default output directory`,
-        `a daemon start slower than the bound`,
-        `an edit to data a test reads through fs (callback)`,
-        `an edit to data a test reads through fs (sync)`,
-        `an unchanged check through the daemon under a config's pre plugin`,
-        `a stream log lost after its note, then completed`,
-        `a probe branch under a generated test's work bound`,
-        `a stop as the CLI starts`,
-        `an awaiting config in a package with no module type`,
-        `a run with eleven contexts`,
-        `a declaration fault: nonLiteral`,
-        `ordinary tests left out by default`,
-        `a supervised check with no ps on its PATH`,
-        `a config whose plugin loads test files with a sync read`,
-        `a declaration fault: configNoDefault`,
-        `a declaration fault: projects`,
-        `test.projects in a parent's config`,
-      ]),
-      // The rest: 560 s of weight, and any unit added later.
-      4: rest,
-    },
+    // Packed from the durations CI measured (scripts/ci-durations.json),
+    // by scripts/pack-shards-from-ci.mjs.
+    shards: packed('oracle-gaps-random'),
   },
   // The end-to-end gap oracle's determinism units, which every pull request
   // runs, in blocking jobs (the maintainer's decision "#90 job stays
   // blocking", 2026-11-16; v21.2 R55 (a)). Each unit runs one history twice
   // and compares the two traces: results and fixed lines, not the heartbeats,
-  // which are progress (maintainer decision, 2026-11-14; v21.2 R52). 89
-  // units, packed longest first into seven shards of 471 s of weight; the
-  // worst measured shard is 469 s, about 8.3 minutes a job (six shards would
-  // reach 547 s). The witness module's edit sequence runs as two halves,
-  // where the whole took 344 to 364 s on an Arclet (#106). Every unit is in
-  // a shard: the daemon edit sequence (#92, fixed by #126) passed 4 of 4 and
-  // the daemon pause that cannot engage (#105) 6 of 6 on this branch.
-  // Weights (merged with main at 9881146, #131): each unit weighs the larger
-  // of its longest CI time in runs 44200775802, 44216367366, 44221410343 and
-  // 44225053167 and its longest passing time on the Arca pool at 7e0d436
-  // (tags r90e-*; and r90b-* at 7418dcc) times the median CI/Arclet ratio of
-  // its kind (1.58). A packing is judged by its worst shard under each measured
-  // seed (CI as measured, Arclet times the ratio), against the maintainer's
+  // which are progress (maintainer decision, 2026-11-14; v21.2 R52). The
+  // witness module's edit sequence runs as two halves (#106). The shards are
+  // packed longest-first from the durations CI measured
+  // (scripts/pack-shards-from-ci.mjs, scripts/ci-durations.json), against the
   // decision "Pack CI jobs to about 9 min" (2026-11-17; P12: never over 10).
   'oracle-gaps-determinism': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-oracle`],
@@ -524,111 +538,9 @@ export const partitions = {
     select: `determinism: `,
     // Every name is checked against the listed tests (partitionErrors).
     exactNames: true,
-    shards: {
-      // 471 s of weight.
-      1: anyOf([
-        // Out of the rest shard, which reached 10m4s at a81892cc (26 s there).
-        `fixed history: a module boolean flip judged past a console test`,
-        `generated 2`,
-        `constructed history: an unchanged check through the daemon under a config's pre plugin`,
-        `constructed history: an ambiguous authored mutant`,
-        `constructed history: a load failure beside a hang`,
-        `constructed history: a failing owner under its parent's config`,
-        `constructed history: a config whose test root holds no test file`,
-        `constructed history: a start refuses a stale claim`,
-        `constructed history: a declaration fault: configSyntax`,
-        `constructed history: a declaration fault: nonLiteral`,
-      ]),
-      // 471 s of weight.
-      2: anyOf([
-        `constructed history: every outcome class`,
-        `constructed history: an edit that changed the cold result after a hang replaced the only context`,
-        `constructed history: a test edits the data it read, during a check through the daemon`,
-        `constructed history: a daemon check with the default output directory, unsupervised`,
-        `constructed history: a stop with the default output directory`,
-        `constructed history: a declaration fault: apiLessTypescript`,
-        `constructed history: a stop before the CLI starts`,
-        `constructed history: a config whose plugin loads test files with a sync read`,
-        `constructed history: a config whose test root is above the package`,
-        `constructed history: a .cjs config that calls require`,
-        `constructed history: a declaration fault: badEntry`,
-        `constructed history: a declaration fault: missingSource`,
-      ]),
-      // 471 s of weight.
-      3: anyOf([
-        `constructed history: an edit sequence over the witness module, the second half`,
-        `constructed history: a check whose daemon stops answering`,
-        `constructed history: a reset check after its warm daemon was replaced`,
-        `constructed history: a daemon check with the default output directory`,
-        `constructed history: an unchanged check through the daemon while a test reads a source through fs`,
-        `constructed history: a stop as the CLI starts`,
-        `constructed history: a supervised child exits when its supervisor is killed`,
-        `constructed history: a batch whose run rejects`,
-        `constructed history: a package with no config`,
-        `constructed history: a supervised check with no ps on its PATH`,
-        `constructed history: a declaration fault: configNoDefault`,
-        `generated 0`,
-      ]),
-      // 471 s of weight.
-      4: anyOf([
-        // Block per law (#176): about 140 s in CI. Beside "generated 2"
-        // shard 1 reached 10m26s at 331b3f34, and shard 6 9m31s at
-        // 76a1a6ec; this shard took 5m27s there.
-        `constructed history: a declaration fault: brokenOwner`,
-        `constructed history: a check through the daemon that works past the bound`,
-        `constructed history: a check abandoned while a context warms in place of a cut one`,
-        `constructed history: a daemon start slower than the bound`,
-        `constructed history: an edit during a check through the daemon`,
-        `constructed history: an edit to data a test reads through fs (promise)`,
-        `constructed history: every outcome class, the warm stop`,
-        `constructed history: a config whose test root is a symbolic link`,
-        `constructed history: a stream log lost after its note, then completed`,
-        `constructed history: a start refuses an unreadable claim`,
-        `constructed history: two starts race for a stale claim`,
-        `constructed history: a config that --config names`,
-        `constructed history: a declaration fault: configThrows`,
-        `constructed history: a declaration fault: projects`,
-      ]),
-      // 471 s of weight.
-      5: anyOf([
-        `constructed history: an edit sequence through the daemon`,
-        `constructed history: a declaration fault: brokenVitest`,
-        `constructed history: a stale authored mutant and a reformat`,
-        `constructed history: a slow but healthy warm-up`,
-        `constructed history: an edit to a module that only mutated runs load`,
-        `constructed history: an edit to data that only a copy spun alone reads`,
-        `constructed history: an edit to data that only a spun copy reads`,
-        `constructed history: an unsupervised run stopped after its note`,
-        `constructed history: an awaiting config in a package with no module type`,
-        `constructed history: a run with eleven contexts`,
-        `constructed history: two runs on one output directory`,
-        `constructed history: a package whose parent directory has its config`,
-        `constructed history: a declaration fault: configNull`,
-        `constructed history: test.projects in a parent's config`,
-        `constructed history: a declaration fault: outsideSource`,
-      ]),
-      // 471 s of weight.
-      6: anyOf([
-        // Out of the rest shard, which reached 10m4s at a81892cc (97 s there).
-        `fixed history: a module array mutant judged past nondeterministic plan tests under a daemon pause`,
-        `constructed history: a declaration fault: noTypescript`,
-        `constructed history: a second daemon check of the budget witness`,
-        `constructed history: a lazy module loaded before a hang in the same batch`,
-        `constructed history: a test edits the helper it read, during a check through the daemon`,
-        `constructed history: an edit to data a test reads through fs (sync)`,
-        `constructed history: an edit to data a test reads through fs (callback)`,
-        `constructed history: a stop by SIGTERM as the CLI starts`,
-        `constructed history: two authored mutants`,
-        `constructed history: a start refuses an empty claim`,
-        `constructed history: a probe branch under a generated test's work bound`,
-        `constructed history: a config whose test root is a subdirectory that holds the tests`,
-        `constructed history: a start refuses a dangling claim`,
-        `constructed history: a declaration fault: setupThrows`,
-        `constructed history: a refused run beside the CLI's directory, under a name that extends it`,
-      ]),
-      // The rest: 471 s of weight, and any unit added later.
-      7: rest,
-    },
+    // Packed from the durations CI measured (scripts/ci-durations.json),
+    // by scripts/pack-shards-from-ci.mjs.
+    shards: packed('oracle-gaps-determinism'),
   },
   'oracle-gaps-static-windows': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-static`],
@@ -652,6 +564,7 @@ export const partitions = {
           'determinism: constructed history: bad arguments: directoryConfig',
           'determinism: constructed history: bad arguments: mutantLacksField',
           'determinism: constructed history: bad arguments: repeatedMutantIds',
+          'determinism: constructed history: bad arguments: unknownDiffBase',
           'determinism: constructed history: no oracle file refuses the run',
           'determinism: generated 1',
           'fixed seed 20261105: a declaration fault: outsideSource',
@@ -661,6 +574,7 @@ export const partitions = {
           'fixed seed 20261105: bad arguments: directoryConfig',
           'fixed seed 20261105: bad arguments: mutantLacksField',
           'fixed seed 20261105: bad arguments: repeatedMutantIds',
+          'fixed seed 20261105: bad arguments: unknownDiffBase',
           'fixed seed 20261105: module data owned by readers and by name',
           'random seed: a bad entry in a run with no owner names the bad entry',
           'random seed: a derived class calling super after ||',
@@ -795,6 +709,7 @@ export const partitions = {
           'random seed: bad arguments: directoryConfig',
           'random seed: bad arguments: mutantLacksField',
           'random seed: bad arguments: repeatedMutantIds',
+          'random seed: bad arguments: unknownDiffBase',
           'random seed: module data owned by readers and by name',
         ],
         ...[
@@ -837,141 +752,11 @@ export const partitions = {
     previously: `fixed seed`,
     // Every name is checked against the listed tests (partitionErrors).
     exactNames: true,
-    // Windows runs on its own partition, in ten shards sized by the measured
-    // durations (review of #73, P12): the heaviest tests each have a shard of
-    // their own, and the rest are dealt out longest-first. Each shard's pattern
-    // stays short: cmd.exe limits the command line.
-    shards: {
-      1: anyOf([
-        'an edit sequence over the witness module, the first half',
-        'an edit sequence over the witness module, the second half',
-      ]),
-      2: anyOf(['every outcome class']),
-      3: anyOf(['a declaration fault: noTypescript']),
-      // The warm stops whose config service dies, and the ask-window witnesses
-      // (#139), run on every platform: each stop is a forced kill or a held
-      // forward, which win32 can do through the test stop file.
-      4: anyOf([
-        'every outcome class, the warm stop',
-        "a stop that reaches the config's service before the run",
-        "a stop after the config's service refused the run",
-        'a child killed while its ending awaits its answer',
-        'a supervisor killed while its child awaits its answer',
-        "an internal error while the run's ending awaits its answer",
-        "a stop after the run's ending is answered, before it is written",
-        "a stop after the run's ending is written, while its exit is held",
-        "an internal error after the run's ending is answered",
-        'a supervisor killed while its child, with no process left, awaits its answer',
-        "an internal error after the run's ending is written, before the supervisor has it",
-      ]),
-      5: anyOf([
-        'an edit sequence through the daemon',
-        'every outcome class, the abort stop',
-      ]),
-      6: anyOf([
-        'a batch whose run rejects',
-        'a second daemon check of the budget witness',
-        'a declaration fault: missingSource',
-        'a config fault in a run that owns nothing',
-        "test.projects in a parent's config",
-        'a declaration fault: projects',
-        'a declaration fault: outsideSource',
-        'a config whose test root is a subdirectory that holds the tests',
-        'a config whose test root is above the package',
-        'a config whose test root holds no test file',
-        'a config whose test root is a symbolic link',
-        'a config whose plugin loads test files with a sync read',
-        'a check whose daemon stops answering',
-        'two runs on one output directory',
-        'a stream log that cannot be written',
-        'a start refuses an empty claim',
-      ]),
-      7: anyOf([
-        'a daemon pause that cannot engage',
-        'an edit to data a test reads through fs (statDir)',
-        'an edit to data a test reads through fs (promise)',
-        'a declaration fault: brokenOwner',
-        'a stale authored mutant and a reformat',
-        'two authored mutants',
-        'two batches each read a capture row while its worker wrote it',
-        'a package whose parent directory has its config',
-        'a declaration fault: configSyntax',
-        'a declaration fault: nonLiteral',
-        'a stop as the CLI starts',
-        'a start refuses an unreadable claim',
-        "a failing law beside its file's passing laws",
-        'a heavy failing law at the start of its file, beside a passing law',
-        'a failing beforeAll around a law',
-        'a failing afterAll around a law that calls production',
-        'a failing law that spins under a mutant before a passing law',
-        "module data that only the failing owner's passing pair judges",
-      ]),
-      8: anyOf([
-        'a declaration fault: brokenVitest',
-        'a test edits the data it read, during a check through the daemon',
-        "an unchanged check through the daemon under a config's pre plugin",
-        'an unchanged check through the daemon while a test reads a source through fs',
-        'a failing owner under a config that --config names',
-        'generated',
-        'a run with eleven contexts',
-        'an awaiting config in a package with no module type',
-        'a declaration fault: configNoDefault',
-        'a declaration fault: badEntry',
-        'an edit to data that only a spun copy reads',
-        "a refused run beside the CLI's directory, under a name that extends it",
-        'an edit to data that only a copy spun alone reads',
-        'a slow but healthy warm-up',
-        'a daemon start slower than the bound',
-        'a check abandoned while a context warms in place of a cut one',
-        'a check through the daemon that works past the bound',
-        'a stop with the default output directory',
-        'a daemon check with the default output directory',
-        'a daemon check with the default output directory, unsupervised',
-      ]),
-      9: anyOf([
-        'a lazy module loaded before a hang in the same batch',
-        'an edit during a check through the daemon',
-        'an ambiguous authored mutant',
-        'an edit to data a test reads through fs (sync)',
-        "a failing owner under its parent's config",
-        'a config that --config names',
-        'a capture row read while the worker wrote it',
-        'a .ts config in a package with no module type that calls require',
-        'ordinary tests left out by default',
-        'a declaration fault: configNull',
-        'two starts race for a stale claim',
-        'a start refuses a stale claim',
-        'a stream log lost after its note, then stopped',
-        'a stop before the CLI starts',
-        'a stop by SIGTERM as the CLI starts',
-        'a start refuses a dangling claim',
-        'a stop before the CLI starts, after a stopped check',
-        'a run after a killed CLI',
-      ]),
-      10: anyOf([
-        'a module data mutant judged past nondeterministic plan tests',
-        'a module data mutant whose owner file holds no plan test',
-        'an edit that changed the cold result after a hang replaced the only context',
-        'a test edits the helper it read, during a check through the daemon',
-        'an edit to data a test reads through fs (callback)',
-        'an edit to a module that only mutated runs load',
-        'a load failure beside a hang',
-        'a declaration fault: apiLessTypescript',
-        'a declaration fault: setupThrows',
-        'a declaration fault: setupThrows, then the abort stop',
-        'a .cjs config that calls require',
-        'a package with no config',
-        'a declaration fault: configThrows',
-        'a reset check after its warm daemon was replaced',
-        "a probe branch under a generated test's work bound",
-        'a stream log lost after its note, then completed',
-        'a supervised child exits when its supervisor is killed',
-        'an unsupervised run stopped after its note',
-        'a supervised check with no ps on its PATH',
-        'a value change at a ?. read and at a return',
-        'a ?. read of an object absent only at load',
-      ]),
-    },
+    // Windows runs on its own partition, in eleven shards packed from the
+    // durations CI measured on Windows (scripts/ci-durations.json, read by
+    // scripts/pack-shards-from-ci.mjs). Each shard's pattern stays short:
+    // cmd.exe limits the command line.
+    shards: packed('oracle-gaps-fixed-seed-windows'),
   },
 }
 

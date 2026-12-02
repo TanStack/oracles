@@ -36,7 +36,8 @@
 //    `not-infected`, and `not-observed` (classify.mjs).
 // 5. With --ordinary, runs a survivor against the ordinary tests that reach
 //    it, for information only: an ordinary test never closes a gap. Without
-//    it, ordinary test files do not run at all.
+//    it, ordinary test files run once, in the first unmutated pass, so the
+//    baseline reports each file's result (with --only, they do not run).
 //
 // Copies of the test files share one realm, so each copy must start from the
 // worker's first globals. To remove the globals a copy defines, the harness
@@ -83,16 +84,17 @@
 //     [--daemon]              (check through the package's daemon)
 //     [--ordinary]            (also run ordinary test files, for information)
 //     [--seed <n>] [--mutants <dir>] [--out <dir>] [--only <id,id>]
-//     [--diff-base <rev>]
-//     [--first-limit <ms>]    (a copy's first budget; default 2000)
-//     [--hang-limit <ms>]     (the full limit a cut copy gets again; default 10000)
-//     [--mutant-limit <ms>]   (the floor of each mutant's budget, which the
-//                              runs that confirm its cut copies share; the
-//                              budget is the larger of this and ten times
-//                              its owner files' unmutated time; default 30000)
-//     [--test-timeout <ms>]   (default 15000; also bounds hooks and teardown.
-//                              Each mutant run also has a wall-clock limit of
-//                              10 s plus three times its file's unmutated time.)
+//     [--diff-base <rev>]     (judge only the mutants on lines changed since
+//                              <rev>, every line of an untracked source
+//                              included; the report marks the run as partial)
+//     [--hang-limit <ms>]     (the base of each copy's backstop, which adds
+//                              300 times its file's unmutated time;
+//                              default 60000)
+//     [--first-limit <ms>]    (retired: checked and noted, no effect)
+//     [--mutant-limit <ms>]   (retired: checked and noted, no effect)
+//     [--test-timeout <ms>]   (Vitest's per-test limit, also bounding hooks
+//                              and teardown; past it a copy is a gap, so raise
+//                              it for heavy tests; default 65000)
 //     [--sample <n>]          (a fixed-seed sample of n mutants per source;
 //                              the report marks the run as partial)
 //     [--contexts <n>]        (warm contexts, one worker each; default
@@ -707,6 +709,11 @@ async function checkThroughDaemon(options) {
   return reply.stdout
 }
 
+// The run's ending, once: its refusal, error or stop is written to stdout and
+// stderr (and a refusal or error to its output directory), and the process
+// exits with its code. Once an ending has begun, nothing ends the run again
+// (P10, v21.2 I7): not a stop, and not the error of a log that can no longer
+// be written. Before it is written, the run asks its supervisor (askEnding).
 /**
  * Asks the supervisor whether the run's ending may stand (P10, register M
  * 2026-11-30, "The supervisor's stop wins"). It answers with the stop it has
@@ -748,7 +755,7 @@ function exitWritten(code) {
     return exitWhenFlushed(code)
   process.send(`written`, () => exitWhenFlushed(code))
 }
-function endWith(error, out) {
+function end(endingOf) {
   // A further error once the ending is claimed cannot write another ending. Once
   // its done line is written, the run's ending stands (P10, register M
   // 2026-11-30): the run exits with that ending's code after `written`, so the
@@ -768,7 +775,7 @@ function endWith(error, out) {
       writeFileSync(endingFault, ``)
       throw new Error(`a test fault after the ending is answered`)
     }
-    const ending = endRun(error, out)
+    const ending = endingOf()
     try {
       writeStream(ending.stderr)
     } catch {
@@ -779,6 +786,7 @@ function endWith(error, out) {
     exitWritten(ending.exitCode)
   })
 }
+const endWith = (error, out) => end(() => endRun(error, out))
 
 // A file URL escapes a space, `#`, and the like, so the script's own URL is
 // compared with the URL of the path it was started as.
@@ -793,10 +801,12 @@ const supervisor = process.env.ORACLE_GAPS_INTERNAL_SUPERVISED
 let runStarted = false
 /** Ends an unsupervised run with its stopped line on both streams (#58). */
 function stopNow(signal) {
-  const line = `oracle-gaps: done stopped (${signal})\n`
-  process.stdout.write(line)
-  writeStream(line)
-  exitWhenFlushed(128 + constants.signals[signal])
+  const done = `oracle-gaps: done stopped (${signal})`
+  end(() => ({
+    stderr: `${done}\n`,
+    done,
+    exitCode: 128 + constants.signals[signal],
+  }))
 }
 
 async function run() {

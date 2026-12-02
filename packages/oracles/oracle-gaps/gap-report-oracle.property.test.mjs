@@ -140,28 +140,24 @@
  *    decision of 2026-11-06); a mutant that only nondeterministic owner tests
  *    could judge is `indeterminate`. A mutant under which the module throws
  *    while it loads fails every file that imports it before any test runs:
- *    an error outside any test, a `setup-error`. A run is cut off when it
- *    passes its first, short budget, and only the copy that ran past it is
- *    charged with that time (a copy whose file fails to load ends its turn
- *    there); it then runs again alone with the full limit
- *    (the short budget with confirmation, maintainer decision of
- *    2026-11-06): a run that ends within the full limit is judged as if it
- *    had never been cut off, so a slow kill is a kill. An owner test that
- *    does not end within the full limit cuts its file's run off, and the
- *    clock-cut run records nothing, not even its earlier verdicts; a kill in
- *    another owner still decides (a kill outranks a timeout, v19), and failing
- *    one, the mutant is a `timeout`, whatever any other owner reported. The
- *    confirming runs of one mutant share its budget: the larger of
- *    `--mutant-limit` (30 s by default) and ten times its owner files'
- *    unmutated time (maintainer disposition G1, 2026-11-11). Its
- *    confirmations run in its owner files' order, and each gets at most what
- *    the budget has left after the seconds of its earlier confirmed runs,
- *    reused ones included, so the outcome is a function of the runs, not of
- *    their order or of reuse (law 9 checks a second daemon check of the same
- *    state); one that the budget cuts, or that gets nothing, is a timeout; so
- *    a mutant that is slow in two owners, whose confirmations together pass
- *    the budget, is a `timeout`, and a kill in an earlier owner still
- *    decides. A copy
+ *    an error outside any test, a `setup-error`. No wall-clock limit decides
+ *    an outcome (deterministic cuts, option A, 2026-11-14): a copy runs to its
+ *    end, or is cut by its call count (a spin past its call budget), by its
+ *    state (no progress: idle, with no timer due in its horizon), or by the
+ *    backstop (`--hang-limit`, 60 s by default, plus three times a legal copy's
+ *    maximum time, C 2026-11-30), which reports a gap. A spin or no-progress cut
+ *    ends only its own copy, charged nothing, and the next owner's copy still
+ *    runs; a backstop cut ends the mutant's later copies. A kill in another
+ *    owner still decides (a kill outranks a timeout), and failing that the
+ *    mutant is a `timeout`, whatever any other owner reported. The copies of
+ *    one mutant share a work budget, counted in site evaluations and not in
+ *    time: the larger of 100,000 and ten times their owner files' unmutated
+ *    work (maintainer disposition G1, 2026-11-11, as a work count). Those
+ *    copies are summed in owner order, and once the sum passes the budget,
+ *    that copy and every later one is a timeout, so a kill among them does not
+ *    count. Every timeout names its cause: `backstop`, `spin`, `no progress`,
+ *    or `work budget`, the first cut in owner order (the CLI's `detail`). A
+ *    copy
  *    cut off for spinning (its call budget ran out, not its clock) is a
  *    timeout as it stands: its rows are not judged, so a verdict it recorded
  *    before the cut does not kill. (The framework's `bounded work` law, which
@@ -272,8 +268,10 @@
  *    connection resets), a check right after a session's failure was fixed
  *    (a fresh daemon, not the old error), and a check after a prebuilt
  *    addon was added into an existing build/Release or a scoped one into
- *    an existing scope directory each report
- *    what the cold run reports; once `--stop-daemon` returns, no daemon
+ *    an existing scope directory, and a check after the daemon's evidence
+ *    store was overwritten with garbage while the daemon held it (the
+ *    store is a cache: it starts over, and the check is no failure) each
+ *    report what the cold run reports; once `--stop-daemon` returns, no daemon
  *    process serves the package. The daemon runs one check at a time, so of
  *    two checks at once on one state, the one it runs second reuses every
  *    run the first stored and computes none that was not cut off (where no
@@ -427,6 +425,38 @@
  *    process before any line (outcome a of the spawn-delay law, C 2026-11-13
  *    under P10, flagged for the maintainer): it must then write nothing at
  *    all, no line and no stream log.
+ * 16. **Diff base.** A run with `--diff-base <rev>` runs the baseline of
+ *    every test file that the run without the option runs, and then judges
+ *    only the mutants, operator and authored, on lines changed since the
+ *    commit `<rev>` names: each is marked `inDiff: true` in results.json and
+ *    judged as the run without the option judges it. A mutant is on a changed
+ *    line when any line from its first line to its last is changed. The
+ *    oracle witnesses that for an authored find, which can span lines; an
+ *    operator site is one line in the generator, so its last line is its
+ *    first, and no history witnesses a multi-line site. No other mutant is in
+ *    the report, except an authored mutant that does not apply: it has no
+ *    line, so every run with the option reports it as `does-not-apply` (law
+ *    5, where that outcome is a gap), and judges nothing. A line has changed
+ *    when its source holds it and the commit's file does not hold it at that
+ *    place, and every line of a source the commit lacks, which git does not
+ *    track, has changed: `git diff` leaves an untracked file out, and a new
+ *    file is new code. The run says so once on its stream, `oracle-gaps: note
+ *    --diff-base <rev>: <n> of <m> mutants are on changed lines; the others
+ *    are not judged in this run`, with the same sentence in summary.md. `<n>`
+ *    counts the mutants the run judges on changed lines, and `<m>` counts the
+ *    mutants of the same run without `--diff-base`, with the same `--only` or
+ *    `--sample`. Its results.json inputs say it is a partial run, as an
+ *    `--only` run's do. Through the daemon (`--daemon`) the run reports what
+ *    the cold run reports, and with `--only` the baseline runs the owners of
+ *    every selected mutant, as the run without the option does. The driver
+ *    makes the package a repository whose one commit holds the sources with
+ *    every `stride`-th line that occurs once in its file replaced by a
+ *    comment, so those lines, and no others, differ (diffBaseOf); with
+ *    `untracked`, the commit lacks the source under test.
+ *
+ *    Adopted 2026-12-01 by the maintainer (Kyle Mathews, KyleAMathews). It
+ *    replaces the earlier promise, under which `--diff-base` only annotated
+ *    each operator mutant and every mutant still ran.
  *
  * Authority: the maintainer's decisions in the gap-check design runs v11, v14,
  * and v19 (2026-11-04 and 2026-11-05; the design notes are kept by the project
@@ -461,8 +491,8 @@
  *
  * Limits. Sources are one file of exported functions and classes over one
  * number. A hang is generated only as an owner test that waits on a promise
- * that never settles, under a 1 s first budget and a 20 s full limit
- * (`--first-limit`, `--hang-limit`, and a 15 s `--mutant-limit`); a slow run
+ * that never settles, under a 20 s full limit
+ * (`--hang-limit`); a slow run
  * that ends is only a witness, a test that waits 3 s where its output
  * changed and then judges, or 10 s in two one-test owners without judging. Not generated: a busy
  * loop, a slow run past the full limit that would still end, a hang in an
@@ -472,9 +502,13 @@
  * class-field arrows in code that a test calls (the static oracle judges
  * their ownership), two functions on one line,
  * `await`, `new`, and `void` statements, `--only` outside a stopped run,
- * `--sample`, and `--diff-base`, re-exports, namespace imports, and calls into another
+ * `--sample`, re-exports, namespace imports, and calls into another
  * package (a package's tree stops at its boundary, by the maintainer's
- * decision of 2026-11-05). A module-level probe guard, a guard declared
+ * decision of 2026-11-05). `--diff-base` runs cold, against `HEAD`, in a
+ * history without the witness module, and only with lines replaced in
+ * place: no added or deleted line, no source whose committed file git's
+ * index has dropped, and no authored mutant's mark, which the CLI does not
+ * write. A module-level probe guard, a guard declared
  * in a block of the function beside its probe, and a parameter or function
  * named `probing` are not generated. A probe-bound state is not generated, so the claim that
  * reach agreement kills every probe mutant is not checked. Gap answers and
@@ -524,9 +558,8 @@
  * after its wait) and a stop that waits for the close are not generated.
  * Cut-off
  * charging is judged only where it changes an outcome: under one budget
- * (`--first-limit` equal to `--hang-limit`), where a misplaced cut is a
- * timeout at once; under two budgets a misplaced cut only costs a
- * confirming run, which no law here measures. A copy that failed to load in
+ * (retired), where a misplaced cut is a timeout at once. A copy that failed
+ * to load in
  * a batch cut off later is run again rather than judged from its rows, so
  * its setup error keeps Vitest's message. Native addons only as a
  * `binding.gyp` beside the workspace dependency or a prebuilt `.node` file
@@ -546,6 +579,7 @@
  *   4. The check compares them law by law.
  */
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
@@ -572,6 +606,43 @@ import {
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fc from 'fast-check'
 import { socketOf, stateDirOf } from './daemon.mjs'
+import { storedUnits } from './evidence.mjs'
+
+/**
+ * Overwrites every file of the daemon's evidence store under `stateDir` with
+ * bytes that are no database and no JSON, keeping each file's length: the
+ * SQLite database with its write-ahead log and shared memory, and the unit
+ * files of a store without node:sqlite. The daemon's open handle sees the
+ * garbage at its next write. Returns whether every file was overwritten:
+ * win32 keeps the shared memory mapped and refuses the write (EPERM, EBUSY,
+ * or an UNKNOWN open error), so there the store cannot be overwritten under
+ * its daemon, and the state is not reached (platform-scoped reach, M-29).
+ */
+const corruptStoreOf = (stateDir) => {
+  const files = [
+    `evidence.sqlite`,
+    `evidence.sqlite-wal`,
+    `evidence.sqlite-shm`,
+  ]
+    .map((name) => join(stateDir, name))
+    .concat(
+      existsSync(join(stateDir, `evidence`))
+        ? readdirSync(join(stateDir, `evidence`)).map((name) =>
+            join(stateDir, `evidence`, name),
+          )
+        : [],
+    )
+  let every = true
+  for (const file of files)
+    if (existsSync(file))
+      try {
+        writeFileSync(file, Buffer.alloc(statSync(file).size, 0xff))
+      } catch (error) {
+        if (![`EPERM`, `EBUSY`, `UNKNOWN`].includes(error?.code)) throw error
+        every = false
+      }
+  return every
+}
 import { isWithin, posix, realPathOf } from './paths.mjs'
 import { oracleProperty, pass, violation } from '../src/oracle-property.ts'
 
@@ -592,6 +663,7 @@ import {
   kill,
   push,
   judging,
+  HEAVY_CALLS,
   witness,
   resolveHistory,
   probeHelpers,
@@ -607,6 +679,7 @@ import {
   altConfigPath,
   initialState,
   fixtureFiles,
+  diffBaseOf,
   fixturePathOf,
   written,
   writeFixture,
@@ -619,9 +692,9 @@ import {
   sourceArgument,
   outsideRepository,
   ENV_PREFIX,
-  MUTANT_LIMIT_MS,
   HEARTBEAT_MS,
   FULL_LIMIT_MS,
+  backstopOf,
   NO_LATER_STEPS,
   NO_STOPS,
 } from './gap-report-model-oracle.mjs'
@@ -683,6 +756,7 @@ function cliArgs(
     ordinary = false,
     sources = `${SOURCE},${LIB}`,
     budget = `two`,
+    hangMs: hangMsOrNull = null,
     outName = daemon ? `out-daemon` : `out`,
     // `default` leaves `--out` out, so the CLI picks its own output
     // directory (args.mjs): the run's first stdout line names it.
@@ -691,6 +765,7 @@ function cliArgs(
     contexts = 4,
     only,
     pool,
+    diffBase,
   } = {},
 ) {
   const out = outMode === `default` ? undefined : join(dir, outName)
@@ -699,6 +774,8 @@ function cliArgs(
   // relative to there, as an author types them, and the daemon must read
   // them as the CLI's caller meant them.
   const path = (absolute) => (daemon ? relative(repo, absolute) : absolute)
+  // A run without a history's backstop gets the production default.
+  const hangMs = hangMsOrNull ?? FULL_LIMIT_MS
   const args = [
     join(cli, `index.mjs`),
     ...(daemon ? [`--daemon`] : []),
@@ -715,21 +792,25 @@ function cliArgs(
     // in a fixed order; results do not depend on the count.
     `--contexts`,
     String(contexts),
-    // A fixture's tests run in milliseconds. A 1 s first budget cuts off
-    // the slow witnesses, and the full limit lets them end; a hang is cut
-    // for idleness. With one budget, a run past the full limit is a timeout
-    // at once.
-    `--first-limit`,
-    budget === `one` ? String(FULL_LIMIT_MS) : `1000`,
+    // A fixture's tests run in milliseconds. A run's copies have no first
+    // budget (option A): the full limit is the only time limit, and a hang
+    // is cut for idleness. `--first-limit` is retired; the budget `one`
+    // history passes it, and the CLI notes that it changes nothing.
+    ...(budget === `one` ? [`--first-limit`, `1000`] : []),
     `--hang-limit`,
-    String(FULL_LIMIT_MS),
-    // The budget that a mutant's confirming runs share, the full limit of
-    // one copy: one slow owner's confirmation fits it, two do not (law 4).
-    `--mutant-limit`,
-    String(MUTANT_LIMIT_MS),
+    String(hangMs),
+    // Vitest's per-test limit stays at its 65 s default (M 2026-11-30, "Vitest's
+    // per-test limit stays 65 s by default"), and a heavy test raises it. A
+    // history whose hang base is past 60 s (a property that waits in each of its
+    // runs, `backstopOf`) raises it to 5 s above that base. The CLI's backstop
+    // adds the file's time to the base, so this does not order Vitest's limit
+    // against every copy's backstop: a copy that Vitest cuts is a gap, never a
+    // kill (M 2026-11-30), and the history's backstop is set above its legal waits.
+    ...(hangMs > 60_000 ? [`--test-timeout`, String(hangMs + 5_000)] : []),
   ]
   if (out !== undefined) args.push(`--out`, path(out))
   if (only !== undefined) args.push(`--only`, only.join(`,`))
+  if (diffBase !== undefined) args.push(`--diff-base`, diffBase)
   if (pool !== undefined) args.push(`--pool`, pool)
   if (ordinary) args.push(`--ordinary`)
   // A config under a name Vitest does not discover, relative to --package.
@@ -1000,6 +1081,42 @@ const childEnded = (pid) => {
   const stat = state.stdout.trim()
   return stat === `` || stat.startsWith(`Z`)
 }
+/**
+ * Law 16's commit: the package becomes a git repository of its own whose one
+ * commit holds each committed source as `diffBaseOf` writes it there, and
+ * then the working tree holds the fixture again. A source the commit lacks is
+ * not added to git's index either. Identity, dates, and settings are fixed,
+ * so no user or global setting of git (a hook, a signature, line-end
+ * conversion) changes the commit or what the CLI's git reads.
+ */
+function commitDiffBase(dir, plan, files) {
+  const git = (...args) => {
+    const child = spawnSync(`git`, args, {
+      cwd: dir,
+      encoding: `utf8`,
+      env: {
+        ...cleanEnv(),
+        GIT_AUTHOR_NAME: `gap oracle`,
+        GIT_AUTHOR_EMAIL: `gap-oracle@example.invalid`,
+        GIT_AUTHOR_DATE: `2026-11-25T00:00:00Z`,
+        GIT_COMMITTER_NAME: `gap oracle`,
+        GIT_COMMITTER_EMAIL: `gap-oracle@example.invalid`,
+        GIT_COMMITTER_DATE: `2026-11-25T00:00:00Z`,
+      },
+    })
+    if (child.status !== 0)
+      throw new Error(`git ${args.join(` `)} failed: ${child.stderr}`)
+  }
+  const { base } = diffBaseOf(plan, files)
+  writeFixture(dir, { ...files, ...base })
+  git(`init`, `-q`)
+  git(`config`, `core.autocrlf`, `false`)
+  git(`config`, `core.hooksPath`, `.git/no-hooks`)
+  git(`add`, `--force`, `--`, ...Object.keys(base))
+  git(`-c`, `commit.gpgsign=false`, `commit`, `-q`, `--no-verify`, `-m`, `base`)
+  writeFixture(dir, files)
+}
+
 /**
  * What a run has written in the package outside the output directories the
  * driver names (`--out`), as paths relative to the package: the files under
@@ -1517,8 +1634,13 @@ async function stoppedRun(
     // The signal the CLI took: the hook's SIGINT on win32.
     signal: kill ? `SIGKILL` : win ? `SIGINT` : signal,
     ...startMarks,
-    stdoutLength: stdout.length,
-    stderrLength: stderr.length,
+    // A digest of each stream's shape, not its length: two shapes of one
+    // length that differ in a word must not compare equal.
+    stdoutShape: digestOf(shapeOf(stdout, scratchNames)),
+    stderrShape: digestOf(shapeOf(stderr, scratchNames)),
+    // Whether each stream is empty, exactly: a relation, not a length.
+    stdoutEmpty: stdout.length === 0,
+    stderrEmpty: stderr.length === 0,
     pool,
     spun,
     ended,
@@ -2305,6 +2427,33 @@ function streamLogOf(out, stderr, stdout, name) {
   }
 }
 
+// The shape of a stream's text for the determinism tests: the text without its
+// heartbeat lines, and with each number written as `<n>`. A busy line is a
+// heartbeat (law 11), written once per interval of a copy's wall clock, and a
+// line's numbers (durations in s or ms, pids, counts of time-driven events) can
+// be clock readings. Under load one run of a history
+// writes more of them than its twin, and the driver records relations rather
+// than clock readings (src/oracle-property.ts, determinism). Its digest does
+// not judge beats: the stream law (streamOf) still judges each line it keeps, and
+// a line the CLI adds or drops still changes the shape. A stop before the CLI
+// starts is judged by the exact emptiness of its streams (stdoutEmpty).
+const digestOf = (text) =>
+  createHash(`sha1`).update(text).digest(`hex`).slice(0, 16)
+
+function shapeOf(text, scratchNames) {
+  // The scratch paths first (a temporary directory's name is random), as the
+  // other observations name them (`<package>`, `<out>`, `<cli>`).
+  // The longest path first, since one may contain another.
+  const named = [...scratchNames]
+    .sort(([a], [b]) => b.length - a.length)
+    .reduce((shown, [path, name]) => shown.split(path).join(name), text)
+  return named
+    .split(`\n`)
+    .filter((line) => !line.startsWith(`oracle-gaps: busy `))
+    .map((line) => line.replace(/\d+(?:\.\d+)?/g, `<n>`))
+    .join(`\n`)
+}
+
 function streamOf(lines, name) {
   const kinds = new RegExp(`^oracle-gaps: (?:${streamKinds.join(`|`)}) `)
   const strays = new Set()
@@ -2563,6 +2712,18 @@ function readRunIn(dir, out, status, stderr, cli, stdout, derived) {
     }),
     heartbeats,
     beats,
+    // The notes of a run with --diff-base (law 16).
+    // Law 16: the note comes before the baseline's first line on the stream.
+    noteBeforeBaseline: ((note, base) =>
+      note >= 0 && (base < 0 || note < base))(
+      lines.findIndex((line) =>
+        line.startsWith(`oracle-gaps: note --diff-base `),
+      ),
+      lines.findIndex((line) => /^oracle-gaps: baseline /.test(line)),
+    ),
+    diffNotes: lines.filter((line) =>
+      line.startsWith(`oracle-gaps: note --diff-base `),
+    ),
     // The config the run says it used (law 3), and the warnings Node printed
     // for the process.
     configLines: lines.filter((line) =>
@@ -2649,8 +2810,20 @@ function readRunIn(dir, out, status, stderr, cli, stdout, derived) {
       outcome: r.outcome,
       class: r.class,
       laws: r.laws,
+      // The cut that ended a timeout (classify.mjs `outcomeOf`).
+      cause: r.outcome === `timeout` ? r.detail : undefined,
+      // The built-in law of a kill that a cut by count or state decided
+      // (bounded work or no progress), null for a behavioral law.
+      builtIn:
+        r.outcome === `killed`
+          ? ((r.laws ?? []).find((law) =>
+              [`bounded work`, `no progress`].includes(law),
+            ) ?? null)
+          : undefined,
       probe: r.probeGuard === true,
       ordinaryOutcome: r.testOutcome !== undefined,
+      // Whether its line changed since `--diff-base` (law 16).
+      inDiff: r.inDiff,
     })),
     ...readSummary(summary),
   }
@@ -2723,9 +2896,7 @@ const waitGone = async (pid) => {
  * evidence store (evidence.mjs), or none when it has stored nothing.
  */
 function storedInputs(dir) {
-  const file = join(stateDirOf(realpathSync(dir)), `evidence.json`)
-  if (!existsSync(file)) return []
-  return JSON.parse(readFileSync(file, `utf8`)).flatMap((row) =>
+  return storedUnits(stateDirOf(realpathSync(dir))).flatMap((row) =>
     row.variants.flatMap((variant) => variant.inputs.map(([path]) => path)),
   )
 }
@@ -2772,6 +2943,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       },
     ])
   const trail = [initialState(plan)]
+  // Whether the `corruptStore` step overwrote every file of the store (it
+  // cannot on win32, see corruptStoreOf), which its state needs.
+  let storeOverwritten = false
   // The steps that made each state after the first, so a revert knows what
   // it undid.
   const made = []
@@ -2831,6 +3005,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       ordinary: plan.ordinary,
       sources: sourceArgument(plan, `${dir}.link`),
       budget: plan.budget,
+      hangMs: backstopOf(plan.history),
       ...configArgs(plan),
       // After the `config` edit, `--config` names the second config.
       ...(state.altConfig ? { config: altConfigPath(plan) } : {}),
@@ -2991,13 +3166,16 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     }
     if (twice && step === `start`)
       states.add(`two checks started the daemon at once`)
-    // A warm daemon's check under the short bound that cut a slow copy and
-    // ran its 10 s confirmation (`shortWait`), and did not fall back.
+    // A warm daemon's check under the short bound that ran a slow copy's 10 s
+    // wait (`shortWait`), and did not fall back. Under deterministic cuts no
+    // first budget cuts the copy: it waits in its batch, so the check that
+    // computed file a's runs again worked past the bound (#99, M-17; the
+    // state is kept, its precondition follows the runtime, v21.2 R7).
     if (
       plan.shortWait &&
       step !== `start` &&
       daemon.reported &&
-      (daemon.evidence?.cut ?? 0) > 0 &&
+      (daemon.evidence?.computed ?? 0) > 0 &&
       !daemon.stream.notes.some((note) => coldFallbackNote.test(note)) &&
       plan.tests.some((t) => t.slow)
     )
@@ -3046,6 +3224,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       fixSession: `a check after the session's failure was fixed`,
       otherInstall: `a check from another install of the CLI`,
       cleanState: `a check after the OS cleaned the daemon's state`,
+      corruptStore: storeOverwritten
+        ? `a check after the daemon's evidence store was corrupted`
+        : undefined,
       recheck: plan.functions.some((fn) => fn.id === `w_slowpair`)
         ? `a second daemon check of the budget witness's state`
         : undefined,
@@ -3612,6 +3793,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         // The OS cleans its temp directory: the daemon's state goes, the
         // daemon itself may still run.
         rmSync(stateDirOf(realpathSync(dir)), { recursive: true, force: true })
+      } else if (step === `corruptStore`) {
+        // The daemon's evidence store is overwritten while the daemon holds
+        // it open: its database with the write-ahead log and shared memory
+        // beside it, or its unit files. The store is a cache, so the check
+        // reports what a cold run reports, and the store starts over.
+        storeOverwritten = corruptStoreOf(stateDirOf(realpathSync(dir)))
       } else if (step === `recheck`) {
         // Nothing changes: the daemon checks the same state again.
       } else if (step === `otherInstall`) {
@@ -3683,25 +3870,51 @@ async function driver(plan, observe) {
     // and holds each batch's count and its witness markers.
     const tornPolls = `${dir}.torn-polls`
     if (plan.tornRows) mkdirSync(tornPolls, { recursive: true })
+    // A test that holds its own I/O open for a count of the sampler's samples
+    // (`pendingIo: 'test'`, or `'short'` before production in every run), and
+    // the runner's own pending write beside a test
+    // that can make no progress (`pendingIo: 'runner'`): each hook's directory
+    // sits beside the package, and the runner's marks each copy that went idle
+    // while its write was pending. Every run of the history sets the hooks (its
+    // partial run, twin and stability rerun too), since the test needs them.
+    const pendingIo = (owner) =>
+      plan.history.tests.some((t) => t.pendingIo === owner)
+    const samples = `${dir}.samples`
+    const runnerWrites = `${dir}.runner-writes`
+    const runnerTimers = `${dir}.runner-timers`
+    const sampled = pendingIo(`test`) || pendingIo(`short`)
+    if (sampled) mkdirSync(samples, { recursive: true })
+    if (pendingIo(`runner`)) mkdirSync(runnerWrites, { recursive: true })
+    if (pendingIo(`runnerTimer`)) mkdirSync(runnerTimers, { recursive: true })
     const how = {
       ordinary: plan.ordinary,
       sources: sourceArgument(plan, `${dir}.link`),
       budget: plan.budget,
+      hangMs: backstopOf(plan.history),
       outMode: plan.outMode,
       logBlocked: plan.logBlocked,
       unsupervised: plan.unsupervised,
       psMissing: plan.psMissing,
       cli: plan.cliPath === `spaced` ? copy : here,
       ...configArgs(plan),
+      env: {
+        ...(plan.rejectBatch > 0
+          ? { ORACLE_GAPS_TEST_REJECT_BATCH: String(plan.rejectBatch) }
+          : {}),
+        ...(sampled ? { ORACLE_GAPS_TEST_SAMPLES: samples } : {}),
+        ...(pendingIo(`runner`)
+          ? { ORACLE_GAPS_TEST_RUNNER_WRITE: runnerWrites }
+          : {}),
+        ...(pendingIo(`runnerTimer`)
+          ? { ORACLE_GAPS_TEST_RUNNER_TIMER: runnerTimers }
+          : {}),
+      },
       // A rejected batch ends through the internal error's ending, the one ending a history reaches that
       // names its log, so its output directory's name holds a line break where the platform allows one
       // (not on win32): its error line and done line must escape it (the register's C entry "The
       // internal-error line").
       ...(plan.rejectBatch > 0
-        ? {
-            env: { ORACLE_GAPS_TEST_REJECT_BATCH: String(plan.rejectBatch) },
-            outBreak: process.platform !== `win32`,
-          }
+        ? { outBreak: process.platform !== `win32` }
         : {}),
       foreign: plan.foreign,
     }
@@ -3723,6 +3936,12 @@ async function driver(plan, observe) {
           : how,
       )
     if (overlapping) observe(`overlap`, overlapping.overlap)
+    const idleBesideRunnerWrite = pendingIo(`runner`)
+      ? readdirSync(runnerWrites).length
+      : 0
+    const idleBesideRunnerTimer = pendingIo(`runnerTimer`)
+      ? readdirSync(runnerTimers).length
+      : 0
     // The watchdog read a closing row while the worker wrote it: a hold
     // marks `reached` once two polls came after its first half. A hold that
     // waited 60 s with no poll marks `unreached`, and the witness fails
@@ -3790,11 +4009,333 @@ async function driver(plan, observe) {
         rejectBatch: plan.rejectBatch,
       }),
     )
-    // A failing owner's replay, run as the author would run it (law 3).
-    if (plan.fault === `brokenOwner`)
+    // The slow twin (`slowTwin`): the same package, where file a's first
+    // test waits 3 s wherever the output differs, and
+    // then judges as before. Its verdicts are the same, so its report must
+    // be too ("Determinism under load", 2026-11-13: an outcome does not
+    // depend on how long a run took).
+    let twinSame = false
+    if (plan.history.slowTwin) {
+      const twin = resolveHistory({
+        ...plan.history,
+        slowTwin: undefined,
+        tests: plan.history.tests.map((t, i) =>
+          i === 0 ? { ...t, slow: true } : t,
+        ),
+      })
+      const slow = runCli(dir, fixtureFiles(twin), how)
+      twinSame =
+        slow.exit === cli.exit &&
+        JSON.stringify(slow.report?.results) ===
+          JSON.stringify(cli.report?.results)
+      observe(`twin`, {
+        fast: cli.report?.results,
+        slow: slow.report?.results,
+        exit: slow.exit,
+      })
+    }
+    // A failing owner's replay, run as the author would run it (law 3). It is
+    // observed for every plan with a failing law, so that a replay the
+    // baseline prints where none is owed is seen too.
+    if (plan.fault === `brokenOwner` || failsALaw(plan))
       observe(`replay`, { command: replay, ran: replayed(dir, replay) })
     // Reach comes from what the CLI reported, mapped onto the plan.
     const states = new Set()
+    // A failing law in a file that owns no function prints no replay (law 3).
+    const lawOwners = ownersOf(plan)
+    if (
+      [`a`, `b`].some(
+        (file) =>
+          (plan.failingLaw === file || plan.failingLaw === `both`) &&
+          !plan.functions.some((fn) => [...lawOwners(fn.id)].includes(file)),
+      )
+    )
+      states.add(`a failing law whose file owns no function prints no replay`)
+    if (twinSame)
+      states.add(`a slow owner's kill reported as when it did not wait`)
+    // A kill after a 16 s wait, and one whose copy waits on a timer, each
+    // killed as the report says.
+    const killed = cli.report?.results?.some((r) => r.outcome === `killed`)
+    if (killed && plan.history.tests.some((t) => t.slowMs === 16_000))
+      states.add(`a slow kill after a 16 s wait killed`)
+    if (killed && plan.history.tests.some((t) => t.slowMs === 22_000))
+      states.add(`a slow kill after a 22 s wait killed`)
+    if (killed && plan.history.tests.some((t) => t.timerWait))
+      states.add(`a copy waiting on a timer killed`)
+    if (killed && plan.history.tests.some((t) => t.timerWait?.unref))
+      states.add(`a copy waiting on an unref'd timer killed`)
+    // A copy that read a pipe it opened, past the idle window by count, was
+    // kept busy by that read alone, and its kill decided.
+    if (killed && pendingIo(`test`))
+      states.add(`a copy waiting on I/O it opened killed`)
+    // A copy went idle while the runner's own write was pending (its mark),
+    // and the mutant is killed by no progress, not a backstop gap.
+    if (
+      idleBesideRunnerWrite > 0 &&
+      cli.report?.results?.some(
+        (r) => r.outcome === `killed` && r.laws?.includes(`no progress`),
+      )
+    )
+      states.add(`a copy beside the runner's pending write cut as no progress`)
+    // A copy went idle while the runner's own interval ran (its mark), its
+    // test waiting on a ref'd timer past its horizon: no progress.
+    if (
+      idleBesideRunnerTimer > 0 &&
+      cli.report?.results?.some(
+        (r) => r.outcome === `killed` && r.laws?.includes(`no progress`),
+      )
+    )
+      states.add(`a copy beside the runner's pending timer cut as no progress`)
+    // A no-progress cut in a mutant's copy beside a flaky test whose assertion
+    // judges (#99): the verdict the flaky test wrote before the cut must not kill.
+    if (
+      plan.history.tests.some(
+        (t) => t.flaky && t.judges && t.judgeBy === `assertion`,
+      ) &&
+      cli.report?.results?.some((r) => r.laws?.includes(`no progress`))
+    )
+      states.add(`a no-progress cut beside a flaky test's verdict`)
+    // An authored mutant killed by no progress (its owner hung).
+    if (
+      plan.history.authored &&
+      plan.history.tests.some((t) => t.hangs) &&
+      cli.report?.results?.some(
+        (r) =>
+          r.authored &&
+          r.outcome === `killed` &&
+          r.laws?.includes(`no progress`),
+      )
+    )
+      states.add(`an authored mutant killed by no progress`)
+    // A spin whose test read the clock first, and that no deterministic test
+    // reached, is indeterminate (M-24: timeout is the backstop only).
+    if (
+      plan.history.tests.some((t) => t.timed === `clock` && !t.flaky) &&
+      cli.report?.results?.some((r) => r.class === `indeterminate`)
+    )
+      states.add(`a count cut with no deterministic reach is indeterminate`)
+    // Count-only kills (M, 2026-11-16) judge a test's count as a whole: a heavy
+    // test that reads the clock only after its work has clocked unmutated rows,
+    // so its copy's spin, which comes before that read, is a gap.
+    if (
+      plan.history.tests.some((t) => t.timed === `after`) &&
+      cli.report?.results?.some((r) => r.class === `indeterminate`)
+    )
+      states.add(
+        `a spin of a test that reads the clock after its work is indeterminate`,
+      )
+    // A spin after the test's own short async read: the read completed during
+    // the test, so its count could follow the clock, on every run (C,
+    // 2026-11-17: clocked by state, not by what a sample saw).
+    if (
+      plan.history.tests.some((t) => t.timed === `read`) &&
+      cli.report?.results?.some((r) => r.class === `indeterminate`)
+    )
+      states.add(`a spin after a short async read is indeterminate`)
+    // An authored mutant whose owner test spins on the function it changed:
+    // its copy counts calls as an operator copy does, so its spin is cut by
+    // its call budget and kills by count (v21.2 R50; M "Count-only kills"),
+    // never by the backstop.
+    if (
+      plan.history.authored &&
+      cli.report?.results?.some(
+        (r) =>
+          r.authored &&
+          r.outcome === `killed` &&
+          r.laws?.includes(`bounded work`),
+      )
+    )
+      states.add(`an authored mutant killed by its spin`)
+    // A heavy test that reads the clock first: its copies' call budget is a
+    // hundred times its unmutated work (G6), so a copy past CALL_FLOOR and
+    // inside that budget runs to its end and is killed by its own law.
+    if (
+      plan.history.heavy > 0 &&
+      plan.history.tests.some((t) => t.timed === `clock`) &&
+      cli.report?.results?.some(
+        (r) => r.outcome === `killed` && !r.laws?.includes(`bounded work`),
+      )
+    )
+      states.add(
+        `a heavy clocked test's copy past the call floor killed by its law`,
+      )
+    // A copy at 99% of its call budget that does its work (`callWork`) and
+    // finishes: it survives, and is not a backstop gap (C 2026-11-30).
+    if (
+      plan.history.tests.some((t) => t.callWork > 0 && t.loops > 0) &&
+      cli.report?.results?.some((r) => r.outcome === `survived`)
+    )
+      states.add(
+        `a copy at 99% of its call budget finishes, not a backstop gap`,
+      )
+    // The same copy in the 1,000 to 100,000 site regime (an `if` function). A
+    // backstop cut is a timeout, which this state never accepts.
+    if (
+      plan.history.tests.some((t) => t.callWork > 0 && t.loops > 0) &&
+      plan.history.functions?.[0]?.[0]?.kind === `if` &&
+      plan.history.heavy > 0 &&
+      cli.report?.results?.some((r) => r.outcome === `survived`) &&
+      !cli.report?.results?.some((r) => r.outcome === `timeout`)
+    )
+      states.add(
+        `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
+      )
+    // Two owners that each make 30,000 extra calls, the first of them clocked:
+    // only the second's count is charged, which stays inside the work budget,
+    // so the mutant is judged by its owners' laws, and neither judges.
+    if (
+      plan.history.tests.length === 2 &&
+      plan.history.tests.every((t) => t.loops === 30_000) &&
+      plan.history.tests.some((t) => t.timed === `clock`) &&
+      cli.report?.results?.some((r) => r.class === `not-judged`)
+    )
+      states.add(`a clocked owner's work left out of the work budget`)
+    // Owner a's witness copy of w_hangkill hangs and is cut as no progress, and
+    // the mutant is killed by that cut before owner b's copy runs. Owner b's
+    // verdict test spins on the function where its file is read (`spinData`,
+    // a read that is not `none`), so that spin is the later owner's, which the
+    // sorted-owner order (G44) runs after a. The detector reads the history's
+    // fields and the CLI's result, not the position of the tests in the listing.
+    if (
+      plan.history.spinData &&
+      plan.history.fsRead !== `none` &&
+      cli.report?.results?.some(
+        (r) =>
+          r.function === `w_hangkill` &&
+          r.outcome === `killed` &&
+          r.laws?.includes(`no progress`),
+      )
+    )
+      states.add(`a copy cut as no progress before a later owner's spin`)
+    // A flaky test's loop calls (`loops`) run in the copy and count toward its call budget.
+    if (plan.history.tests.some((t) => t.flaky && t.loops > 0))
+      states.add(`a flaky owner's loop calls counted under the call budget`)
+    // A file whose test does a short read of its own before production, in
+    // every run: its copy that hangs is still idle by state, and is killed by
+    // no progress (v21.2 R50, R51).
+    if (
+      pendingIo(`short`) &&
+      cli.report?.results?.some(
+        (r) => r.outcome === `killed` && r.laws?.includes(`no progress`),
+      )
+    )
+      states.add(
+        `a hang in a file whose test did a short read killed by no progress`,
+      )
+    // A copy that waits past the history's backstop is cut off, and no later
+    // owner runs, so the mutant is a timeout, not the later owner's kill.
+    if (
+      plan.history.hangMs &&
+      cli.report?.results?.some((r) => r.outcome === `timeout`)
+    )
+      states.add(`a backstop cut ends the copies ahead of a later kill`)
+    // A judging test records its verdict, catches its own failure, and hangs
+    // with a timer alive, so only the backstop cuts its copy. The verdict
+    // before the cut kills (register C 2026-11-24, "A verdict before a cut
+    // still kills"). The generator never draws `caughtVerdict`.
+    if (
+      plan.history.tests.some(
+        (t) => t.caughtVerdict && t.judges && t.hangs && t.pulse,
+      ) &&
+      cli.report?.results?.some((r) => r.outcome === `killed`)
+    )
+      states.add(`a judging test's verdict before a backstop cut kills`)
+    // The same verdict before a count cut: the test records its verdict,
+    // catches its own failure, and then loops past its call budget after a
+    // clock read, so the count cut is clocked and names no built-in kill. The
+    // verdict before the cut still kills (register C 2026-11-24, "A verdict
+    // before a cut still kills": any cut). The generator never draws
+    // `caughtVerdict`.
+    if (
+      plan.history.tests.some(
+        (t) => t.caughtVerdict && t.judges && t.loops && t.timed === `clock`,
+      ) &&
+      cli.report?.results?.some((r) => r.outcome === `killed`) &&
+      cli.report.results.every((r) => r.class !== `indeterminate`)
+    )
+      states.add(`a judging test's verdict before a clocked count cut kills`)
+    // An excluded (flaky) test hangs where its output differs, and its idle
+    // cut ends the copy as a gap: the mutant is indeterminate, and no test after
+    // it in the copy runs (C 2026-11-24, "Every built-in cut by an excluded test
+    // ends the copy as a gap"). The mutant must not be a kill.
+    if (
+      plan.history.tests.some((t) => t.flaky && t.flakyHang) &&
+      cli.report?.results?.some((r) => r.class === `indeterminate`)
+    )
+      states.add(`a flaky test's no-progress cut ends its copy as a gap`)
+    // An excluded (flaky) test's loop calls past the call budget: its count
+    // could not be told from the clock, so the spin is a gap, not a kill (C
+    // 2026-11-24; the built-in verdict of a spin needs a deterministic test).
+    if (
+      plan.history.tests.some((t) => t.flaky && t.loops >= 30_000) &&
+      cli.report?.results?.some((r) => r.class === `indeterminate`)
+    )
+      states.add(`a flaky test's loop spins past the call budget as a gap`)
+    // Two owners: file a's excluded test calls 30,000 times, and file b's
+    // deterministic test calls as many. Excluded calls are never charged to the
+    // work budget (M, "An excluded test still runs"), so b's kill is its own,
+    // not a bounded-work kill.
+    if (
+      plan.history.tests.some(
+        (t) => t.file === `a` && t.flaky && t.loops > 0,
+      ) &&
+      plan.history.tests.some(
+        (t) => t.file === `b` && !t.flaky && t.loops > 0,
+      ) &&
+      cli.report?.results?.some(
+        (r) => r.outcome === `killed` && !r.laws?.includes(`bounded work`),
+      )
+    )
+      states.add(`an excluded owner's calls are not charged to the work budget`)
+    // A judging test catches the call budget's throw, then records its verdict
+    // after its loop, and the copy ends with a clocked spin. That verdict comes
+    // after the spin row, so it does not kill (C 2026-11-24, "A verdict before a
+    // cut still kills": a verdict after the cut does not).
+    if (
+      plan.history.tests.some(
+        (t) => t.catchesBudget && t.timed === `clock` && t.loops > 0,
+      ) &&
+      cli.report?.results?.some((r) => r.class === `indeterminate`)
+    )
+      states.add(
+        `a verdict after a clocked count cut's budget throw does not kill`,
+      )
+    // Two owners that each make 30,000 extra calls: the second owner's copy
+    // passes the work budget, so its own kill does not count, and it fails
+    // bounded work instead (M, 2026-11-16).
+    if (
+      plan.history.tests.length === 2 &&
+      plan.history.tests.every((t) => t.loops === 30_000) &&
+      cli.report?.results?.some(
+        (r) =>
+          r.outcome === `killed` &&
+          JSON.stringify(r.laws) === JSON.stringify([`bounded work`]),
+      )
+    )
+      states.add(
+        `a kill past the work budget in a later owner is a bounded-work kill`,
+      )
+    // Owner a's verdict kills the mutant before owner b's copy, which would pass
+    // the work budget, runs. The first kill decides, and no later copy runs (C
+    // 2026-11-14, "Deterministic cuts, outcome rule" (1); v21.2 C-38 (1)), so the
+    // kill is by the behavioral law, not by bounded work.
+    if (
+      plan.history.tests.some(
+        (t) => t.file === `a` && t.judges && t.judgeBy === `verdict`,
+      ) &&
+      plan.history.tests.some(
+        (t) => t.file === `b` && !t.judges && t.loops === 30_000,
+      ) &&
+      cli.report?.results?.some(
+        (r) =>
+          r.outcome === `killed` &&
+          r.laws?.length > 0 &&
+          !r.laws.includes(`bounded work`),
+      )
+    )
+      states.add(
+        `an earlier owner's kill decides before a later owner's copy passes the work budget`,
+      )
     if (
       plan.rejectBatch > 0 &&
       retention.some(
@@ -3827,6 +4368,14 @@ async function driver(plan, observe) {
         await unwritableLogRuns(dir, files, how, plan.logLost),
       )
       states.add(lostStateOf[plan.logLost])
+      // The unsupervised run writes its own stopped line (stopNow) into a log
+      // that can no longer take it: every win32 run, and the constructed
+      // unsupervised history on POSIX.
+      if (
+        plan.logLost === `stop` &&
+        (plan.unsupervised || process.platform === `win32`)
+      )
+        states.add(`an unsupervised run stopped after its stream log was lost`)
     }
     if (plan.outMode === `default`)
       states.add(`a run with the default output directory`)
@@ -3879,6 +4428,178 @@ async function driver(plan, observe) {
       if (partial.exit === 0) states.add(`a partial run of one function`)
       if (partial.exit === 0 && plan.fault === `brokenOwner`)
         states.add(`a partial run beside a failing owner`)
+    }
+    // Law 16: a run with `--diff-base HEAD`, once the package is a git
+    // repository of its own whose one commit holds the sources with some
+    // lines changed, or without the source under test (diffBaseOf). The
+    // repository is removed after the run, so no later run sees it.
+    if (cli.exit === 0 && plan.diffBase) {
+      commitDiffBase(dir, plan, files)
+      try {
+        const run = runCli(dir, files, {
+          ...how,
+          diffBase: `HEAD`,
+          psMissing: false,
+          outName: `out-diff`,
+        })
+        observe(`diff base`, {
+          exit: run.exit,
+          stderr: run.stderr,
+          baselineFiles: run.baselineFiles,
+          notes: run.diffNotes,
+          noteBeforeBaseline: run.noteBeforeBaseline,
+          inputs: run.report?.run?.inputs,
+          // The lines of summary.md that name the option.
+          summary: (run.report?.summary ?? ``)
+            .split(`\n`)
+            .filter((line) => line.includes(`--diff-base`)),
+          mutants: run.mutants.map((m) => ({
+            key: m.key,
+            authored: m.authored,
+            inDiff: m.inDiff,
+            kind: m.class ?? m.outcome,
+          })),
+        })
+        // Law 16 through the daemon (292-6): the same check, once the cold
+        // run has judged the commit, must report what the cold run reports.
+        try {
+          const daemonRun = runCli(dir, files, {
+            ...how,
+            daemon: true,
+            diffBase: `HEAD`,
+            psMissing: false,
+            outName: `out-diff-daemon`,
+          })
+          observe(`diff base daemon`, {
+            exit: daemonRun.exit,
+            stderr: daemonRun.stderr,
+            noteBeforeBaseline: daemonRun.noteBeforeBaseline,
+            baselineFiles: daemonRun.baselineFiles,
+            notes: daemonRun.diffNotes,
+            inputs: daemonRun.report?.run?.inputs,
+            summary: (daemonRun.report?.summary ?? ``)
+              .split(`\n`)
+              .filter((line) => line.includes(`--diff-base`)),
+            mutants: daemonRun.mutants.map((m) => ({
+              key: m.key,
+              authored: m.authored,
+              inDiff: m.inDiff,
+              kind: m.class ?? m.outcome,
+            })),
+          })
+          if (daemonRun.exit === 0)
+            states.add(`a run with --diff-base through the daemon`)
+        } finally {
+          spawnSync(
+            process.execPath,
+            [join(here, `index.mjs`), `--stop-daemon`, `--package`, dir],
+            { cwd: repo, encoding: `utf8`, timeout: 60_000, env: cleanEnv() },
+          )
+        }
+        // Law 16 with --only (292-4): the same function's mutants as the
+        // partial run, judged with the commit's lines; its note counts that run.
+        if (plan.onlyRun && chosen) {
+          const onlyIds = cli.mutants
+            .filter((m) => !m.authored && m.function === chosen.function)
+            .map((m) => m.id)
+          const diffOnly = runCli(dir, files, {
+            ...how,
+            only: onlyIds,
+            diffBase: `HEAD`,
+            psMissing: false,
+            outName: `out-diff-only`,
+          })
+          observe(`diff base only`, {
+            exit: diffOnly.exit,
+            stderr: diffOnly.stderr,
+            noteBeforeBaseline: diffOnly.noteBeforeBaseline,
+            baselineFiles: diffOnly.baselineFiles,
+            notes: diffOnly.diffNotes,
+            inputs: diffOnly.report?.run?.inputs,
+            summary: (diffOnly.report?.summary ?? ``)
+              .split(`\n`)
+              .filter((line) => line.includes(`--diff-base`)),
+            mutants: diffOnly.mutants.map((m) => ({
+              key: m.key,
+              authored: m.authored,
+              inDiff: m.inDiff,
+              kind: m.class ?? m.outcome,
+            })),
+          })
+          if (diffOnly.exit === 0)
+            states.add(`a run with --diff-base and --only`)
+        }
+        // Whether the commit changed some operator mutants' lines and left
+        // others, by the full run's lines (law 1 judges them).
+        const { changed } = diffBaseOf(plan, files)
+        const marks = new Set(
+          cli.mutants
+            .filter((m) => !m.authored)
+            .map((m) => changed[m.source].includes(m.line)),
+        )
+        if (run.exit === 0 && marks.size === 2)
+          states.add(`a run with --diff-base on changed and unchanged lines`)
+        // Both marks in one function, so a selector keyed on the function
+        // (not the line) would show a mark the line rule does not give.
+        const byFunction = new Map()
+        for (const m of cli.mutants.filter((m) => !m.authored))
+          byFunction.set(
+            m.function,
+            new Set([
+              ...(byFunction.get(m.function) ?? []),
+              changed[m.source].includes(m.line),
+            ]),
+          )
+        if (
+          run.exit === 0 &&
+          [...byFunction.values()].some((set) => set.size === 2)
+        )
+          states.add(
+            `a run with --diff-base on changed and unchanged lines of one function`,
+          )
+        // An authored mutant that does not apply is reported on every run.
+        const authoredOf = cli.mutants.filter((m) => m.authored)
+        if (
+          run.exit === 0 &&
+          authoredOf.some((m) => (m.class ?? m.outcome) === `does-not-apply`)
+        )
+          states.add(
+            `a run with --diff-base and an authored mutant that does not apply`,
+          )
+        // An authored mutant that applies on a changed line.
+        const applied = authoredOf.filter(
+          (m) => (m.class ?? m.outcome) !== `does-not-apply`,
+        )
+        if (
+          run.exit === 0 &&
+          applied.some((m) => changed[m.source ?? SOURCE]?.includes(m.line))
+        )
+          states.add(
+            `a run with --diff-base and an authored mutant on a changed line`,
+          )
+        // A find of more than one line, whose first line is unchanged and a
+        // later line changed: the span rule judges it changed.
+        if (
+          run.exit === 0 &&
+          applied.some(
+            (m) =>
+              m.original?.includes(`\n`) &&
+              !changed[m.source ?? SOURCE]?.includes(m.line) &&
+              m.original
+                .split(`\n`)
+                .some((_, k) =>
+                  changed[m.source ?? SOURCE]?.includes(m.line + k),
+                ),
+          )
+        )
+          states.add(
+            `a run with --diff-base and a multi-line authored mutant whose later line changed`,
+          )
+        if (run.exit === 0 && plan.diffBase.untracked)
+          states.add(`a run with --diff-base and an untracked source`)
+      } finally {
+        rmSync(join(dir, `.git`), { recursive: true, force: true })
+      }
     }
     // Law 13: each stop run, once the CLI has judged the stop witness.
     const stopIds = cli.mutants
@@ -4191,6 +4912,91 @@ async function driver(plan, observe) {
       )
     )
       states.add(`a failing law that spins under a mutant cut its copy`)
+    // A failing law that hangs under a mutant, with no timer, is cut as no
+    // progress: the built-in cut that a failing law caused blocks the mutant
+    // by that law, though a passing law after it would kill it (C 2026-11-24,
+    // "Every built-in cut by an excluded test ends the copy as a gap", and C
+    // 2026-11-23, "Count-cut label precedence", step 1). The generator never
+    // draws `failingLawHangs`.
+    if (
+      cli.exit === 0 &&
+      plan.failingLawHangs &&
+      plan.failingLawAt === `start` &&
+      lawRuns === `once` &&
+      cli.mutants.some(
+        (m) =>
+          m.source === SOURCE &&
+          m.function === lawTarget &&
+          m.outcome === `blocked`,
+      )
+    )
+      states.add(`a failing law's no-progress cut blocks the mutant`)
+    // An authored mutant whose failing law hangs where the patch changes its
+    // output: the copy is cut as no progress, and that cut is the law's, so
+    // the mutant is blocked by it, though a passing law in another file would
+    // kill it when its copy runs (C 2026-11-24; C 2026-11-23, step 1).
+    if (
+      cli.exit === 0 &&
+      plan.history.authored &&
+      plan.failingLawHangs &&
+      plan.failingLawAt === `start` &&
+      lawRuns === `once` &&
+      cli.mutants.some((m) => m.authored && m.outcome === `blocked`)
+    )
+      states.add(`an authored mutant's failing-law no-progress cut blocks it`)
+    // The same for a failing law that spins under an authored mutant: its
+    // count cut is the law's, and it blocks the mutant (C 2026-11-23, step 1).
+    if (
+      cli.exit === 0 &&
+      plan.history.authored &&
+      plan.failingLawSpins &&
+      plan.failingLawAt === `start` &&
+      lawRuns === `once` &&
+      cli.mutants.some((m) => m.authored && m.outcome === `blocked`)
+    )
+      states.add(`an authored mutant's failing-law spin cut blocks it`)
+    // A flaky test's later part spins past the call budget: its calls count
+    // toward the copy's budget (M, "An excluded test still runs"), so the cut
+    // by count is a gap, `indeterminate` (register C 2026-11-24).
+    // A spinData copy whose own loop passes its call budget is cut in that
+    // loop, before its spin and before the spinThrows timer, so the cut is
+    // unclocked and kills (C 2026-11-29, "A cut is clocked only by what
+    // happened before it"). The loop is 40,000 calls: past the budget whether
+    // a call makes three or four site evaluations.
+    if (
+      plan.history.spinData &&
+      plan.history.spinThrows &&
+      plan.history.tests.some(
+        (t) => t.file === `b` && t.judges && !t.flaky && t.loops >= 40_000,
+      ) &&
+      cli.report?.results?.some(
+        (r) => r.outcome === `killed` && r.laws?.includes(`bounded work`),
+      )
+    )
+      states.add(
+        `a spinning copy's loop passes the call budget before its spinThrows timer`,
+      )
+    // A spinData copy whose loop is short spins after its spinThrows timer, so
+    // the timer comes before the cut and clocks it: the mutant is indeterminate
+    // (C 2026-11-29).
+    if (
+      plan.history.spinData &&
+      plan.history.spinThrows &&
+      plan.history.tests.some(
+        (t) => t.file === `b` && t.judges && !t.flaky && t.loops === 0,
+      ) &&
+      cli.report?.results?.some((r) => r.class === `indeterminate`)
+    )
+      states.add(
+        `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
+      )
+    if (
+      plan.tests.some((t) => t.flaky && t.loops > 0 && t.then) &&
+      cli.mutants.some(
+        (m) => m.source === SOURCE && m.outcome === `indeterminate`,
+      )
+    )
+      states.add(`a flaky test's later part spins past the call budget`)
     // A refused run's output is recorded with its scratch paths named, and
     // this package lies inside the CLI's directory: the case in which the
     // naming order decides whether a random name stays in the trace. The
@@ -4583,15 +5389,23 @@ async function driver(plan, observe) {
       if (m.function === `w_iowait` && m.outcome === `killed`)
         states.add(`a copy waiting on I/O killed, not cut for idleness`)
       if (m.function === `w_slowkill` && m.outcome === `killed`)
-        states.add(`a slow kill past the first time limit killed`)
-      if (m.function === `w_hang` && m.outcome === `timeout`)
-        states.add(`a hang alone timed out`)
+        states.add(`a slow kill killed`)
+      if (m.function === `w_hang` && m.laws?.includes(`no progress`))
+        states.add(`a hang alone killed by no progress`)
       if (m.function === `w_hangkill` && m.outcome === `killed`)
         states.add(`a hang in one owner and a kill in another killed`)
-      if (m.function === `w_hangsurvive` && m.outcome === `timeout`)
-        states.add(`a hang in one owner and a survivor in another timed out`)
-      if (m.function === `w_slowpair` && m.outcome === `timeout`)
-        states.add(`confirmations past a mutant's budget timed out`)
+      if (m.function === `w_hangsurvive` && m.laws?.includes(`no progress`))
+        states.add(
+          `a hang in one owner and a survivor in another killed by no progress`,
+        )
+      if (m.function === `w_slowpair` && m.laws?.includes(`bounded work`))
+        states.add(
+          `a mutant's copies past its work budget killed by bounded work`,
+        )
+      if (m.function === `w_hangpair` && m.laws?.includes(`no progress`))
+        states.add(
+          `an earlier owner's hang killed by no progress before a later owner's kill`,
+        )
       const named = {
         killed: `killed`,
         'random-only-kill': `random-only kill`,
@@ -4608,6 +5422,50 @@ async function driver(plan, observe) {
       if (m.class === `extra-work`) states.add(`extra work`)
       if (m.outcome === `killed` && m.laws?.includes(`work bound`))
         states.add(`killed by a work bound`)
+      // C-7: a property test's count cut killed by bounded work on a registered route.
+      if (
+        plan.history.tests.some((t) => t.asProp && t.loops > 0) &&
+        cli.mutants.some(
+          (x) => x.outcome === `killed` && x.laws?.includes(`bounded work`),
+        )
+      )
+        states.add(
+          `a property test's count cut lands in its first part after a run with no positive n`,
+        )
+      // An unregistered test's soft verdict, then a calibration test that calls
+      // past the call budget in the same copy: the earlier verdict survives the
+      // cut (M 2026-12-02), so the mutant is an unregistered kill.
+      if (
+        plan.history.tests.some(
+          (t) => t.registered === false && t.judgeBy === `soft`,
+        ) &&
+        plan.history.tests.some((t) => t.route === `calibration` && t.loops) &&
+        cli.mutants.some((x) => x.outcome === `unregistered-kill`)
+      )
+        states.add(
+          `an unregistered verdict before a later copy's count cut survives it`,
+        )
+      // C-6: a property test whose later run spins past the call budget, cut
+      // by count, leaves a built-in verdict on the route at the cut (unregistered).
+      if (
+        plan.history.tests.some((t) => t.asProp) &&
+        cli.mutants.some(
+          (x) =>
+            x.outcome === `unregistered-kill` &&
+            x.laws?.includes(`bounded work`),
+        )
+      )
+        states.add(`a property test's later run spins into bounded work`)
+      // The same later spin after a soft assertion's verdict in an earlier
+      // run: the verdict came before the cut, so it kills (C 2026-11-24).
+      if (
+        plan.history.tests.some(
+          (t) => t.asProp && t.judges && t.judgeBy === `soft` && t.loops,
+        ) &&
+        cli.evidence?.spin > 0 &&
+        cli.mutants.some((x) => x.outcome === `killed`)
+      )
+        states.add(`a soft verdict before a property test's later spin kills`)
       // The same in a generated function, whose tests' bounds the plan
       // derives (measured: how often generated histories reach the law).
       const inGenerated = /^(?:f\d+|C\d\.)/.test(m.function ?? ``)
@@ -4741,11 +5599,14 @@ async function driver(plan, observe) {
     }
     if (cli.mutants.some((m) => m.outcome === `setup-error`)) {
       states.add(`a setup error`)
+      // Beside a hang in the same batch, which is a kill by no progress now
+      // (M, 2026-11-16), so a watchdog that charged the hang to the copy that
+      // failed to load would still show.
       if (
         plan.budget === `one` &&
-        cli.mutants.some((m) => m.outcome === `timeout`)
+        cli.mutants.some((m) => m.laws?.includes(`no progress`))
       )
-        states.add(`a setup error beside a timeout under one budget`)
+        states.add(`a setup error beside a hang under one budget`)
     }
     if (plan.ordinary && cli.mutants.some((m) => m.ordinaryOutcome))
       states.add(`ordinary tests run when asked`)
@@ -4786,6 +5647,9 @@ async function driver(plan, observe) {
     for (const state of states) observe(`reach`, state)
   } finally {
     if (copy) rmSync(copy, { recursive: true, force: true })
+    rmSync(`${dir}.samples`, { recursive: true, force: true })
+    rmSync(`${dir}.runner-writes`, { recursive: true, force: true })
+    rmSync(`${dir}.runner-timers`, { recursive: true, force: true })
     removePath(`${dir}.link`)
     written.delete(dir)
     dropHook(dir)
@@ -4980,6 +5844,23 @@ function daemonCheck(observations) {
 function check(plan, observations, expected) {
   const cli = observations.find((o) => o.checkpoint === `cli`)?.value
   if (!cli) return violation(`cli`, `no CLI run was observed`, `completion`)
+  // A run's outcome does not depend on how long its runs took: the slow
+  // twin reports each mutant as the package does (determinism under load).
+  const twin = observations.find((o) => o.checkpoint === `twin`)?.value
+  if (twin) {
+    const at = (twin.fast ?? []).findIndex(
+      (r, i) => JSON.stringify(r) !== JSON.stringify(twin.slow?.[i]),
+    )
+    if (twin.exit !== cli.exit || at >= 0)
+      return violation(
+        `twin`,
+        `the slow twin reports ${at >= 0 ? twin.fast[at].key : `exit ${twin.exit}`} otherwise than the package whose test does not wait`,
+        `determinism under load`,
+        at >= 0
+          ? { actual: twin.slow?.[at], expected: twin.fast[at] }
+          : undefined,
+      )
+  }
   // An internal error comes first: it also leaves the session directory, so
   // the namespace law below would name only its symptom (issue #83). The
   // message carries the run's error.log (readRun).
@@ -5326,6 +6207,23 @@ function check(plan, observations, expected) {
           : `classification`,
         { actual: got, expected: owed },
       )
+    // A timeout names the cut that ended it (its `detail`).
+    if (kind === `timeout` && got.cause !== owed.cause)
+      return violation(
+        `cli`,
+        `${site(got)}: its timeout is cut by ${got.cause}, owed ${owed.cause}`,
+        `classification`,
+        { actual: got, expected: owed },
+      )
+    // A kill names the built-in law that decided it, or none for a behavioral
+    // law (M, 2026-11-16, "Spin, no progress and the work budget are kills").
+    if (kind === `killed` && got.builtIn !== owed.builtIn)
+      return violation(
+        `cli`,
+        `${site(got)}: killed by ${got.builtIn ?? `a behavioral law`}, owed ${owed.builtIn ?? `a behavioral law`}`,
+        `classification`,
+        { actual: got, expected: owed },
+      )
   }
   // Each gap is streamed once as its mutant is judged (stream.mjs), and the
   // streamed gaps are the report's gaps, each once.
@@ -5371,6 +6269,13 @@ function check(plan, observations, expected) {
         `the authored mutant ${owed.id} is ${kind}, owed ${owed.kind}`,
         `authored mutants`,
         { actual: kind, expected: owed.kind },
+      )
+    if (kind === `timeout` && got.cause !== owed.cause)
+      return violation(
+        `cli`,
+        `the authored mutant ${owed.id} is cut by ${got.cause}, owed ${owed.cause}`,
+        `authored mutants`,
+        { actual: got.cause, expected: owed.cause },
       )
     if (owed.line !== undefined && got.line !== owed.line)
       return violation(
@@ -5482,8 +6387,8 @@ function check(plan, observations, expected) {
     // signal. Every other stop is outcome (b), judged below.
     if (value.spun && value.started === false) {
       if (
-        value.stdoutLength === 0 &&
-        value.stderrLength === 0 &&
+        value.stdoutEmpty &&
+        value.stderrEmpty &&
         !value.log.exists &&
         value.exit !== 0
       )
@@ -5604,6 +6509,31 @@ function check(plan, observations, expected) {
   }
   const lead = leadBreach(plan, cli, observations, expected)
   if (lead) return lead
+  const diffed = diffBaseBreach(cli, observations, expected)
+  if (diffed) return diffed
+  // The daemon's run must report what the cold run reports (292-6).
+  const daemonDiffed = diffBaseBreach(
+    cli,
+    observations,
+    expected,
+    `diff base daemon`,
+  )
+  if (daemonDiffed) return daemonDiffed
+  // The --only run is compared with the partial run it narrows: the same
+  // selection, and the note counts that run's mutants (292-4).
+  const partial = observations.find((o) => o.checkpoint === `partial`)?.value
+  if (partial && observations.some((o) => o.checkpoint === `diff base only`)) {
+    const onlyDiffed = diffBaseBreach(
+      partial,
+      observations,
+      {
+        ...expected,
+        counts: { ...expected.counts, mutants: partial.mutants.length },
+      },
+      `diff base only`,
+    )
+    if (onlyDiffed) return onlyDiffed
+  }
   const moved = observations.find((o) => o.checkpoint === `stability`)?.value
   if (moved) {
     if (moved.exit !== 0 || !moved.reported)
@@ -5722,7 +6652,9 @@ const logNoteOf = (run) => {
  * <change>`, and it shows the gap's kind (its class, or its outcome), its
  * line (`?` when the mutant never applied), and its change: two code spans
  * around ` → `, the code and its replacement, or the intent's span and
- * ` (authored by <author>)`. A span shows its code on one line, with each
+ * ` (authored by <author>)`. A timeout's line then names its cause, the cut
+ * that ended it, as ` (cause: <cause>)`, which is results.json's `detail`,
+ * and no other line names one. A span shows its code on one line, with each
  * run of whitespace as one space, whole or cut and ended with `...`; the
  * cut's length is the printer's choice. The comparison is by id, so a run
  * that prints one gap twice and drops another breaks it, though its count
@@ -5757,6 +6689,7 @@ function stdoutGapBreach(stdoutGaps, results) {
     const owed = {
       kind: gap.class ?? gap.outcome,
       line: gap.line === undefined ? `?` : String(gap.line),
+      cause: gap.outcome === `timeout` ? gap.detail : undefined,
     }
     const shows = gap.authored
       ? read.intent !== undefined &&
@@ -5765,9 +6698,14 @@ function stdoutGapBreach(stdoutGaps, results) {
       : read.original !== undefined &&
         showsCode(read.original, gap.original) &&
         showsCode(read.replacement, gap.replacement)
-    if (read.kind !== owed.kind || read.line !== owed.line || !shows)
+    if (
+      read.kind !== owed.kind ||
+      read.line !== owed.line ||
+      read.cause !== owed.cause ||
+      !shows
+    )
       return {
-        difference: `the stdout's gap line for ${read.id} is ${JSON.stringify(line)}, and results.json reports it as ${owed.kind} at line ${owed.line}, changing ${JSON.stringify(gap.authored ? gap.intent : `${gap.original} → ${gap.replacement}`)}`,
+        difference: `the stdout's gap line for ${read.id} is ${JSON.stringify(line)}, and results.json reports it as ${owed.kind}${owed.cause === undefined ? `` : ` (cause: ${owed.cause})`} at line ${owed.line}, changing ${JSON.stringify(gap.authored ? gap.intent : `${gap.original} → ${gap.replacement}`)}`,
         extra: { actual: line, expected: { ...owed, id: read.id } },
       }
   }
@@ -5782,7 +6720,8 @@ function stdoutGapBreach(stdoutGaps, results) {
 
 /**
  * A gap line's fields, read from its text as an agent reads it: its kind,
- * line, id, and change. Undefined when the line does not read so.
+ * line, id, change, and a timeout's cause (` (cause: <cause>)` after the
+ * change). Undefined when the line does not read so.
  */
 function readGapLine(line) {
   const head = line.match(/^oracle-gaps: gap ([\w-]+) L(\d+|\?) (\S+) (.*)$/)
@@ -5790,18 +6729,31 @@ function readGapLine(line) {
   const [, kind, at, id, change] = head
   const first = readCodeSpan(change)
   if (!first) return undefined
-  const authored = first.after.match(/^ \(authored by (.*)\)$/)
+  // What follows the change's last part: nothing, or the cause of a timeout.
+  const ending = (after) => after.match(/^(.*?)(?: \(cause: ([^()]+)\))?$/)
+  const [, afterIntent, intentCause] = ending(first.after)
+  const authored = afterIntent.match(/^ \(authored by (.*)\)$/)
   if (authored)
-    return { kind, line: at, id, intent: first.code, author: authored[1] }
+    return {
+      kind,
+      line: at,
+      id,
+      intent: first.code,
+      author: authored[1],
+      cause: intentCause,
+    }
   if (!first.after.startsWith(` → `)) return undefined
   const second = readCodeSpan(first.after.slice(` → `.length))
-  if (!second || second.after !== ``) return undefined
+  if (!second) return undefined
+  const [, rest, cause] = ending(second.after)
+  if (rest !== ``) return undefined
   return {
     kind,
     line: at,
     id,
     original: first.code,
     replacement: second.code,
+    cause,
   }
 }
 
@@ -6045,15 +6997,27 @@ function leadBreach(plan, cli, observations, expected) {
       `the last stdout line is ${JSON.stringify(cli.lastLine)}, not ${JSON.stringify(done)}`,
       `baseline lead`,
     )
-  // The failing owner's replay runs exactly its failing test (law 3).
-  if (expected.replayed) {
+  // The failing owner's replay runs exactly its failing test (law 3), or, for
+  // a file that failed outside its tests, the whole file, which runs every
+  // test that ran in the baseline. A replay is owed only where the model names
+  // one: none is printed otherwise.
+  if (plan.fault === `brokenOwner` || failsALaw(plan)) {
     const replay = observations.find((o) => o.checkpoint === `replay`)?.value
-    if (JSON.stringify(replay?.ran) !== JSON.stringify(expected.replayed))
+    const whole = expected.replayedFile !== undefined
+    const kept = whole
+      ? replay?.command !== undefined &&
+        !replay.command.includes(` -t `) &&
+        replay.ran?.length === expected.replayedFile
+      : JSON.stringify(replay?.ran) === JSON.stringify(expected.replayed)
+    if (!kept)
       return violation(
         `replay`,
-        `the replay command ${JSON.stringify(replay?.command)} ran ${JSON.stringify(replay?.ran)}, owed only ${JSON.stringify(expected.replayed)}`,
+        `the replay command ${JSON.stringify(replay?.command)} ran ${JSON.stringify(replay?.ran)}, owed ${whole ? `the whole file, ${expected.replayedFile} tests` : expected.replayed === undefined ? `none` : `only ${JSON.stringify(expected.replayed)}`}`,
         `ownership`,
-        { actual: replay?.ran, expected: expected.replayed },
+        {
+          actual: replay?.ran,
+          expected: whole ? expected.replayedFile : expected.replayed,
+        },
       )
   }
   const partial = observations.find((o) => o.checkpoint === `partial`)?.value
@@ -6095,6 +7059,82 @@ function leadBreach(plan, cli, observations, expected) {
         `baseline lead`,
       )
   }
+  return undefined
+}
+
+/**
+ * Law 16: a run with `--diff-base` completes after the baseline of every test
+ * file that the run without it ran, judges exactly the mutants on lines the
+ * model's commit changed, each marked `inDiff` and judged as the run without
+ * the option judged it, and says on its stream, in summary.md, and in
+ * results.json that it judged only those.
+ */
+function diffBaseBreach(cli, observations, expected, checkpoint = `diff base`) {
+  const run = observations.find((o) => o.checkpoint === checkpoint)?.value
+  if (!run) return undefined
+  if (run.exit !== 0)
+    return violation(
+      checkpoint,
+      `the run with --diff-base exited ${run.exit}: ${run.stderr ?? `no stderr`}`,
+      `completion`,
+    )
+  const changed = new Set(expected.changedKeys)
+  // A does-not-apply authored mutant has no line, and every run reports it.
+  const reported = new Set([...changed, ...expected.diffReported])
+  const unmarked = run.mutants.find((m) => m.inDiff !== changed.has(m.key))
+  if (unmarked)
+    return violation(
+      checkpoint,
+      `the run with --diff-base marked ${unmarked.key} inDiff ${unmarked.inDiff}, owed ${changed.has(unmarked.key)}`,
+      checkpoint,
+    )
+  const judged = (mutants) =>
+    mutants.map((m) => `${m.key} ${m.class ?? m.outcome ?? m.kind}`).sort()
+  const owed = judged(cli.mutants.filter((m) => reported.has(m.key)))
+  const diffed = judged(run.mutants)
+  if (JSON.stringify(diffed) !== JSON.stringify(owed))
+    return violation(
+      checkpoint,
+      `the run with --diff-base judged other mutants or outcomes than the run without it judged on the changed lines`,
+      checkpoint,
+      { actual: diffed, expected: owed },
+    )
+  if (JSON.stringify(run.baselineFiles) !== JSON.stringify(cli.baselineFiles))
+    return violation(
+      checkpoint,
+      `the run with --diff-base ran the baseline of ${JSON.stringify(run.baselineFiles)}, and the run without it ${JSON.stringify(cli.baselineFiles)}`,
+      checkpoint,
+      { actual: run.baselineFiles, expected: cli.baselineFiles },
+    )
+  // The changed mutants the reference run judges (all of them, without --only).
+  const onChanged = cli.mutants.filter((m) => changed.has(m.key)).length
+  const said = `--diff-base HEAD: ${onChanged} of ${expected.counts.mutants} mutants are on changed lines; the others are not judged in this run`
+  if (
+    JSON.stringify(run.notes) !== JSON.stringify([`oracle-gaps: note ${said}`])
+  )
+    return violation(
+      checkpoint,
+      `the run with --diff-base noted ${JSON.stringify(run.notes)}, owed one note: ${said}`,
+      checkpoint,
+    )
+  if (!run.summary.some((line) => line.includes(`${said}.`)))
+    return violation(
+      checkpoint,
+      `the run with --diff-base's summary.md does not say: ${said}`,
+      checkpoint,
+    )
+  if (run.noteBeforeBaseline !== true)
+    return violation(
+      checkpoint,
+      `the run with --diff-base wrote its note after the baseline's first line, or not at all`,
+      checkpoint,
+    )
+  if (!run.inputs?.includes(`a partial run (--only, --sample, or --diff-base)`))
+    return violation(
+      checkpoint,
+      `the run with --diff-base's results.json does not say that it is a partial run: ${run.inputs}`,
+      checkpoint,
+    )
   return undefined
 }
 
@@ -6251,6 +7291,221 @@ calibrations.push({
     return trace.map((o, i) => (i === index ? { ...o, value } : o))
   },
 })
+
+// Law 16's wrong runs with --diff-base: a mark that misses a changed line,
+// and an outcome other than the run without the option judged.
+const corruptDiffBase = (change) => (trace) => {
+  const index = trace.findIndex((o) => o.checkpoint === `diff base`)
+  if (index < 0) return undefined
+  const value = structuredClone(trace[index].value)
+  if (change(value) === undefined) return undefined
+  return trace.map((o, i) => (i === index ? { ...o, value } : o))
+}
+// Law 16's kept and marked mutants: what each wrong run drops or marks.
+calibrations.push(
+  {
+    name: `a run with --diff-base writes its note after the baseline`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an authored mutant on a changed line`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      if (value.noteBeforeBaseline !== true) return undefined
+      value.noteBeforeBaseline = false
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base judges a multi-line authored mutant by its first line`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and a multi-line authored mutant whose later line changed`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const index = value.mutants.findIndex(
+        (m) => m.authored && m.inDiff && m.kind !== `does-not-apply`,
+      )
+      if (index < 0) return undefined
+      value.mutants.splice(index, 1)
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base drops a does-not-apply mutant`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an authored mutant that does not apply`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const index = value.mutants.findIndex((m) => m.kind === `does-not-apply`)
+      if (index < 0) return undefined
+      value.mutants.splice(index, 1)
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base drops an authored mutant on a changed line`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an authored mutant on a changed line`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const index = value.mutants.findIndex((m) => m.authored && m.inDiff)
+      if (index < 0) return undefined
+      value.mutants.splice(index, 1)
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base unmarks an authored mutant on a changed line`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an authored mutant on a changed line`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const marked = value.mutants.find((m) => m.authored && m.inDiff)
+      if (!marked) return undefined
+      marked.inDiff = false
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base marks an unchanged line of a function with a changed one`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base on changed and unchanged lines`,
+    },
+    // A function-granular selector judges and marks every mutant of a
+    // function that has a changed line: this wrong run adds one such mutant
+    // on an unchanged line, marked changed.
+    corrupt: (trace) => {
+      const cli = trace.find((o) => o.checkpoint === `cli`)?.value
+      return corruptDiffBase((value) => {
+        const judged = new Set(value.mutants.map((m) => m.key))
+        // The run's own mutants name no function, so the CLI's do.
+        const functionOf = new Map(
+          (cli?.mutants ?? []).map((m) => [m.key, m.function]),
+        )
+        const changedFunctions = new Set(
+          value.mutants
+            .filter((m) => !m.authored)
+            .map((m) => functionOf.get(m.key)),
+        )
+        const other = cli?.mutants.find(
+          (m) =>
+            !m.authored &&
+            !judged.has(m.key) &&
+            changedFunctions.has(m.function),
+        )
+        if (!other) return undefined
+        value.mutants.push({
+          key: other.key,
+          authored: false,
+          inDiff: true,
+          kind: other.class ?? other.outcome,
+        })
+        return value
+      })(trace)
+    },
+  },
+)
+calibrations.push(
+  {
+    name: `a run with --diff-base marks a mutant of an untracked source unchanged`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an untracked source`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const marked = value.mutants.find(
+        (m) => !m.authored && m.key.startsWith(`${SOURCE}#`),
+      )
+      if (!marked) return undefined
+      marked.inDiff = false
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base judges a mutant on an unchanged line`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base on changed and unchanged lines`,
+    },
+    corrupt: (trace) => {
+      const cli = trace.find((o) => o.checkpoint === `cli`)?.value
+      return corruptDiffBase((value) => {
+        const judged = new Set(value.mutants.map((m) => m.key))
+        const other = cli?.mutants.find((m) => !judged.has(m.key))
+        if (!other) return undefined
+        value.mutants.push({
+          key: other.key,
+          authored: other.authored,
+          inDiff: false,
+          kind: other.class ?? other.outcome,
+        })
+        return value
+      })(trace)
+    },
+  },
+  {
+    name: `a run with --diff-base runs the baseline of fewer test files`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base on changed and unchanged lines`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      if (value.baselineFiles.length === 0) return undefined
+      value.baselineFiles = value.baselineFiles.slice(1)
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base does not note what it judges`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an untracked source`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      value.notes = []
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base's summary.md does not say what it judges`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base and an untracked source`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      value.summary = []
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base is not marked partial`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base on changed and unchanged lines`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      value.inputs = value.inputs?.replace(/; a partial run.*$/, ``)
+      return value
+    }),
+  },
+  {
+    name: `a run with --diff-base judges a mutant otherwise than the run without it`,
+    law: `diff base`,
+    history: {
+      constructed: `a check with --diff-base on changed and unchanged lines`,
+    },
+    corrupt: corruptDiffBase((value) => {
+      const judged = value.mutants.find((m) => m.kind !== undefined)
+      if (!judged) return undefined
+      judged.kind = judged.kind === `killed` ? `not-observed` : `killed`
+      return value
+    }),
+  },
+)
 
 // The editing file's exemption in the check that a mid-run edit overlaps
 // holds only when the edit landed (fourth review of #55, F-C1): with no
@@ -6509,6 +7764,35 @@ calibrations.push(
           : `oracle-gaps: gap unreached `,
       )
       return { ...cli, stdoutGaps: [renamed, ...rest] }
+    }),
+  },
+  {
+    name: `a stdout gap line names another cause`,
+    law: `greppable stream`,
+    // A timeout is now only a backstop or a spin that could follow the clock,
+    // which no generated history is likely to print, so the calibration runs
+    // the clocked spin's history, whose timeout line names `spin`.
+    history: { constructed: `a clocked copy that spins` },
+    // A timeout's line whose cause is another cut than results.json's
+    // `detail`: the line still reads, so only the cause comparison rejects it.
+    corrupt: corruptCli((cli) => {
+      // A run that did not complete (a rejected batch) records no gap lines.
+      if (cli.exit !== 0 || cli.stdoutGaps === undefined) return undefined
+      const at = cli.stdoutGaps.findIndex((line) =>
+        / \(cause: [^()]+\)$/.test(line),
+      )
+      if (at < 0) return undefined
+      const recaused = cli.stdoutGaps[at].replace(
+        / \(cause: ([^()]+)\)$/,
+        (_, cause) =>
+          cause === `backstop` ? ` (cause: no progress)` : ` (cause: backstop)`,
+      )
+      return {
+        ...cli,
+        stdoutGaps: cli.stdoutGaps.map((line, i) =>
+          i === at ? recaused : line,
+        ),
+      }
     }),
   },
   {
@@ -6850,6 +8134,13 @@ const incrementalStates = [
   `two checks at once after a code change`,
   `a check from another install of the CLI`,
   `a check after the OS cleaned the daemon's state`,
+  // The store can be overwritten under its daemon wherever the OS lets
+  // another process write its files; win32 may refuse the mapped shared
+  // memory (corruptStoreOf), so there the state is measured, not required
+  // (`measured`, below).
+  ...(process.platform === `win32`
+    ? []
+    : [`a check after the daemon's evidence store was corrupted`]),
   `two checks started the daemon at once`,
   `the daemon ran from a path with a space and #`,
   `of two checks held in the daemon at once, one computed and the other reused`,
@@ -6937,7 +8228,51 @@ const changedValues = [
 // The state of the constructed history `a ?. read of an object absent only
 // at load` (see there).
 const loadOnlyAbsent = `a plain read in place of ?. on an object absent only at load set up an error`
+// Whether a plan has a failing law (`failingLaw` is `none` otherwise).
+const failsALaw = (plan) =>
+  [`a`, `b`].some(
+    (file) => plan.failingLaw === file || plan.failingLaw === `both`,
+  )
+// Law 16's states: a run with --diff-base whose operator mutants sit on
+// changed and unchanged lines, and one whose source under test git does not
+// track. Each has a constructed history of its own.
+const diffBaseStates = [
+  `a run with --diff-base on changed and unchanged lines`,
+  `a run with --diff-base and an untracked source`,
+  `a run with --diff-base on changed and unchanged lines of one function`,
+  `a run with --diff-base and an authored mutant that does not apply`,
+  `a run with --diff-base and an authored mutant on a changed line`,
+  `a run with --diff-base and a multi-line authored mutant whose later line changed`,
+  `a run with --diff-base through the daemon`,
+  `a run with --diff-base and --only`,
+]
 const required = [
+  // Only its own constructed history (M 2026-12-02).
+  `an unregistered verdict before a later copy's count cut survives it`,
+  // Reached only by its own constructed history (see there): a judging test's
+  // verdict before the backstop cuts its copy kills (C 2026-11-24).
+  `a judging test's verdict before a backstop cut kills`,
+  // Reached only by its own constructed history (see there): a judging test's
+  // verdict before a clocked count cut kills (C 2026-11-24).
+  `a judging test's verdict before a clocked count cut kills`,
+  // Reached only by its own constructed history (#99): a flaky test's verdict
+  // before a no-progress cut, which kills nothing.
+  `a no-progress cut beside a flaky test's verdict`,
+  // Reached only by its own constructed histories (BLK-2, BLK-4 of the #99 merge
+  // gate): an excluded test's built-in cuts end the copy as a gap, and a verdict
+  // after a clocked count cut's throw does not kill.
+  `a flaky test's no-progress cut ends its copy as a gap`,
+  `a flaky test's loop spins past the call budget as a gap`,
+  `an excluded owner's calls are not charged to the work budget`,
+  `a verdict after a clocked count cut's budget throw does not kill`,
+  // Reached only by its own constructed history (#99 BLK-2 of the merge gate): a
+  // failing law that hangs with no timer is cut as no progress, and blocks the
+  // mutant by that law.
+  `a failing law's no-progress cut blocks the mutant`,
+  `an authored mutant's failing-law no-progress cut blocks it`,
+  `an authored mutant's failing-law spin cut blocks it`,
+  `a spinning copy's loop passes the call budget before its spinThrows timer`,
+  `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
   // The warm stops whose config service dies (#139): a forced kill of the
   // service and the held forward both run on win32 too (the stop is the test
   // stop file there), so these are required on every platform.
@@ -6977,6 +8312,7 @@ const required = [
   `a daemon check with the default output directory`,
   `a start refuses a dangling claim`,
   `an unsupervised run stopped after its note`,
+  `an unsupervised run stopped after its stream log was lost`,
   ...posixStarts,
   ...posixPs,
   `killed by a second owner`,
@@ -7016,6 +8352,8 @@ const required = [
   // passing laws").
   `a failing law left its file's other laws judging`,
   `blocked by a failing law`,
+  // A failing law whose file owns no function prints no replay (law 3).
+  `a failing law whose file owns no function prints no replay`,
   // The failing law's position, production calls and hook (review of #176,
   // F1 to F4), each entered by its constructed history.
   `a heavy failing law left its file's other laws judging`,
@@ -7051,10 +8389,15 @@ const required = [
   `timeout`,
   `a kill after a nondeterministic verdict in its file`,
   `a kill in one owner after a gap in another`,
-  `a slow kill past the first time limit killed`,
+  `a slow kill killed`,
   `a mutant that changes a value only at load killed`,
   `a module data mutant judged past nondeterministic plan tests`,
   `a module data mutant whose owner file holds no plan test`,
+  // Reached only by its own constructed history: a copy at 99% of its call
+  // budget with real work per call, which the backstop must not cut (C 2026-11-30).
+  `a copy at 99% of its call budget finishes, not a backstop gap`,
+  // The same copy in the 1,000 to 100,000 site regime (its own constructed history).
+  `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
   `a mutant that changes no value judged without a run`,
   `a boolean flip killed`,
   `a value-position call killed`,
@@ -7069,10 +8412,35 @@ const required = [
   `a shrinking calibration passes under a mutant`,
   `a workspace dependency's state judged fresh`,
   `each owner's value change killed its own mutant`,
-  `a hang alone timed out`,
+  `a hang alone killed by no progress`,
   `a hang in one owner and a kill in another killed`,
-  `a hang in one owner and a survivor in another timed out`,
-  `confirmations past a mutant's budget timed out`,
+  `a slow owner's kill reported as when it did not wait`,
+  `a slow kill after a 16 s wait killed`,
+  `a slow kill after a 22 s wait killed`,
+  `a copy waiting on a timer killed`,
+  `a copy waiting on an unref'd timer killed`,
+  `a kill past the work budget in a later owner is a bounded-work kill`,
+  // Reached only by its own constructed history (see there): owner a's kill
+  // decides the mutant before owner b's copy, which would pass the work budget,
+  // runs (C 2026-11-14, "Deterministic cuts, outcome rule" (1); v21.2 C-38 (1)).
+  `an earlier owner's kill decides before a later owner's copy passes the work budget`,
+  `a backstop cut ends the copies ahead of a later kill`,
+  `a copy waiting on I/O it opened killed`,
+  `a copy beside the runner's pending write cut as no progress`,
+  `a copy beside the runner's pending timer cut as no progress`,
+  `a count cut with no deterministic reach is indeterminate`,
+  `an authored mutant killed by no progress`,
+  `a spin of a test that reads the clock after its work is indeterminate`,
+  `a heavy clocked test's copy past the call floor killed by its law`,
+  `a clocked owner's work left out of the work budget`,
+  `a hang in a file whose test did a short read killed by no progress`,
+  `a spin after a short async read is indeterminate`,
+  `an authored mutant killed by its spin`,
+  `a copy cut as no progress before a later owner's spin`,
+  `an earlier owner's hang killed by no progress before a later owner's kill`,
+  `a flaky owner's loop calls counted under the call budget`,
+  `a hang in one owner and a survivor in another killed by no progress`,
+  `a mutant's copies past its work budget killed by bounded work`,
   `a heartbeat named a busy mutant`,
   `a run stopped by SIGINT while a worker spun`,
   `a stop signal after the completed line`,
@@ -7109,7 +8477,7 @@ const required = [
   `an uncalled function in an owned function is a gap`,
   `the CLI ran from a path with a space and #`,
   `a setup error`,
-  `a setup error beside a timeout under one budget`,
+  `a setup error beside a hang under one budget`,
   `refused projects`,
   `refused outsideSource`,
   `a refused run whose package lies inside the CLI's directory`,
@@ -7123,6 +8491,7 @@ const required = [
   `blocked by setupThrows`,
   `a partial run of one function`,
   `a partial run beside a failing owner`,
+  ...diffBaseStates,
   `edit fixSession changed the cold result`,
   `a check after the session's failure was fixed`,
   `two checks at once on a session that cannot open`,
@@ -7191,6 +8560,9 @@ const faults = [
 // history: they are not witnessed by "every outcome class" (a named history
 // of its own must enter them, or registration fails).
 const ownHistoryStates = [
+  `a flaky owner's loop calls counted under the call budget`,
+  `a copy cut as no progress before a later owner's spin`,
+  `an earlier owner's hang killed by no progress before a later owner's kill`,
   // The warm stops and the ask-window states (#139): each is reached by its own
   // constructed history and by no generated one, so `every outcome class` cannot
   // enter them.
@@ -7220,6 +8592,7 @@ const ownHistoryStates = [
   `a daemon check with the default output directory`,
   `a start refuses a dangling claim`,
   `an unsupervised run stopped after its note`,
+  `an unsupervised run stopped after its stream log was lost`,
   ...posixStarts,
   ...posixPs,
 ]
@@ -7231,7 +8604,7 @@ const separate = [
   `two authored mutants judged apart`,
   `a package with a prebuilt addon deep in its tree ran in child processes`,
   `a setup error`,
-  `a setup error beside a timeout under one budget`,
+  `a setup error beside a hang under one budget`,
   `stale authored mutant`,
   `ambiguous authored mutant`,
   `a config refusal through the daemon`,
@@ -7254,6 +8627,7 @@ const separate = [
   `the failing owner's passing pair judged module data beside its failing law`,
   `a partial run of one function`,
   `a partial run beside a failing owner`,
+  ...diffBaseStates,
   ...analyzedFaults.map((fault) => `analyzed ${fault}`),
   `edit fixSession changed the cold result`,
   `a check after the session's failure was fixed`,
@@ -7261,6 +8635,33 @@ const separate = [
   `a session failure larger than a socket buffer`,
   `a config fault in a run that owns nothing`,
   `a refused run whose package lies inside the CLI's directory`,
+  // The deterministic-cuts states have constructed histories of their own, so
+  // no history that names every state (`every outcome class`) must enter them.
+  // A timeout is now only a backstop cut (M, 2026-11-16: spin, no progress and
+  // the work budget are kills), which the witness module has no copy for; the
+  // backstop history enters it.
+  `timeout`,
+  `a slow owner's kill reported as when it did not wait`,
+  `a slow kill after a 16 s wait killed`,
+  `a slow kill after a 22 s wait killed`,
+  `a copy waiting on a timer killed`,
+  `a copy waiting on an unref'd timer killed`,
+  `a kill past the work budget in a later owner is a bounded-work kill`,
+  `a backstop cut ends the copies ahead of a later kill`,
+  `a copy waiting on I/O it opened killed`,
+  `a copy beside the runner's pending write cut as no progress`,
+  `a copy beside the runner's pending timer cut as no progress`,
+  `a count cut with no deterministic reach is indeterminate`,
+  `an authored mutant killed by no progress`,
+  `a spin of a test that reads the clock after its work is indeterminate`,
+  `a heavy clocked test's copy past the call floor killed by its law`,
+  `a clocked owner's work left out of the work budget`,
+  `a hang in a file whose test did a short read killed by no progress`,
+  `a spin after a short async read is indeterminate`,
+  `an authored mutant killed by its spin`,
+  // Reached only by its own constructed history: a copy at 99% of its call
+  // budget with real work per call, which the backstop must not cut (C 2026-11-30).
+  `a copy at 99% of its call budget finishes, not a backstop gap`,
   // The config and contexts states have constructed histories of their own.
   `a config that --config names ran`,
   ...Object.values(testRootStates),
@@ -7272,7 +8673,7 @@ const separate = [
   `an awaiting config in a package with no module type ran`,
   `a .cjs or .cts config that calls require ran`,
   `a .js or .ts config in a package with no module type that calls require ran`,
-  `confirmations past a mutant's budget timed out`,
+  `a mutant's copies past its work budget killed by bounded work`,
   `a second daemon check of the budget witness's state`,
   `a run with eleven contexts`,
   `a failing owner replayed under a config that --config names`,
@@ -7315,11 +8716,50 @@ const everyStops = [`a run whose process aborted`]
 // `every outcome class` gives its generated tests input 1, which declares
 // none.
 const constructedOnly = [
+  // Only its own constructed history (M 2026-12-02).
+  `an unregistered verdict before a later copy's count cut survives it`,
+  // Only its own constructed history pins a kill in owner a beside a
+  // later owner's copy past the work budget (C 2026-11-14, outcome rule).
+  `an earlier owner's kill decides before a later owner's copy passes the work budget`,
+  // Only their own constructed histories set up the excluded test that hangs
+  // (`flakyHang`), the excluded test that spins, the two owners whose excluded
+  // calls are not charged, and the verdict after the budget's throw
+  // (`catchesBudget`).
+  `a flaky test's no-progress cut ends its copy as a gap`,
+  `a flaky test's loop spins past the call budget as a gap`,
+  `an excluded owner's calls are not charged to the work budget`,
+  `a verdict after a clocked count cut's budget throw does not kill`,
+  // Only its own constructed history sets up the failing law that hangs
+  // (`failingLawHangs`), which the generator never draws.
+  `a failing law's no-progress cut blocks the mutant`,
+  `an authored mutant's failing-law no-progress cut blocks it`,
+  `an authored mutant's failing-law spin cut blocks it`,
+  // Only their own constructed histories set spinData and spinThrows on a
+  // looping verdict test, so `every outcome class` does not enter them.
+  `a spinning copy's loop passes the call budget before its spinThrows timer`,
+  `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
+  // Only its own constructed history sets up the judging test that catches its
+  // verdict and hangs (`caughtVerdict`), which the generator never draws.
+  `a judging test's verdict before a backstop cut kills`,
+  // Only its own constructed history sets up the judging test that catches its
+  // verdict and then loops past its call budget (`caughtVerdict`).
+  `a judging test's verdict before a clocked count cut kills`,
+  // Only its own constructed history (#99) sets up the flaky test beside the hang, so
+  // "every outcome class" does not witness it.
+  `a no-progress cut beside a flaky test's verdict`,
+  // A failing law in a file that owns no function: only its constructed
+  // histories set up that layout (law 3).
+  `a failing law whose file owns no function prints no replay`,
   `a daemon pause that did not engage`,
   `a warm daemon was replaced before the pause`,
   `a probe branch's work under a generated test's bound judged nothing`,
   `a module data mutant judged past nondeterministic plan tests`,
   `a module data mutant whose owner file holds no plan test`,
+  // Only its own constructed history sets the fixed CPU work per call
+  // (`callWork`), which the generator never draws (C 2026-11-30).
+  `a copy at 99% of its call budget finishes, not a backstop gap`,
+  // Reached only by its own constructed history (the 1,000 to 100,000 site copy).
+  `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
 ]
 // The stop-specific states of `every outcome class`, split between its two halves.
 // The SIGTERM state is declared on POSIX only (posixStops), so only there is it named.
@@ -7402,8 +8842,11 @@ const oneOwnerHistory = (generated, fields) => ({
 const withDeclaration = (constructed) =>
   constructed.map((item, index) => ({
     ...item,
-    build: (generated) =>
-      item.build({
+    build: (generated) => ({
+      // A literal construction that does not name the pair witness's field
+      // (`pair`, drawn last) runs without it; one that names it keeps it.
+      pair: false,
+      ...item.build({
         ...generated,
         // The end-to-end dimensions a generated base may draw: a construction
         // that does not name them runs without them (review of #57, apiLess).
@@ -7413,6 +8856,7 @@ const withDeclaration = (constructed) =>
         stopWitness: false,
         claimScenario: false,
         psMissing: false,
+        pair: false,
         failingLaw: `none`,
         failingLawAt: `end`,
         failingLawCalls: `none`,
@@ -7422,6 +8866,7 @@ const withDeclaration = (constructed) =>
         ownerless: false,
         owners: [`a`, ...generated.owners.slice(1)],
       }),
+    }),
   }))
 
 // Law 9 over the witness module's outcome classes, along the one edit
@@ -7487,12 +8932,52 @@ const witnessEditSequence = (witness) => (generated) => ({
   steps: witnessSteps,
 })
 
+// A constructed history whose only owned function is a kill, owned by file a
+// alone, with the tests given (the rest of the generated base is left as the
+// grammar draws it, as the histories above do).
+// The 1,000 to 100,000 site witness (see its build): the unmutated file's heavy
+// calls, the copy's loop calls (99% of the budget, 100 times the file's sites
+// at three sites a call), and the CPU each call costs.
+const WITNESS_HEAVY = 334
+const WITNESS_LOOPS = 32_700
+const WITNESS_CALL_WORK = 1_200_000
+const soloKill = (generated, tests) => ({
+  ...generated,
+  functions: [[{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }]],
+  containers: [],
+  overloads: [],
+  owners: [`a`],
+  library: [],
+  libraryOwners: [],
+  runes: [],
+  derived: null,
+  dotGen: false,
+  dataOwners: [],
+  exportOwners: [],
+  importer: `none`,
+  wholeFile: `none`,
+  template: false,
+  tests,
+  witness: false,
+  authored: null,
+  secondAuthored: false,
+  fault: `none`,
+  stability: `none`,
+  ordinary: false,
+  native: `none`,
+  boot: false,
+  budget: `two`,
+  cliPath: `plain`,
+  concurrentStart: false,
+  contexts: 1,
+  steps: null,
+})
 oracleProperty({
   id: `oracle-gaps.report`,
   law: {
-    statement: `The gap report enumerates the promised operator mutants, leaves out exactly the probe-only code, discovers every oracle that owns a function's call tree and refuses broken ownership, judges each mutant only by its owners' tests on their registered routes and counts only law verdicts on reproducible routes as kills, which outrank a run that never ends, anchors each mutant by its function and normalized statement, lists every gap and unowned mutant once with consistent counts, keeps keys stable under unrelated edits, reports through one daemon per package what a cold run reports at every state of a sequence of edits, and bounds the runs that confirm a mutant's cut-off copies by one budget per mutant and names in each heartbeat a mutant that is running, in a file that runs it, leaves nothing in the package and writes nothing where Vitest's include could find it while it runs, leaves no process running once it is stopped, runs the package as Vitest does from any install path and any --source spelling: one instance of each workspace dependency, no refusal over an unbuildable devDependency, child processes for a native addon anywhere in the tree, a capture that a test's builtin spies cannot see, and a refusal of test.projects; leads its report with every test file's baseline, blocks only the mutants a failing oracle file owns and judges the rest, prints every line of its stream with the prefix oracle-gaps: and its kind, one decisive baseline line before any mutant, and a done line last, and every run that does not complete ends, cold or through the daemon, with a refusal that exits 2, prints a refused: block and one fix: directive with no stack trace, and writes the refusal to the run's output directory.`,
+    statement: `The gap report enumerates the promised operator mutants, leaves out exactly the probe-only code, discovers every oracle that owns a function's call tree and refuses broken ownership, judges each mutant only by its owners' tests on their registered routes and counts only law verdicts on reproducible routes as kills, which outrank a run that never ends, anchors each mutant by its function and normalized statement, lists every gap and unowned mutant once with consistent counts, keeps keys stable under unrelated edits, reports through one daemon per package what a cold run reports at every state of a sequence of edits, and bounds a mutant's copies by one work budget per mutant (site evaluations, never time) and names in each heartbeat a mutant that is running, in a file that runs it, leaves nothing in the package and writes nothing where Vitest's include could find it while it runs, leaves no process running once it is stopped, runs the package as Vitest does from any install path and any --source spelling: one instance of each workspace dependency, no refusal over an unbuildable devDependency, child processes for a native addon anywhere in the tree, a capture that a test's builtin spies cannot see, and a refusal of test.projects; leads its report with every test file's baseline, blocks only the mutants a failing oracle file owns and judges the rest, prints every line of its stream with the prefix oracle-gaps: and its kind, one decisive baseline line before any mutant, and a done line last, and every run that does not complete ends, cold or through the daemon, with a refusal that exits 2, prints a refused: block and one fix: directive with no stack trace, and writes the refusal to the run's output directory. A run with --diff-base runs every test file's baseline, judges only the mutants on lines changed since that commit, every line of a source git does not track included, each marked inDiff and judged as the run without it judges it, and says on its stream, in summary.md, and in results.json that the run is partial.`,
     authority: `The maintainer's decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), not in this package's records, including that a kill by reach agreement alone is a gap and that an incremental run through the daemon equals a cold one (v19.3); the project's oracle guide on quiet exclusions; the oracle rubric's outcome kinds (ORC-006); the CLI's documented operator list in schemata.mjs; the maintainer's dispositions G1, G2, G4, G5, G6, and G13 of the framework papercut ledger (2026-11-11) and the v20 freeze's namespacing, one-loop, and provisional-report decisions (2026-11-10); the maintainer's request for a greppable stream (2026-11-12, relayed by the coordinator with its decisions of that day: the same prefixes on stdout and stderr, a done line for a stopped run, and no --max-gaps).`,
-    limits: `Law 12 judges refusals. Known limits of the ending's ask (#139): check.mjs writes its results.json and summary.md before the ask, so a completed run that gets a stopped answer keeps its completed report; on win32, the decide step reads a stop recorded before the child's exit at its close or after 2 s, not at the stop itself; and a child whose supervisor was killed mid-ask has no reader for its stderr, so the orphan history judges stdout and its liveness, not stderr. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform.`,
+    limits: `the flaky two-part spin ("a flaky test's later part spins past the call budget") is reached by no generated or constructed history, only by a fixed replay of seed -880625410: its constructed form can't be taken back. It stays unreached by the maintainer's decision (register M 2026-11-30), owner #185. Windows fixed seed 3/11 failed once on 985b8048 ("every outcome class", src/sut.ts:f0:36:delete-call#0: killed, owed unregistered-kill, CI job 141364987798); CI printed its history cut at 2,000 characters, so it is not attributed. It stays an open counterexample owned by #185 (register M 2026-11-30). Random seed 1710167751 ("a reset check after its warm daemon was replaced") breaks incremental equals cold in the check a mid-run edit overlaps, src/sut.ts#report:binary-swap crashed in that check and reported by neither cold run. Its edit never lands, because the editing test's guard throws on the fixture's before-state. It stays an open counterexample owned by #165 (register M 2026-12-01). Copy resolution (#312) is witnessed by the replay of random seed 1499477532 only: its constructed form can't be taken back (#185). A file under about 333 calls can have a legal copy past its backstop (the base plus 300 times its time; the call floor allows 100,000 calls); such a copy is cut as a gap, never a kill, a band the maintainer's words for backstops accept (C 2026-11-30). A spinData copy's spin is the last event of its campaign, so the position-blind readsClock, waited, waitsIn, and spinThrows terms of its spin cut equal the position-aware judgment (C 2026-11-29). The emitter (gap-report-model-oracle.mjs) places the test's after-work clock read (6616), its timer, pendingIo, and ioWait waits (6625 to 6661), and its spin's own data read (6703) before the spin loop (6701 to 6706); the loop has no exit, so no clock read, timer wait, or own I/O completion of its test falls after the spin's cut. The verdict's re-read after the loop runs only where the spin is not taken. Where the call budget falls in the production loop, the cut is judged by clockedAtCut (model 5224, used at 5419). A measurement of 300 generated histories (seed 20261201: 30 with a spinData verdict, 316 spin copies) found no event after a spin; the detector flagged a planted clock read in 30 of 30. Constructed histories share the same emitter. Law 12 judges refusals. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform. #99's limits (per-history backstop, timing-independent count-cut labels, and the wait of a cut copy) are in its pull request body; a clocked count cut is indeterminate, whichever sibling ran. Law 12 judges refusals. Known limits of the ending's ask (#139): check.mjs writes its results.json and summary.md before the ask, so a completed run that gets a stopped answer keeps its completed report; on win32, the decide step reads a stop recorded before the child's exit at its close or after 2 s, not at the stop itself; and a child whose supervisor was killed mid-ask has no reader for its stderr, so the orphan history judges stdout and its liveness, not stderr. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform. 'a check after the daemon's evidence store was corrupted' is required on POSIX only, because win32 may keep the store's shared memory mapped and refuse another process's write to it; the step still runs on win32, overwrites what the OS allows, enters the state (counted, not required) when it overwrote every file, and its check is judged as any other.`,
   },
   histories: {
     // A failing history shrinks through at most six smaller ones. Each runs
@@ -7510,9 +8995,23 @@ oracleProperty({
       histories,
       Number(process.env.GAP_E2E_SHRINKS ?? 6),
     ),
-    states: [...required, ...posixStops, ...everyStops],
+    states: [
+      ...required,
+      ...posixStops,
+      ...everyStops,
+      `a property test's later run spins into bounded work`,
+      `a soft verdict before a property test's later spin kills`,
+      `a property test's count cut lands in its first part after a run with no positive n`,
+    ],
     measured: [
+      // Reached by a fixed replay of seed -880625410 only where its take-back holds (#185).
+      `a flaky test's later part spins past the call budget`,
       ...staticStates,
+      // Required on POSIX (incrementalStates); counted on win32, which may
+      // refuse the overwrite that enters it.
+      ...(process.platform === `win32`
+        ? [`a check after the daemon's evidence store was corrupted`]
+        : []),
       `extra work in a generated function`,
       `killed by a work bound in a generated function`,
       // A check whose runs have more than one batch: the retention law's multi-batch reach.
@@ -7538,6 +9037,12 @@ oracleProperty({
         name: `a filed base whose owner reads an absent object through ?.`,
         history: {
           ...{
+            pair: false,
+            failingLaw: 'none',
+            failingLawAt: 'end',
+            failingLawCalls: 'none',
+            failingLawHook: 'none',
+            failingLawSpins: false,
             functions: [
               [{ kind: 'optional' }],
               [{ kind: 'probeBlock', op: '<=', k: 6 }],
@@ -7592,6 +9097,12 @@ oracleProperty({
                 then: { route: 'case', input: 4 },
                 work: null,
                 timed: false,
+                // #99's test fields, at their neutral values.
+                slowMs: 3000,
+                loops: 0,
+                timerWait: null,
+                pulse: false,
+                pendingIo: null,
               },
               {
                 file: 'b',
@@ -7617,6 +9128,12 @@ oracleProperty({
                 then: { route: 'random seed', input: 7 },
                 work: null,
                 timed: false,
+                // #99's test fields, at their neutral values.
+                slowMs: 3000,
+                loops: 0,
+                timerWait: null,
+                pulse: false,
+                pendingIo: null,
               },
               {
                 file: 'b',
@@ -7642,6 +9159,12 @@ oracleProperty({
                 then: { route: 'enumerated', input: 0 },
                 work: null,
                 timed: false,
+                // #99's test fields, at their neutral values.
+                slowMs: 3000,
+                loops: 0,
+                timerWait: null,
+                pulse: false,
+                pendingIo: null,
               },
             ],
             witness: false,
@@ -7710,11 +9233,18 @@ oracleProperty({
           shortWait: false,
           absentObjects: [],
           optionalChains: [],
+          // #99's fields, at their neutral values.
+          hangMs: null,
+          heavy: 0,
+          // The pair witness's field (`pair`, drawn last), at its neutral value.
+          pair: false,
           failingLaw: `none`,
           failingLawAt: `end`,
           failingLawCalls: `none`,
           failingLawHook: `none`,
           failingLawSpins: false,
+          diffBase: `none`,
+          authoredSpan: false,
           stopRuns: NO_STOPS,
           laterSteps: NO_LATER_STEPS,
         },
@@ -7723,6 +9253,9 @@ oracleProperty({
         // The #184 counterexample (seed -1120189360, D_ARR "a daemon pause that cannot engage") in its neutral main form (its PR-only fields dropped). Replayed as a fixed history.
         name: 'a module array mutant judged past nondeterministic plan tests under a daemon pause',
         history: {
+          heavy: 0,
+          hangMs: null,
+          pair: false,
           functions: [
             [{ kind: 'flag', value: false }],
             [
@@ -7788,6 +9321,11 @@ oracleProperty({
               then: { route: 'determinism', input: 5 },
               work: null,
               timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
             },
             {
               file: 'a',
@@ -7813,6 +9351,11 @@ oracleProperty({
               then: { route: 'probe calibration', input: 5 },
               work: null,
               timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
             },
             {
               file: 'b',
@@ -7838,6 +9381,11 @@ oracleProperty({
               then: null,
               work: null,
               timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
             },
           ],
           witness: false,
@@ -7924,12 +9472,17 @@ oracleProperty({
           failingLawCalls: 'none',
           failingLawHook: 'none',
           failingLawSpins: false,
+          diffBase: `none`,
+          authoredSpan: false,
         },
       },
       {
         // The #116 counterexample (random seed: an ambiguous authored mutant, seed 333199054), from the history in its thread. Fields the grammar gained after it was filed hold h2's values.
         name: 'a module object field-drop judged past a console test',
         history: {
+          heavy: 0,
+          hangMs: null,
+          pair: false,
           functions: [[{ kind: 'readData', shape: 'object' }]],
           containers: [],
           overloads: [],
@@ -7978,6 +9531,11 @@ oracleProperty({
               then: null,
               work: null,
               timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
             },
             {
               file: 'c',
@@ -8003,6 +9561,11 @@ oracleProperty({
               then: { route: 'calibration', input: 5 },
               work: null,
               timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
             },
           ],
           witness: false,
@@ -8089,12 +9652,17 @@ oracleProperty({
           failingLawCalls: 'none',
           failingLawHook: 'none',
           failingLawSpins: false,
+          diffBase: `none`,
+          authoredSpan: false,
         },
       },
       {
         // The #203 counterexample (random seed: a stale authored mutant and a reformat, seed 1606566214), from the history captured on main.
         name: 'a module boolean flip judged past a console test',
         history: {
+          heavy: 0,
+          hangMs: null,
+          pair: false,
           functions: [
             [
               { kind: 'push', quote: "'" },
@@ -8157,6 +9725,11 @@ oracleProperty({
               then: { route: 'case', input: 3 },
               work: null,
               timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
             },
             {
               file: 'a',
@@ -8182,6 +9755,11 @@ oracleProperty({
               then: { route: 'enumerated', input: 1 },
               work: null,
               timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
             },
             {
               file: 'b',
@@ -8207,6 +9785,11 @@ oracleProperty({
               then: { route: 'case', input: 3 },
               work: null,
               timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
             },
           ],
           witness: false,
@@ -8281,6 +9864,8 @@ oracleProperty({
           failingLawCalls: 'none',
           failingLawHook: 'none',
           failingLawSpins: false,
+          diffBase: `none`,
+          authoredSpan: false,
         },
       },
     ],
@@ -8335,6 +9920,10 @@ oracleProperty({
           ],
           // File a writes to the console, so the run captures it.
           consoleOutput: true,
+          // A drawn `spinData` makes file b's verdict test spin where it would
+          // judge, so owner b's kills cannot happen; the other histories that
+          // need those kills pin the field the same way.
+          spinData: false,
           // An --out of its own, so its cold run names its stream log to the
           // slow kill's hold, and the run enters "a heartbeat named a busy
           // mutant" on every base (#84).
@@ -8343,13 +9932,13 @@ oracleProperty({
       },
       {
         // The budget witness checked through the daemon twice with nothing
-        // changed between: the second check reuses the confirmations the
-        // first ran, and must report what a cold run reports (law 9, with
-        // the budget of law 4).
+        // changed between: the second check reuses the work-budget results
+        // the first ran, and must report what a cold run reports (law 9, with
+        // the work budget of law 4).
         name: `a second daemon check of the budget witness`,
         enters: [
           `a second daemon check of the budget witness's state`,
-          `confirmations past a mutant's budget timed out`,
+          `a mutant's copies past its work budget killed by bounded work`,
         ],
         build: (generated) => ({
           ...generated,
@@ -8376,11 +9965,12 @@ oracleProperty({
         // mutants and so the same batch, a mutant whose owner test in file
         // b then hangs. Under one budget a run past it is final, so a
         // watchdog that charges b's hang to the copy that failed to load
-        // reports that mutant as a timeout instead of a setup error.
+        // reports that mutant as killed by no progress instead of a setup
+        // error.
         name: `a load failure beside a hang`,
         enters: [
           `a setup error`,
-          `a setup error beside a timeout under one budget`,
+          `a setup error beside a hang under one budget`,
           `a completed run whose tests wrote nothing`,
         ],
         build: (generated) => ({
@@ -8496,6 +10086,12 @@ oracleProperty({
           // seed's base drew a replaced one and lost "a warm daemon's
           // connection was reset", which this history gates.
           warmReplaced: false,
+          // A drawn diff base (`diffBase`, #290) runs a `--diff-base` check
+          // through the daemon in the cold phase, before the checks at once,
+          // and that check fills the daemon's store, so the first of the two
+          // would compute nothing. Pinned to its neutral value, as the other
+          // constructed histories pin it.
+          diffBase: `none`,
           laterSteps: NO_LATER_STEPS,
           steps: [
             `helper`,
@@ -8521,6 +10117,9 @@ oracleProperty({
             // The OS cleans the daemon's state while the daemon runs, after
             // the restart's check reused evidence from disk.
             `cleanState`,
+            // The store the last check wrote is overwritten with garbage
+            // while the daemon holds it open.
+            `corruptStore`,
             // The daemon this check's CLI starts dies during the check.
             `dieMidCheck`,
             `crash`,
@@ -8673,10 +10272,20 @@ oracleProperty({
           functions: [[{ kind: `push`, quote: `'` }]],
           containers: [],
           overloads: [],
-          owners: [`a`],
+          // The failing owner owns the function, so its replay is owed (law 3).
+          owners: [fields.fault === `brokenOwner` ? `b` : `a`],
           wholeFile: `none`,
           witness: false,
-          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          tests: [
+            {
+              ...judging(
+                fields.fault === `brokenOwner` ? `b` : `a`,
+                `fixed seed`,
+                1,
+              ),
+              fn: 0,
+            },
+          ],
           authored: null,
           fault: `none`,
           stability: `none`,
@@ -8806,8 +10415,18 @@ oracleProperty({
                 // A drawn `spinData` would make file b's verdict test spin
                 // where it would judge, so its kill could not happen.
                 spinData: false,
+                // The base's kept tests never hang and never spend their calls
+                // on a loop or a timer: a drawn hang or loop in a flaky test
+                // would cut the copy by count or by state before file b's
+                // verdict test judges (M, "An excluded test still runs"). The
+                // override is per test, so the history still takes back.
                 tests: [
-                  ...generated.tests.slice(0, 4),
+                  ...generated.tests.slice(0, 4).map((t) => ({
+                    ...t,
+                    hangs: false,
+                    loops: 0,
+                    timerWait: null,
+                  })),
                   { ...judging(`b`, `fixed seed`, 7), fn: 0 },
                 ],
               }
@@ -8822,6 +10441,7 @@ oracleProperty({
                 laterSteps: NO_LATER_STEPS,
                 steps: [`restart`, `fixSession`],
                 concurrentStart: true,
+                diffBase: `none`,
                 // A history with the witness module takes no other steps.
                 witness: false,
               }
@@ -10478,8 +12098,8 @@ oracleProperty({
       },
       {
         // A check through a warm daemon that works past its CLI's bound (3 s,
-        // `shortWait`): after the test edit, a slow copy is cut at its first
-        // budget, and its confirming run waits 10 s where the output differs. The daemon's beats while the copy runs keep the CLI
+        // `shortWait`): after the test edit, a slow copy waits 10 s where the
+        // output differs, in its batch. The daemon's beats while the copy runs keep the CLI
         // waiting: it must not fall back (the beat's witness, delta 3).
         name: `a check through the daemon that works past the bound`,
         enters: [`a check through the daemon worked past its CLI's bound`],
@@ -10495,7 +12115,7 @@ oracleProperty({
               },
             ],
             // The test edit recomputes file a's runs, the slow one with them;
-            // a first budget cuts the slow copy, which then waits 10 s alone.
+            // the slow copy waits 10 s in its batch (no first budget, #99).
             steps: [`test`],
             laterSteps: NO_LATER_STEPS,
             budget: `two`,
@@ -10741,6 +12361,12 @@ oracleProperty({
           stopRuns: [{ signal: `SIGINT`, pool: `threads`, when: `abort` }],
         }),
       },
+      // Constructed histories added by the deterministic-cuts change follow.
+      // Owner a's copy never finishes and never goes idle: it awaits a promise
+      // that never resolves, while a repeating timer stays due inside its
+      // horizon (`pulse`). So it is cut only by the 2 s backstop, on every
+      // machine, and owner b would kill. The cut ends the copies, so b does
+      // not run: the mutant is a backstop gap (a timeout), never a kill.
       {
         // Module data is read at load, so every owner file that imports it
         // reaches it (the load-time rule, M 2026-11-06). Here file a holds the
@@ -10764,6 +12390,10 @@ oracleProperty({
           tests: [{ ...judging(`a`, `fixed seed`, 1), flaky: true, fn: 0 }],
         }),
       },
+      // Owner a's copy makes 30,000 extra calls (under its budget), and so does
+      // owner b's, which would kill. Together they pass the work budget, so b's
+      // kill does not count: b's copy fails bounded work instead, a kill by
+      // count.
       {
         // File a holds no plan test, so it calls no function of the module and its
         // import is elided: it does not load the module. Its tests are framework-added
@@ -10784,6 +12414,8 @@ oracleProperty({
           tests: [{ ...judging(`b`, `fixed seed`, 1), fn: 0 }],
         }),
       },
+      // A slow kill whose test waits 16 s where its output differs: no
+      // wall-clock limit decides an outcome, so the mutant is still killed.
       {
         // Block per law (law 14; the maintainer's decision "Block per law",
         // 2026-11-18): each oracle file holds a law that fails with no
@@ -10809,6 +12441,8 @@ oracleProperty({
             failingLaw: `both`,
           }),
       },
+      // A copy whose test starts a timer due inside its horizon, then waits
+      // for it: the copy is never idle, and the mutant is killed.
       {
         // A failing law at the start of file a that calls the first function
         // 110,000 times, past the call floor, before it fails: a failing
@@ -10832,6 +12466,9 @@ oracleProperty({
             failingLawCalls: `heavy`,
           }),
       },
+      // The same wait on an unref'd timer: the timer is not listed among the
+      // process's active resources, so only the copy's own pending timers
+      // keep it busy (the held state, deterministic cuts, 2026-11-15).
       {
         // A describe in file a whose `beforeAll` throws, around a law that
         // it skips: its laws fail, outside any test, and file a's passing
@@ -10850,6 +12487,11 @@ oracleProperty({
             failingLawHook: `beforeAll`,
           }),
       },
+      // Idle counts only the test's I/O (M entry, 2026-11-15). A copy whose
+      // test reads a pipe it opened, the stdout of a child it unrefs, is busy
+      // while the read is pending, and nothing else keeps it busy: the read is
+      // released by a count of the sampler's samples past the idle window, not
+      // by a time. The mutant is killed.
       {
         // A describe in file a whose `afterAll` throws after its law passed,
         // a law that calls the first function once: its laws fail, the
@@ -10871,6 +12513,13 @@ oracleProperty({
             failingLawHook: `afterAll`,
           }),
       },
+      // A copy whose test writes to the console and then waits on an unref'd
+      // timer due long past its horizon, while the runner holds its own write
+      // pending through the test, as Vitest's forwarded output can be on
+      // win32: the runner's write is not the test's I/O, so the copy is idle
+      // and the mutant is killed by no progress, not a backstop gap. The
+      // package has a native addon, so its tests run in child processes, whose
+      // output Vitest forwards over their IPC channel, as on Windows shard 7.
       {
         // A failing law at the start of file a that repeats its one call of
         // the first function until the output is the unmutated one, before
@@ -10894,8 +12543,18 @@ oracleProperty({
             failingLawAt: `start`,
             failingLawCalls: `once`,
             failingLawSpins: true,
+            // The spin cuts the copy only if its work passes the call budget,
+            // which a drawn `heavy` raises (the constructed histories whose
+            // work budget decides their state set it to 0).
+            heavy: 0,
           }),
       },
+      // Timers by ownership (C, 2026-11-16, under both idle M entries): a copy
+      // whose test waits on a ref'd timer due long past its horizon, while the
+      // runner keeps its own 100 ms interval running through the test, as
+      // Vitest's task-update timer can be pending. Neither timer can let the
+      // test progress inside the horizon: the test's is due past it, and the
+      // runner's is not the test's. The mutant is killed by no progress.
       {
         // #204's census under per-law blocking (#186): module data owned by
         // file b, the failing owner, whose only plan test is nondeterministic,
@@ -11245,6 +12904,2517 @@ oracleProperty({
           stopRuns: [
             { signal: `SIGINT`, pool: `threads`, when: `writtenFault` },
           ],
+        }),
+      },
+      // Law 16: two functions of two statements each, owned by file a and
+      // file b, against a commit that changed every other line that occurs
+      // once in its file (with an authored mutant of the first statement),
+      // and against one that lacks the source under test.
+      ...[
+        [
+          diffBaseStates[0],
+          { stride: 2, untracked: false },
+          { stmt: 0, kind: `apply` },
+        ],
+        [diffBaseStates[1], { stride: 3, untracked: true }, null],
+        [diffBaseStates[2], { stride: 2, untracked: false }, null],
+        [
+          diffBaseStates[3],
+          { stride: 2, untracked: false },
+          { stmt: 0, kind: `stale` },
+        ],
+        [
+          diffBaseStates[4],
+          { stride: 1, untracked: false },
+          { stmt: 0, kind: `apply` },
+        ],
+        [
+          diffBaseStates[5],
+          { stride: 2, untracked: false },
+          { stmt: 0, kind: `apply` },
+          true,
+        ],
+        [diffBaseStates[6], { stride: 2, untracked: false }, null],
+        [diffBaseStates[7], { stride: 2, untracked: false }, null, false, true],
+      ].map(([state, diffBase, authored, spanned = false, only = false]) => ({
+        name: state.replace(`a run with`, `a check with`),
+        enters: [state],
+        build: (generated) => ({
+          ...generated,
+          functions: spanned
+            ? [
+                [{ kind: `if`, op: `<`, k: 2, not: true, quote: `'` }, push],
+                [push, { kind: `if`, op: `>`, k: 4, not: false, quote: `'` }],
+              ]
+            : [
+                [kill, push],
+                [push, { kind: `if`, op: `<`, k: 2, not: true, quote: `'` }],
+              ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          wholeFile: `none`,
+          witness: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          authored,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          laterSteps: NO_LATER_STEPS,
+          stopRuns: NO_STOPS,
+          onlyRun: only,
+          logBlocked: false,
+          diffBase,
+          authoredSpan: spanned,
+        }),
+      })),
+      // Count-only kills (M, 2026-11-16): a copy whose test reads the clock
+      // before it runs production, and then spins past its call budget in
+      // instrumented code (the until loop without its push), could have a
+      // count that follows the clock, so the spin kills nothing: the mutant is
+      // a timeout whose cause is the spin, a gap.
+      {
+        // A determinism check (the determinism under load law, 2026-11-13):
+        // file a's random-route test and file b's fixed-seed test both kill
+        // one mutant (as w_crosskill does). In the slow twin, a's test waits
+        // 3 s before it judges, so its copy runs to its end, and b's kill
+        // decides the mutant first. The report must still be the one the
+        // package without the wait gives, its `randomAlso` included. It
+        // passes on its parent too, so it guards the law and has no RED of
+        // its own; the outcome rule's RED is the classify oracle's.
+        name: `a slow owner's kill and another owner's kill`,
+        enters: [`a slow owner's kill reported as when it did not wait`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`both`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `random seed`, 7), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 7), fn: 0 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          steps: null,
+          slowTwin: true,
+        }),
+      },
+      // An authored mutant whose owner test hangs where its output changed: its
+      // copy makes no progress, as an operator mutant's does, so it is killed
+      // by no progress on the test's route (v21.2 R50, which names no
+      // exception for an authored mutant), not cut by the backstop.
+      {
+        name: `a backstop cut ends the copies ahead of a later kill`,
+        enters: [
+          `a backstop cut ends the copies ahead of a later kill`,
+          `timeout`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`both`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              hangs: true,
+              pulse: true,
+            },
+            { ...judging(`b`, `fixed seed`, 7), fn: 0 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          steps: null,
+          hangMs: 2_000,
+        }),
+      },
+      // The unsupervised stop after a lost stream log (the path every win32 run
+      // takes; ORACLE_GAPS_TEST_UNSUPERVISED on POSIX). The run's own process
+      // writes its stopped line (stopNow) to stdout, to stderr, and to a stream
+      // log that is now a directory. Once that stop has begun, nothing else ends
+      // the run (P10, v21.2 R10 and I7): the failed log write is no second
+      // ending, so each stream holds one done line, the stopped line.
+      {
+        name: `a kill past the work budget in a later owner`,
+        enters: [
+          `a kill past the work budget in a later owner is a bounded-work kill`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`both`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              loops: 30_000,
+            },
+            { ...judging(`b`, `fixed seed`, 7), fn: 0, loops: 30_000 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          steps: null,
+          // Its work budget decides its state, so its tests make no heavy calls.
+          heavy: 0,
+        }),
+      },
+      // Count-only kills (M, 2026-11-16) judge a test's count as a whole (v21.1
+      // R19a): a test that reads the clock anywhere in its run has a count that
+      // could follow the clock. This heavy test (HEAVY_CALLS more calls of the
+      // until loop, about 110,000 site evaluations) reads it only after its
+      // work. Its copies' call budget is still a hundred times its unmutated
+      // work (G6), counted over every unmutated test; a copy that spins does
+      // so before the clock read, and it is a gap, not a bounded-work kill.
+      // The test judges nothing, so a copy that does a third more work (the
+      // loop's `<=`) is not judged, and no copy is killed by count.
+      {
+        name: `a slow kill after a 16 s wait`,
+        enters: [`a slow kill after a 16 s wait killed`],
+        build: (generated) =>
+          soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              slow: true,
+              slowMs: 16000,
+            },
+          ]),
+      },
+      // The same heavy test, reading the clock before its work and judging.
+      // Its copies' call budget is a hundred times its unmutated work, not
+      // CALL_FLOOR: a copy that does a third more work (past 100,000 site
+      // evaluations) runs to its end and is killed by the test's law, and only
+      // the copy that spins forever is a gap.
+      {
+        name: `a copy waiting on a timer`,
+        enters: [`a copy waiting on a timer killed`],
+        build: (generated) =>
+          soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              timerWait: { waitMs: 3000 },
+            },
+          ]),
+      },
+      // No progress is decided per copy, by state and the test's own I/O (v21.2
+      // R50, R51; M entries "Idle is decided by state only" and "Idle counts
+      // only the test's I/O"), never per file. The test reads a pipe it opened
+      // before it runs production, in every run, for two of the sampler's
+      // samples (a count), so its unmutated rows record I/O of its own. Its
+      // copy that hangs where the output changed has no I/O open then, so it
+      // is idle and killed by no progress, not cut by the backstop.
+      {
+        name: `a copy waiting on an unref'd timer`,
+        enters: [`a copy waiting on an unref'd timer killed`],
+        build: (generated) =>
+          soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              timerWait: { waitMs: 3000, unref: true },
+            },
+          ]),
+      },
+      // The work budget charges only counts that cannot follow the clock (M,
+      // 2026-11-16, "Count-only kills"; v21.2 G6). Owner a's copy reads the
+      // clock first and makes 30,000 extra calls, and owner b's makes 30,000
+      // too: the two together would pass the work budget, but a's count is
+      // charged nothing, so b's copy stays inside it, and the mutant that
+      // forces the if false is judged by the owners' laws: neither judges, so
+      // it is not judged. (The mutant that deletes the push makes each copy
+      // pass its call budget alone: a's spin is clocked, a gap, and b's kills.)
+      {
+        name: `a copy waiting on a pipe it opened`,
+        enters: [`a copy waiting on I/O it opened killed`],
+        build: (generated) =>
+          soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              pendingIo: `test`,
+            },
+          ]),
+      },
+      // Clocked by state (C, 2026-11-17, under M "Count-only kills" and I15):
+      // a test whose own I/O completes during it has a count that could
+      // follow the clock, whatever the sampler saw. This test reads the
+      // package file asynchronously before production (a millisecond, which a
+      // 50 ms sample rarely sees), and its copy that spins (the until loop
+      // without its push) is a gap on every run, never a kill on one and a
+      // gap on another.
+      {
+        name: `a copy beside the runner's pending write`,
+        enters: [`a copy beside the runner's pending write cut as no progress`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              pendingIo: `runner`,
+            },
+          ]),
+          native: `gyp`,
+        }),
+      },
+      // An authored mutant whose owner spins (issue #167, a random seed of #99):
+      // file b's verdict test reads its data (a sync read, so its count cannot
+      // follow the clock) and, while the data is open, spins on the function
+      // whose output the authored patch changed (`spinData`). Its copy is
+      // owed a kill by bounded work, by count (v21.2 R50, G6; M "Count-only
+      // kills"); the backstop must never decide it.
+      {
+        name: `a copy beside the runner's pending timer`,
+        enters: [`a copy beside the runner's pending timer cut as no progress`],
+        build: (generated) =>
+          soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              pendingIo: `runnerTimer`,
+            },
+          ]),
+      },
+      // A later owner's test listed first beside an earlier owner's hang (issue
+      // #182, the random seed of #99 that the capture drew). The history lists
+      // file b's test before the witness's tests, so a copy order taken from the
+      // listing would run b first. Owner a's copy of w_hangkill hangs where it
+      // would judge and is cut as no progress by state. Copies run in sorted owner
+      // order (register 2026-11-14, "Deterministic cuts, outcome rule"; G44), so
+      // a decides the mutant before b's copy spins on the function (`spinData`),
+      // which would be a cut by count.
+      {
+        name: `a clocked copy that spins`,
+        enters: [`a count cut with no deterministic reach is indeterminate`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0, timed: `clock` },
+          ]),
+          functions: [[{ kind: `until`, quote: `'` }]],
+        }),
+      },
+      // A flaky owner's 30,000 loop calls under a mutant, with the copy under the call
+      // budget: the copy must finish, and its owner's kill decides (K21: a backstop cut
+      // in a constructed history is a defect). Replayed from the #184 seed -606020990.
+      {
+        name: `an authored mutant whose owner hangs`,
+        enters: [`an authored mutant killed by no progress`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0, hangs: true },
+          ]),
+          authored: { stmt: 0, kind: `apply` },
+        }),
+      },
+      {
+        name: `a stream log lost after its note, then stopped, unsupervised`,
+        enters: [`an unsupervised run stopped after its stream log was lost`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          wholeFile: `none`,
+          witness: false,
+          tests: [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          ordinary: false,
+          budget: `two`,
+          outMode: `explicit`,
+          logBlocked: false,
+          overlap: false,
+          logLost: `stop`,
+          unsupervised: true,
+        }),
+      },
+      {
+        name: `a heavy test that reads the clock after its work`,
+        enters: [
+          `a spin of a test that reads the clock after its work is indeterminate`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 1),
+              fn: 0,
+              judges: false,
+              timed: `after`,
+            },
+          ]),
+          functions: [[{ kind: `until`, quote: `'` }]],
+          heavy: HEAVY_CALLS,
+        }),
+      },
+      // A slow kill whose test waits 22 s where its output differs: a legal
+      // copy that terminates inside its call budget. Its longest legal wait is
+      // its own 22 s, so its per-history backstop (backstopOf) is 66 s, and the
+      // wait is due inside the copy's horizon. A limit below the wait (the old
+      // 20 s base, or a floor) gave its copy a horizon the wait passes, so the
+      // copy was idle and cut as no progress. No legal history ends at the
+      // backstop (M, 2026-11-23, "Backstops are fine, set high"), so the
+      // owner's kill decides (B2, K21).
+      {
+        name: `a heavy test that reads the clock first`,
+        enters: [
+          `a heavy clocked test's copy past the call floor killed by its law`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 1),
+              fn: 0,
+              timed: `clock`,
+            },
+          ]),
+          functions: [[{ kind: `until`, quote: `'` }]],
+          heavy: HEAVY_CALLS,
+        }),
+      },
+      // The pair witness (`w_hangpair`, the drawn `pair` field): owner file p, the
+      // earlier path, hangs where it would judge, and owner file q kills. Four
+      // contexts join the files in turn (check.mjs `runAcross`), so q's copy
+      // joins ahead of p's. The copies still run in sorted owner order, so p's
+      // hang is cut as no progress before q judges.
+      //
+      // Why this history needs the join order: `passOf` sorts the units by
+      // path before their rows join the baseline map, so `reachedBy` and
+      // `targetsOf`'s `byPath` sort agree on every run. Removing only the
+      // `targetsOf` sort is an equivalent mutant (it survives this history and
+      // the classify oracle). Removing both sorts makes the owners run in join
+      // order, and this history kills that mutant.
+      {
+        name: `a hang in a file whose test does a short read`,
+        enters: [
+          `a hang in a file whose test did a short read killed by no progress`,
+        ],
+        build: (generated) =>
+          soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              hangs: true,
+              pendingIo: `short`,
+            },
+          ]),
+      },
+      {
+        name: `a clocked owner beside a counted one under the work budget`,
+        enters: [`a clocked owner's work left out of the work budget`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`both`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              timed: `clock`,
+              loops: 30_000,
+            },
+            {
+              ...judging(`b`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              loops: 30_000,
+            },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          steps: null,
+          // Its work budget decides its state, so its tests make no heavy calls.
+          heavy: 0,
+        }),
+      },
+      {
+        name: `a spin after a short async read`,
+        enters: [`a spin after a short async read is indeterminate`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0, timed: `read` },
+          ]),
+          functions: [[{ kind: `until`, quote: `'` }]],
+        }),
+      },
+      {
+        name: `an authored mutant whose owner spins`,
+        enters: [`an authored mutant killed by its spin`],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [{ ...judging(`b`, `fixed seed`, 1), fn: 0 }],
+          witness: false,
+          authored: { stmt: 0, kind: `apply` },
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          steps: null,
+          laterSteps: NO_LATER_STEPS,
+          fsRead: `sync`,
+          spinData: true,
+          spinThrows: false,
+          heavy: 0,
+        }),
+      },
+      {
+        name: `a later owner's test listed first beside an earlier owner's hang`,
+        enters: [`a copy cut as no progress before a later owner's spin`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`b`, `fixed seed`, 1), fn: 0, judges: false },
+          ]),
+          witness: `capture`,
+          spinData: true,
+          spinThrows: false,
+          fsRead: `sync`,
+          hangMs: null,
+          heavy: 0,
+        }),
+      },
+      {
+        name: `a flaky owner's loop calls under the call budget`,
+        enters: [`a flaky owner's loop calls counted under the call budget`],
+        build: () => ({
+          ...{
+            pair: false,
+            failingLaw: 'none',
+            failingLawAt: 'end',
+            failingLawCalls: 'none',
+            failingLawHook: 'none',
+            failingLawSpins: false,
+            functions: [
+              [
+                { kind: 'push', quote: "'" },
+                { kind: 'bindCall', target: 2 },
+                { kind: 'valueCall', target: 2 },
+                { kind: 'probeBlock', op: '<', k: 5 },
+                { kind: 'libCall', target: 3, alias: false },
+              ],
+            ],
+            containers: ['C1'],
+            overloads: [false, true],
+            owners: ['a'],
+            library: [],
+            libraryOwners: ['b'],
+            runes: [
+              [
+                { kind: 'runeDerived' },
+                { kind: 'runeStateRaw' },
+                { kind: 'runeState', op: '!==', k: 9 },
+                { kind: 'runeState', op: '>', k: 9 },
+              ],
+              [{ kind: 'runeEffect', rune: '$effect.pre' }],
+            ],
+            derived: null,
+            sourceSpelling: 'redundant',
+            dotGen: false,
+            ownsSpelling: 'plain',
+            wholeFile: 'a',
+            template: false,
+            tests: [
+              {
+                file: 'a',
+                route: 'fixed seed',
+                registered: false,
+                name: 'route',
+                fn: 0,
+                input: 1,
+                judges: false,
+                law: 'L',
+                channel: 'observe',
+                flaky: true,
+                judgeBy: 'verdict',
+                hangs: false,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: false,
+                cleanupThrows: false,
+                asProp: false,
+                then: { route: 'determinism', input: 1 },
+                work: null,
+                timed: false,
+                slowMs: 3000,
+                loops: 30000,
+                timerWait: null,
+                pulse: false,
+                pendingIo: null,
+              },
+              {
+                file: 'b',
+                route: 'fixed seed',
+                registered: false,
+                name: 'route',
+                fn: 5,
+                input: 9,
+                judges: true,
+                law: 'L',
+                channel: 'observe',
+                flaky: false,
+                judgeBy: 'assertion',
+                hangs: true,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: false,
+                cleanupThrows: false,
+                asProp: false,
+                then: { route: 'determinism', input: 7 },
+                work: null,
+                timed: false,
+                slowMs: 16000,
+                loops: 0,
+                timerWait: null,
+                pulse: false,
+                pendingIo: null,
+              },
+              {
+                file: 'a',
+                route: 'enumerated',
+                registered: true,
+                name: 'plain',
+                fn: 0,
+                input: 3,
+                judges: true,
+                law: 'L',
+                channel: 'observe',
+                flaky: false,
+                judgeBy: 'verdict',
+                hangs: false,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: false,
+                cleanupThrows: false,
+                asProp: false,
+                then: { route: 'fixed seed', input: 9 },
+                work: null,
+                timed: false,
+                slowMs: 3000,
+                loops: 0,
+                timerWait: null,
+                pulse: true,
+                pendingIo: null,
+              },
+              {
+                file: 'b',
+                route: 'case',
+                registered: true,
+                name: 'route',
+                fn: 1,
+                input: 7,
+                judges: false,
+                law: 'L',
+                channel: 'expect',
+                flaky: false,
+                judgeBy: 'soft',
+                hangs: false,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: false,
+                cleanupThrows: false,
+                asProp: false,
+                then: { route: 'fixed history', input: 2 },
+                work: null,
+                timed: false,
+                slowMs: 3000,
+                loops: 0,
+                timerWait: null,
+                pulse: false,
+                pendingIo: null,
+              },
+              {
+                file: 'b',
+                route: 'fixed history',
+                registered: true,
+                name: 'route',
+                fn: 3,
+                input: 2,
+                judges: true,
+                law: 'L',
+                channel: 'observe',
+                flaky: false,
+                judgeBy: 'verdict',
+                hangs: false,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: true,
+                cleanupThrows: false,
+                asProp: true,
+                then: { route: 'determinism', input: 2 },
+                work: null,
+                timed: false,
+                slowMs: 3000,
+                loops: 0,
+                timerWait: null,
+                pulse: false,
+                pendingIo: null,
+              },
+            ],
+            witness: false,
+            authored: { stmt: 0, kind: 'stale' },
+            declaration: 'oracleProperty',
+            ownerless: false,
+            fault: 'none',
+            stability: 'reformat',
+            ordinary: false,
+            lazyGate: false,
+            secondAuthored: false,
+            consoleOutput: false,
+            config: 'function',
+            configEnv: false,
+            setupGlobal: true,
+            native: 'none',
+            depSubpath: true,
+            unbuiltDep: true,
+            boot: false,
+            budget: 'two',
+            onlyRun: false,
+            pragma: true,
+            cliPath: 'spaced',
+            concurrentStart: true,
+            diffBase: `none`,
+            configFile: 'vite.config.cts',
+            configPlace: 'discovered',
+            packageType: 'commonjs',
+            configAwait: true,
+            configRequire: false,
+            contexts: 4,
+            steps: null,
+            dataOwners: ['none', 'a', 'none', 'a'],
+            exportOwners: ['b'],
+            importer: 'none',
+            midrunBy: 'a',
+            midrunTarget: 'helper',
+            prePlugin: false,
+            fsRead: 'sync',
+            tornRows: false,
+            pauseEngages: true,
+            warmReplaced: true,
+            testRoot: 'none',
+            loadPlugin: false,
+            rejectBatch: 0,
+            outMode: 'explicit',
+            logBlocked: false,
+            overlap: false,
+            stopWitness: false,
+            spawnStop: false,
+            spawnSignal: 'SIGTERM',
+            spawnDelay: 292,
+            spawnOnStart: false,
+            claimScenario: false,
+            logLost: false,
+            supervisorDeath: false,
+            unsupervised: false,
+            psMissing: false,
+            holdOverlap: false,
+            replyHeld: false,
+            spinData: true,
+            siblingDir: false,
+            hookStops: false,
+            spinThrows: true,
+            slowStart: false,
+            shortWait: false,
+            absentObjects: ['null', 'null'],
+            optionalChains: [
+              { links: 1, level: 0, call: 'optional', returns: 'nothing' },
+              { links: 3, level: 1, call: 'optional', returns: 'object' },
+            ],
+            hangMs: null,
+            heavy: 0,
+          },
+          stopRuns: NO_STOPS,
+          laterSteps: NO_LATER_STEPS,
+        }),
+      },
+      {
+        // The exact history of the seed 61620462, path 0 counterexample (the
+        // random unit `every outcome class`), captured uncapped. Its one
+        // property test (file a) runs 20 times under seed 1, and the runs with
+        // a positive n each call the function 30,001 times in each part. The
+        // second such run passes the call budget in its second part, so the
+        // copy is cut by count: the cut is a built-in verdict on the route at
+        // the cut, which is unregistered. The model counted one run and
+        // judged a registered kill (M26, loop-false). Built as is: a literal,
+        // so no generated base changes it. File a's test judges by a soft
+        // assertion, so the first run with a positive n records its verdict on
+        // the registered route before the later run's cut. That verdict kills
+        // (register C 2026-11-24, "A verdict before a cut still kills": soft
+        // verdicts too, any cut); the twin below, whose test judges nothing,
+        // keeps the cut's built-in verdict on the unregistered route.
+        name: `a property test's later run spins into bounded work`,
+        enters: [`a soft verdict before a property test's later spin kills`],
+        build: () => ({
+          pair: false,
+          failingLaw: 'none',
+          failingLawAt: 'end',
+          failingLawCalls: 'none',
+          failingLawHook: 'none',
+          failingLawSpins: false,
+          functions: [
+            [{ kind: 'loop', quote: "'" }],
+            [{ kind: 'helperCall', helper: 'report' }],
+          ],
+          containers: ['free'],
+          overloads: [false, false, true],
+          owners: ['a'],
+          library: [
+            [
+              { kind: 'push', quote: "'" },
+              {
+                __proto__: null,
+                kind: 'if',
+                op: '<',
+                k: 5,
+                not: false,
+                quote: "'",
+              },
+              { kind: 'if', op: '!==', k: 9, not: false, quote: "'" },
+            ],
+          ],
+          libraryOwners: [],
+          runes: [
+            [{ kind: 'runeDerivedBy' }, { kind: 'runeDerived' }],
+            [{ kind: 'runeDerivedBy' }],
+          ],
+          derived: {
+            __proto__: null,
+            params: 'property',
+            field: false,
+            before: [{ kind: 'push' }],
+            form: 'plain',
+            after: [{ __proto__: null, kind: 'tag' }],
+          },
+          sourceSpelling: 'dot',
+          dotGen: false,
+          ownsSpelling: 'redundant',
+          wholeFile: 'none',
+          template: false,
+          tests: [
+            {
+              __proto__: null,
+              file: 'a',
+              route: 'case',
+              registered: true,
+              name: 'plain',
+              fn: 4,
+              input: 0,
+              judges: true,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'soft',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: true,
+              then: { __proto__: null, route: 'enumerated', input: 5 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 30000,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              file: 'b',
+              route: 'determinism',
+              registered: false,
+              name: 'route',
+              fn: 7,
+              input: 3,
+              judges: true,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: true,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: true,
+              then: { route: 'case', input: 2 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              __proto__: null,
+              file: 'c',
+              route: 'calibration',
+              registered: false,
+              name: 'route',
+              fn: 4,
+              input: 9,
+              judges: false,
+              law: 'L',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: false,
+              then: { __proto__: null, route: 'probe calibration', input: 4 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+          ],
+          witness: 'capture',
+          authored: { stmt: 0, kind: 'apply' },
+          declaration: 'wrapper',
+          ownerless: false,
+          fault: 'none',
+          stability: 'insertGuard',
+          ordinary: true,
+          lazyGate: false,
+          secondAuthored: false,
+          consoleOutput: true,
+          config: 'async',
+          configEnv: true,
+          setupGlobal: true,
+          native: 'gyp',
+          depSubpath: true,
+          unbuiltDep: true,
+          boot: false,
+          budget: 'two',
+          stopRuns: [
+            { signal: 'SIGTERM', pool: 'forks', when: 'run' },
+            { signal: 'SIGINT', pool: 'threads', when: 'run' },
+            { signal: 'SIGINT', pool: 'threads', when: 'after' },
+          ],
+          onlyRun: false,
+          pragma: true,
+          cliPath: 'spaced',
+          concurrentStart: true,
+          diffBase: `none`,
+          configFile: 'vitest.config.ts',
+          configPlace: 'discovered',
+          packageType: 'module',
+          configAwait: true,
+          configRequire: false,
+          contexts: 4,
+          steps: null,
+          dataOwners: ['b', 'none', 'b'],
+          exportOwners: ['a', 'b', 'a'],
+          importer: 'a',
+          midrunBy: 'a',
+          midrunTarget: 'data',
+          prePlugin: true,
+          fsRead: 'sync',
+          laterSteps: NO_LATER_STEPS,
+          tornRows: false,
+          pauseEngages: true,
+          warmReplaced: false,
+          testRoot: 'parent',
+          loadPlugin: false,
+          rejectBatch: 0,
+          outMode: 'explicit',
+          logBlocked: false,
+          overlap: false,
+          stopWitness: false,
+          spawnStop: false,
+          spawnSignal: 'SIGINT',
+          spawnDelay: 296,
+          spawnOnStart: false,
+          claimScenario: false,
+          logLost: false,
+          supervisorDeath: false,
+          unsupervised: false,
+          psMissing: false,
+          holdOverlap: false,
+          replyHeld: false,
+          spinData: false,
+          siblingDir: false,
+          hookStops: true,
+          spinThrows: false,
+          slowStart: false,
+          shortWait: false,
+          absentObjects: [
+            'null',
+            'undefined',
+            'null',
+            'undefined',
+            'null',
+            'undefined',
+            'null',
+            'null',
+          ],
+          optionalChains: [
+            {
+              __proto__: null,
+              links: 1,
+              level: 0,
+              call: 'plain',
+              returns: 'nothing',
+            },
+          ],
+          hangMs: null,
+          heavy: 10000,
+        }),
+      },
+      {
+        // The captured history with the first property test's loops at 19,999 (a
+        // value the generator also draws). Its runs follow fast-check's sequence
+        // 8 10 0 1 ...: runs 1 and 2 loop and stay under the call budget, and run 3
+        // (n = 0) adds only its two calls. The budget is then passed in run 4's
+        // first part, the case route. A model that loops in run 3 as well passes the
+        // budget in run 3's enumerated part instead: another route, another verdict.
+        name: `a property test's count cut lands in its first part after a run with no positive n`,
+        enters: [
+          `a property test's count cut lands in its first part after a run with no positive n`,
+        ],
+        build: () => ({
+          pair: false,
+          failingLaw: 'none',
+          failingLawAt: 'end',
+          failingLawCalls: 'none',
+          failingLawHook: 'none',
+          failingLawSpins: false,
+          functions: [
+            [{ kind: 'loop', quote: "'" }],
+            [{ kind: 'helperCall', helper: 'report' }],
+          ],
+          containers: ['free'],
+          overloads: [false, false, true],
+          owners: ['a'],
+          library: [
+            [
+              { kind: 'push', quote: "'" },
+              {
+                __proto__: null,
+                kind: 'if',
+                op: '<',
+                k: 5,
+                not: false,
+                quote: "'",
+              },
+              { kind: 'if', op: '!==', k: 9, not: false, quote: "'" },
+            ],
+          ],
+          libraryOwners: [],
+          runes: [
+            [{ kind: 'runeDerivedBy' }, { kind: 'runeDerived' }],
+            [{ kind: 'runeDerivedBy' }],
+          ],
+          derived: {
+            __proto__: null,
+            params: 'property',
+            field: false,
+            before: [{ kind: 'push' }],
+            form: 'plain',
+            after: [{ __proto__: null, kind: 'tag' }],
+          },
+          sourceSpelling: 'dot',
+          dotGen: false,
+          ownsSpelling: 'redundant',
+          wholeFile: 'none',
+          template: false,
+          tests: [
+            {
+              __proto__: null,
+              file: 'a',
+              route: 'case',
+              registered: true,
+              name: 'plain',
+              fn: 4,
+              input: 0,
+              judges: true,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'soft',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: true,
+              then: { __proto__: null, route: 'enumerated', input: 5 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 19999,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              file: 'b',
+              route: 'determinism',
+              registered: false,
+              name: 'route',
+              fn: 7,
+              input: 3,
+              judges: true,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: true,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: true,
+              then: { route: 'case', input: 2 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              __proto__: null,
+              file: 'c',
+              route: 'calibration',
+              registered: false,
+              name: 'route',
+              fn: 4,
+              input: 9,
+              judges: false,
+              law: 'L',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: false,
+              then: { __proto__: null, route: 'probe calibration', input: 4 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+          ],
+          witness: 'capture',
+          authored: { stmt: 0, kind: 'apply' },
+          declaration: 'wrapper',
+          ownerless: false,
+          fault: 'none',
+          stability: 'insertGuard',
+          ordinary: true,
+          lazyGate: false,
+          secondAuthored: false,
+          consoleOutput: true,
+          config: 'async',
+          configEnv: true,
+          setupGlobal: true,
+          native: 'gyp',
+          depSubpath: true,
+          unbuiltDep: true,
+          boot: false,
+          budget: 'two',
+          stopRuns: [
+            { signal: 'SIGTERM', pool: 'forks', when: 'run' },
+            { signal: 'SIGINT', pool: 'threads', when: 'run' },
+            { signal: 'SIGINT', pool: 'threads', when: 'after' },
+          ],
+          onlyRun: false,
+          pragma: true,
+          cliPath: 'spaced',
+          concurrentStart: true,
+          diffBase: `none`,
+          configFile: 'vitest.config.ts',
+          configPlace: 'discovered',
+          packageType: 'module',
+          configAwait: true,
+          configRequire: false,
+          contexts: 4,
+          steps: null,
+          dataOwners: ['b', 'none', 'b'],
+          exportOwners: ['a', 'b', 'a'],
+          importer: 'a',
+          midrunBy: 'a',
+          midrunTarget: 'data',
+          prePlugin: true,
+          fsRead: 'sync',
+          laterSteps: NO_LATER_STEPS,
+          tornRows: false,
+          pauseEngages: true,
+          warmReplaced: false,
+          testRoot: 'parent',
+          loadPlugin: false,
+          rejectBatch: 0,
+          outMode: 'explicit',
+          logBlocked: false,
+          overlap: false,
+          stopWitness: false,
+          spawnStop: false,
+          spawnSignal: 'SIGINT',
+          spawnDelay: 296,
+          spawnOnStart: false,
+          claimScenario: false,
+          logLost: false,
+          supervisorDeath: false,
+          unsupervised: false,
+          psMissing: false,
+          holdOverlap: false,
+          replyHeld: false,
+          spinData: false,
+          siblingDir: false,
+          hookStops: true,
+          spinThrows: false,
+          slowStart: false,
+          shortWait: false,
+          absentObjects: [
+            'null',
+            'undefined',
+            'null',
+            'undefined',
+            'null',
+            'undefined',
+            'null',
+            'null',
+          ],
+          optionalChains: [
+            {
+              __proto__: null,
+              links: 1,
+              level: 0,
+              call: 'plain',
+              returns: 'nothing',
+            },
+          ],
+          hangMs: null,
+          heavy: 10000,
+        }),
+      },
+      {
+        name: `a slow kill after a 22 s wait, past the old backstop`,
+        enters: [`a slow kill after a 22 s wait killed`],
+        build: (generated) =>
+          soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              slow: true,
+              slowMs: 22000,
+            },
+          ]),
+      },
+      {
+        name: `a later owner's kill joined before an earlier owner's hang under four contexts`,
+        enters: [
+          `an earlier owner's hang killed by no progress before a later owner's kill`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [{ ...judging(`a`, `fixed seed`, 1), fn: 0 }]),
+          witness: false,
+          pair: true,
+          contexts: 4,
+          hangMs: null,
+          heavy: 0,
+        }),
+      },
+      // Precedence, step 1 beside step 2 (C 2026-11-23, "Count-cut label
+      // precedence"): file a's failing law spins under the mutant, and file b's
+      // deterministic test spins on a clock. The failing law's spin blocks the
+      // mutant, and the clocked spin of file b never labels it timeout, so the
+      // mutant is blocked by that law whichever file runs first.
+      {
+        name: `a failing law's spin beside a clocked spin in another file is blocked`,
+        enters: [`a failing law that spins under a mutant cut its copy`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 0, timed: `clock` },
+          ]),
+          functions: [[{ kind: `until`, quote: `'` }]],
+          owners: [`both`],
+          failingLaw: `a`,
+          failingLawAt: `start`,
+          failingLawCalls: `once`,
+          failingLawSpins: true,
+        }),
+      },
+      // The #99 counterexample (random seed: a declaration fault: apiLessTypescript, seed -954490119, path 0). File b's flaky test judges by assertion and records its verdict before its copy's no-progress cut, which a hanging determinism test makes. An excluded test never judges, so the verdict kills nothing: the mutant is owed unregistered-kill (M, "An excluded test still runs"; C, "A verdict before a cut still kills", which needs a judging test). Appended at the end of the list.
+      {
+        name: `a flaky test's verdict before a no-progress cut kills nothing`,
+        enters: [`a no-progress cut beside a flaky test's verdict`],
+        build: () => ({
+          pair: false,
+          functions: [
+            [
+              {
+                kind: 'bindCall',
+                target: 2,
+              },
+              {
+                kind: 'libCall',
+                target: 0,
+                alias: true,
+              },
+              {
+                kind: 'bindCall',
+                target: 1,
+              },
+            ],
+            [
+              {
+                kind: 'fieldCall',
+                target: 2,
+              },
+            ],
+          ],
+          containers: ['C0', 'C1'],
+          overloads: [false],
+          owners: ['a', 'none', 'none'],
+          library: [],
+          libraryOwners: ['none', 'b'],
+          runes: [
+            [
+              {
+                kind: 'runeState',
+                op: '<',
+                k: 0,
+              },
+              {
+                kind: 'runeEffect',
+                rune: '$effect.pre',
+              },
+              {
+                kind: 'runeStateRaw',
+              },
+            ],
+            [
+              {
+                kind: 'runeStateRaw',
+              },
+            ],
+          ],
+          derived: null,
+          sourceSpelling: 'plain',
+          dotGen: false,
+          ownsSpelling: 'dot',
+          wholeFile: 'b',
+          template: true,
+          tests: [
+            {
+              file: 'b',
+              route: 'fixed history',
+              registered: true,
+              name: 'route',
+              fn: 1,
+              input: 0,
+              judges: true,
+              law: 'L',
+              channel: 'expect',
+              flaky: true,
+              judgeBy: 'assertion',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: true,
+              asProp: false,
+              then: {
+                route: 'fixed history',
+                input: 8,
+              },
+              work: null,
+              timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              file: 'b',
+              route: 'determinism',
+              registered: true,
+              name: 'route',
+              fn: 3,
+              input: 5,
+              judges: false,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'soft',
+              hangs: true,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: true,
+              cleanupThrows: true,
+              asProp: true,
+              then: {
+                route: 'fixed history',
+                input: 7,
+              },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              file: 'b',
+              route: 'probe calibration',
+              registered: true,
+              name: 'plain',
+              fn: 4,
+              input: 4,
+              judges: true,
+              law: 'L',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: true,
+              cleanupThrows: false,
+              asProp: false,
+              then: {
+                route: 'random seed',
+                input: 6,
+              },
+              work: null,
+              timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              file: 'b',
+              route: 'case',
+              registered: true,
+              name: 'plain',
+              fn: 7,
+              input: 7,
+              judges: true,
+              law: 'L',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'assertion',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: false,
+              then: {
+                route: 'case',
+                input: 2,
+              },
+              work: null,
+              timed: false,
+              slowMs: 3000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              file: 'c',
+              route: 'fixed history',
+              registered: true,
+              name: 'route',
+              fn: 3,
+              input: 3,
+              judges: true,
+              law: 'L',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'assertion',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: false,
+              then: {
+                route: 'fixed seed',
+                input: 7,
+              },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: true,
+              pendingIo: null,
+            },
+          ],
+          witness: false,
+          authored: {
+            stmt: 4,
+            kind: 'apply',
+          },
+          declaration: 'wrapper',
+          ownerless: false,
+          fault: 'apiLessTypescript',
+          stability: 'none',
+          ordinary: false,
+          lazyGate: false,
+          secondAuthored: false,
+          consoleOutput: false,
+          config: 'function',
+          configEnv: true,
+          setupGlobal: false,
+          native: 'none',
+          depSubpath: false,
+          unbuiltDep: false,
+          boot: false,
+          budget: 'two',
+          stopRuns: NO_STOPS,
+          onlyRun: false,
+          pragma: true,
+          cliPath: 'spaced',
+          concurrentStart: true,
+          diffBase: `none`,
+          configFile: 'vite.config.cts',
+          configPlace: 'none',
+          packageType: 'commonjs',
+          configAwait: true,
+          configRequire: false,
+          contexts: 4,
+          steps: null,
+          dataOwners: [],
+          exportOwners: ['a'],
+          importer: 'a',
+          midrunBy: 'a',
+          midrunTarget: 'data',
+          prePlugin: false,
+          fsRead: 'none',
+          laterSteps: NO_LATER_STEPS,
+          tornRows: false,
+          pauseEngages: true,
+          warmReplaced: false,
+          testRoot: 'none',
+          loadPlugin: false,
+          rejectBatch: 0,
+          outMode: 'explicit',
+          logBlocked: false,
+          overlap: false,
+          stopWitness: false,
+          spawnStop: false,
+          spawnSignal: 'SIGTERM',
+          spawnDelay: 3,
+          spawnOnStart: false,
+          claimScenario: false,
+          logLost: false,
+          supervisorDeath: false,
+          unsupervised: false,
+          psMissing: false,
+          holdOverlap: false,
+          replyHeld: false,
+          spinData: false,
+          siblingDir: false,
+          hookStops: false,
+          spinThrows: false,
+          slowStart: false,
+          shortWait: false,
+          absentObjects: ['undefined'],
+          optionalChains: [
+            {
+              links: 3,
+              level: 0,
+              call: 'none',
+              returns: 'nothing',
+            },
+            {
+              links: 3,
+              level: 3,
+              call: 'none',
+              returns: 'nothing',
+            },
+          ],
+          hangMs: null,
+          heavy: 0,
+          failingLaw: 'none',
+          failingLawAt: 'end',
+          failingLawCalls: 'none',
+          failingLawHook: 'none',
+          failingLawSpins: false,
+        }),
+      },
+      // Appended at the end of the list (C-6). A judging test records its
+      // verdict, catches its own failure, and then hangs where its output
+      // differs, with a timer alive, so no idle or count cut ends its copy: only
+      // the backstop does. The verdict was recorded before that cut, so it
+      // kills (register C 2026-11-24, "A verdict before a cut still kills"). A
+      // gap here would mean the early verdict was dropped (a backstop never
+      // erases a kill already observed). The mutant's test is `fixed seed`, a
+      // reproducible route, and the backstop is 2 s, as in the backstop history.
+      {
+        name: `a judging test's verdict before a backstop cut kills`,
+        enters: [`a judging test's verdict before a backstop cut kills`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, {
+                caughtVerdict: true,
+                hangs: true,
+                pulse: true,
+              }),
+              fn: 0,
+            },
+          ]),
+          hangMs: 2_000,
+        }),
+      },
+      // Appended at the end of the list (C-6). The count-cut twin of the
+      // history above: a judging test reads the clock, records its verdict
+      // where its output differs, catches its own failure, and then calls the
+      // function past its call budget. The count cut is clocked (the clock read
+      // came before it, C 2026-11-29), so it names no built-in kill and would
+      // be a gap. The verdict was recorded before the cut, so the mutant is
+      // killed (register C 2026-11-24, "A verdict before a cut still kills":
+      // any cut). A gap here means a spun copy dropped its early verdicts.
+      {
+        name: `a judging test's verdict before a clocked count cut kills`,
+        enters: [`a judging test's verdict before a clocked count cut kills`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, {
+                caughtVerdict: true,
+                timed: `clock`,
+                loops: 30_000,
+              }),
+              fn: 0,
+            },
+          ]),
+          // Pinned: a drawn `heavy` adds calls to every run and raises the call
+          // budget, so the loop would no longer pass it and the copy would not spin.
+          heavy: 0,
+        }),
+      },
+      // Appended at the end of the list (C-6). The twin of the seed 61620462
+      // history, with file a's property test judging nothing: no verdict comes
+      // before the later run's count cut, so the cut's built-in verdict on the
+      // unregistered route decides (unregistered-kill).
+      {
+        // The exact history of the seed 61620462, path 0 counterexample (the
+        // random unit `every outcome class`), captured uncapped. Its one
+        // property test (file a) runs 20 times under seed 1, and the runs with
+        // a positive n each call the function 30,001 times in each part. The
+        // second such run passes the call budget in its second part, so the
+        // copy is cut by count: the cut is a built-in verdict on the route at
+        // the cut, which is unregistered. The model counted one run and
+        // judged a registered kill (M26, loop-false). Built as is: a literal,
+        // so no generated base changes it.
+        name: `a non-judging property test's later run spins into bounded work`,
+        enters: [`a property test's later run spins into bounded work`],
+        build: () => ({
+          pair: false,
+          failingLaw: 'none',
+          failingLawAt: 'end',
+          failingLawCalls: 'none',
+          failingLawHook: 'none',
+          failingLawSpins: false,
+          functions: [
+            [{ kind: 'loop', quote: "'" }],
+            [{ kind: 'helperCall', helper: 'report' }],
+          ],
+          containers: ['free'],
+          overloads: [false, false, true],
+          owners: ['a'],
+          library: [
+            [
+              { kind: 'push', quote: "'" },
+              {
+                __proto__: null,
+                kind: 'if',
+                op: '<',
+                k: 5,
+                not: false,
+                quote: "'",
+              },
+              { kind: 'if', op: '!==', k: 9, not: false, quote: "'" },
+            ],
+          ],
+          libraryOwners: [],
+          runes: [
+            [{ kind: 'runeDerivedBy' }, { kind: 'runeDerived' }],
+            [{ kind: 'runeDerivedBy' }],
+          ],
+          derived: {
+            __proto__: null,
+            params: 'property',
+            field: false,
+            before: [{ kind: 'push' }],
+            form: 'plain',
+            after: [{ __proto__: null, kind: 'tag' }],
+          },
+          sourceSpelling: 'dot',
+          dotGen: false,
+          ownsSpelling: 'redundant',
+          wholeFile: 'none',
+          template: false,
+          tests: [
+            {
+              __proto__: null,
+              file: 'a',
+              route: 'case',
+              registered: true,
+              name: 'plain',
+              fn: 4,
+              input: 0,
+              judges: false,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'soft',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: true,
+              then: { __proto__: null, route: 'enumerated', input: 5 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 30000,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              file: 'b',
+              route: 'determinism',
+              registered: false,
+              name: 'route',
+              fn: 7,
+              input: 3,
+              judges: true,
+              law: 'reach agreement',
+              channel: 'observe',
+              flaky: true,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: true,
+              then: { route: 'case', input: 2 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+            {
+              __proto__: null,
+              file: 'c',
+              route: 'calibration',
+              registered: false,
+              name: 'route',
+              fn: 4,
+              input: 9,
+              judges: false,
+              law: 'L',
+              channel: 'observe',
+              flaky: false,
+              judgeBy: 'verdict',
+              hangs: false,
+              slow: false,
+              shrinks: false,
+              draws: false,
+              ioWait: false,
+              stops: false,
+              rawImport: false,
+              cleanupThrows: false,
+              asProp: false,
+              then: { __proto__: null, route: 'probe calibration', input: 4 },
+              work: null,
+              timed: false,
+              slowMs: 16000,
+              loops: 0,
+              timerWait: null,
+              pulse: false,
+              pendingIo: null,
+            },
+          ],
+          witness: 'capture',
+          authored: { stmt: 0, kind: 'apply' },
+          declaration: 'wrapper',
+          ownerless: false,
+          fault: 'none',
+          stability: 'insertGuard',
+          ordinary: true,
+          lazyGate: false,
+          secondAuthored: false,
+          consoleOutput: true,
+          config: 'async',
+          configEnv: true,
+          setupGlobal: true,
+          native: 'gyp',
+          depSubpath: true,
+          unbuiltDep: true,
+          boot: false,
+          budget: 'two',
+          stopRuns: [
+            { signal: 'SIGTERM', pool: 'forks', when: 'run' },
+            { signal: 'SIGINT', pool: 'threads', when: 'run' },
+            { signal: 'SIGINT', pool: 'threads', when: 'after' },
+          ],
+          onlyRun: false,
+          pragma: true,
+          cliPath: 'spaced',
+          concurrentStart: true,
+          diffBase: `none`,
+          configFile: 'vitest.config.ts',
+          configPlace: 'discovered',
+          packageType: 'module',
+          configAwait: true,
+          configRequire: false,
+          contexts: 4,
+          steps: null,
+          dataOwners: ['b', 'none', 'b'],
+          exportOwners: ['a', 'b', 'a'],
+          importer: 'a',
+          midrunBy: 'a',
+          midrunTarget: 'data',
+          prePlugin: true,
+          fsRead: 'sync',
+          laterSteps: NO_LATER_STEPS,
+          tornRows: false,
+          pauseEngages: true,
+          warmReplaced: false,
+          testRoot: 'parent',
+          loadPlugin: false,
+          rejectBatch: 0,
+          outMode: 'explicit',
+          logBlocked: false,
+          overlap: false,
+          stopWitness: false,
+          spawnStop: false,
+          spawnSignal: 'SIGINT',
+          spawnDelay: 296,
+          spawnOnStart: false,
+          claimScenario: false,
+          logLost: false,
+          supervisorDeath: false,
+          unsupervised: false,
+          psMissing: false,
+          holdOverlap: false,
+          replyHeld: false,
+          spinData: false,
+          siblingDir: false,
+          hookStops: true,
+          spinThrows: false,
+          slowStart: false,
+          shortWait: false,
+          absentObjects: [
+            'null',
+            'undefined',
+            'null',
+            'undefined',
+            'null',
+            'undefined',
+            'null',
+            'null',
+          ],
+          optionalChains: [
+            {
+              __proto__: null,
+              links: 1,
+              level: 0,
+              call: 'plain',
+              returns: 'nothing',
+            },
+          ],
+          hangMs: null,
+          heavy: 10000,
+        }),
+      },
+      // A failing law in file a, which owns no function: file b owns the one
+      // function and judges its mutant, so a's failing law is no owner's
+      // replay. The baseline prints no replay (law 3, "Replay" rule), even
+      // though file a fails: the replay names an owner, and a is not one.
+      // Appended at the end of the list.
+      {
+        name: `a failing law in a file that owns no function prints no replay`,
+        enters: [`a failing law whose file owns no function prints no replay`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            functions: [[kill]],
+            owners: [`b`],
+            tests: [{ ...judging(`b`, `fixed seed`, 7), fn: 0 }],
+            failingLaw: `a`,
+          }),
+      },
+      // The same, with a describe whose `afterAll` throws: file a fails outside
+      // its tests, and as a file that owns no function it prints no whole-file
+      // replay either (law 3). Appended at the end of the list.
+      {
+        name: `a failing afterAll in a file that owns no function prints no replay`,
+        enters: [`a failing law whose file owns no function prints no replay`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            functions: [[kill]],
+            owners: [`b`],
+            tests: [{ ...judging(`b`, `fixed seed`, 7), fn: 0 }],
+            failingLaw: `a`,
+            failingLawHook: `afterAll`,
+          }),
+      },
+      // Appended at the end of the list (the fingerprint canary, C-6): count-cut
+      // precedence, step 1 before step 3 (C 2026-11-23, "Count-cut
+      // label precedence"): file a's failing law spins under the mutant and
+      // cuts its copy, and file b's passing law kills it when its copy runs
+      // after. The count cut is caused by a failing law, so the mutant is
+      // blocked by that law, and no kill in a later copy decides it.
+      {
+        name: `a failing law's spin in one owner file blocks a passing kill in another`,
+        enters: [`a failing law that spins under a mutant cut its copy`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 7), fn: 0 },
+          ]),
+          owners: [`both`],
+          failingLaw: `a`,
+          failingLawAt: `start`,
+          failingLawCalls: `once`,
+          failingLawSpins: true,
+          heavy: 0,
+        }),
+      },
+      // Appended at the end of the list (BLK-2 of the #99 merge gate). An excluded
+      // (flaky) test hangs where its output differs, with no timer, so its copy
+      // is idle and cut as no progress. That built-in cut is the excluded
+      // test's, so it ends the copy as a gap, and the deterministic test after
+      // it never runs in that copy. It is never a kill (C 2026-11-24, "Every
+      // built-in cut by an excluded test ends the copy as a gap"). Production
+      // read the idle verdict as a kill before the fix.
+      {
+        name: `a flaky test's no-progress cut ends its copy as a gap`,
+        enters: [`a flaky test's no-progress cut ends its copy as a gap`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, {
+                flaky: true,
+                flakyHang: true,
+                hangs: true,
+              }),
+              fn: 0,
+            },
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+          ]),
+        }),
+      },
+      // Appended at the end of the list (BLK-2). An excluded test whose loop calls
+      // the function 30,000 times past the call budget: its count cannot follow
+      // the clock by any deterministic witness, so its spin is a gap (C
+      // 2026-11-24). Production removed the built-in verdict of a spin only for a
+      // count that could not follow the clock; an excluded test is never in the
+      // deterministic set, so this history checks the same cut for excluded tests.
+      {
+        name: `a flaky test's loop spins past the call budget as a gap`,
+        enters: [`a flaky test's loop spins past the call budget as a gap`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, { flaky: true, loops: 30_000 }),
+              fn: 0,
+            },
+          ]),
+          // Pinned: a drawn `heavy` adds calls to every run and raises the call
+          // budget, so the loop would no longer pass it and the copy would not spin.
+          heavy: 0,
+        }),
+      },
+      // Appended at the end of the list (BLK-2). Two owners: file a's excluded test
+      // calls the function 30,000 times, and file b's deterministic test calls it
+      // as many. Excluded calls are never charged to the work budget (M, "An
+      // excluded test still runs"), so the work of the two files is not summed:
+      // b's copy is judged alone, and b's kill is a kill of its own, not a
+      // bounded-work kill.
+      {
+        name: `an excluded owner's calls are not charged to the work budget`,
+        enters: [
+          `an excluded owner's calls are not charged to the work budget`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, { flaky: true, loops: 30_000 }),
+              fn: 0,
+            },
+            { ...judging(`b`, `fixed seed`, 7, { loops: 30_000 }), fn: 0 },
+          ]),
+          owners: [`both`],
+          // Pinned as the one-owner histories pin them: a generated `heavy` adds
+          // calls to every run and moves the budget this history measures, and
+          // the rest of the base (a slow start, a hang's horizon, a later step)
+          // is not what it measures.
+          heavy: 0,
+          budget: `two`,
+          contexts: 1,
+          steps: null,
+          hangMs: null,
+          slowStart: false,
+          witness: false,
+          // A drawn `spinData` makes file b's verdict test spin where it would
+          // judge, so b's copy never reaches its kill and the history loses the
+          // state it builds (as for "edit lazy changed the cold result": the
+          // random base drew it for seed -44091856).
+          spinData: false,
+        }),
+      },
+      // Appended at the end of the list (BLK-4 of the #99 merge gate). A judging
+      // test catches the call budget's throw, then records its verdict after its
+      // loop, where its output differs. The copy spins on a clock read, so the
+      // count cut is clocked and names no built-in kill. The verdict came after
+      // the spin row, so it is not before the cut and does not kill (C
+      // 2026-11-24, "A verdict before a cut still kills"). The verdict is judged
+      // by the early rows that precede the spin row alone (check.mjs
+      // earlyVerdictsOf). Without that rule the verdict would kill.
+      {
+        name: `a verdict after a clocked count cut's budget throw does not kill`,
+        enters: [
+          `a verdict after a clocked count cut's budget throw does not kill`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7, {
+                catchesBudget: true,
+                timed: `clock`,
+                loops: 30_000,
+              }),
+              fn: 0,
+            },
+          ]),
+          // Pinned: a drawn `heavy` adds calls to every run and raises the call
+          // budget, so the loop would no longer pass it and the copy would not spin.
+          heavy: 0,
+        }),
+      },
+      // A legal copy that works near its call budget (M 2026-11-23, "Backstops are
+      // fine, set high"; C 2026-11-30, "The backstop's margin is 3x"). The owner's
+      // unmutated run makes HEAVY_CALLS calls of `until`, about 110,000 sites (so
+      // its budget is 100 times that, G6). Where its output differs, the copy makes
+      // 98 times HEAVY_CALLS more calls, so it does 99% of its call budget. Each
+      // call also costs `callWork` of CPU in the test's own code, so the copy
+      // takes seconds and the unmutated run takes real time too (the baseline
+      // measures it). Its hang limit is 500 ms, which the old formula (base, plus
+      // 3 s per second of the file, plus 0.2 us per budgeted site) cuts, but the
+      // copy is legal: it must finish and survive, not time out. The test judges
+      // nothing.
+      {
+        name: `a copy at 99% of its call budget finishes, not a backstop gap`,
+        enters: [
+          `a copy at 99% of its call budget finishes, not a backstop gap`,
+        ],
+        build: (generated) => {
+          const history = soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              loops: 980_000,
+              callWork: 20_000,
+            },
+          ])
+          return {
+            ...history,
+            functions: [[{ kind: `until`, quote: `'` }]],
+            heavy: HEAVY_CALLS,
+            hangMs: 500,
+            // Pinned: a drawn `pair` adds the w_hangpair witness, which cuts this
+            // copy at the backstop (G6-B4), and a drawn steps list, witness
+            // module, slow start or extra context moves what the copy runs.
+            pair: false,
+            witness: false,
+            steps: null,
+            slowStart: false,
+            contexts: 1,
+          }
+        },
+      },
+      // Appended at the end of the list (BLK-2 of the #99 merge gate). A failing
+      // law in file a hangs where the mutant changes its output, with no timer,
+      // so its copy is idle and cut as no progress. That cut is the failing
+      // law's, so the mutant is blocked by that law, and file b's passing law,
+      // which would kill it, never runs (C 2026-11-24, "Every built-in cut by an
+      // excluded test ends the copy as a gap": blocked when a failing law caused
+      // it; C 2026-11-23, "Count-cut label precedence", step 1). The witness is
+      // the failing law's spin witness with `failingLawHangs` in place of
+      // `failingLawSpins`, so the two differ only in the cut. Pinned: a drawn
+      // base field that moves the copies' runs or their cuts (a heavy call, a
+      // daemon's data read, a pair of owners, a backstop, a slow start) holds
+      // its neutral value, as the one-owner histories pin them.
+      {
+        name: `a failing law's no-progress cut blocks the mutant`,
+        enters: [`a failing law's no-progress cut blocks the mutant`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 7), fn: 0 },
+          ]),
+          owners: [`both`],
+          failingLaw: `a`,
+          failingLawAt: `start`,
+          failingLawCalls: `once`,
+          failingLawHook: `none`,
+          failingLawSpins: false,
+          failingLawHangs: true,
+          budget: `two`,
+          heavy: 0,
+          hangMs: null,
+          spinData: false,
+          spinThrows: false,
+          siblingDir: false,
+          hookStops: false,
+          slowStart: false,
+          shortWait: false,
+          pair: false,
+          consoleOutput: false,
+          overlap: false,
+          warmReplaced: false,
+        }),
+      },
+      // Appended at the end of the list (BLK of the spinData cut). A spinning
+      // copy's own loop passes the call budget before its spin, so its cut is
+      // inside the loop, before the spinThrows timer. The cut is unclocked and
+      // kills by bounded work (C 2026-11-29). The base fields that would move
+      // the loop's calls or add a clock are pinned, as the one-owner histories
+      // pin them.
+      {
+        name: `a spinning copy's loop passes the call budget before its spinThrows timer`,
+        enters: [
+          `a spinning copy's loop passes the call budget before its spinThrows timer`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`b`, `fixed seed`, 7, { loops: 40_000 }), fn: 0 },
+          ]),
+          owners: [`b`],
+          heavy: 0,
+          budget: `two`,
+          contexts: 1,
+          steps: null,
+          hangMs: null,
+          slowStart: false,
+          witness: false,
+          lazyGate: false,
+          fsRead: `statDir`,
+          siblingDir: false,
+          spinData: true,
+          spinThrows: true,
+        }),
+      },
+      // Appended at the end of the list (BLK of the spinData cut). The same
+      // timer, with the loop short, so the spin's own cut comes after the
+      // timer: the timer clocks the cut, and the mutant is indeterminate (C
+      // 2026-11-29). It keeps the clock's other side reached.
+      {
+        name: `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
+        enters: [
+          `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`b`, `fixed seed`, 7, { loops: 0 }), fn: 0 },
+          ]),
+          owners: [`b`],
+          heavy: 0,
+          budget: `two`,
+          contexts: 1,
+          steps: null,
+          hangMs: null,
+          slowStart: false,
+          witness: false,
+          lazyGate: false,
+          fsRead: `statDir`,
+          siblingDir: false,
+          spinData: true,
+          spinThrows: true,
+        }),
+      },
+      // The 1,000 to 100,000 site regime (G6 BLK-1; C 2026-11-30, "The backstop's
+      // margin is 3x"). The unmutated file makes WITNESS_HEAVY calls of an `if`
+      // function, three sites a call: 1,002 sites, so its budget is the floor,
+      // 100,000 sites times 1 (the scale is about 1). The copy makes about 33,000
+      // calls, 99% of the budget, each costing `WITNESS_CALL_WORK` of CPU. The
+      // unmutated file takes about 0.4 s and the copy about 40 s. The old backstop
+      // (3 times the file's time) cuts the copy; the new one (300 times the file's
+      // time) lets it finish. Its one-test file runs under Vitest's 65 s default
+      // limit (M 2026-11-30, `--test-timeout`).
+      {
+        name: `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
+        enters: [
+          `a copy at 99% of its call budget in a file of 1,000 to 100,000 sites finishes, not a backstop gap`,
+        ],
+        build: (generated) => {
+          const history = soloKill(generated, [
+            {
+              ...judging(`a`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              loops: WITNESS_LOOPS,
+              callWork: WITNESS_CALL_WORK,
+            },
+          ])
+          return {
+            ...history,
+            functions: [
+              [{ kind: `if`, op: `===`, k: 0, not: false, quote: `'` }],
+            ],
+            heavy: WITNESS_HEAVY,
+            hangMs: 500,
+            pair: false,
+            spinData: false,
+            witness: false,
+            steps: null,
+            slowStart: false,
+            contexts: 1,
+            budget: `two`,
+            stopRuns: [],
+          }
+        },
+      },
+      // Appended at the end of the list (gate-7 B2 of #99). An authored mutant
+      // whose owner files are a and b. File a's failing law hangs where the
+      // patch changes its output, with no timer, so its copy is cut as no
+      // progress before any test of a runs. That cut is the law's: the mutant
+      // is blocked by it (C 2026-11-24, "Every built-in cut by an excluded test
+      // ends the copy as a gap"; C 2026-11-23, "Count-cut label precedence",
+      // step 1, which "applies to authored mutants too"). File b's passing law
+      // would kill the patch, and its copy runs, so the model owes `blocked`
+      // only because the later copy's kill does not decide. The pins are the
+      // failing law's spin witness's, with `failingLawHangs` in place of
+      // `failingLawSpins`.
+      {
+        name: `an authored mutant's failing-law no-progress cut blocks it`,
+        enters: [`an authored mutant's failing-law no-progress cut blocks it`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 7), fn: 0 },
+          ]),
+          functions: [[{ kind: `push`, quote: `'` }]],
+          owners: [`both`],
+          authored: { stmt: 0, kind: `apply` },
+          failingLaw: `a`,
+          failingLawAt: `start`,
+          failingLawCalls: `once`,
+          failingLawHook: `none`,
+          failingLawSpins: false,
+          failingLawHangs: true,
+          budget: `two`,
+          heavy: 0,
+          hangMs: null,
+          spinData: false,
+          spinThrows: false,
+          siblingDir: false,
+          hookStops: false,
+          slowStart: false,
+          shortWait: false,
+          pair: false,
+          consoleOutput: false,
+          overlap: false,
+          warmReplaced: false,
+          witness: false,
+          steps: null,
+          contexts: 1,
+        }),
+      },
+      // Appended at the end of the list (gate-7 B2 of #99). The spin form of the
+      // witness above: file a's failing law repeats its call and never sees its
+      // output, so its copy spins past the call budget and is cut by count at
+      // the law's start. The cut is the law's, and blocks the authored mutant
+      // (C 2026-11-23, "Count-cut label precedence", step 1). Its pins are those
+      // of the spin witness of one owner file (`a failing law's spin in one owner
+      // file blocks a passing kill in another`).
+      {
+        name: `an authored mutant's failing-law spin cut blocks it`,
+        enters: [`an authored mutant's failing-law spin cut blocks it`],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 7), fn: 0 },
+          ]),
+          functions: [[{ kind: `push`, quote: `'` }]],
+          owners: [`both`],
+          authored: { stmt: 0, kind: `apply` },
+          failingLaw: `a`,
+          failingLawAt: `start`,
+          failingLawCalls: `once`,
+          failingLawHook: `none`,
+          failingLawSpins: true,
+          failingLawHangs: false,
+          budget: `two`,
+          heavy: 0,
+          hangMs: null,
+          spinData: false,
+          spinThrows: false,
+          siblingDir: false,
+          hookStops: false,
+          slowStart: false,
+          shortWait: false,
+          pair: false,
+          consoleOutput: false,
+          overlap: false,
+          warmReplaced: false,
+          witness: false,
+          steps: null,
+          contexts: 1,
+        }),
+      },
+      // Owner a's verdict kills the mutant first, so owner b's copy never runs,
+      // though its 30,000 extra calls would pass the work budget. The first kill
+      // decides (C 2026-11-14, "Deterministic cuts, outcome rule" (1); v21.2
+      // C-38 (1)), so the mutant is killed by a behavioral law and no
+      // bounded-work verdict is owed. Under the mutant's copies b's work is
+      // charged only if b runs.
+      {
+        name: `a behavioral kill decides before a later owner's copy passes the work budget`,
+        enters: [
+          `an earlier owner's kill decides before a later owner's copy passes the work budget`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+            {
+              ...judging(`b`, `fixed seed`, 7),
+              fn: 0,
+              judges: false,
+              loops: 30_000,
+            },
+          ]),
+          owners: [`both`],
+        }),
+      },
+      // Appended at the end of the list (C-6). An unregistered test records a
+      // soft verdict where its output differs, and then a calibration test
+      // (framework route) calls the function past the call budget. The verdict
+      // was observed before the cut, so it survives the cut (M 2026-12-02,
+      // "Any verdict observed before a cut survives it"). The route sets only
+      // the label: the mutant is an unregistered kill, a gap. A model that drops
+      // the earlier verdict instead says framework-error.
+      {
+        name: `an unregistered soft verdict before a later calibration spin survives the cut`,
+        enters: [
+          `an unregistered verdict before a later copy's count cut survives it`,
+        ],
+        build: (generated) => ({
+          ...soloKill(generated, [
+            {
+              ...judging(`a`, `enumerated`, 7, {
+                registered: false,
+                judgeBy: `soft`,
+              }),
+              fn: 0,
+            },
+            {
+              ...judging(`a`, `calibration`, 7, {
+                judges: false,
+                loops: 30_000,
+              }),
+              fn: 0,
+            },
+          ]),
+          // Pinned: a drawn `heavy` adds calls to every run and moves the budget.
+          heavy: 0,
         }),
       },
     ]),
