@@ -7607,6 +7607,7 @@ const inputKinds = [
   `threadNested`,
   `childLost`,
   `linkDotDot`,
+  `threadStrict`,
 ]
 // Law 9's states that a constructed history of their own reaches, not the
 // edit sequence: the mid-run edit, and an edit to data a test reads through
@@ -12540,6 +12541,12 @@ oracleProperty({
       gateKindHistory([
         `an edit to a file a test reads through a link and dot-dot`,
         `linkDotDot`,
+        false,
+      ]),
+      // A worker whose 'use strict' directive must stay first (CR-24).
+      gateKindHistory([
+        `an edit to a file a test reads in a worker with strict mode`,
+        `threadStrict`,
         false,
       ]),
     ]),

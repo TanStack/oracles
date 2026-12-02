@@ -1262,6 +1262,7 @@ const drawn = fc.record({
     `threadNested`,
     `childLost`,
     `linkDotDot`,
+    `threadStrict`,
   ),
   // Each write of a gate file keeps its size (`open` and `shut` have one
   // length) and gets back one fixed modification time, as `cp -p`, `rsync
@@ -5859,6 +5860,8 @@ const dataReads = {
 // The code of the worker that a worker starts for `threadNested` (CR-25).
 const NESTED_INNER = `const fs = require('node:fs'); const { parentPort, workerData } = require('node:worker_threads'); parentPort.postMessage(JSON.parse(fs.readFileSync(workerData, 'utf8')).gate === 'open')`
 const NESTED_OUTER = `const { Worker } = require('node:worker_threads'); const { parentPort, workerData } = require('node:worker_threads'); const inner = new Worker(${JSON.stringify(NESTED_INNER)}, { eval: true, workerData }); inner.once('message', (open) => parentPort.postMessage(open === true)); inner.once('error', (error) => { throw error })`
+// The code of the worker for `threadStrict`.
+const STRICT_WORKER = `'use strict'; const fs = require('node:fs'); const { parentPort, workerData } = require('node:worker_threads'); const plain = function () { return this }; parentPort.postMessage(plain() === undefined && JSON.parse(fs.readFileSync(workerData, 'utf8')).gate === 'open')`
 // The gate input of file b's verdicts (`inputRead`): the variable that
 // `env` reads, and the file each other kind reads. A gate file holds
 // `open` or `shut`, two words of one length, so an edit keeps its size.
@@ -5909,6 +5912,7 @@ const gateFiles = {
   threadNested: `tests/gate.json`,
   childLost: `tests/gate.json`,
   linkDotDot: `tests/a/gate.json`,
+  threadStrict: `tests/gate.json`,
 }
 /** Whether the gate input is one that the config's own plugin reads. */
 const pluginGated = (history) =>
@@ -6055,6 +6059,14 @@ const inputReads = {
     `import { readFileSync as readGate } from 'node:fs'`,
     `import { fileURLToPath as linkPath } from 'node:url'`,
     `const readInput = async () => ({ open: JSON.parse(readGate(linkPath(new URL('.', import.meta.url)) + 'link/../gate.json', 'utf8')).gate === 'open' })`,
+  ],
+  // A worker whose code opens with 'use strict': its open is the gate only
+  // when its plain call sees no `this`, which holds in strict mode alone
+  // (CR-24: a capture prefix ahead of the directive makes the worker sloppy).
+  threadStrict: [
+    `import { Worker as GateWorker } from 'node:worker_threads'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = () => new Promise((resolve, reject) => { const worker = new GateWorker(${JSON.stringify(STRICT_WORKER)}, { eval: true, workerData: gatePath(new URL('./gate.json', import.meta.url)) }); worker.once('message', (open) => resolve({ open: open === true })); worker.once('error', reject) })`,
   ],
   threadRead: [
     `import { Worker as GateWorker } from 'node:worker_threads'`,
