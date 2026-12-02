@@ -701,6 +701,9 @@ const NO_LATER_STEPS = Object.freeze([])
 // A history's no stop runs, one value for the same reason: a constructed
 // history whose stops are all constructed-only is taken back to it.
 const NO_STOPS = Object.freeze([])
+// An empty array that a copy made: a filed history read back, not the drawn
+// constant itself.
+const isEmptyArray = (value) => Array.isArray(value) && value.length === 0
 // The later edits a history takes after its steps: only one without the
 // witness module that has steps.
 const laterStepsOf = (history) =>
@@ -1600,14 +1603,19 @@ const histories = drawn.map(
     const taken = { ...whole, stopRuns, steps }
     // A constructed history may hold a later edit or a fault among its
     // steps, which the steps grammar cannot draw: each moves to its own
-    // field. One that names no faults is read as the drawn constant.
+    // field. One that names no faults or no later edits, or names them as an
+    // empty array that is not the drawn constant (a filed history read back
+    // as JSON, or a structuredClone of one), is read as the drawn constant:
+    // fc.constant takes back only its own reference (#185).
     const struck = (steps ?? []).filter((step) => faults.includes(step))
     const faulted =
       struck.length > 0
         ? { ...taken, faults: struck }
-        : taken.faults === undefined
+        : taken.faults === undefined || isEmptyArray(taken.faults)
           ? { ...taken, faults: NO_FAULTS }
           : taken
+    if (faulted.laterSteps === undefined || isEmptyArray(faulted.laterSteps))
+      faulted.laterSteps = NO_LATER_STEPS
     const later = (steps ?? []).filter((step) => laterEdits.includes(step))
     const remaining = (steps ?? []).filter(
       (step) => !laterEdits.includes(step) && !faults.includes(step),

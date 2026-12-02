@@ -661,6 +661,9 @@ export const shards = {
     `random seed: an unregistered soft verdict before a later calibration spin survives the cut`,
     `determinism: constructed history: a verdict after a clocked count cut's budget throw does not kill`,
     `determinism: constructed history: an unregistered soft verdict before a later calibration spin survives the cut`,
+    `fixed seed 20261105: a flaky test's later part spins past the call budget`,
+    `random seed: a flaky test's later part spins past the call budget`,
+    `determinism: constructed history: a flaky test's later part spins past the call budget`,
   ],
 }
 
