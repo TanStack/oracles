@@ -1335,31 +1335,43 @@ export default async (env) => {
     // IDLE_MS after it spun swallowed the throw and is cut off.
     const spunAt = new Map()
     const closed = new Set()
-    const finished = () => {
-      if (!existsSync(capture)) return 0
-      let at = 0
+    // Each copy's start, as the first poll that reads its start row saw it.
+    const startedAt = new Map()
+    // The copies Vitest reports finished: passed, failed (a load failure too)
+    // or skipped. A copy that never started is not in its state yet.
+    const vitestDone = () =>
+      new Set(
+        (context.state?.getFiles() ?? [])
+          .filter((file) =>
+            [`pass`, `fail`, `skip`, `todo`].includes(file.result?.state),
+          )
+          .map((file) => file.filepath),
+      )
+    // Reads the capture's rows, then returns the copies that are still
+    // running: started, and neither closed nor finished by Vitest.
+    const readRows = () => {
+      if (!existsSync(capture)) return []
       for (const line of captureLines(capture, { partial: true })) {
-        if (line.includes(`"started":true`))
-          at = Math.max(at, copies.indexOf(JSON.parse(line).file))
-        if (line.includes(`"closed":true`)) closed.add(JSON.parse(line).file)
-        if (line.includes(`"idle":true`)) {
-          const row = JSON.parse(line)
+        const row = JSON.parse(line)
+        if (row.started && !startedAt.has(row.file))
+          startedAt.set(row.file, Date.now())
+        if (row.closed) closed.add(row.file)
+        if (row.idle) {
           idle.add(row.file)
           cutRows.set(row.file, row)
         }
-        if (line.includes(`"spin":true`)) {
-          const row = JSON.parse(line)
+        if (row.spin) {
           spun.add(row.file)
           cutRows.set(row.file, row)
           if (!spunAt.has(row.file)) spunAt.set(row.file, Date.now())
         }
       }
-      if (closed.has(copies[at])) at += 1
-      return at === copies.length ? -1 : at
+      const done = vitestDone()
+      return copies.filter(
+        (copy) => startedAt.has(copy) && !closed.has(copy) && !done.has(copy),
+      )
     }
     let current = 0
-    let copyStarted = Date.now()
-    let timer
     // The cut that ended the running copy, if the watchdog cut it off, and how
     // long the copy had run then.
     let cutCause
@@ -1368,31 +1380,41 @@ export default async (env) => {
     // Each poll counts itself, after it has read the capture (the hold in
     // capture-setup.mjs waits for two of these).
     let polls = 0
+    let timer
     const watchdog = new Promise((resolve) => {
       const poll = () => {
-        const at = finished()
+        const running = readRows()
         if (hold !== undefined) writeWhole(`${hold}.polls`, String(++polls))
-        if (at === -1) return
-        if (at !== current) {
-          current = at
-          copyStarted = Date.now()
-        }
-        beat(
-          items[current].label ?? `baseline`,
-          items[current].file,
-          copyStarted,
+        // Every copy is accounted for: no copy is still running, and none
+        // can start after the run's last copy, so the watchdog is done.
+        if (
+          running.length === 0 &&
+          copies.every((copy) => closed.has(copy) || vitestDone().has(copy))
         )
-        // The cut that ends the copy, in this order: a spin past the call
+          return
+        // Each running copy is cut by its own state: a spin past the call
         // budget (a count), no progress (a state), then the backstop (a clock).
-        const copy = copies[current]
-        if (Date.now() - (spunAt.get(copy) ?? Infinity) > IDLE_MS)
-          cutCause = `spin`
-        else if (idle.has(copy)) cutCause = `no progress`
-        else if (Date.now() - copyStarted > items[current].limitMs)
-          cutCause = `backstop`
-        if (cutCause !== undefined) {
-          cutMs = Date.now() - copyStarted
-          return resolve(undefined)
+        // The lowest-indexed running copy is the one reported.
+        if (running.length > 0) {
+          current = copies.indexOf(running[0])
+          beat(
+            items[current].label ?? `baseline`,
+            items[current].file,
+            startedAt.get(running[0]),
+          )
+        }
+        for (const copy of running) {
+          const i = copies.indexOf(copy)
+          const since = startedAt.get(copy)
+          if (Date.now() - (spunAt.get(copy) ?? Infinity) > IDLE_MS)
+            cutCause = `spin`
+          else if (idle.has(copy)) cutCause = `no progress`
+          else if (Date.now() - since > items[i].limitMs) cutCause = `backstop`
+          if (cutCause !== undefined) {
+            current = i
+            cutMs = Date.now() - since
+            return resolve(undefined)
+          }
         }
         timer = setTimeout(poll, 50)
       }
