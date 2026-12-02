@@ -3,6 +3,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
+import { parseArgs as parseNodeArgs } from 'node:util'
 import { availableParallelism } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { loadAuthored } from './authored.mjs'
@@ -39,7 +40,7 @@ const valued = new Set([
   `config`,
 ])
 // The usage text `--help` prints (index.mjs).
-export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts,...>
+export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts> [--source <src/y.ts> ...]
   [--env-prefix <name>] [--daemon] [--ordinary] [--seed <n>] [--mutants <dir>]
   [--out <dir>] [--only <id,id>] [--diff-base <rev>] [--test-timeout <ms>]
   [--sample <n>] [--contexts <n>] [--pool threads|forks] [--config <file>]
@@ -57,10 +58,18 @@ addon); --sample and --only off; --out a directory under the package's state.
 Retired: --first-limit and --mutant-limit are checked and print a note, and
 change nothing. A copy has no first budget, and a mutant's work budget bounds it.
 
-The paths in --source and --config are relative to --package. Without
+Repeat --source to add files; each value may also be a comma-separated list.
+Paths naming the same file select it once. The paths in --source and --config
+are relative to --package. Without
 --config, the run loads the Vitest config that Vitest discovers for the
 package: in its directory, or else in the nearest parent directory that
 has one. Run the CLI from any directory.
+--only accepts a comma-separated list of generated IDs and authored: IDs
+loaded with --mutants. Unknown or empty selectors refuse before baseline
+tests; omit --only for a full check.
+Values starting with a dash use inline syntax, for example --seed=-1 or
+--source=--filename.ts. Malformed commands print a clear error and exit 2;
+--out applies after argument resolution succeeds.
 Every line the CLI writes for a check starts with \`oracle-gaps: \` and its
 kind (config, note, baseline, blocked, progress, gap, busy, done), on
 stdout and stderr alike, so \`grep '^oracle-gaps: '\` finds them. Before any
@@ -75,48 +84,43 @@ error of oracle-gaps (\`oracle-gaps: done error, log <path>\`); 130 or 143
 stopped by SIGINT or SIGTERM (\`oracle-gaps: done stopped (<signal>)\`),
 once every process the run started has ended.`
 const help = `as \`oracle-gaps --help\` shows`
-/**
- * The options in `argv`. Paths are resolved against `cwd`, the caller's
- * working directory, which the daemon receives with each request. Arguments
- * that break the usage text refuse the run, naming the option or path; a
- * refusal carries the `--out` directory as `out` when the arguments name
- * one, so it is written there (ending.mjs).
- */
-export function parseArgs(argv, cwd = process.cwd()) {
-  const args = {}
-  // The first option that is unknown or has no value, refused once `--out`
-  // is read.
-  let problem
-  for (let i = 0; i < argv.length; i += 1) {
-    const [key, inline] = argv[i].replace(/^--/, ``).split(`=`)
-    if (!flags.has(key) && !valued.has(key))
-      problem ??= [`unknown option ${argv[i]}`, `Use only the options ${help}.`]
-    else args[key] = flags.has(key) ? true : (inline ?? argv[++i])
-    if (valued.has(key) && args[key] === undefined)
-      problem ??= [`--${key} has no value`, `Give --${key} a value, ${help}.`]
-  }
-  try {
-    if (problem) throw new Refusal(...problem)
-    return optionsOf(args, cwd)
-  } catch (error) {
-    // Every refusal is written to its run's output directory (law 12): the one
-    // the arguments name, or the default one the run would have used.
-    if (error instanceof Refusal) error.out = outDirOf(args, cwd)
-    throw error
-  }
+/** Carry the resolved output before any end-of-options marker in argv. */
+export function resolvedOutputArgs(argv, out) {
+  return [`--out`, out, ...argv]
 }
 
 /**
- * The output directory a run with `args` writes to: the `--out` it names, or,
- * when it names none, the default directory of its package (optionsOf). A refusal
- * that comes before the package is known has none.
+ * Standard Node option syntax, followed by the CLI's semantic validation.
+ * Malformed commands refuse without recovering --out; report output applies
+ * only once argument resolution succeeds (Kyle Mathews, 2026-12-01).
  */
-function outDirOf(args, cwd) {
-  if (args.out) return resolve(cwd, args.out)
-  if (!args.package || !existsSync(resolve(cwd, args.package))) return undefined
-  const pkg = realPathOf(resolve(cwd, args.package))
-  return resolve(cwd, join(stateDirOf(pkg), `out`, runName()))
+export function parseArgs(argv, cwd = process.cwd()) {
+  let args
+  try {
+    args = parseNodeArgs({
+      args: argv,
+      options: Object.fromEntries([
+        ...[...flags].map((name) => [name, { type: `boolean` }]),
+        ...[...valued].map((name) => [
+          name,
+          { type: `string`, multiple: name === `source` },
+        ]),
+      ]),
+    }).values
+  } catch (error) {
+    if (
+      typeof error?.code !== `string` ||
+      !error.code.startsWith(`ERR_PARSE_ARGS_`)
+    )
+      throw error
+    throw new Refusal(
+      error.message.split(`\n`)[0],
+      `Check oracle-gaps --help for supported options and their syntax.`,
+    )
+  }
+  return optionsOf(args, cwd)
 }
+
 /**
  * The options of parsed arguments `args`, or the refusal of the first that
  * breaks the usage text.
@@ -207,15 +211,17 @@ function optionsOf(args, cwd) {
       : commitOf(pkg, `diff-base`, args[`diff-base`])
   // Each source as the package names it (packagePath), a file of the
   // package.
-  const sources = args.source.split(`,`).map((source) => {
-    const named = packagePath(pkg, source)
-    if (!statSync(join(pkg, named), { throwIfNoEntry: false })?.isFile())
-      throw new Refusal(
-        `--source ${source} is not a file of the package`,
-        `Pass --source files that exist under --package, relative to it.`,
-      )
-    return named
-  })
+  const sources = args.source
+    .flatMap((value) => value.split(`,`))
+    .map((source) => {
+      const named = packagePath(pkg, source)
+      if (!statSync(join(pkg, named), { throwIfNoEntry: false })?.isFile())
+        throw new Refusal(
+          `--source ${JSON.stringify(source)} is not a file of the package`,
+          `Pass --source files that exist under --package, relative to it.`,
+        )
+      return named
+    })
   return {
     pkg,
     envPrefix,
@@ -229,7 +235,7 @@ function optionsOf(args, cwd) {
     contexts: Number(
       args.contexts ?? Math.min(16, Math.max(2, availableParallelism() - 2)),
     ),
-    sources,
+    sources: [...new Set(sources)],
     seed: args.seed,
     diffBase,
     // Each run's output is a directory of its own under the package's state
@@ -237,7 +243,7 @@ function optionsOf(args, cwd) {
     // two packages never collide (maintainer decision, 2026-11-10:
     // namespacing), and nothing is left in the repository (2026-11-11).
     out: resolve(cwd, args.out ?? join(stateDirOf(pkg), `out`, runName())),
-    only: args.only ? new Set(args.only.split(`,`)) : undefined,
+    only: args.only === undefined ? undefined : new Set(args.only.split(`,`)),
     // A fixed-seed random sample of this many mutants per source file, for
     // surveys across many modules.
     sample: args.sample ? Number(args.sample) : undefined,
@@ -352,7 +358,15 @@ export function isOutside(path) {
 const pools = new Map()
 const stampOf = (path) => {
   try {
-    return statSync(path).mtimeMs
+    // Install tools can restore mtime. ctime and identity still expose a
+    // replacement without rereading any manifest on an unchanged parse.
+    const stat = statSync(path)
+    // A filesystem can give rapid directory edits the same timestamps and
+    // size. Names reveal new addon markers even within one metadata tick.
+    const entries = stat.isDirectory()
+      ? JSON.stringify(readdirSync(path).sort())
+      : ``
+    return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}:${entries}`
   } catch {
     return undefined
   }
@@ -374,14 +388,13 @@ function walkPool(pkg) {
     const dir = queue[next]
     if (seen.has(dir)) continue
     seen.add(dir)
-    // What decides the walk here: the manifest and node_modules, and, for a
-    // dependency, the directories an addon would appear in. The package's
+    // The manifest and native-marker directories decide the walk here.
+    // locate records dependency-search directories when it reads them. The package's
     // own directory is left out: a check writes its session directory
     // (`.oracle-gaps-<pid>`) there.
     const prebuilds = join(dir, `prebuilds`)
     for (const path of [
       join(dir, `package.json`),
-      join(dir, `node_modules`),
       ...(dir === pkg
         ? []
         : [

@@ -562,10 +562,10 @@ export function judgeMutant(mutant, { owners, targets, units, baseline }) {
       baseline.nondeterministic.has(k),
     )
   } else if (roseIn !== undefined) {
-    // No observation changed, and the mutant's run did more work: it
-    // deleted a shortcut that only a work bound sees (maintainer decision,
-    // 2026-11-12). The bound to declare is the largest ratio in hundredths
-    // below the measured one, and 1 when the test did no work before.
+    // The compared observations agree and this history counted more work.
+    // That does not establish the cause or an adopted performance promise.
+    // Keep bound as legacy report data; it is not a recommended allowance
+    // (docs/decisions/extra-work-diagnostic.md, 2026-12-01).
     const before = baseline.work.get(roseIn)
     const after = rows.get(roseIn).calls
     result.class = `extra-work`

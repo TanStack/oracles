@@ -31,8 +31,10 @@
 // - `return-undefined`: a returned expression is evaluated, and `undefined`
 //   is returned in its place. A returned call or `import()` is a site too:
 //   a test that checks only a call's effect kills `value-undefined`, never
-//   this. Not `return undefined` or `return void x`, which already return
-//   `undefined` after the same evaluation. A type never removes a site.
+//   this. Candidate validity follows observable value use: an already-undefined
+//   return or a private falsy return consumed only as Boolean data cannot change
+//   an observation, so generating it would be a framework bug. The same
+//   expression is evaluated either way. A type never removes a site.
 // - `optional-chain`: `a?.b` → `a.b` and `a?.[k]` → `a[k]`, which throw where
 //   `a` is nullish (an optional call `f?.()` is no site).
 //
@@ -55,6 +57,8 @@
 // written out and the switch picks one. Every replacement starts with an
 // identifier, so it cannot join the previous line under automatic semicolon
 // insertion.
+import { invalidReturnedValues } from './return-validity.mjs'
+
 const G = `globalThis.__oracleGaps`
 
 const comparisons = new Map([
@@ -967,6 +971,21 @@ export function instrument(ts, path, text, source, offset = 0) {
   }
   scan(file)
   const staticScopes = () => !dynamicScope.eval && !dynamicScope.with
+  // A shorthand's property symbol is not the binding whose value it exposes.
+  // Keep this value-use lookup separate from the other symbol analyses above.
+  const valueSymbolOf = (identifier) => {
+    const symbol = symbolOf(identifier)
+    return ts.isShorthandPropertyAssignment(identifier.parent) &&
+      identifier.parent.name === identifier
+      ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
+      : symbol
+  }
+  const invalidReturns = invalidReturnedValues(
+    ts,
+    file,
+    valueSymbolOf,
+    staticScopes(),
+  )
   const undefinedAlready = (expression) => {
     const inner = bare(expression)
     if (ts.isVoidExpression(inner)) return true
@@ -1175,7 +1194,8 @@ export function instrument(ts, path, text, source, offset = 0) {
     if (
       ts.isReturnStatement(node) &&
       node.expression !== undefined &&
-      !undefinedAlready(node.expression)
+      !undefinedAlready(node.expression) &&
+      !invalidReturns.has(node.expression)
     )
       ids.returned = add(
         node.expression,

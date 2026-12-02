@@ -1,0 +1,776 @@
+{
+  "baseCommit": "0175017bf0fbae54441bbf58474ebe2e330768d7",
+  "state": "uncommitted; bounded framework repair verified; global gap closure and compatibility completion remain open",
+  "authority": "Existing invalid-mutant guarantee; Kyle Mathews 2026-12-01: framework bugs, no exceptions",
+  "sha256": {
+    "packages/oracles/oracle-gaps/args.mjs": "8bf1f8111d8a95a8a719cbd111a60f01aab111737270057dd5cfd11a6d9f5029",
+    "packages/oracles/oracle-gaps/report.mjs": "3d943c36a5c27bda72e8da1eaa44dbb9f6ccc063a75eaf56301c2e580d36cf43",
+    "packages/oracles/oracle-gaps/check.mjs": "efd756e06f7a6e4c54bfc2be7e887c34a90ab3b668f134d0491d9a6bebf4cd3c",
+    "packages/oracles/oracle-gaps/ending.mjs": "7fb952f2f5f1d9c052af991de3b5083d04afb917e5994d5101be66d661684d66",
+    "packages/oracles/oracle-gaps/schemata.mjs": "c4abf6ae5c95d0cc3fb71e41cf1bcdd76690b8d132c3c27036d5602958c2352e",
+    "packages/oracles/oracle-gaps/return-validity.mjs": "7d9dd8af7eee3895d31362453b836eb513bf6a2598ca6d6bb2bd667bdecb211c",
+    "packages/oracles/oracle-gaps/gap-report-return-validity-oracle.property.test.mjs": "3ed8029d41b6ab4f65883e82fd0190eec464bb96e8cb61fdd5c741429ad285aa",
+    "packages/oracles/oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs": "a9bb3142a24c0627ee8511ea2c371bde43336bb1a3b3a42989c4a8bc4353551f",
+    "packages/oracles/vitest.gap-closure.config.mjs": "507382779814f3089823376dc9bfb0b6a5baa8f21573a0212f466612b5ca49c4",
+    "packages/oracles/vitest.return-validity.config.mjs": "15dbe0394dcc2d0587089d0e031651e2cfab63b74386b9525a926327c8204e10",
+    "packages/oracles/vitest.return-validity-compat.config.mjs": "07d453a804011eb1a8b839cdd811ca8253758ef4c00f1daaa71b153a28c14198",
+    "packages/oracles/package.json": "71aa943d721cf9fcd6c2a95437da0f7cae6093e9324fac2901865c2518e75fa7",
+    ".github/workflows/pr.yml": "c49de133877704327bfa34c85a81631f3868e25ecd76ce618e8e246fa496e3d4",
+    "packages/oracles/skills/oracles-design/SKILL.md": "0d0b2db43a381b5bea0f08e69ab01c00fcca974a4529a13c8c31a14062351204",
+    "packages/oracles/docs/instruments/mutant-gap-search.md": "a318c3c4d8dc34542314929d7bdb933d446c73e8f5b921b7a56004845ddbc4cb"
+  },
+  "evidenceRoot": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk",
+  "red": {
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs",
+        "ordinary": false,
+        "failure": "oracle-gaps.return-validity > fixed seed 20261201: consumer if: OracleViolation: oracle-gaps.return-validity violated at checkpoint \"return\" (law: return mutation validity).",
+        "laws": [
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: consumer if",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: consumer negation",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: consumer ternary",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: consumer loop",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: consumer logical test",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: consumer shadowed binding",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: value false",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: value null",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: value zero",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: value negative zero",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: value bigint",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: value empty",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > fixed seed 20261201: generated",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: consumer if",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: consumer negation",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: consumer ternary",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: consumer loop",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: consumer logical test",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: consumer shadowed binding",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: value false",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: value null",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: value zero",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: value negative zero",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: value bigint",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: value empty",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > random seed: generated",
+          "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs > oracle-gaps.return-validity > calibration: inert mutation emitted"
+        ],
+        "passed": 58,
+        "failed": 27,
+        "skipped": 0
+      }
+    ],
+    "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/red.log"
+  },
+  "fullInventory": {
+    "phase": "before final history strengthening; 91-test return-validity oracle",
+    "sources": 6,
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-classify-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 296,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-ending-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 81,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 74,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-extra-work-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 44,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-native-pool-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 156,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-only-selection-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 74,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-options-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 154,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-parser-errors-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 12,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 91,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-selection-identity-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 36,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-source-args-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 58,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "counts": {
+      "killed": 936,
+      "survived": 529,
+      "timeout": 7,
+      "unowned": 2157,
+      "unreached": 753
+    },
+    "report": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/full-inventory/summary.md",
+    "rawResults": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/full-inventory/results.json"
+  },
+  "latestValidityModule": {
+    "sources": 1,
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-classify-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 296,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-ending-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 81,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 74,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-extra-work-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 44,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-native-pool-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 156,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-only-selection-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 74,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-options-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 154,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-parser-errors-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 12,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-return-validity-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 145,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-selection-identity-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 36,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-source-args-oracle.property.test.mjs",
+        "ordinary": false,
+        "passed": 58,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "baselineTestCount": 1130,
+    "counts": {
+      "killed": 187,
+      "survived": 26,
+      "unreached": 3
+    },
+    "report": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/validity-module-inventory/summary.md",
+    "remaining": [
+      {
+        "id": "oracle-gaps/return-validity.mjs:M60",
+        "key": "oracle-gaps/return-validity.mjs#falsy:return-undefined:return false",
+        "line": 45,
+        "function": "falsy",
+        "operator": "return-undefined",
+        "original": "false",
+        "replacement": "undefined",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M73",
+        "key": "oracle-gaps/return-validity.mjs#collect:binary-swap:if ( ts . isReturnStatement ( node ) && node . expression && falsy ( node . expression ) ) { const owner = enclosing ( node ) if ( owner && ts . isFunctionDeclaration ( owner ) && owner . name && owner . body && ! owner . asteriskToken && ! exported ( owner ) ) { const symbol = symbolOf ( owner . name ) if ( symbol ) { if ( ! candidates . has ( symbol ) ) candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } ) candidates . get ( symbol ) . expressions . push ( node . expression ) } } }~2",
+        "line": 64,
+        "function": "collect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M77",
+        "key": "oracle-gaps/return-validity.mjs#collect:if-true:if ( owner && ts . isFunctionDeclaration ( owner ) && owner . name && owner . body && ! owner . asteriskToken && ! exported ( owner ) ) { const symbol = symbolOf ( owner . name ) if ( symbol ) { if ( ! candidates . has ( symbol ) ) candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } ) candidates . get ( symbol ) . expressions . push ( node . expression ) } }",
+        "line": 70,
+        "function": "collect",
+        "operator": "if-true",
+        "original": "owner &&\n        ts.isFunctionDeclaration(owner) &&\n        owner.name &&\n        owner.body &&\n        !owner.asteriskToken &&\n        !exported(owner)",
+        "replacement": "true",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M79",
+        "key": "oracle-gaps/return-validity.mjs#collect:binary-swap:if ( owner && ts . isFunctionDeclaration ( owner ) && owner . name && owner . body && ! owner . asteriskToken && ! exported ( owner ) ) { const symbol = symbolOf ( owner . name ) if ( symbol ) { if ( ! candidates . has ( symbol ) ) candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } ) candidates . get ( symbol ) . expressions . push ( node . expression ) } }",
+        "line": 74,
+        "function": "collect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M80",
+        "key": "oracle-gaps/return-validity.mjs#collect:binary-swap:if ( owner && ts . isFunctionDeclaration ( owner ) && owner . name && owner . body && ! owner . asteriskToken && ! exported ( owner ) ) { const symbol = symbolOf ( owner . name ) if ( symbol ) { if ( ! candidates . has ( symbol ) ) candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } ) candidates . get ( symbol ) . expressions . push ( node . expression ) } }~2",
+        "line": 73,
+        "function": "collect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M81",
+        "key": "oracle-gaps/return-validity.mjs#collect:binary-swap:if ( owner && ts . isFunctionDeclaration ( owner ) && owner . name && owner . body && ! owner . asteriskToken && ! exported ( owner ) ) { const symbol = symbolOf ( owner . name ) if ( symbol ) { if ( ! candidates . has ( symbol ) ) candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } ) candidates . get ( symbol ) . expressions . push ( node . expression ) } }~3",
+        "line": 72,
+        "function": "collect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M82",
+        "key": "oracle-gaps/return-validity.mjs#collect:binary-swap:if ( owner && ts . isFunctionDeclaration ( owner ) && owner . name && owner . body && ! owner . asteriskToken && ! exported ( owner ) ) { const symbol = symbolOf ( owner . name ) if ( symbol ) { if ( ! candidates . has ( symbol ) ) candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } ) candidates . get ( symbol ) . expressions . push ( node . expression ) } }~4",
+        "line": 71,
+        "function": "collect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M83",
+        "key": "oracle-gaps/return-validity.mjs#collect:binary-swap:if ( owner && ts . isFunctionDeclaration ( owner ) && owner . name && owner . body && ! owner . asteriskToken && ! exported ( owner ) ) { const symbol = symbolOf ( owner . name ) if ( symbol ) { if ( ! candidates . has ( symbol ) ) candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } ) candidates . get ( symbol ) . expressions . push ( node . expression ) } }~5",
+        "line": 70,
+        "function": "collect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M87",
+        "key": "oracle-gaps/return-validity.mjs#collect:value-undefined:if ( owner && ts . isFunctionDeclaration ( owner ) && owner . name && owner . body && ! owner . asteriskToken && ! exported ( owner ) ) { const symbol = symbolOf ( owner . name ) if ( symbol ) { if ( ! candidates . has ( symbol ) ) candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } ) candidates . get ( symbol ) . expressions . push ( node . expression ) } }~2",
+        "line": 75,
+        "function": "collect",
+        "operator": "value-undefined",
+        "original": "exported(owner)",
+        "replacement": "undefined",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M97",
+        "key": "oracle-gaps/return-validity.mjs#collect:field-drop:candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } )~2",
+        "line": 82,
+        "function": "collect",
+        "operator": "field-drop",
+        "original": "used: false",
+        "replacement": "",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M98",
+        "key": "oracle-gaps/return-validity.mjs#collect:bool-flip:candidates . set ( symbol , { expressions : [ ] , used : false , valid : true , } )",
+        "line": 82,
+        "function": "collect",
+        "operator": "bool-flip",
+        "original": "false",
+        "replacement": "true",
+        "outcome": "survived",
+        "class": "not-observed"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M105",
+        "key": "oracle-gaps/return-validity.mjs#invalidReturnedValues:if-false:if ( candidates . size === 0 ) return invalid",
+        "line": 92,
+        "function": "invalidReturnedValues",
+        "operator": "if-false",
+        "original": "candidates.size === 0",
+        "replacement": "false",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M114",
+        "key": "oracle-gaps/return-validity.mjs#inType:return-undefined:return false",
+        "line": 96,
+        "function": "inType",
+        "operator": "return-undefined",
+        "original": "false",
+        "replacement": "undefined",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M117",
+        "key": "oracle-gaps/return-validity.mjs#booleanDemand:if-false:if ( ! parent ) return false",
+        "line": 100,
+        "function": "booleanDemand",
+        "operator": "if-false",
+        "original": "!parent",
+        "replacement": "false",
+        "outcome": "survived",
+        "class": "branch-never-taken"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M119",
+        "key": "oracle-gaps/return-validity.mjs#booleanDemand:return-undefined:return false",
+        "line": 100,
+        "function": "booleanDemand",
+        "operator": "return-undefined",
+        "original": "false",
+        "replacement": "undefined",
+        "outcome": "unreached"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M120",
+        "key": "oracle-gaps/return-validity.mjs#booleanDemand:bool-flip:return false",
+        "line": 100,
+        "function": "booleanDemand",
+        "operator": "bool-flip",
+        "original": "false",
+        "replacement": "true",
+        "outcome": "unreached"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M131",
+        "key": "oracle-gaps/return-validity.mjs#booleanDemand:binary-swap:if ( ts . isPrefixUnaryExpression ( parent ) && parent . operator === ts . SyntaxKind . ExclamationToken ) return true",
+        "line": 104,
+        "function": "booleanDemand",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M149",
+        "key": "oracle-gaps/return-validity.mjs#booleanDemand:binary-swap:if ( ( ts . isForStatement ( parent ) || ts . isConditionalExpression ( parent ) ) && parent . condition === expression ) return true",
+        "line": 116,
+        "function": "booleanDemand",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M156",
+        "key": "oracle-gaps/return-validity.mjs#booleanDemand:if-true:if ( ts . isBinaryExpression ( parent ) && [ ts . SyntaxKind . AmpersandAmpersandToken , ts . SyntaxKind . BarBarToken , ] . includes ( parent . operatorToken . kind ) ) return booleanDemand ( parent )",
+        "line": 121,
+        "function": "booleanDemand",
+        "operator": "if-true",
+        "original": "ts.isBinaryExpression(parent) &&\n      [\n        ts.SyntaxKind.AmpersandAmpersandToken,\n        ts.SyntaxKind.BarBarToken,\n      ].includes(parent.operatorToken.kind)",
+        "replacement": "true",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M163",
+        "key": "oracle-gaps/return-validity.mjs#booleanDemand:return-undefined:return false~2",
+        "line": 128,
+        "function": "booleanDemand",
+        "operator": "return-undefined",
+        "original": "false",
+        "replacement": "undefined",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M177",
+        "key": "oracle-gaps/return-validity.mjs#inspect:binary-swap:if ( ts . isFunctionDeclaration ( node . parent ) && node . parent . name === node ) { if ( exported ( node . parent ) ) candidate . valid = false } else { let named = node while ( named . parent && bare ( named . parent ) !== named . parent && named . parent . expression === named ) named = named . parent const call = named . parent if ( call && ts . isCallExpression ( call ) && call . expression === named && ! call . questionDotToken && booleanDemand ( call ) ) candidate . used = true else candidate . valid = false }",
+        "line": 135,
+        "function": "inspect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M181",
+        "key": "oracle-gaps/return-validity.mjs#inspect:if-false:if ( exported ( node . parent ) ) candidate . valid = false",
+        "line": 138,
+        "function": "inspect",
+        "operator": "if-false",
+        "original": "exported(node.parent)",
+        "replacement": "false",
+        "outcome": "survived",
+        "class": "branch-never-taken"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M182",
+        "key": "oracle-gaps/return-validity.mjs#inspect:value-undefined:if ( exported ( node . parent ) ) candidate . valid = false",
+        "line": 138,
+        "function": "inspect",
+        "operator": "value-undefined",
+        "original": "exported(node.parent)",
+        "replacement": "undefined",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M183",
+        "key": "oracle-gaps/return-validity.mjs#inspect:bool-flip:candidate . valid = false",
+        "line": 138,
+        "function": "inspect",
+        "operator": "bool-flip",
+        "original": "false",
+        "replacement": "true",
+        "outcome": "unreached"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M193",
+        "key": "oracle-gaps/return-validity.mjs#inspect:binary-swap:if ( call && ts . isCallExpression ( call ) && call . expression === named && ! call . questionDotToken && booleanDemand ( call ) ) candidate . used = true else candidate . valid = false~2",
+        "line": 151,
+        "function": "inspect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M194",
+        "key": "oracle-gaps/return-validity.mjs#inspect:binary-swap:if ( call && ts . isCallExpression ( call ) && call . expression === named && ! call . questionDotToken && booleanDemand ( call ) ) candidate . used = true else candidate . valid = false~3",
+        "line": 150,
+        "function": "inspect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M195",
+        "key": "oracle-gaps/return-validity.mjs#inspect:binary-swap:if ( call && ts . isCallExpression ( call ) && call . expression === named && ! call . questionDotToken && booleanDemand ( call ) ) candidate . used = true else candidate . valid = false~4",
+        "line": 149,
+        "function": "inspect",
+        "operator": "binary-swap",
+        "original": "&&",
+        "replacement": "||",
+        "outcome": "survived",
+        "class": "extra-work"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M201",
+        "key": "oracle-gaps/return-validity.mjs#inspect:bool-flip:candidate . valid = false~2",
+        "line": 156,
+        "function": "inspect",
+        "operator": "bool-flip",
+        "original": "false",
+        "replacement": "true",
+        "outcome": "survived",
+        "class": "not-observed"
+      },
+      {
+        "id": "oracle-gaps/return-validity.mjs:M205",
+        "key": "oracle-gaps/return-validity.mjs#inspect:if-true:if ( symbol . name === node . text ) candidate . valid = false",
+        "line": 163,
+        "function": "inspect",
+        "operator": "if-true",
+        "original": "symbol.name === node.text",
+        "replacement": "true",
+        "outcome": "survived",
+        "class": "extra-work"
+      }
+    ]
+  },
+  "sharedKills": {
+    "applicationInventory": {
+      "sharedPreviouslyKilled": 611,
+      "lostKills": []
+    },
+    "newValidityModule": {
+      "sharedPreviouslyKilled": 164,
+      "lostKills": []
+    }
+  },
+  "authoredRegressions": [
+    {
+      "id": "authored:ignore-unknown",
+      "key": "oracle-gaps/report.mjs#authored:ignore-unknown",
+      "outcome": "killed",
+      "laws": ["every selector resolves"]
+    },
+    {
+      "id": "authored:ignore-mixed-unknown",
+      "key": "oracle-gaps/report.mjs#authored:ignore-mixed-unknown",
+      "outcome": "killed",
+      "laws": ["every selector resolves"]
+    },
+    {
+      "id": "authored:reject-loaded-authored",
+      "key": "oracle-gaps/report.mjs#authored:reject-loaded-authored",
+      "outcome": "killed",
+      "laws": ["known selection preserved"]
+    },
+    {
+      "id": "authored:empty-becomes-full",
+      "key": "oracle-gaps/args.mjs#authored:empty-becomes-full",
+      "outcome": "killed",
+      "laws": ["every selector resolves"]
+    },
+    {
+      "id": "authored:drop-known-generated",
+      "key": "oracle-gaps/report.mjs#authored:drop-known-generated",
+      "outcome": "killed",
+      "laws": ["known selection preserved", "repeatable per-source selection"]
+    },
+    {
+      "id": "authored:omit-unmatched-names",
+      "key": "oracle-gaps/report.mjs#authored:omit-unmatched-names",
+      "outcome": "killed",
+      "laws": ["every selector resolves"]
+    },
+    {
+      "id": "authored:only-last-source",
+      "key": "oracle-gaps/args.mjs#authored:only-last-source",
+      "outcome": "killed",
+      "laws": ["all source files once"]
+    },
+    {
+      "id": "authored:comma-first-only",
+      "key": "oracle-gaps/args.mjs#authored:comma-first-only",
+      "outcome": "killed",
+      "laws": ["all source files once"]
+    },
+    {
+      "id": "authored:source-duplicates",
+      "key": "oracle-gaps/args.mjs#authored:source-duplicates",
+      "outcome": "killed",
+      "laws": ["all source files once"]
+    },
+    {
+      "id": "authored:node-repeated-source-disabled",
+      "key": "oracle-gaps/args.mjs#authored:node-repeated-source-disabled",
+      "outcome": "killed",
+      "laws": [
+        "native dependency pool",
+        "every selector resolves",
+        "effective settings",
+        "all source files once"
+      ]
+    },
+    {
+      "id": "authored:node-not-strict",
+      "key": "oracle-gaps/args.mjs#authored:node-not-strict",
+      "outcome": "killed",
+      "laws": ["invalid options refuse", "every source is valid"]
+    },
+    {
+      "id": "authored:node-syntax-error-unwrapped",
+      "key": "oracle-gaps/args.mjs#authored:node-syntax-error-unwrapped",
+      "outcome": "killed",
+      "laws": ["invalid options refuse", "every source is valid"]
+    },
+    {
+      "id": "authored:restore-manual-parser",
+      "key": "oracle-gaps/args.mjs#authored:restore-manual-parser",
+      "outcome": "killed",
+      "laws": ["invalid options refuse", "internal failure fidelity"]
+    },
+    {
+      "id": "authored:restore-invalid-return-generation",
+      "key": "oracle-gaps/schemata.mjs#authored:restore-invalid-return-generation",
+      "outcome": "killed",
+      "laws": ["return mutation validity"]
+    }
+  ],
+  "actualEnding": {
+    "previous": [
+      {
+        "id": "oracle-gaps/ending.mjs:M46",
+        "position": 3842,
+        "original": "false",
+        "anchor": "return false"
+      },
+      {
+        "id": "oracle-gaps/ending.mjs:M65",
+        "position": 4165,
+        "original": "true",
+        "anchor": "return true"
+      },
+      {
+        "id": "oracle-gaps/ending.mjs:M67",
+        "position": 4193,
+        "original": "false",
+        "anchor": "return false"
+      }
+    ],
+    "current": [
+      {
+        "id": "oracle-gaps/ending.mjs:M64",
+        "position": 4165,
+        "original": "true",
+        "anchor": "return true"
+      }
+    ]
+  },
+  "boundedFamily": {
+    "programs": 108,
+    "invalidPreviouslyEmitted": 36,
+    "invalidCurrentlyEmitted": 0,
+    "observableRetained": 72,
+    "observableDropped": 0
+  },
+  "otherFrameworkBugs": [
+    {
+      "id": "FV002",
+      "status": "open",
+      "problem": "Daemon connect EINVAL for a long temporary-directory Unix socket path",
+      "evidence": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/green/error.log"
+    },
+    {
+      "id": "FV003",
+      "status": "open",
+      "problem": "Compatibility repeated instrumented baseline exceeded ten minutes; stopped by recorded PID after initial baseline passed",
+      "evidence": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/compatibility.log",
+      "initialBaselinePassed": {
+        "existingValidityTests": 33395,
+        "newValidityTests": 91
+      },
+      "completed": false
+    }
+  ],
+  "limits": [
+    "No source-key exclusions, relaxed application oracle or accepted-survivor category was introduced.",
+    "Two write false-return candidates are corrected generation outcomes, not law kills; its true-return mutation remains.",
+    "The module follow-up strengthened histories after the six-source inventory; do not combine their totals as a single final inventory.",
+    "The new module still has open findings and the broader generator/runner has unresolved coverage. No zero-gap or merge-readiness claim.",
+    "Chained helper flow remains a separate framework investigation.",
+    "Windows CI discovery is updated; no local Windows execution."
+  ],
+  "validation": [
+    {
+      "check": "build",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/build.log"
+    },
+    {
+      "check": "typecheck",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/typecheck.log"
+    },
+    {
+      "check": "lint",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/lint.log"
+    },
+    {
+      "check": "format",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/format.log"
+    },
+    {
+      "check": "diff",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/diff.log"
+    },
+    {
+      "check": "ci-paths",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/ci-paths.log"
+    },
+    {
+      "check": "pr-shards",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/pr-shards.log"
+    },
+    {
+      "check": "e2e-shards",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/e2e-shards.log"
+    },
+    {
+      "check": "verified-byte-identities",
+      "exit": 0,
+      "changed": []
+    }
+  ]
+}

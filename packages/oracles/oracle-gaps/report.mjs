@@ -31,6 +31,7 @@ import {
   verdictLine,
 } from './stream.mjs'
 import { posix, relativeWithin } from './paths.mjs'
+import { Refusal } from './ending.mjs'
 
 /** Outcomes that are gaps. Only a law verdict on a reproducible route kills. */
 export const gapOutcomes = new Set([
@@ -78,8 +79,26 @@ export const diffNote = (diffBase, judged, all) =>
  * same in a partial run (`only`, a set of ids, or `sample`, a fixed-seed
  * count per source) and in a full one.
  */
-export function keyAndSelect(mutants, { only, sample, sources }) {
+export function keyAndSelect(
+  mutants,
+  { only, sample, sources },
+  authored = [],
+) {
   assignKeys(mutants)
+  // Recognition is independent of ownership, patch applicability and sampling.
+  // A typo must not turn a targeted request into a successful empty check.
+  if (only) {
+    const known = new Set([
+      ...mutants.map((m) => m.id),
+      ...authored.map((m) => `authored:${m.id}`),
+    ])
+    const unknown = [...only].filter((id) => !known.has(id))
+    if (unknown.length)
+      throw new Refusal(
+        `--only selectors do not name known mutants: ${unknown.map((id) => JSON.stringify(id)).join(`, `)}`,
+        `Use IDs from a full check of these sources (omit --only); for authored: IDs also pass --mutants <dir>.`,
+      )
+  }
   const queue = mutants.filter((m) => !only || only.has(m.id))
   if (sample === undefined) return queue
   // A fixed-seed shuffle, so a survey samples the same mutants every run.
@@ -125,10 +144,10 @@ const directive = {
   'not-distinguished': (g) => distinguishingDirective(g),
   'not-judged': (g) =>
     `Make a law in \`${testName(g.changedTests?.[0])}\` reject the changed value.`,
-  // No observation changed, and a test did more work: a shortcut for speed,
-  // which only a cost law sees (maintainer decision, 2026-11-12).
+  // The counts describe the tested observations, not the mutation's cause.
+  // A later read can expose changed state before a cost law is considered.
   'extra-work': ({ work }) =>
-    `Declare \`work: { ratio: ${work.bound} }\` on the \`oracleProperty\` that registers \`${testName(work.test)}\`, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${work.before} to ${counted(work.after, `site evaluation`)}${work.ratio === undefined ? `` : ` (${work.ratio}× the unmodified run's)`}.`,
+    `In \`${testName(work.test)}\`, work rose from ${work.before} to ${counted(work.after, `site evaluation`)}${work.ratio === undefined ? `` : ` (${work.ratio}× the unmodified run's)`}. The recorded observations were unchanged. Check a later public observation before adding a work bound; use an adopted cost law's bound when it applies. Read \`oracles-design\` section 8 (Close every gap).`,
   indeterminate: (g) =>
     g.nondeterministicBy?.length
       ? `Make \`${g.nondeterministicBy.map(testName).join(`, `)}\` deterministic: control its clock and its random seed, so its failures judge this code.`
@@ -165,7 +184,7 @@ const meanings = {
   crashed: `Production threw where no law judged it: a gap, not a kill. Its error is on the gap's Detail line in summary.md, and in its \`detail\` in results.json. `,
   // A builtin counts as one site, so a tight bound is a poor witness of its
   // cost (maintainer, 2026-11-12).
-  'extra-work': `A call to a builtin counts as one site evaluation, whatever it costs (\`Object.defineProperty\`): where a shortcut's cost is in one, make that cost an observation of the driver, such as a count of those calls, and let a law judge it, in place of a very tight bound. `,
+  'extra-work': `This describes the observations tried; a later public call may reveal a behavior difference. Site evaluations count mutation-instrumentation hits, not elapsed time. A call to a builtin counts as one site evaluation, whatever it costs (\`Object.defineProperty\`): where a shortcut's cost is in one, make that cost an observation of the driver, such as a count of those calls, and let a law judge it, in place of a very tight bound. `,
 }
 
 // The directive for an operator whose infection is not measured: the input
@@ -211,11 +230,9 @@ const placeholders = {
   nondeterministicBy: [`<file> > <test>`],
   by: [`<test>`],
   detail: `<error>`,
-  operator: `<operator>`,
   input: `<input>`,
   blockedBy: [`<file>`],
   work: {
-    bound: `<ratio>`,
     test: `<file> > <test>`,
     before: `<n>`,
     after: `<m>`,
@@ -223,7 +240,7 @@ const placeholders = {
   },
 }
 const legendOf = (kind) =>
-  `${meanings[kind] ?? ``}${directive[kind]({ ...placeholders, outcome: kind })}`
+  `${meanings[kind] ?? ``}${directive[kind](placeholders)}`
 
 // A count of things, as the report words it.
 const counted = (n, thing) => `${n} ${thing}${n === 1 ? `` : `s`}`

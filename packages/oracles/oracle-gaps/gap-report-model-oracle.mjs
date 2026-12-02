@@ -7817,8 +7817,8 @@ function applyEdit(state, edit) {
 // directory holds a results.json, `{ status: "refused", cause, directive
 // }`, whose cause and directive are the block's, and a summary.md, and no
 // error.log: every ending removes the other ending's
-// files. Arguments the CLI cannot parse know their output directory only
-// when they name it (`--out`).
+// files. Malformed arguments do not recover an output directory (Kyle
+// Mathews, 2026-12-01); report files are used after argument resolution.
 //
 // An internal error is a bug in the CLI. It exits 3, says so in one
 // `oracle-gaps: error` line on stderr and none on stdout, with the line

@@ -84,13 +84,15 @@
  * a history of 0 and -0 distinguishes; and each emitted mutant is a site of
  * the grammar.
  *
- * Every returned expression is a `return-undefined` site (F17), returned
- * calls and `import()` included, except `return undefined` where nothing
- * binds the name and the file has no direct `eval` and no `with`, and
- * `return void x`. Its mutant evaluates the returned expression and returns `undefined`
- * in its place, so the two left out are exact equivalents, and the returned
- * values family judges them. The optional chains family judges
- * `optional-chain`.
+ * Returned expressions are `return-undefined` candidates (F17), returned
+ * calls and `import()` included. Validity requires a possible observable
+ * change: the private-return framework oracle covers Boolean-only consumers.
+ * This file's public-value grammar retains every candidate except an unbound
+ * `return undefined` in a file without direct `eval` or `with`, and
+ * `return void x`. Evaluating those expressions and then returning `undefined`
+ * preserves their value and effects, so the operator contract excludes them.
+ * The returned-values family judges that boundary. The optional-chains family
+ * judges `optional-chain`.
  *
  * Limits. The domain is finite: each type's values, a fixed set of foreign
  * ties, and one free name. A clamp at type bigint is left out. The grammar

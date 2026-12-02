@@ -634,10 +634,11 @@ approved, and run the oracle again on the unchanged code:
   is redundant. That is not a gap-check bug. Simplify the production code,
   as an optimizing compiler for the oracle would (`x > 0`), rerun, and
   name the lines you removed.
-- An `extra-work` gap is a change that gives the same results but does
-  more work: the code it changes is a fast path. Keep the fast path, and
-  add the bound the gap's directive names to the property
-  (`work: { ratio }`), so the oracle rejects losing it.
+- An `extra-work` gap means the tested histories recorded the same
+  observations with more counted work. A later public observation may expose
+  a behavior difference. Check that observation before adding a work bound;
+  when an adopted cost law applies, use its bound (`work: { ratio }`). Read
+  [design step 8](../oracles-design/SKILL.md#8-close-every-gap) for the gap guidance.
 - If the gap looks like a bug in the gap check itself, show the developer
   the evidence. For example, the check reports a change as unnoticed, but
   the same change applied by hand to a copy of the code makes the oracle

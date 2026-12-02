@@ -180,7 +180,7 @@ if (process.env.ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED !== undefined) {
     keepEarly(`SIGINT`)
 }
 
-const { parseArgs, usage } = await import(`./args.mjs`)
+const { parseArgs, usage, resolvedOutputArgs } = await import(`./args.mjs`)
 const { endRun, Refusal } = await import(`./ending.mjs`)
 // ending.mjs loads stream.mjs, so this import costs no load of its own.
 const { escapeControls, streamLine } = await import(`./stream.mjs`)
@@ -423,7 +423,8 @@ function exitWhenFlushed(code) {
 /**
  * Runs this CLI again as a child in a process group of its own, and ends with
  * it: with its exit code, or, once a stop signal has ended its group, with 128
- * plus the signal's number. The child gets `--out` appended, the directory this
+ * plus the signal's number. The child gets the resolved `--out` before any
+ * end-of-options marker, the directory this
  * process resolved (review of #57, F2). The child's session directory in `pkg`
  * goes with the child, however the child ended.
  */
@@ -530,9 +531,8 @@ function superviseRun(out, pkg) {
     process.execPath,
     [
       ...process.execArgv.filter((flag) => !/^--inspect/.test(flag)),
-      ...process.argv.slice(1),
-      `--out`,
-      out,
+      process.argv[1],
+      ...resolvedOutputArgs(process.argv.slice(2), out),
     ],
     {
       // win32 has no process groups: the child is not detached there, and its
@@ -695,7 +695,7 @@ async function checkThroughDaemon(options) {
   // carries the directory this run named.
   const reply = await requestDaemon(
     options.pkg,
-    [...process.argv.slice(2), `--out`, options.out],
+    resolvedOutputArgs(process.argv.slice(2), options.out),
     codeIdentity(),
   )
   if (reply.silent) {

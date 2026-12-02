@@ -35,8 +35,8 @@ export class Refusal extends Error {
 /**
  * The exit code and the stderr text of a run that threw `error`, with its
  * output directory `out` if the run knows one, where it writes the ending.
- * A refusal of arguments that do not parse knows only the `--out` they name
- * (`error.out`, args.mjs).
+ * Malformed arguments have no output directory: --out applies only after
+ * argument resolution succeeds (Kyle Mathews, 2026-12-01).
  */
 export function endRun(error, out = error?.out) {
   const message = String(error?.message ?? error)

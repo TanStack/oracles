@@ -548,6 +548,9 @@ is not Vite's default name. The baseline prints which config it used.
 - `--source` selects files. `owns` can name a single function in a file, so
   the report judges only the owned functions. Code in the file that no oracle
   owns appears as unowned warnings.
+- For several files, repeat the flag: `--source src/a.ts --source src/b.ts`.
+  Comma-separated lists and mixed forms also work. Every path is validated;
+  paths naming the same canonical file select it once.
 - Pass `--seed`, so the baseline and every mutant run the same histories.
   The report goes to a directory in the OS temp directory, and its path is
   printed at the end. Nothing is written into the repository.
@@ -564,9 +567,13 @@ is not Vite's default name. The baseline prints which config it used.
 - Pass `--only <id,id>` (using the `<id>` from a `gap` line or the report's
   `rerun: --only <id>`) to verify a targeted mutant fix quickly: it runs
   only those mutants and runs the baseline only for their owning oracle
-  files. A `--only` run is partial, so run the full check without `--only`
+  files. Unknown or empty selectors refuse before baseline tests; correct
+  the named IDs, and pass `--mutants` when selecting loaded authored IDs.
+  A `--only` run is partial, so run the full check without `--only`
   before calling gaps closed.
 - Read the exit code. **0:** the run completed; work from its report.
+  Malformed arguments print their error without recovering `--out` or writing
+  report files. Values beginning with a dash use inline syntax (`--seed=-1`).
   **2:** refused. It prints `refused: <cause>` and one `fix: <directive>`.
   Do what the `fix:` line says, then run again. **3:** an internal error, "a
   bug in oracle-gaps", with the stack in `<out>/error.log`. Report it as a CLI
@@ -604,7 +611,10 @@ Tell the developer:
   - open because the inputs that expose it lie outside the law's stated
     limits: name those inputs, and recommend widening the grammar and the
     law. The developer decides. Do not count these as closed.
-  - allowed alternatives (`oracles-design` step 8), apart from the kills
+  - framework bugs where a mutant demands rejection of an allowed result:
+    give its key, the contract clause and the history; follow
+    `oracles-design` step 8, and keep the gap open until the framework repair
+    is verified
   - framework or CLI limitations (for example a timeout from a synchronous
     infinite loop, or a guard that TypeScript narrowing makes constant)
   - other contracts that a whole-file entry pulled in, listed as outside
