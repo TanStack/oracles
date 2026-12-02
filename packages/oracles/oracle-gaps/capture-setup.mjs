@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto'
 import {
   appendFileSync,
   closeSync,
+  existsSync,
   fstatSync,
   openSync,
   readFileSync,
@@ -37,7 +38,12 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { threadId } from 'node:worker_threads'
 import { afterAll, beforeEach, chai, expect, inject, vi } from 'vitest'
-import { inputHash, keepProperties, watchReads } from './inputs.mjs'
+import {
+  inputHash,
+  keepProperties,
+  patchWorkerThreads,
+  watchReads,
+} from './inputs.mjs'
 import { writeWhole } from './paths.mjs'
 
 const run =
@@ -365,10 +371,15 @@ function isRunnerOwnAppend(key, write) {
   return own.some((file) => path === posixOf(file))
 }
 watchReads((key, write) => {
+  // The child reads that came before this event fold first, so each is
+  // judged, in its order, before this read tests the tree's writes and the
+  // reads (CR-16: a child's earlier hash must not be overwritten here).
+  foldChildren()
   const reads = globalThis.__oracleGapsReads
-  // A read, or the read that an append makes of the text it adds to (133-3),
-  // is an input unless the copy or its process tree wrote the file first, or
-  // the append is the runner's own (isRunnerOwnAppend).
+  // A read, or the read that a write which keeps its bytes makes before the
+  // write (`append`, 133-3, CR-21), is an input unless the copy or its process
+  // tree wrote the file first, or the append is the runner's own
+  // (isRunnerOwnAppend). A write marks the file once it has succeeded (`true`).
   if (
     write !== true &&
     !isRunnerOwnAppend(key, write) &&
@@ -377,11 +388,7 @@ watchReads((key, write) => {
     !ownOutput(key)
   )
     reads.set(key, key.startsWith(`env:`) ? null : inputHash(key))
-  if (write) {
-    // The child reads before this write come first, so they are inputs.
-    foldChildren()
-    wrote.add(key)
-  }
+  if (write === true) wrote.add(key)
 })
 if (!globalThis.__oracleGapsChildren) {
   globalThis.__oracleGapsChildren = true
@@ -415,6 +422,8 @@ function scopeKeysOf(dir) {
   return keys
 }
 function recordScope(dir) {
+  // The child reads that came first fold before these reads are tested (CR-26).
+  foldChildren()
   const reads = globalThis.__oracleGapsReads
   for (const key of scopeKeysOf(dir))
     if (!reads.has(key) && !wrote.has(key) && !ownOutput(key))
@@ -440,37 +449,9 @@ Module._resolveFilename = function (request, parent, ...rest) {
 // `env` is an object gets the log's name too.
 if (!globalThis.__oracleGapsWorkers) {
   globalThis.__oracleGapsWorkers = true
-  const threads = createRequire(import.meta.url)(`node:worker_threads`)
-  const Base = threads.Worker
-  const preload = pathToFileURL(join(home, `child-writes.mjs`)).href
-  class Watched extends Base {
-    constructor(file, options = {}) {
-      const env =
-        options.env && typeof options.env === `object`
-          ? {
-              ...options.env,
-              ORACLE_GAPS_CHILD_WRITES: process.env.ORACLE_GAPS_CHILD_WRITES,
-            }
-          : options.env
-      // An eval worker ignores `--import` in its execArgv, so its code first
-      // requires the preload (a synchronous require of this ES module).
-      const code =
-        options.eval && typeof file === `string`
-          ? `require(${JSON.stringify(join(home, `child-writes.mjs`))});\n${file}`
-          : file
-      super(code, {
-        ...options,
-        env,
-        execArgv: [
-          ...(options.execArgv ?? process.execArgv),
-          `--import`,
-          preload,
-        ],
-      })
-    }
-  }
-  threads.Worker = Watched
-  syncBuiltinESMExports()
+  // The patch (inputs.mjs) is the same one each preloaded process applies, so
+  // a worker started from a worker is covered too (CR-25).
+  patchWorkerThreads(join(home, `child-writes.mjs`))
 }
 // A test's own writes to the process's stdout and stderr (a debugging
 // `process.stdout.write`) go to the run's test-output.log, beside its
@@ -1306,7 +1287,10 @@ afterAll(() => {
   // The child processes' reads after the copy's last own read or write.
   foldChildren()
   const readAt = Object.fromEntries(globalThis.__oracleGapsReads)
+  // A child process that lost a line of its log (child-writes.mjs) left the
+  // marker, so the run's reads are not all here (CR-19).
+  const childLost = existsSync(`${childLog}.lost`)
   appendClosingRow(
-    `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
+    `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, childLost, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
   )
 })

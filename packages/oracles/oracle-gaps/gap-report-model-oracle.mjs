@@ -11,6 +11,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   utimesSync,
@@ -3700,10 +3701,14 @@ function resolveHistory(history) {
     slowStart: history.slowStart ?? false,
     shortWait: history.shortWait === true,
     childWrite: history.childWrite === true,
+    // A client environment rewrites `new URL(..., import.meta.url)` to the dev
+    // server's URL, so file b's raw-import check (rawImport) cannot read the
+    // module there: such a history runs its file b in node (CR-8).
     childEnvironment:
       history.childWrite === true &&
       (history.inputRead ?? `none`) === `none` &&
-      (history.fsRead ?? `none`) === `none`
+      (history.fsRead ?? `none`) === `none` &&
+      !(history.tests ?? []).some((t) => t.file === `b` && t.rawImport)
         ? (history.childEnvironment ?? `node`)
         : `node`,
     // The gate input that file b's verdicts also wait on (`inputRead`), and
@@ -7238,9 +7243,16 @@ function writeFixture(dir, files) {
     const text = typeof value?.text === `string` ? value.text : value
     // An unchanged file keeps its modification time, as in a real package.
     if (typeof text === `string`) {
-      if (!existsSync(at) || readFileSync(at, `utf8`) !== text)
-        writeFileSync(at, text)
-      if (value.mtime !== undefined) utimesSync(at, value.mtime, value.mtime)
+      const changed = !existsSync(at) || readFileSync(at, `utf8`) !== text
+      if (changed) writeFileSync(at, text)
+      // The stamp is set after a content write, or where the time differs: a
+      // utimes call always advances the ctime, which a stat input reads, so an
+      // unchanged recheck must not make one (CR-20).
+      if (
+        value.mtime !== undefined &&
+        (changed || Math.floor(statSync(at).mtimeMs / 1000) !== value.mtime)
+      )
+        utimesSync(at, value.mtime, value.mtime)
     } else if (linkTarget(at) !== text.link) {
       // A link that a later state points elsewhere is replaced.
       removePath(at)

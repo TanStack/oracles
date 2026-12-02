@@ -18,9 +18,9 @@
 // harness with this one.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
+import { basename, dirname, isAbsolute, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { posix } from './paths.mjs'
 
 // The calls that read a file (a stream's too, by the whole file). Each is
@@ -64,19 +64,44 @@ const original = (globalThis.__oracleGapsOriginalFs ??= {
 const sha1 = (data) => createHash(`sha1`).update(data).digest(`hex`)
 
 /**
+ * The SHA-1 of a file's bytes, read in chunks: a whole-file read fails for a
+ * regular file past about 2 GiB (ERR_FS_FILE_TOO_LARGE), and such a file's
+ * edits must still be seen (CR-10). Equal to `sha1(readFileSync(path))` for
+ * any file that a whole read can take.
+ */
+export function fileSha1(path) {
+  const hash = createHash(`sha1`)
+  const fd = fs.openSync(path, `r`)
+  try {
+    const chunk = Buffer.allocUnsafe(1 << 20)
+    for (;;) {
+      const count = fs.readSync(fd, chunk, 0, chunk.length, null)
+      if (count === 0) break
+      hash.update(chunk.subarray(0, count))
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+  return hash.digest(`hex`)
+}
+
+/**
  * A file's input hash now, never from a cache: the hash of its text, or
  * `not a file` (a test can stat a directory, whose input is that a
  * directory is there), or `missing`.
  */
 export function fileHash(path) {
   try {
-    return original.statSync(path).isFile()
-      ? sha1(original.readFileSync(path))
-      : `not a file`
+    return original.statSync(path).isFile() ? fileSha1(path) : `not a file`
   } catch {
     return `missing`
   }
 }
+
+// The directory that holds an entry of a listing: `parentPath` where Node has
+// it (20.12 and later, 21.4 and later), else `path`, which Node 20.1 to 20.11
+// gave as the parent (CR-11), else the listing's root.
+const parentOf = (entry, root) => entry.parentPath ?? entry.path ?? root
 
 /**
  * A directory's input hash now: that of its entries' names and kinds, every
@@ -90,11 +115,11 @@ function listingHash(path, recursive) {
         // The runner's own entries (its session directory) are no input.
         .filter(
           (entry) =>
-            !isRunnerFile(`${posix(entry.parentPath ?? path)}/${entry.name}/`),
+            !isRunnerFile(`${posix(parentOf(entry, path))}/${entry.name}/`),
         )
         .map(
           (entry) =>
-            `${posix(entry.parentPath ?? path)}/${entry.name}\0${entry.isDirectory() ? `d` : entry.isSymbolicLink() ? `l` : `f`}`,
+            `${posix(parentOf(entry, path))}/${entry.name}\0${entry.isDirectory() ? `d` : entry.isSymbolicLink() ? `l` : `f`}`,
         )
         .sort()
         .join(`\0`),
@@ -166,6 +191,11 @@ export const envHash = (
       : `${env[name] === undefined ? `unset` : `=${env[name]}`}`,
   )
 
+// A path as it was given, made absolute against the working directory but
+// with its `..` components kept (CR-22).
+const spelledAbsolute = (path) =>
+  isAbsolute(path) ? path : `${process.cwd()}/${path}`
+
 // The runner's own files: a session directory (`.oracle-gaps-<pid>/`, which
 // holds this file) and the copies of test files
 // (`.oracle-gaps-<pid>-<n>-<name>`). A user's path that only contains
@@ -199,29 +229,38 @@ export function watchReads(record) {
   if (globalThis.__oracleGapsWatching) return
   globalThis.__oracleGapsWatching = true
   record = (key, write) => globalThis.__oracleGapsRecord(key, write)
+  // Records what a call reads before it runs, and returns the mark that
+  // records what a write makes the tree's own once the write has succeeded
+  // (undefined for a call that writes nothing). A failed write marks nothing
+  // (CR-12), so a read after it is an input.
   const watched = (target, kind, args, name) => {
     const write = kind === `write`
     // A listing's options come first, a write's after its data.
     const options = kind === `list` ? args[0] : args[1]
-    // An append reads the text it adds to before it writes, so that text is
-    // an input unless the copy wrote it first (133-3). An append is a call
-    // named `append...`, or a write with the flag `a`.
-    const appends =
+    // A write that keeps the bytes it does not overwrite reads them first:
+    // an append (a call named `append...`, or the flag `a`), and a
+    // read-write open without truncation (the flag `r+`, CR-21). Its read is
+    // an input unless the copy wrote the file first (133-3), so it records
+    // `append` (a read) before the call, and `true` (the write) after it.
+    const flag =
+      typeof options === `object` && options !== null
+        ? String(options.flag ?? `w`)
+        : `w`
+    const keeps =
       write &&
-      (/append/i.test(name) ||
-        (typeof options === `object` &&
-          options !== null &&
-          String(options.flag ?? ``).startsWith(`a`)))
-    const mark = appends ? `append` : write
+      (/append/i.test(name) || flag.startsWith(`a`) || flag.startsWith(`r`))
     let path
     try {
-      if (target instanceof URL) path = resolve(fileURLToPath(target))
-      else if (typeof target === `string`) path = resolve(target)
-      else if (Buffer.isBuffer(target)) path = resolve(target.toString())
+      // A path keeps the spelling it was given: the kernel resolves `..`
+      // after a symbolic link, which `resolve` would collapse first (CR-22).
+      if (target instanceof URL) path = fileURLToPath(target)
+      else if (typeof target === `string`) path = spelledAbsolute(target)
+      else if (Buffer.isBuffer(target))
+        path = spelledAbsolute(target.toString())
     } catch {
-      return
+      return undefined
     }
-    if (path === undefined || isRunnerFile(posix(path))) return
+    if (path === undefined || isRunnerFile(posix(path))) return undefined
     const prefix =
       kind === `stat`
         ? `stat`
@@ -232,18 +271,25 @@ export function watchReads(record) {
             : options?.recursive
               ? `dirs`
               : `dir`
-    record(`${prefix}:${posix(path)}`, mark)
+    const keys = [`${prefix}:${posix(path)}`]
     // A written file is also known by its directory's real path, which a
     // later read through a link, or an import by its real URL, names.
     if (write)
       try {
-        record(
+        keys.push(
           `fs:${posix(join(original.realpathSync(dirname(path)), basename(path)))}`,
-          mark,
         )
       } catch {
         // No directory to write in: the write fails as it would.
       }
+    if (!write) {
+      for (const key of keys) record(key, false)
+      return undefined
+    }
+    if (keeps) for (const key of keys) record(key, `append`)
+    return () => {
+      for (const key of keys) record(key, true)
+    }
   }
   for (const [calls, kind] of [
     [reads, `read`],
@@ -256,8 +302,26 @@ export function watchReads(record) {
       for (const name of names) {
         const call = owner[name]
         owner[name] = keepProperties(call, function (target, ...rest) {
-          watched(target, kind, rest, name)
-          return call.call(this, target, ...rest)
+          const mark = watched(target, kind, rest, name)
+          if (mark === undefined) return call.call(this, target, ...rest)
+          // The mark follows the write's success: a callback without an
+          // error, a promise's resolution, or the sync return.
+          if (typeof rest.at(-1) === `function`) {
+            const done = rest.pop()
+            rest.push(function (error, ...values) {
+              if (!error) mark()
+              return done.call(this, error, ...values)
+            })
+            return call.call(this, target, ...rest)
+          }
+          const result = call.call(this, target, ...rest)
+          if (result && typeof result.then === `function`)
+            return result.then((value) => {
+              mark()
+              return value
+            })
+          mark()
+          return result
         })
       }
   syncBuiltinESMExports()
@@ -285,4 +349,61 @@ export function watchReads(record) {
       return Reflect.set(env, name, value)
     },
   })
+}
+
+// The code of an eval worker with the preload first (CR-24). The preload goes
+// after the directive prologue (`'use strict'`), which must stay the first
+// statements of the code, or the worker's strictness changes.
+const preloadedCode = (code, preload) => {
+  // Leading space and comments, then `'use strict'` statements, each ended by
+  // `;` or a line end (so `'use strict'.length` is not a directive).
+  const prologue =
+    /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:(['"])use strict\1(?:[ \t]*;|[ \t]*(?=\n))\s*)*/.exec(
+      code,
+    )[0]
+  return `${prologue};require(${JSON.stringify(preload)});\n${code.slice(prologue.length)}`
+}
+
+/**
+ * Gives every Worker that this realm starts the child-writes preload, so a
+ * worker's reads and writes reach the log of its process tree (#143). A
+ * worker takes the `--import` in its execArgv, and an eval worker ignores it,
+ * so its code first requires the preload (`preloadedCode`). A worker whose
+ * `env` is an object gets the log's name too. Applied in the test's realm by
+ * capture-setup.mjs, and in every preloaded process by child-writes.mjs, so a
+ * worker started from a worker is covered at any depth (CR-25).
+ */
+export function patchWorkerThreads(preload) {
+  if (globalThis.__oracleGapsWorkerPatch) return
+  globalThis.__oracleGapsWorkerPatch = true
+  const threads = createRequire(import.meta.url)(`node:worker_threads`)
+  const Base = threads.Worker
+  const href = pathToFileURL(preload).href
+  class Watched extends Base {
+    constructor(file, options = {}) {
+      const env =
+        options.env && typeof options.env === `object`
+          ? {
+              ...options.env,
+              ORACLE_GAPS_CHILD_WRITES: process.env.ORACLE_GAPS_CHILD_WRITES,
+            }
+          : options.env
+      super(
+        options.eval && typeof file === `string`
+          ? preloadedCode(file, preload)
+          : file,
+        {
+          ...options,
+          env,
+          execArgv: [
+            ...(options.execArgv ?? process.execArgv),
+            `--import`,
+            href,
+          ],
+        },
+      )
+    }
+  }
+  threads.Worker = Watched
+  syncBuiltinESMExports()
 }

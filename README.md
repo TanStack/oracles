@@ -247,9 +247,13 @@ runs cold` and runs the check in its own process, which reports what the
   Every read is an input (maintainer decision, 2026-11-16): the modules the
   run loaded; the files its tests read through `fs` on any path, inside the
   package or outside it, `node_modules` included (`readFileSync`,
-  `readFile`, `createReadStream`, `existsSync`, `statSync`, and
-  `fs/promises` `readFile` and `stat`), each by the content that the run
-  read; the directories its tests list (`readdir`, `readdirSync`, `opendir`,
+  `readFile`, `createReadStream`, and `fs/promises` `readFile`), each by the
+  content that the run read; the files its tests stat, by their existence
+  and kind (`existsSync`), or by their size, times, identity, and mode
+  (`statSync`, `stat` with or without a callback, and `fs/promises` `stat`),
+  where a directory's stat is an input by its kind alone, so a directory's
+  own size or times are not (a limit, CR-13); the directories its tests list
+  (`readdir`, `readdirSync`, `opendir`,
   `opendirSync`, and `fs/promises` `readdir` and `opendir`), each by its
   entries' names and kinds; the environment variables its tests read, by
   value, or all of them when a test lists them; and what Vitest, Vite, and
@@ -270,6 +274,11 @@ runs cold` and runs the check in its own process, which reports what the
   reused. A directory that a test stats or tests for is an input as a
   directory, not by its content.
 
+  The CLI sends its environment with each request, so it sends it only to a
+  daemon socket that this user owns; a socket another user made in the
+  shared temporary directory is refused, and no request goes to it. On
+  Windows, a named pipe has no owner check here.
+
   The daemon runs every check in the environment that the CLI asking for it
   has. While a context warms, Vitest and Vite read every environment
   variable by value, so a check from an environment that differs in any
@@ -279,7 +288,8 @@ runs cold` and runs the check in its own process, which reports what the
   wrote has changed.
 
   The harness gives each worker thread and each child process that a test
-  starts its preload, so their reads are inputs too. A `require` in a test
+  starts its preload, at any depth (a worker started by a worker included),
+  so their reads are inputs too. A `require` in a test
   consults the `package.json` files that decide a package's `main` and
   `type`; Node reads them itself, so the harness records them through a
   wrapper on `Module._resolveFilename`, a private Node API (check.mjs says
@@ -292,8 +302,8 @@ runs cold` and runs the check in its own process, which reports what the
   These reads are no input yet, so an edit to the file alone does not rerun
   the tests that read it: a read through a file descriptor, after `open`,
   `openSync`, or the `fs/promises` `open` (#141); a link's target, or the
-  rest of the stat family, `lstat`, `readlink`, `realpath`, `access`, the
-  callback `stat`, and `exists` (#142); `glob`, `globSync`, `copyFile`,
+  rest of the stat family, `lstat`, `readlink`, `realpath`, `access`, and
+  `exists` (#142); `glob`, `globSync`, `copyFile`,
   `copyFileSync`, `cp`, `cpSync`, `openAsBlob`, `statfs`, and the
   `fs/promises` `glob`, `copyFile`, `cp`, and `statfs` (#152); the
   module-level reads of a test file whose tests are all skipped (#153); and

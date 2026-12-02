@@ -34,6 +34,7 @@ import { randomUUID } from 'node:crypto'
 import {
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -130,6 +131,22 @@ async function pauseAt(point) {
  * reaches it. The bound changes the run's path, never its outcome: the CLI
  * then checks cold (v21.2 R39, I15).
  */
+/**
+ * Whether a daemon's endpoint is one this user may send to: a Unix socket
+ * that this user owns (CR-6). Absent, it is ours to start a daemon at, so the
+ * connect reports that. A named pipe (Windows) has no owner check here, which
+ * the README lists as a limit.
+ */
+function endpointIsOurs(endpoint) {
+  if (process.platform === `win32`) return true
+  try {
+    const stat = lstatSync(endpoint)
+    return stat.isSocket() && stat.uid === process.getuid()
+  } catch {
+    return true
+  }
+}
+
 function send(pkg, message, bounded = false) {
   return new Promise((settle, reject) => {
     // Test-only (ORACLE_GAPS_TEST_WAIT_MARK, a path): the bound is a pause
@@ -141,7 +158,20 @@ function send(pkg, message, bounded = false) {
       settle(value)
     }
     const fail = reject
-    const socket = connect(socketOf(pkg))
+    // The request carries this CLI's environment, so it goes only to a socket
+    // this user made (CR-6). On a shared host another user can listen on the
+    // path first, in the shared temporary directory, so an endpoint that is
+    // not ours is refused, and no byte of the request is written to it.
+    const endpoint = socketOf(pkg)
+    if (!endpointIsOurs(endpoint)) {
+      reject(
+        new Error(
+          `the daemon's socket ${endpoint} is not a socket this user owns, so the check does not send its environment to it; remove that path and check again`,
+        ),
+      )
+      return
+    }
+    const socket = connect(endpoint)
     let reply = ``
     socket.on(`connect`, () => socket.write(`${JSON.stringify(message)}\n`))
     if (bounded) {

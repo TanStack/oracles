@@ -96,7 +96,7 @@ import {
   specifierOf,
 } from './paths.mjs'
 import { stateDirOf } from './evidence.mjs'
-import { envHash, inputHash, watchReads } from './inputs.mjs'
+import { envHash, fileSha1, inputHash, watchReads } from './inputs.mjs'
 import {
   baselineOf,
   blockedOr,
@@ -294,7 +294,7 @@ function fileHashes() {
     if (known?.stamp === stamp) return known.hash
     let hash
     try {
-      hash = sha1(readFileSync(path))
+      hash = fileSha1(path)
     } catch {
       // Removed between the stat and the read.
       return `missing`
@@ -544,12 +544,16 @@ export async function openSession(pkg, pause = async () => {}) {
   const reading = new AsyncLocalStorage()
   watchReads((key, write) => {
     const at = reading.getStore()
-    if (write && key.startsWith(`env:`)) wrote.add(key)
+    if (write === true && key.startsWith(`env:`)) wrote.add(key)
     const reads = at?.hook || at?.done ? hookReads : warmReads
     if (at === undefined || at.discovery || key === at.module) return
-    // A read, or the read that an append makes of the text it adds to
-    // (133-3), is an input unless the session wrote the file first.
-    if (write !== true && !wrote.has(key) && !reads.has(key)) {
+    // A stat of a file the session wrote is no input either, as a copy's stat
+    // of its own output is not (capture-setup.mjs, ownOutput; CR-3).
+    const ownWrite =
+      wrote.has(key) || wrote.has(key.replace(/^(stat|statx):/, `fs:`))
+    // A read, or the read that a write which keeps its bytes makes before it
+    // (133-3, CR-21), is an input unless the session wrote the file first.
+    if (write !== true && !ownWrite && !reads.has(key)) {
       const hash = key.startsWith(`env:`)
         ? reads === hookReads
           ? envHash(key.slice(4))
@@ -558,9 +562,18 @@ export async function openSession(pkg, pause = async () => {}) {
       reads.set(key, hash)
       if (reads === hookReads) hookLog.push([key, hash])
     }
-    // A write is the session's, even when the file was read before it in
-    // this check: it must still hold its text at the next check (`written`).
-    if (write) wrote.add(key)
+    if (write === true) {
+      // A write is the session's, once it has succeeded: the file must still
+      // hold the text it wrote at the next check, so its hash is taken now,
+      // not at the check's end, where a hand edit made in between would be
+      // stored as the session's own text (`written`; CR-14).
+      wrote.add(key)
+      if (key.startsWith(`fs:`)) written.set(key, inputHash(key))
+      // A listed path that this write changed is no longer held by the hook
+      // log's prefixes, which a later unit would otherwise still judge held
+      // (CR-18).
+      holds.clear()
+    }
   })
   // Runs `work` as a warm under `reading`.
   const warming = async (work) => {
@@ -1306,6 +1319,9 @@ export default async (env) => {
       rows,
       inputs: importsOf(file, modules, closing),
       readAt: closing.readAt,
+      // A child process's log lost lines, so its reads are not all here
+      // (child-writes.mjs): the run is not stored (CR-19).
+      childLost: closing.childLost === true,
     }
   }
 
@@ -1323,6 +1339,7 @@ export default async (env) => {
       seconds,
       inputs: importsOf(file, modules, closing),
       readAt: closing.readAt,
+      childLost: closing.childLost === true,
     }
   }
 
@@ -1627,6 +1644,7 @@ export default async (env) => {
               rows: own.map((row) => [row.key, row]),
               inputs: importsOf(item.file, [], closings.get(copies[i])),
               readAt: closings.get(copies[i])?.readAt,
+              childLost: closings.get(copies[i])?.childLost === true,
             }
           }),
           timedOutAt: current,
@@ -1691,6 +1709,7 @@ export default async (env) => {
               .map((row) => [map(row.key), { ...row, key: map(row.key) }]),
             inputs: importsOf(item.file, modules, closings.get(copy)),
             readAt: closings.get(copy)?.readAt,
+            childLost: closings.get(copy)?.childLost === true,
           }
         }),
       }
@@ -1817,8 +1836,6 @@ export default async (env) => {
     try {
       return await checkIn(...args)
     } finally {
-      for (const key of wrote)
-        if (key.startsWith(`fs:`)) written.set(key, inputHash(key))
       // The session's hook log, for units that later sessions look up, once
       // it has grown: a put marks the store to be written again, whole.
       if (hookLog.length > hookLogStored) {
@@ -1977,8 +1994,16 @@ export default async (env) => {
           .sort()
           .map((file) => [file, hashOf(file)]),
         // What Vitest, Vite, and the config read while Vitest loaded and the
-        // contexts warmed (warmReads), each by its value now.
-        [...warmReads.keys()].sort().map((key) => [key, servedHash(key)]),
+        // contexts warmed (warmReads), each by its value at that read: the
+        // contexts were warmed on that text, so a file edited since is keyed
+        // by what the run used, and the next check, which finds the file
+        // changed, computes it again (CR-4). A variable is read now.
+        [...warmReads]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, hash]) => [
+            key,
+            key.startsWith(`env:`) ? servedHash(key) : hash,
+          ]),
         process.version,
         options.seed ?? null,
         settings,
@@ -2115,17 +2140,20 @@ export default async (env) => {
         options.seed ?? null,
       )
       const inputs = items.map(({ file }, k) =>
-        settleIn(
-          context,
-          started,
-          [
-            ...new Set([
-              ...(fileInputs.get(file) ?? []),
-              ...(batch.units[k]?.inputs ?? []),
-            ]),
-          ],
-          batch.units[k]?.readAt,
-        ),
+        // A unit whose child log lost lines is not stored (CR-19).
+        batch.units[k]?.childLost
+          ? undefined
+          : settleIn(
+              context,
+              started,
+              [
+                ...new Set([
+                  ...(fileInputs.get(file) ?? []),
+                  ...(batch.units[k]?.inputs ?? []),
+                ]),
+              ],
+              batch.units[k]?.readAt,
+            ),
       )
       return { ...batch, inputs }
     }
@@ -2168,7 +2196,10 @@ export default async (env) => {
       if (!result.timedOut && spec.startsWith(`unmutated:`))
         fileInputs.set(file, result.inputs)
       if (paths) {
-        const inputs = settleIn(context, started, paths, result.readAt)
+        // A run whose child log lost lines is not stored (CR-19).
+        const inputs = result.childLost
+          ? undefined
+          : settleIn(context, started, paths, result.readAt)
         if (keep) remember(id, result, inputs)
       }
       return result
