@@ -86,7 +86,12 @@
     ["failingLawCalls", "3f853c3b6c6b89b5"],
     ["failingLawHook", "4417bd05ca78a981"],
     ["failingLawSpins", "a52fc926e1e1704b"],
-    ["faults", "484207f844e32250"]
+    ["faults", "484207f844e32250"],
+    ["inputRead", "edba1fe5f65d4573"],
+    ["keepStamp", "8f39ed756b8c1587"],
+    ["inputSteps", "0c3b8c28396b30de"],
+    ["childWrite", "dfc2c2d5f3dec106"],
+    ["childEnvironment", "39e7d4a78e66adab"]
   ],
   "histories": [
     ["functions", "66c0e9c56951c377"],
@@ -175,6 +180,11 @@
     ["failingLawCalls", "3f853c3b6c6b89b5"],
     ["failingLawHook", "4417bd05ca78a981"],
     ["failingLawSpins", "a52fc926e1e1704b"],
-    ["faults", "484207f844e32250"]
+    ["faults", "484207f844e32250"],
+    ["inputRead", "edba1fe5f65d4573"],
+    ["keepStamp", "8f39ed756b8c1587"],
+    ["inputSteps", "0c3b8c28396b30de"],
+    ["childWrite", "dfc2c2d5f3dec106"],
+    ["childEnvironment", "39e7d4a78e66adab"]
   ]
 }
