@@ -132,6 +132,8 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
+      # The process-wiring fixture imports the package through its dist exports.
+      - run: pnpm --filter @tanstack/oracles run build
       # The gap report's own oracles also run real Vitest runs on fixture
       # packages (test:oracle-gaps:fast): the static oracle in two shards,
       # and the classify, probe-form, mutant-validity, and path-spelling

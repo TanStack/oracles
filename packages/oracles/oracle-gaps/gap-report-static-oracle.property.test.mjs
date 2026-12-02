@@ -492,7 +492,7 @@ function argumentFault(bad, dir, sources) {
     repeatedMutantIds: [withMutants, `m-twice`],
     // The cause names the option and the value as written.
     unknownDiffBase: [
-      [...valid, `--diff-base`, bad.rev],
+      [...valid, `--diff-base=${bad.rev}`],
       `--diff-base ${JSON.stringify(bad.rev)}`,
     ],
   }[bad.kind]
