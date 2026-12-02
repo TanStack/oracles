@@ -651,9 +651,10 @@ oracleProperty({
         })
         observe(`outcome`, { finished: existsSync(marker), error: null })
       } catch (e) {
+        // The run's folder is random: the message records it as <root>, so two runs of the history agree.
         observe(`outcome`, {
           finished: existsSync(marker),
-          error: (e as Error).message,
+          error: (e as Error).message.split(root).join(`<root>`),
         })
       }
       observe(

@@ -73,6 +73,7 @@ export async function archiveInto(
       runCapture(`tar`, [`-x`, `-f`, tarFile, `-C`, dir]),
     )
   } finally {
-    rmSync(tarFile, { force: true })
+    // git archive -o makes its file even when it fails, and the folder beside it exists, so there is always one.
+    rmSync(tarFile)
   }
 }

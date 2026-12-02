@@ -36,7 +36,7 @@
  * The law sits in a file of its own so that its kills are judged apart from the
  * other snapshot laws, which a lock never given back makes wait.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -69,6 +69,7 @@ type ConcurrentKind =
   | `two first runs at once`
   | `a lock left by a run that died`
   | `a lock held by another user's live run`
+  | `a lock held by a live run of this user`
   | `a lock naming this process that no run of it holds`
 const concurrentKinds: Array<ConcurrentKind> = [
   `a forced rebuild while another run sets up`,
@@ -76,6 +77,7 @@ const concurrentKinds: Array<ConcurrentKind> = [
   `two first runs at once`,
   `a lock left by a run that died`,
   `a lock held by another user's live run`,
+  `a lock held by a live run of this user`,
   `a lock naming this process that no run of it holds`,
 ]
 
@@ -148,6 +150,7 @@ oracleProperty({
         k !== `two first runs at once` &&
         k !== `a lock left by a run that died` &&
         k !== `a lock held by another user's live run` &&
+        k !== `a lock held by a live run of this user` &&
         k !== `a lock naming this process that no run of it holds`
       const repo = repoFor(cache, fx.url.A, fx.sha.a1!, {
         setup: [gated ? waiting : `echo ok`],
@@ -211,10 +214,18 @@ oracleProperty({
         rmSync(lock, { force: true })
         const only = await Promise.allSettled([run])
         observe(`outcomes`, only.map(outcomeOf))
-      } else if (k === `a lock held by another user's live run`) {
-        // A live process of another user (pid 1, the system's first): this one may not signal it, but it lives.
+      } else if (
+        k === `a lock held by another user's live run` ||
+        k === `a lock held by a live run of this user`
+      ) {
+        // A live holder: a process of another user (pid 1, the system's first), which this one may not signal, or a
+        // process of this user (a child that sleeps), which it may. Either lives, so the run waits.
+        const holder =
+          k === `a lock held by a live run of this user`
+            ? spawn(`sleep`, [`30`], { stdio: `ignore` })
+            : undefined
         mkdirSync(dirname(lock), { recursive: true })
-        writeFileSync(lock, `1`)
+        writeFileSync(lock, String(holder?.pid ?? 1))
         const run = bounded(snapshotRepo(repo, { cache, log }))
         // The run waits for it, saying so (once, over several polls); the holder then ends (its lock goes) and the
         // run goes on.
@@ -227,6 +238,7 @@ oracleProperty({
         ])
         await new Promise((r) => setTimeout(r, 350))
         rmSync(lock, { force: true })
+        holder?.kill(`SIGKILL`)
         const only = await Promise.allSettled([run])
         observe(`outcomes`, only.map(outcomeOf))
       } else if (gated) {
@@ -333,7 +345,8 @@ oracleProperty({
             trace.find((o) => o.checkpoint === `said it waits`)?.value,
             true,
           )
-        : k === `a lock held by another user's live run`
+        : k === `a lock held by another user's live run` ||
+            k === `a lock held by a live run of this user`
           ? differs(
               `times it said so`,
               `concurrent`,
