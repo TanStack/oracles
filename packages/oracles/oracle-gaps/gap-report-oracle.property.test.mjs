@@ -3232,6 +3232,13 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         states.add(
           `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
         )
+      // File a's test wrote to the process's streams, so its copy appended to
+      // the run's own test-output.log, which the run creates (capture-setup.mjs,
+      // isRunnerOwnAppend): the unchanged recheck reused a's runs.
+      if (plan.consoleOutput)
+        states.add(
+          `an unchanged check through the daemon computed nothing while a test wrote to the console`,
+        )
     }
     // A daemon check after an edit that computed fewer runs cut off by their
     // call budget than the cold run of the same state reused such a run, so
@@ -7896,6 +7903,7 @@ const required = [
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
   `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+  `an unchanged check through the daemon computed nothing while a test wrote to the console`,
 ]
 // The faults the CLI analyzes anyway: a package's TypeScript is no input.
 const analyzedFaults = [`noTypescript`, `apiLessTypescript`]
@@ -8045,6 +8053,8 @@ const separate = [
   // Each has its own constructed history (#179; own writes of the test's
   // process tree).
   `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+  // Its own constructed history (a test that writes to the console).
+  `an unchanged check through the daemon computed nothing while a test wrote to the console`,
 ]
 // A stop by SIGTERM exists only where Node can deliver it: on win32 kill is
 // TerminateProcess, so there the stop law is judged by SIGINT (the test stop
@@ -12320,6 +12330,61 @@ oracleProperty({
           false,
         ],
       ].map(gateKindHistory),
+      {
+        // File a's test writes to the process's streams (`consoleOutput`), so
+        // its copy appends to the run's own test-output.log, which the run
+        // creates. That append is no input (capture-setup.mjs, isRunnerOwnAppend),
+        // so the unchanged recheck through the daemon reuses both files' runs.
+        // With the exemption removed, the log grows while the run settles,
+        // the runs are never stored, and the recheck computes them again.
+        name: `a test that writes to the console, rechecked through the daemon`,
+        enters: [
+          `an unchanged check through the daemon computed nothing`,
+          `an unchanged check through the daemon computed nothing while a test wrote to the console`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 0 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          cliPath: `plain`,
+          concurrentStart: false,
+          lazyGate: false,
+          fsRead: `none`,
+          prePlugin: false,
+          inputRead: `none`,
+          keepStamp: false,
+          laterSteps: NO_LATER_STEPS,
+          inputSteps: NO_INPUT_STEPS,
+          steps: [`recheck`],
+          childWrite: false,
+          childEnvironment: `node`,
+          consoleOutput: true,
+        }),
+      },
     ]),
   },
   resolve: resolveHistory,

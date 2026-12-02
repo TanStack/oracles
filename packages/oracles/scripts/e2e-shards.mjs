@@ -180,6 +180,9 @@ export const shards = {
     'fixed seed 20261105: an edit to a file that a test child process reads',
     'random seed: an edit to a file that a test child process reads',
     'determinism: constructed history: an edit to a file that a test child process reads',
+    'fixed seed 20261105: a test that writes to the console, rechecked through the daemon',
+    'random seed: a test that writes to the console, rechecked through the daemon',
+    'determinism: constructed history: a test that writes to the console, rechecked through the daemon',
     // Added with the CLI's parent-config discovery (not yet measured).
     `fixed seed 20261105: a package whose parent directory has its config`,
     `random seed: test.projects in a parent's config`,
