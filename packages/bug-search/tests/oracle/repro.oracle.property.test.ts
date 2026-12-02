@@ -94,7 +94,7 @@ const script = fc.record({
 function source(s: Script): string {
   const out = [
     `import { spawn } from 'node:child_process'`,
-    `import { writeFileSync, writeSync } from 'node:fs'`,
+    `import { renameSync, writeFileSync, writeSync } from 'node:fs'`,
     `const root = process.argv[2]`,
     `writeSync(1, ${JSON.stringify(s.stdout)})`,
     `writeSync(2, ${JSON.stringify(s.stderr)})`,
@@ -102,7 +102,9 @@ function source(s: Script): string {
   if (s.exit === `hang`)
     out.push(
       `const child = spawn('sleep', ['30'], { stdio: 'ignore' })`,
-      `writeFileSync(root + '/pids.json', JSON.stringify({ self: process.pid, child: child.pid }))`,
+      // Written whole, then renamed into place: a reader never finds it half written.
+      `writeFileSync(root + '/pids.json.tmp', JSON.stringify({ self: process.pid, child: child.pid }))`,
+      `renameSync(root + '/pids.json.tmp', root + '/pids.json')`,
       `setInterval(() => {}, 1000)`,
     )
   else if (s.exit === `signal`) out.push(`process.kill(process.pid, 'SIGTERM')`)

@@ -338,10 +338,12 @@ function source(c: Cmd, pidsFile: string): string {
   else if (c.kind === `hang`)
     out.push(
       `import { spawn } from 'node:child_process'`,
-      `import { writeFileSync, writeSync } from 'node:fs'`,
+      `import { renameSync, writeFileSync, writeSync } from 'node:fs'`,
       `writeSync(1, Buffer.from(${JSON.stringify(c.bytes)}))`,
       `const child = spawn('sleep', ['30'], { stdio: 'ignore' })`,
-      `writeFileSync(${JSON.stringify(pidsFile)}, JSON.stringify({ self: process.pid, child: child.pid }))`,
+      // Written whole, then renamed into place: the driver, which waits for the file, never reads it half written.
+      `writeFileSync(${JSON.stringify(`${pidsFile}.tmp`)}, JSON.stringify({ self: process.pid, child: child.pid }))`,
+      `renameSync(${JSON.stringify(`${pidsFile}.tmp`)}, ${JSON.stringify(pidsFile)})`,
       `setInterval(() => {}, 1000)`,
     )
   return out.join(`\n`) + `\n`
