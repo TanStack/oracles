@@ -533,7 +533,10 @@ oracleProperty({
         'command',
         command === 'help'
           ? parsed
-          : { stop: parsed?.stop, correctPackage: parsed?.pkg === pkg },
+          : {
+              stop: parsed?.stop,
+              correctPackage: realpathSync.native(parsed?.pkg) === pkg,
+            },
       )
     } catch (error) {
       observe('command', { error: String(error) })
