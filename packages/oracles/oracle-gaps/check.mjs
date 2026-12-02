@@ -23,6 +23,15 @@
 // watches, a read from a child process that a test starts with an environment
 // that drops NODE_OPTIONS (#143), and a new file that changes how an unchanged
 // import resolves. A worker thread a test starts is covered (capture-setup.mjs).
+// Node's own reads of the package.json files that a require consults (main,
+// type) are covered by a wrapper on Module._resolveFilename in the copy
+// (capture-setup.mjs). That is a private Node API, not a documented one: if a
+// Node version renames it, capture-setup.mjs throws at setup, so the copy and
+// the check fail loudly rather than run unwrapped; if Node changes its
+// behaviour so that the wrapper is bypassed, the package.json histories
+// (`an edit to the package.json main that a test requires`, and `type`) show it
+// as a daemon result that differs from the cold one (law 9, incremental equals
+// cold, RED on the unwrapped copy).
 //
 // A unit's identity also carries the global inputs: this CLI's own files,
 // the harness, the Vite config and the files it loads, the package's

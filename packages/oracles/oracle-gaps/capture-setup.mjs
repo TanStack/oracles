@@ -371,6 +371,49 @@ if (!globalThis.__oracleGapsChildren) {
     `${process.env.NODE_OPTIONS ?? ``} --import=${pathToFileURL(join(home, `child-writes.mjs`)).href}`.trim()
 }
 process.env.ORACLE_GAPS_CHILD_WRITES = childLog
+// Node resolves a require without fs: the package.json files that decide a
+// request's main (its directory's) and type (the resolved file's package
+// scope) are read by Node itself, so the fs wrapper never sees them (probed:
+// editing a sub's main changed the module, and no fs read showed it). This
+// wraps Module._resolveFilename, Node's private resolver, in this realm. Each
+// resolution records the package.json files it consults, from the request's
+// candidate and from the resolved file's directory, up to the first that
+// exists (a missing one is recorded too), as inputs. The check (check.mjs,
+// the header) says what the oracle shows if a Node version renames it.
+const { Module } = createRequire(import.meta.url)(`node:module`)
+if (typeof Module?._resolveFilename !== `function`)
+  throw new Error(
+    `oracle-gaps: this Node has no Module._resolveFilename, so a require's package.json inputs cannot be recorded (capture-setup.mjs)`,
+  )
+const resolveFilename = Module._resolveFilename
+// The package.json keys from `dir` upward, through the first that exists.
+function scopeKeysOf(dir) {
+  const keys = []
+  for (let at = dir; ; at = dirname(at)) {
+    const key = `fs:${posixOf(join(at, `package.json`))}`
+    keys.push(key)
+    if (inputHash(key) !== `missing` || dirname(at) === at) break
+  }
+  return keys
+}
+function recordScope(dir) {
+  const reads = globalThis.__oracleGapsReads
+  for (const key of scopeKeysOf(dir))
+    if (!reads.has(key) && !wrote.has(key) && !ownOutput(key))
+      reads.set(key, inputHash(key))
+}
+Module._resolveFilename = function (request, parent, ...rest) {
+  const from = parent?.filename
+  const relative =
+    typeof request === `string` &&
+    from !== undefined &&
+    (request.startsWith(`.`) || isAbsolute(request))
+  if (relative) recordScope(join(dirname(from), request))
+  const result = resolveFilename.call(this, request, parent, ...rest)
+  if (typeof result === `string` && isAbsolute(result))
+    recordScope(dirname(result))
+  return result
+}
 // Worker threads (#143): a worker starts with the NODE_OPTIONS its process
 // had at start, not later ones, so the copy's preload (child-writes.mjs) is
 // given to each worker in its execArgv, as each child process gets it. The

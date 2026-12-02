@@ -186,6 +186,12 @@ export const shards = {
     'fixed seed 20261105: an edit to a file a test reads inside a worker thread',
     'random seed: an edit to a file a test reads inside a worker thread',
     'determinism: constructed history: an edit to a file a test reads inside a worker thread',
+    'fixed seed 20261105: an edit to the package.json main that a test requires',
+    'random seed: an edit to the package.json main that a test requires',
+    'determinism: constructed history: an edit to the package.json main that a test requires',
+    'fixed seed 20261105: an edit to the package.json type that a test requires',
+    'random seed: an edit to the package.json type that a test requires',
+    'determinism: constructed history: an edit to the package.json type that a test requires',
     // Added with the CLI's parent-config discovery (not yet measured).
     `fixed seed 20261105: a package whose parent directory has its config`,
     `random seed: test.projects in a parent's config`,

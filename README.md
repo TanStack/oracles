@@ -279,7 +279,11 @@ runs cold` and runs the check in its own process, which reports what the
   wrote has changed.
 
   The harness gives each worker thread and each child process that a test
-  starts its preload, so their reads are inputs too. A child process that
+  starts its preload, so their reads are inputs too. A `require` in a test
+  consults the `package.json` files that decide a package's `main` and
+  `type`; Node reads them itself, so the harness records them through a
+  wrapper on `Module._resolveFilename`, a private Node API (check.mjs says
+  what changes if a Node version alters it). A child process that
   the test starts with an environment that drops `NODE_OPTIONS` is not
   watched (#143). A file that the runner created for the run (its capture
   rows and its `test-output.log`) is the runner's output: an append to one

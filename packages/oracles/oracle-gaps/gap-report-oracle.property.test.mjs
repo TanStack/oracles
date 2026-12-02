@@ -7586,6 +7586,8 @@ const inputKinds = [
   `required`,
   `childRead`,
   `threadRead`,
+  `requireMain`,
+  `requireType`,
 ]
 // Law 9's states that a constructed history of their own reaches, not the
 // edit sequence: the mid-run edit, and an edit to data a test reads through
@@ -12392,6 +12394,21 @@ oracleProperty({
       gateKindHistory([
         `an edit to a file a test reads inside a worker thread`,
         `threadRead`,
+        false,
+      ]),
+      // File b requires a package: its main picks the file it loads, and the
+      // edit changes only that package.json. Node reads the main itself, so
+      // only the resolver wrapper (capture-setup.mjs) records the edit.
+      gateKindHistory([
+        `an edit to the package.json main that a test requires`,
+        `requireMain`,
+        false,
+      ]),
+      // The same package's type: a CommonJS file loads as a module after the
+      // edit, and the test's require then fails to see its export.
+      gateKindHistory([
+        `an edit to the package.json type that a test requires`,
+        `requireType`,
         false,
       ]),
     ]),

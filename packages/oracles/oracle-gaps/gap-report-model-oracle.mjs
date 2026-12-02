@@ -1254,6 +1254,8 @@ const drawn = fc.record({
     `required`,
     `childRead`,
     `threadRead`,
+    `requireMain`,
+    `requireType`,
   ),
   // Each write of a gate file keeps its size (`open` and `shut` have one
   // length) and gets back one fixed modification time, as `cp -p`, `rsync
@@ -5847,9 +5849,13 @@ const GATE_STAMP = 1_700_000_000
 const SIZE_GATES = [`stat`, `statAsync`, `statCallback`]
 const OPEN_SIZE = gateText(true).length
 const gateTextFor = (kind, open) =>
-  SIZE_GATES.includes(kind) && !open
-    ? `${JSON.stringify({ gate: `shut`, pad: `....` })}\n`
-    : gateText(open)
+  kind === `requireMain`
+    ? `${JSON.stringify({ main: open ? `open.js` : `shut.js` })}\n`
+    : kind === `requireType`
+      ? `${JSON.stringify({ type: open ? `commonjs` : `module` })}\n`
+      : SIZE_GATES.includes(kind) && !open
+        ? `${JSON.stringify({ gate: `shut`, pad: `....` })}\n`
+        : gateText(open)
 // A fixture path under the directory beside the package (`outsideOf`),
 // which is outside it; writeFixture places it there.
 const BESIDE = `<beside>/`
@@ -5870,6 +5876,8 @@ const gateFiles = {
   required: `tests/gate.json`,
   childRead: `tests/gate.json`,
   threadRead: `tests/gate.json`,
+  requireMain: `tests/sub/package.json`,
+  requireType: `tests/sub/package.json`,
 }
 /** Whether the gate input is one that the config's own plugin reads. */
 const pluginGated = (history) =>
@@ -5975,6 +5983,14 @@ const inputReads = {
   ],
   // File b reads the gate in a worker thread, which runs the same code and
   // reports back through a message (worker_threads, #143).
+  requireMain: [
+    `import { createRequire as requireFrom } from 'node:module'`,
+    `const readInput = async () => { const req = requireFrom(import.meta.url); const path = req.resolve('./sub'); delete req.cache[path]; return { open: req(path).open === true } }`,
+  ],
+  requireType: [
+    `import { createRequire as requireFrom } from 'node:module'`,
+    `const readInput = async () => { const req = requireFrom(import.meta.url); const path = req.resolve('./sub'); delete req.cache[path]; return { open: req(path).open === true } }`,
+  ],
   threadRead: [
     `import { Worker as GateWorker } from 'node:worker_threads'`,
     `import { fileURLToPath as gatePath } from 'node:url'`,
@@ -6956,6 +6972,17 @@ function fixtureFiles(plan, state = initialState(plan)) {
     // The file the config's plugin writes, as a hand edit leaves it.
     ...(plan.inputRead === `pluginWrite`
       ? { 'tests/gen.json': gateText(state.inputOpen) }
+      : {}),
+    // A package that the test requires: its main picks one of two files
+    // (requireMain), or its type decides how a CommonJS file loads (requireType).
+    ...(plan.inputRead === `requireMain`
+      ? {
+          'tests/sub/open.js': `module.exports = { open: true }\n`,
+          'tests/sub/shut.js': `module.exports = { open: false }\n`,
+        }
+      : {}),
+    ...(plan.inputRead === `requireType`
+      ? { 'tests/sub/index.js': `module.exports = { open: true }\n` }
       : {}),
     ...(gateFiles[plan.inputRead] === undefined
       ? {}

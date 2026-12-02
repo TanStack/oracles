@@ -53,6 +53,8 @@ const daemonInputUnits = [
   'an edit to a file that a test child process reads',
   'a test that writes to the console, rechecked through the daemon',
   'an edit to a file a test reads inside a worker thread',
+  'an edit to the package.json main that a test requires',
+  'an edit to the package.json type that a test requires',
 ]
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
 const anyOf = (names) => `(?:${names.map(escape).join(`|`)})`
@@ -938,6 +940,8 @@ export const partitions = {
         daemonInputUnits[19],
         'a test that writes to the console, rechecked through the daemon',
         'an edit to a file a test reads inside a worker thread',
+        'an edit to the package.json main that a test requires',
+        'an edit to the package.json type that a test requires',
         'a daemon pause that cannot engage',
         'an edit to data a test reads through fs (statDir)',
         'an edit to data a test reads through fs (promise)',

@@ -138,6 +138,8 @@
     "an edit to a file a test requires as JSON",
     "an edit to a file that a test child process reads",
     "a test that writes to the console, rechecked through the daemon",
-    "an edit to a file a test reads inside a worker thread"
+    "an edit to a file a test reads inside a worker thread",
+    "an edit to the package.json main that a test requires",
+    "an edit to the package.json type that a test requires"
   ]
 }
