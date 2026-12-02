@@ -8226,6 +8226,10 @@ const withDeclaration = (constructed) =>
         failingLawCalls: `none`,
         failingLawHook: `none`,
         failingLawSpins: false,
+        // A frozen plugin stores no unit (CR-2), so a construction that does
+        // not name it cannot reach a state of reuse: it runs with a plugin
+        // that can be wrapped. The CR-2 history names it itself.
+        frozenPlugin: false,
         declaration: index % 2 === 0 ? `wrapper` : `oracleProperty`,
         ownerless: false,
         owners: [`a`, ...generated.owners.slice(1)],
