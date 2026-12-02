@@ -185,8 +185,10 @@ describe(`the gap oracle's history grammar`, () => {
   // flaky test, `catchesBudget` and `caughtVerdict` on a judging test, and
   // `callWork` at a cost small enough that a drawn copy stays inside the
   // backstop: 2,000 or 20,000 iterations a call, the larger only in a test with
-  // no loop. The draws must take each value somewhere in the sample, so a
-  // constant fails here.
+  // no loop. `failingLawHangs` is drawn only where a failing law calls
+  // production once, the one call whose trace the emitter's hang reads. The
+  // draws must take each value somewhere in the sample, so a constant fails
+  // here.
   test(`draws the deterministic-cuts fields only where they can run`, () => {
     const CALL_WORK_LARGE = 20000
     const CALL_WORK_SMALL = 2000
@@ -195,11 +197,23 @@ describe(`the gap oracle's history grammar`, () => {
       catchesBudget: 0,
       caughtVerdict: 0,
       callWork: 0,
+      failingLawHangs: 0,
     }
     for (const seed of [FIXED_SEED, 1, 2]) {
       const records = fc.sample(drawn, { seed, numRuns: DRAWS }) as Array<{
+        failingLaw: string
+        failingLawCalls: string
+        failingLawHook: string
+        failingLawHangs: boolean
         tests: Array<Record<string, unknown>>
       }>
+      for (const record of records)
+        if (record.failingLawHangs) {
+          expect(record.failingLaw).not.toBe(`none`)
+          expect(record.failingLawCalls).toBe(`once`)
+          expect(record.failingLawHook).not.toBe(`beforeAll`)
+          seen.failingLawHangs += 1
+        }
       for (const record of records)
         for (const t of record.tests) {
           if (t.flakyHang) {

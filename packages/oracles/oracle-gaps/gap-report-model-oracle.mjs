@@ -496,6 +496,19 @@ const gateCuts = (t) => ({
   callWork:
     t.loops && t.callWork > CALL_WORK_SMALL ? CALL_WORK_SMALL : t.callWork,
 })
+// A failing law's hang (`failingLawHangs`) changes what runs only where a
+// failing law calls production once, the one call whose trace the hang reads
+// (`failingLawLines` and `lawSpinsUnder`). A heavy call takes the emitter's
+// heavy branch first, and a `beforeAll` hook skips the law, so neither reads
+// the hang. The record is drawn whole and gated after, so the gate moves no draw.
+const hangCanRun = (history) =>
+  history.failingLaw !== `none` &&
+  history.failingLawCalls === `once` &&
+  history.failingLawHook !== `beforeAll`
+const gateHang = (history) => ({
+  ...history,
+  failingLawHangs: history.failingLawHangs === true && hangCanRun(history),
+})
 const testCase = fc.record({
   file: fc.constantFrom(`a`, `b`, `c`),
   route: fc.constantFrom(...routes),
@@ -721,7 +734,7 @@ const daemonEvents = new Set([
   `recheck`,
   `corruptStore`,
 ])
-const drawn = fc.record({
+const drawnFields = fc.record({
   functions: fc.array(fc.array(statement, { minLength: 1, maxLength: 5 }), {
     minLength: 1,
     maxLength: 3,
@@ -1396,12 +1409,16 @@ const drawn = fc.record({
   pair: fc.constantFrom(false, false, false, false, true),
   // Whether a failing law that calls production once hangs where its output
   // differs, with no timer, so its copy is idle and cut as no progress
-  // (`failingLawHangs`, constructed only: a constant, so no draw moves). The
-  // cut is the failing law's built-in cut, so it blocks the mutant by that
-  // law, never a kill (C 2026-11-24, "Every built-in cut by an excluded test
-  // ends the copy as a gap": blocked by a failing law that caused it).
-  failingLawHangs: fc.constant(false),
+  // (`failingLawHangs`). The cut is the failing law's built-in cut, so it
+  // blocks the mutant by that law, never a kill (C 2026-11-24, "Every built-in
+  // cut by an excluded test ends the copy as a gap": blocked by a failing law
+  // that caused it). It changes what runs, so it is drawn (M 2026-11-16,
+  // "Randomness wins"; v21.2 R54), one time in sixteen where `gateHang` holds.
+  // Appended last (the generator rule).
+  failingLawHangs: oneInSixteen,
 })
+// The record, gated after it is drawn whole (`gateHang`).
+const drawn = drawnFields.map(gateHang, (history) => history)
 
 // The edit sequence over the witness module, the one list of steps that a
 // history with the witness module takes. A test edit makes the daemon
@@ -1505,8 +1522,6 @@ const constructedNeutral = {
   slowStart: false,
   holdOverlap: false,
   shortWait: false,
-  // A failing law that hangs where its output differs (constructed only).
-  failingLawHangs: false,
 }
 // A drawn history never switches a test-only hook either (randomness wins,
 // 2026-11-16; v21.2 I16). Two steps arm a daemon pause: `dieMidCheck` holds
@@ -1565,6 +1580,10 @@ const histories = drawn.map(
       /** @type {{ steps: unknown[] | null, stopRuns: Array<{ when: string }> } & Record<string, unknown>} */ ({
         ...drawnValue,
         hangMs: hangMs === 40_000 ? hangMs : null,
+        // The drawn hang comes back as drawn (`gateHang`): a constructed hang
+        // outside the gate, or none at all, is read as false.
+        failingLawHangs:
+          hangCanRun(drawnValue) && drawnValue.failingLawHangs === true,
         // A constructed heavy count the draw does not hold (the 1,000 to 100,000
         // site witness, C 2026-11-30) holds the neutral value.
         heavy: [0, HEAVY_CALLS].includes(drawnValue.heavy)

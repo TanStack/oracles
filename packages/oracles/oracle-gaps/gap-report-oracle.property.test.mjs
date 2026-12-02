@@ -4916,8 +4916,8 @@ async function driver(plan, observe) {
     // progress: the built-in cut that a failing law caused blocks the mutant
     // by that law, though a passing law after it would kill it (C 2026-11-24,
     // "Every built-in cut by an excluded test ends the copy as a gap", and C
-    // 2026-11-23, "Count-cut label precedence", step 1). The generator never
-    // draws `failingLawHangs`.
+    // 2026-11-23, "Count-cut label precedence", step 1). The generator draws
+    // `failingLawHangs` only where a failing law calls production once.
     if (
       cli.exit === 0 &&
       plan.failingLawHangs &&
@@ -8729,8 +8729,9 @@ const constructedOnly = [
   `a flaky test's loop spins past the call budget as a gap`,
   `an excluded owner's calls are not charged to the work budget`,
   `a verdict after a clocked count cut's budget throw does not kill`,
-  // Only its own constructed history sets up the failing law that hangs
-  // (`failingLawHangs`), which the generator never draws.
+  // Its own constructed history sets up the failing law that hangs
+  // (`failingLawHangs`); the generator draws it only where a failing law calls
+  // production once, so the constructed history stays the witness.
   `a failing law's no-progress cut blocks the mutant`,
   `an authored mutant's failing-law no-progress cut blocks it`,
   `an authored mutant's failing-law spin cut blocks it`,
