@@ -101,6 +101,7 @@
     ["midrunGate", "713ce34a4c29b9ea"],
     ["scratchPlugin", "8ef451bcd3642b7a"],
     ["frozenPlugin", "3c89007373c202b5"],
+    ["ownOutput", "d9403784a36412a8"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ],
   "histories": [
@@ -205,6 +206,7 @@
     ["midrunGate", "713ce34a4c29b9ea"],
     ["scratchPlugin", "8ef451bcd3642b7a"],
     ["frozenPlugin", "3c89007373c202b5"],
+    ["ownOutput", "d9403784a36412a8"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ]
 }

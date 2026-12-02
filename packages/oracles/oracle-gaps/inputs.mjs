@@ -55,6 +55,14 @@ const writes = [
   [fs, [`writeFileSync`, `writeFile`, `appendFileSync`, `appendFile`]],
   [fs.promises, [`writeFile`, `appendFile`]],
 ]
+// The calls that copy a file or a tree from their first path to their second.
+// The source is read, and the destination is the tree's own output once the
+// copy succeeds, as a write's is (`copied`, below). A test that copies a
+// fixture into a directory it makes, then has its child read it, is no input.
+const copies = [
+  [fs, [`copyFileSync`, `cpSync`]],
+  [fs.promises, [`copyFile`, `cp`]],
+]
 const original = (globalThis.__oracleGapsOriginalFs ??= {
   readFileSync: fs.readFileSync,
   statSync: fs.statSync,
@@ -202,9 +210,13 @@ const spelledAbsolute = (path) =>
 // `.oracle-gaps` is an input like any other.
 // The mid-run test marker (`.oracle-gaps-midrun.txt`, one per package) is
 // the test harness's own file, so it is runner-owned too.
+// The runner's own files, which no test reads as an input: its copies, the
+// marker of a mid-run check, and Vitest's results cache (rewritten by every
+// run of Vitest, with the run's timings, so no run finds the same text).
 const isRunnerFile = (path) =>
   /\/\.oracle-gaps-\d+[-/]/.test(path) ||
-  path.endsWith(`/.oracle-gaps-midrun.txt`)
+  path.endsWith(`/.oracle-gaps-midrun.txt`) ||
+  /\/node_modules\/\.vite\/vitest\//.test(path)
 
 /**
  * A wrapper keeps every own property of the function it wraps (its name
@@ -295,18 +307,28 @@ export function watchReads(record) {
       for (const key of keys) record(key, true)
     }
   }
+  // A copy reads its source (the first path) and writes its destination (the
+  // second), which is marked once the copy has succeeded.
+  const copied = (source, destination, name) => {
+    watched(source, `read`, [], name)
+    return watched(destination, `write`, [], name)
+  }
   for (const [calls, kind] of [
     [reads, `read`],
     [stats, `stat`],
     [metadata, `statx`],
     [listings, `list`],
     [writes, `write`],
+    [copies, `copy`],
   ])
     for (const [owner, names] of calls)
       for (const name of names) {
         const call = owner[name]
         owner[name] = keepProperties(call, function (target, ...rest) {
-          const mark = watched(target, kind, rest, name)
+          const mark =
+            kind === `copy`
+              ? copied(target, rest[0], name)
+              : watched(target, kind, rest, name)
           if (mark === undefined) return call.call(this, target, ...rest)
           // The mark follows the write's success: a callback without an
           // error, a promise's resolution, or the sync return.

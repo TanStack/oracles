@@ -194,6 +194,9 @@
     "an edit to a file a test reads through a link and dot-dot",
     "an edit to a file a test reads in a worker with strict mode",
     "an unchanged check through the daemon while a config's plugin writes, stats and removes a scratch file",
-    "a check through the daemon of a config whose plugin object is frozen"
+    "a check through the daemon of a config whose plugin object is frozen",
+    "an unchanged check through the daemon while a test made the files it reads: a file its child process makes after the test checks for it",
+    "an unchanged check through the daemon while a test made the files it reads: a copy its child process reads, in a directory it removes",
+    "an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it"
   ]
 }

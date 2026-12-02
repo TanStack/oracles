@@ -1402,10 +1402,15 @@ afterAll(() => {
   // The child processes' reads after the copy's last own read or write.
   foldChildren()
   const readAt = Object.fromEntries(globalThis.__oracleGapsReads)
+  // The files the copy or its process tree wrote or copied (`own`): the run's
+  // own output, which no input of the run is (check.mjs, settleIn).
+  const own = [...wrote]
+    .filter((key) => key.startsWith(`fs:`))
+    .map((key) => key.slice(`fs:`.length))
   // A child process that lost a line of its log (child-writes.mjs) left the
   // marker, so the run's reads are not all here (CR-19).
   const childLost = existsSync(`${childLog}.lost`)
   appendClosingRow(
-    `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, childLost, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
+    `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, own, childLost, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
   )
 })

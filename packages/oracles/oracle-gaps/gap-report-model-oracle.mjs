@@ -1536,6 +1536,21 @@ const drawn = fc.record({
   scratchPlugin: fc.constantFrom(false, false, false, false, true),
   // Drawn last (CR-2): the config's plugin object is frozen, so the runner cannot wrap its hooks (`frozenPlugin`).
   frozenPlugin: fc.constantFrom(false, false, false, false, true),
+  // File b's own output (OWN_OUTPUT_READS): drawn last, so the draws above keep
+  // their values for every seed. Most histories run without it.
+  ownOutput: fc.constantFrom(
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `created`,
+    `copied`,
+    `listed`,
+  ),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -3995,6 +4010,7 @@ function resolveHistory(history) {
     slowStart: history.slowStart ?? false,
     shortWait: history.shortWait === true,
     childWrite: history.childWrite === true,
+    ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev
     // server's URL, so file b's raw-import check (rawImport) cannot read the
     // module there: such a history runs its file b in node (CR-8).
@@ -6886,6 +6902,48 @@ const childWriteRead = [
   `removeChild(childDir, { recursive: true, force: true })`,
   `if (childText !== 'written') throw new Error('the child process wrote another text')`,
 ]
+// File b's own output (`ownOutput`), made in the run and read by it, which
+// the run must not record as an input: `created` (the test checks for a file,
+// its child process makes it, and the test reads and removes it), `copied`
+// (the test copies a file into a new directory, its child process reads the
+// copy, and the test removes the directory), and `listed` (the test lists a
+// new directory, writes a file into it, and lists it again). Each is a
+// read of a path that the run itself changes before the check ends.
+const OWN_OUTPUT_READS = {
+  created: [
+    `import { execFileSync as ownRun } from 'node:child_process'`,
+    `import { mkdtempSync as ownMake, readFileSync as ownRead, rmSync as ownRemove, writeFileSync as ownWrite } from 'node:fs'`,
+    `import { tmpdir as ownTmp } from 'node:os'`,
+    `import { join as ownJoin } from 'node:path'`,
+    `const ownDirectory = ownMake(ownJoin(ownTmp(), 'gap-own-'))`,
+    `const ownFile = ownJoin(ownDirectory, 'made.txt')`,
+    `ownRun(process.execPath, ['-e', ${JSON.stringify(`const fs = require('node:fs'); let found = true; try { fs.readFileSync(process.argv[1]) } catch { found = false } if (!found) fs.writeFileSync(process.argv[1], 'made')`)}, ownFile])`,
+    `if (ownRead(ownFile, 'utf8') !== 'made') throw new Error('the child made another text')`,
+  ],
+  copied: [
+    `import { execFileSync as ownRun } from 'node:child_process'`,
+    `import { copyFileSync as ownCopy, mkdtempSync as ownMake, rmSync as ownRemove } from 'node:fs'`,
+    `import { tmpdir as ownTmp } from 'node:os'`,
+    `import { fileURLToPath as ownPath } from 'node:url'`,
+    `import { join as ownJoin } from 'node:path'`,
+    `const ownCopyDirectory = ownMake(ownJoin(ownTmp(), 'gap-copy-'))`,
+    `const ownCopied = ownJoin(ownCopyDirectory, 'strict.ts')`,
+    `ownCopy(ownPath(new URL('./strict.ts', import.meta.url)), ownCopied)`,
+    `const ownText = ownRun(process.execPath, ['-e', ${JSON.stringify(`process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8').slice(0, 12))`)}, ownCopied], { encoding: 'utf8' })`,
+    `if (ownText.length === 0) throw new Error('the child read no copy')`,
+    `ownRemove(ownCopyDirectory, { recursive: true, force: true })`,
+  ],
+  listed: [
+    `import { mkdtempSync as ownMake, readdirSync as ownList, rmSync as ownRemove, writeFileSync as ownWrite } from 'node:fs'`,
+    `import { tmpdir as ownTmp } from 'node:os'`,
+    `import { join as ownJoin } from 'node:path'`,
+    `const ownListDirectory = ownMake(ownJoin(ownTmp(), 'gap-list-'))`,
+    `if (ownList(ownListDirectory).length !== 0) throw new Error('the new directory held entries')`,
+    `ownWrite(ownJoin(ownListDirectory, 'report.json'), '{}')`,
+    `if (ownList(ownListDirectory).length !== 1) throw new Error('the directory did not hold the report')`,
+    `ownRemove(ownListDirectory, { recursive: true, force: true })`,
+  ],
+}
 /** The variables a check of `state` runs with: the gate's, under `env`. */
 const inputEnv = (plan, state) =>
   plan.inputRead === `env`
@@ -7046,6 +7104,9 @@ function oracleTestFile(plan, file) {
       ? inputReads[plan.inputRead]
       : []),
     ...(file === `b` && plan.childWrite ? childWriteRead : []),
+    ...(file === `b` && plan.ownOutput !== `none`
+      ? OWN_OUTPUT_READS[plan.ownOutput]
+      : []),
     ...stubs,
     // State that tests of this file share (the `w_shared` witness).
     `const shared = { value: 0 }`,

@@ -23,6 +23,15 @@
 // watches, a read from a child process that a test starts with an environment
 // that drops NODE_OPTIONS (#143), and a new file that changes how an unchanged
 // import resolves. A worker thread a test starts is covered (capture-setup.mjs).
+// Own output (law 9, round 13, 2026-12-02, pending the maintainer's acceptance
+// of this limit): a path that the run's own process tree created or copied,
+// which the run read as absent, is no input, and neither is a directory the
+// run made entries in (inputs.mjs, capture-setup.mjs, settleIn). A path the run
+// read present and then changed is an input that moved, so its run is not
+// stored. Limit: a later run that finds a leftover of an earlier run at such a
+// path reuses the stored run as if the path were absent or unlisted, so a test
+// whose outcome depends on that leftover is not hermetic, and not covered.
+// Vitest's own results cache is the runner's output (inputs.mjs isRunnerFile).
 // Node's own reads of the package.json files that a require consults (main,
 // type) are covered by a wrapper on Module._resolveFilename in the copy
 // (capture-setup.mjs). That is a private Node API, not a documented one: if a
@@ -1413,6 +1422,7 @@ export default async (env) => {
       rows,
       inputs: importsOf(file, modules, closing),
       readAt: closing.readAt,
+      own: closing.own,
       // A child process's log lost lines, so its reads are not all here
       // (child-writes.mjs): the run is not stored (CR-19).
       childLost: closing.childLost === true,
@@ -1446,6 +1456,7 @@ export default async (env) => {
       seconds,
       inputs: importsOf(file, modules, closing),
       readAt: closing.readAt,
+      own: closing.own,
       childLost: closing.childLost === true,
     }
   }
@@ -1816,6 +1827,7 @@ export default async (env) => {
               rows: own.map((row) => [row.key, row]),
               inputs: importsOf(item.file, [], closings.get(copies[i])),
               readAt: closings.get(copies[i])?.readAt,
+              own: closings.get(copies[i])?.own,
               childLost: closings.get(copies[i])?.childLost === true,
             }
           }),
@@ -1891,6 +1903,7 @@ export default async (env) => {
               .map((row) => [map(row.key), { ...row, key: map(row.key) }]),
             inputs: importsOf(item.file, modules, closings.get(copy)),
             readAt: closings.get(copy)?.readAt,
+            own: closings.get(copy)?.own,
             childLost: closings.get(copy)?.childLost === true,
           }
         }),
@@ -2286,10 +2299,35 @@ export default async (env) => {
     // A path that changed while the run ran is invalidated, and the run is
     // not stored (undefined); nor is a run with no known input. `label` names
     // the unit in the diagnostic line (`diag`) of a run that is not stored.
-    function settleIn(context, started, runPaths, runReadAt = {}, label) {
+    // `own` is the run's own output (capture-setup.mjs): a path its tree
+    // created or copied is no input when the run read it absent, and so is a
+    // directory it made entries in (law 9, own outputs are not inputs). A path
+    // present when read, which the run then changed, is still an input.
+    function settleIn(
+      context,
+      started,
+      given,
+      runReadAt = {},
+      label,
+      own = [],
+    ) {
       const index = indexOf.get(context)
       const served = servedBy(index)
       const loads = globalThis.__oracleGapsLoads[index]
+      const owned = (path) =>
+        own.some((root) => path === root || path.startsWith(`${root}/`))
+      const runPaths = given.filter((key) => {
+        const path = key.slice(key.indexOf(`:`) + 1)
+        const absent = (runReadAt[key] ?? started.get(key)) === `missing`
+        if (/^(fs|stat|statx|dir|dirs):/.test(key) && absent && owned(path))
+          return false
+        if (
+          /^(dir|dirs):/.test(key) &&
+          own.some((root) => root.startsWith(`${path}/`))
+        )
+          return false
+        return true
+      })
       let stable = runPaths.length > 0
       const moved = []
       // What the config's plugins have read so far, each with its hash from
@@ -2348,7 +2386,7 @@ export default async (env) => {
     // decision (M, 2026-11-23; I8, I12). A count or state cut is stored.
     // A unit is stored without the hashes of what its copy read (`readAt`),
     // which only its settling used: the stored inputs hold them.
-    const remember = (id, { readAt, ...unit }, inputs) => {
+    const remember = (id, { readAt, own, ...unit }, inputs) => {
       if (!inputs) return
       const entry = { inputs: sharedInputs(inputs), unit }
       hook?.stored(entry)
@@ -2404,6 +2442,7 @@ export default async (env) => {
               batch.units[k] && !batch.units[k].skipped
                 ? labelOf(file, spec, select)
                 : undefined,
+              batch.units[k]?.own,
             ),
       )
       return { ...batch, inputs }
@@ -2457,6 +2496,7 @@ export default async (env) => {
               keep && !result.skipped
                 ? labelOf(file, spec, runOptions.select)
                 : undefined,
+              result.own,
             )
         if (keep) remember(id, result, inputs)
       }

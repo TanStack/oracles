@@ -256,6 +256,9 @@ export const shards = {
     `fixed seed 20261105: a failing owner under its parent's config`,
     `random seed: a package whose parent directory has its config`,
     `determinism: constructed history: test.projects in a parent's config`,
+    `fixed seed 20261105: an unchanged check through the daemon while a test made the files it reads: a file its child process makes after the test checks for it`,
+    `random seed: an unchanged check through the daemon while a test made the files it reads: a file its child process makes after the test checks for it`,
+    `determinism: constructed history: an unchanged check through the daemon while a test made the files it reads: a file its child process makes after the test checks for it`,
   ],
   // 522 s in the measured run, about 221 s idle.
   'e2e-3': [
@@ -452,6 +455,9 @@ export const shards = {
     `fixed seed 20261105: a flaky owner's loop calls under the call budget`,
     `random seed: a flaky owner's loop calls under the call budget`,
     `determinism: constructed history: a flaky owner's loop calls under the call budget`,
+    `fixed seed 20261105: an unchanged check through the daemon while a test made the files it reads: a copy its child process reads, in a directory it removes`,
+    `random seed: an unchanged check through the daemon while a test made the files it reads: a copy its child process reads, in a directory it removes`,
+    `determinism: constructed history: an unchanged check through the daemon while a test made the files it reads: a copy its child process reads, in a directory it removes`,
   ],
   // 522 s in the measured run, about 221 s idle.
   'e2e-5': [
@@ -764,6 +770,9 @@ export const shards = {
     `random seed: an unregistered soft verdict before a later calibration spin survives the cut`,
     `determinism: constructed history: a verdict after a clocked count cut's budget throw does not kill`,
     `determinism: constructed history: an unregistered soft verdict before a later calibration spin survives the cut`,
+    `fixed seed 20261105: an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it`,
+    `random seed: an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it`,
+    `determinism: constructed history: an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it`,
   ],
 }
 

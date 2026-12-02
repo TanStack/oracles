@@ -546,6 +546,16 @@
  * than the seed and the gate's, a new file that changes how an
  * unchanged import resolves, a change to the Vite config or the installed
  * packages, or checks at once other than the two that start the daemon.
+ * Own output (law 9, round 13, 2026-12-02; the maintainer has not yet accepted
+ * this limit): a file a run's own process tree creates or copies, which the run
+ * reads as absent, and a directory the run makes entries in, are the run's own
+ * output, no input of it (the constructed histories `ownOutput`: a test whose
+ * child makes the file it checks for, a copy its child reads, a listing before a
+ * write). A file the run reads present and then changes is an input that moved,
+ * so its run is not stored (a file the test rewrites with different content each
+ * run). The limit: a later run that finds a leftover of an earlier run at such a
+ * path reuses the stored run as if the path were absent or unlisted, so a test
+ * whose outcome depends on its own leftover is not hermetic, and is not covered.
  * The harness keeps every global a copy defines configurable, by wrapping
  * `Object.defineProperty`, `Object.defineProperties`, and
  * `Reflect.defineProperty`, so that each copy in the shared realm starts
@@ -553,6 +563,7 @@
  * descriptor or the identity of those functions can behave differently
  * under the report, which law 3's capture clause does not cover
  * (maintainer decision, 2026-11-08; such a test belongs outside the
+ * owns-declaring files). The daemon count after a stop is read from the process list. Two
  * owns-declaring files). The daemon count after a stop is read from the process list. Two
  * daemon defects have no observation here: a stale lock removed without
  * the atomic claim (two daemons serve until the loser sees its lock taken,
@@ -3413,6 +3424,13 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       if (plan.childWrite)
         states.add(
           `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+        )
+      // File b made the files it reads during its run (`ownOutput`): the
+      // unchanged recheck reused b's runs, although each read was of the run's
+      // own output (check.mjs, settleIn; the own-output rule of law 9).
+      if (plan.ownOutput !== `none`)
+        states.add(
+          `an unchanged check through the daemon computed nothing while a test made the files it reads`,
         )
       // File a's test wrote to the process's streams, so its copy appended to
       // the run's own test-output.log, which the run creates (capture-setup.mjs,
@@ -8864,6 +8882,7 @@ const required = [
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
   `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+  `an unchanged check through the daemon computed nothing while a test made the files it reads`,
   `an unchanged check through the daemon computed nothing while a test wrote to the console`,
 ]
 // The faults the CLI analyzes anyway: a package's TypeScript is no input.
@@ -9046,6 +9065,7 @@ const separate = [
   // Each has its own constructed history (#179; own writes of the test's
   // process tree).
   `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+  `an unchanged check through the daemon computed nothing while a test made the files it reads`,
   // Its own constructed history (a test that writes to the console).
   `an unchanged check through the daemon computed nothing while a test wrote to the console`,
 ]
@@ -9213,6 +9233,7 @@ const withDeclaration = (constructed) =>
       midrunGate: false,
       scratchPlugin: false,
       frozenPlugin: false,
+      ownOutput: `none`,
       ...item.build({
         ...generated,
         // The end-to-end dimensions a generated base may draw: a construction
@@ -9233,6 +9254,7 @@ const withDeclaration = (constructed) =>
         // not name it cannot reach a state of reuse: it runs with a plugin
         // that can be wrapped. The CR-2 history names it itself.
         frozenPlugin: false,
+        ownOutput: `none`,
         declaration: index % 2 === 0 ? `wrapper` : `oracleProperty`,
         ownerless: false,
         owners: [`a`, ...generated.owners.slice(1)],
@@ -9637,6 +9659,7 @@ oracleProperty({
             steps: null,
             scratchPlugin: false,
             frozenPlugin: false,
+            ownOutput: `none`,
             dataOwners: ['b', 'a'],
             exportOwners: ['b', 'b', 'b', 'b', 'a', 'none'],
             importer: 'a',
@@ -9687,6 +9710,7 @@ oracleProperty({
           midrunGate: false,
           scratchPlugin: false,
           frozenPlugin: false,
+          ownOutput: `none`,
           failingLaw: `none`,
           failingLawAt: `end`,
           failingLawCalls: `none`,
@@ -9931,6 +9955,7 @@ oracleProperty({
           midrunGate: false,
           scratchPlugin: false,
           frozenPlugin: false,
+          ownOutput: `none`,
         },
       },
       {
@@ -10119,6 +10144,7 @@ oracleProperty({
           midrunGate: false,
           scratchPlugin: false,
           frozenPlugin: false,
+          ownOutput: `none`,
         },
       },
       {
@@ -10339,6 +10365,7 @@ oracleProperty({
           midrunGate: false,
           scratchPlugin: false,
           frozenPlugin: false,
+          ownOutput: `none`,
         },
       },
     ],
@@ -16333,11 +16360,72 @@ oracleProperty({
           laterSteps: NO_LATER_STEPS,
           steps: [`recheck`],
           frozenPlugin: true,
+          ownOutput: `none`,
           configPlace: `discovered`,
           configFile: `vite.config.mjs`,
           config: `object`,
         }),
       },
+      ...[
+        // The three shapes of a test's own output (ownOutput, the model): the
+        // test reads a file its child process makes, a copy its child reads, or
+        // a directory it writes into. Each unchanged recheck must reuse every run
+        // (law 9, own outputs are not inputs; check.mjs settleIn).
+        [
+          `created`,
+          `a file its child process makes after the test checks for it`,
+        ],
+        [`copied`, `a copy its child process reads, in a directory it removes`],
+        [`listed`, `a directory it lists before it writes a file into it`],
+      ].map(([ownOutput, shape]) => ({
+        name: `an unchanged check through the daemon while a test made the files it reads: ${shape}`,
+        enters: [
+          `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          laterSteps: NO_LATER_STEPS,
+          steps: [`recheck`],
+          childWrite: false,
+          ownOutput,
+          configPlace: `discovered`,
+          configFile: `vite.config.mjs`,
+          config: `object`,
+        }),
+      })),
     ]),
   },
   resolve: resolveHistory,
