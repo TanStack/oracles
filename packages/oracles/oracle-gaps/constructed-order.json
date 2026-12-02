@@ -141,6 +141,11 @@
     "an edit to a file a test reads inside a worker thread",
     "an edit to the package.json main that a test requires",
     "an edit to the package.json type that a test requires",
-    "an edit to a gate that a test reads, during a check through the daemon"
+    "an edit to a gate that a test reads, during a check through the daemon",
+    "an edit to a file a test reads inside a worker started by a worker",
+    "an edit to a file a test tries to create exclusively, then reads",
+    "an edit to a file a test opens for update, then reads",
+    "an edit to a file that a child process reads when its own log fails",
+    "an edit to a file a test reads through a link and dot-dot"
   ]
 }

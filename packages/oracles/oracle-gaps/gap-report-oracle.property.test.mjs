@@ -7602,6 +7602,11 @@ const inputKinds = [
   `threadRead`,
   `requireMain`,
   `requireType`,
+  `wxExisting`,
+  `rplus`,
+  `threadNested`,
+  `childLost`,
+  `linkDotDot`,
 ]
 // Law 9's states that a constructed history of their own reaches, not the
 // edit sequence: the mid-run edit, and an edit to data a test reads through
@@ -8268,7 +8273,10 @@ const witnessEditSequence = (witness) => (generated) => ({
   steps: witnessSteps,
 })
 
-const gateKindHistory = ([name, inputRead, keepStamp]) => ({
+// `reuses` is false for a kind whose run the copy must not store (a child whose
+// log lost lines, CR-19): its check after the edit is no unchanged reuse, so the
+// history stops after the edit, and enters no unchanged-reuse state.
+const gateKindHistory = ([name, inputRead, keepStamp, reuses = true]) => ({
   name,
   enters: [
     ...(inputRead === `pluginWrite`
@@ -8279,7 +8287,9 @@ const gateKindHistory = ([name, inputRead, keepStamp]) => ({
           `edit inputGate changed the cold result`,
           `an edit to the ${inputRead} gate input changed the cold result`,
         ]),
-    `an unchanged check through the daemon computed nothing`,
+    ...(reuses
+      ? [`an unchanged check through the daemon computed nothing`]
+      : []),
     ...(keepStamp
       ? [
           `an edit that kept a file's size and modification time changed the cold result`,
@@ -8322,7 +8332,7 @@ const gateKindHistory = ([name, inputRead, keepStamp]) => ({
     keepStamp,
     laterSteps: NO_LATER_STEPS,
     inputSteps: NO_INPUT_STEPS,
-    steps: [`inputGate`, `recheck`],
+    steps: reuses ? [`inputGate`, `recheck`] : [`inputGate`],
   }),
 })
 
@@ -12494,6 +12504,44 @@ oracleProperty({
           childEnvironment: `node`,
         }),
       },
+      // Appended after the last recorded constructed history (the order
+      // canary): the four gate kinds of the CodeRabbit repairs (CR-12, CR-19,
+      // CR-21, CR-25).
+      // A worker that a worker starts reads the file: the nested worker has
+      // the preload too (CR-25).
+      gateKindHistory([
+        `an edit to a file a test reads inside a worker started by a worker`,
+        `threadNested`,
+        false,
+      ]),
+      // A failed exclusive create of the file, and then its read: the failed
+      // write makes nothing the tree's own (CR-12).
+      gateKindHistory([
+        `an edit to a file a test tries to create exclusively, then reads`,
+        `wxExisting`,
+        false,
+      ]),
+      // A write with flag r+ and no bytes, then the read: the write keeps the
+      // file's text, so the text is an input (CR-21).
+      gateKindHistory([
+        `an edit to a file a test opens for update, then reads`,
+        `rplus`,
+        false,
+      ]),
+      // A child process whose write log cannot be opened: it keeps its
+      // result, and the verdict follows the file it read (CR-19).
+      gateKindHistory([
+        `an edit to a file that a child process reads when its own log fails`,
+        `childLost`,
+        false,
+        false,
+      ]),
+      // A path through a symbolic link and `..` (CR-22).
+      gateKindHistory([
+        `an edit to a file a test reads through a link and dot-dot`,
+        `linkDotDot`,
+        false,
+      ]),
     ]),
   },
   resolve: resolveHistory,

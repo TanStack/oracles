@@ -1257,6 +1257,11 @@ const drawn = fc.record({
     `threadRead`,
     `requireMain`,
     `requireType`,
+    `wxExisting`,
+    `rplus`,
+    `threadNested`,
+    `childLost`,
+    `linkDotDot`,
   ),
   // Each write of a gate file keeps its size (`open` and `shut` have one
   // length) and gets back one fixed modification time, as `cp -p`, `rsync
@@ -5851,6 +5856,9 @@ const dataReads = {
   ],
 }
 
+// The code of the worker that a worker starts for `threadNested` (CR-25).
+const NESTED_INNER = `const fs = require('node:fs'); const { parentPort, workerData } = require('node:worker_threads'); parentPort.postMessage(JSON.parse(fs.readFileSync(workerData, 'utf8')).gate === 'open')`
+const NESTED_OUTER = `const { Worker } = require('node:worker_threads'); const { parentPort, workerData } = require('node:worker_threads'); const inner = new Worker(${JSON.stringify(NESTED_INNER)}, { eval: true, workerData }); inner.once('message', (open) => parentPort.postMessage(open === true)); inner.once('error', (error) => { throw error })`
 // The gate input of file b's verdicts (`inputRead`): the variable that
 // `env` reads, and the file each other kind reads. A gate file holds
 // `open` or `shut`, two words of one length, so an edit keeps its size.
@@ -5896,6 +5904,11 @@ const gateFiles = {
   threadRead: `tests/gate.json`,
   requireMain: `tests/sub/package.json`,
   requireType: `tests/sub/package.json`,
+  wxExisting: `tests/gate.json`,
+  rplus: `tests/gate.json`,
+  threadNested: `tests/gate.json`,
+  childLost: `tests/gate.json`,
+  linkDotDot: `tests/a/gate.json`,
 }
 /** Whether the gate input is one that the config's own plugin reads. */
 const pluginGated = (history) =>
@@ -6008,6 +6021,40 @@ const inputReads = {
   requireType: [
     `import { createRequire as requireFrom } from 'node:module'`,
     `const readInput = async () => { const req = requireFrom(import.meta.url); const path = req.resolve('./sub'); delete req.cache[path]; return { open: req(path).open === true } }`,
+  ],
+  // A failed exclusive create of the existing gate file (CR-12): the write
+  // throws EEXIST, the test catches it, and then reads the file.
+  wxExisting: [
+    `import { writeFileSync as writeGate, readFileSync as readGate } from 'node:fs'`,
+    `const readInput = async () => { const url = new URL('./gate.json', import.meta.url); try { writeGate(url, '', { flag: 'wx' }) } catch { /* the file exists */ } return { open: JSON.parse(readGate(url, 'utf8')).gate === 'open' } }`,
+  ],
+  // An open for update without truncation writes no bytes here, and keeps
+  // the file's text, which the test then reads (CR-21).
+  rplus: [
+    `import { writeFileSync as writeGate, readFileSync as readGate } from 'node:fs'`,
+    `const readInput = async () => { const url = new URL('./gate.json', import.meta.url); writeGate(url, '', { flag: 'r+' }); return { open: JSON.parse(readGate(url, 'utf8')).gate === 'open' } }`,
+  ],
+  // A worker that starts a worker, which reads the gate (CR-25).
+  threadNested: [
+    `import { Worker as GateWorker } from 'node:worker_threads'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = () => new Promise((resolve, reject) => { const outer = new GateWorker(${JSON.stringify(NESTED_OUTER)}, { eval: true, workerData: gatePath(new URL('./gate.json', import.meta.url)) }); outer.once('message', (open) => resolve({ open: open === true })); outer.once('error', reject) })`,
+  ],
+  // A child whose own write-log cannot be opened (a directory at its path):
+  // the child keeps its result, and the gate it read decides the verdict (CR-19).
+  childLost: [
+    `import { execFileSync as runGateChild } from 'node:child_process'`,
+    `import { mkdirSync as makeLogDir, rmSync as removeLog } from 'node:fs'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = async () => { const log = process.env.ORACLE_GAPS_CHILD_WRITES; if (log) { removeLog(log, { force: true }); makeLogDir(log) } return { open: JSON.parse(runGateChild(process.execPath, ['-e', "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))", gatePath(new URL('./gate.json', import.meta.url))], { encoding: 'utf8' })).gate === 'open' } }`,
+  ],
+  // A path spelled through a symbolic link and `..` (CR-22): the kernel opens
+  // a/gate.json, while a lexical reading of the same spelling names gate.json.
+  // The path is a string, because a URL's `..` is resolved before the call.
+  linkDotDot: [
+    `import { readFileSync as readGate } from 'node:fs'`,
+    `import { fileURLToPath as linkPath } from 'node:url'`,
+    `const readInput = async () => ({ open: JSON.parse(readGate(linkPath(new URL('.', import.meta.url)) + 'link/../gate.json', 'utf8')).gate === 'open' })`,
   ],
   threadRead: [
     `import { Worker as GateWorker } from 'node:worker_threads'`,
@@ -7012,6 +7059,11 @@ function fixtureFiles(plan, state = initialState(plan)) {
       : {}),
     ...(plan.inputRead === `requireType`
       ? { 'tests/sub/index.js': `module.exports = { open: true }\n` }
+      : {}),
+    // The link, and the directory it names, are fixture state, so the run
+    // only reads through them (CR-22).
+    ...(plan.inputRead === `linkDotDot`
+      ? { 'tests/a/b/keep.txt': `kept\n`, 'tests/link': { link: 'a/b' } }
       : {}),
     ...(gateFiles[plan.inputRead] === undefined
       ? {}
