@@ -156,6 +156,12 @@ describe(`the workflow's shard matrices`, () => {
     expect(workflowErrors(workflow)).toEqual([])
   })
 
+  test(`a checkout with CRLF line ends reads the same jobs`, () => {
+    // Windows checks pr.yml out with CRLF: its jobs must still split apart.
+    const crlf = workflow.replaceAll(`\r\n`, `\n`).replaceAll(`\n`, `\r\n`)
+    expect(workflowErrors(crlf)).toEqual([])
+  })
+
   test(`a matrix that misses shards, or a name that miscounts it, is an error`, () => {
     const jobOf = (matrix: string, count: number) =>
       [

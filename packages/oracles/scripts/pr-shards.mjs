@@ -891,7 +891,9 @@ function listed({ args }) {
  * fails when its job asks for the pattern. A job name that counts its jobs
  * (`${{ matrix.shard }}/<n>`) must give the matrix's length.
  */
-export function workflowErrors(workflow) {
+export function workflowErrors(text) {
+  // A Windows checkout ends the workflow's lines with CRLF.
+  const workflow = text.replaceAll(`\r\n`, `\n`)
   const errors = []
   for (const job of workflow.split(/\n(?= {2}[\w-]+:\n)/)) {
     const id = job.match(/^ {2}([\w-]+):$/m)?.[1]
