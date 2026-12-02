@@ -1304,6 +1304,19 @@ const drawn = fc.record({
   // takes it, and only where it reads no gate input or data, whose paths
   // take that form in the file's own text.
   childEnvironment: fc.constantFrom(`node`, `node`, `node`, `client`),
+  // Whether a mid-run edit (`midrun`, by file a's test) lands on the gate file
+  // that file b's verdict reads, not on the helper (`midrunTarget`, drawn
+  // earlier). Drawn last, so every field above draws as before.
+  midrunGate: fc.constantFrom(
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -6352,7 +6365,7 @@ function oracleTestFile(plan, file) {
       `test('fixed seed 999', () => {})`,
     )
   // The mid-run edit: the first run of this test after the driver marks an
-  // edit pending (`midrun.txt`, `pending:<value>`) rewrites file b's
+  // edit pending (`.oracle-gaps-midrun.txt`, `pending:<value>`) rewrites file b's
   // helper, or the data file, with that value and marks the edit done, so
   // every later run of it, in this check or another, changes nothing. It
   // calls nothing of the source under test, so no mutant reaches it. In
@@ -6367,23 +6380,26 @@ function oracleTestFile(plan, file) {
       ...(file === `a`
         ? [`  void strictAtLoad`]
         : [
-            `  if (!(${plan.midrunTarget === `data` ? `(await readData()).open` : `strict`})) throw new Error('${MIDRUN_EDITORS[plan.midrunTarget].message}')`,
+            `  if (!(${plan.midrunTarget === `data` ? `(await readData()).open` : plan.midrunTarget === `gate` ? `(await readInput()).open` : `strict`})) throw new Error('${MIDRUN_EDITORS[plan.midrunTarget].message}')`,
           ]),
-      // The marker sits in the run's own session directory, beside the
-      // runner's harness (the worker's first setup file), which is no input
-      // of a run by design (check.mjs, ownHarness). So the marker's own edit
-      // does not decide whether the run is stored: only the helper's or the
-      // data's text does. A run with no harness, or no marker, edits nothing.
+      // The marker sits in the package, beside the daemon's session directory
+      // (the worker's first setup file is there), and it is runner-owned
+      // (inputs.mjs isRunnerFile), so the marker's own edit does not decide
+      // whether the run is stored: only the helper's or the data's text does.
+      // A run with no harness, or no marker, edits nothing.
       `  const harness = (globalThis as { __vitest_worker__?: { config?: { setupFiles?: Array<string> } } }).__vitest_worker__?.config?.setupFiles?.[0]`,
       `  if (!harness) return`,
-      `  const marker = markerPath(markerDir(harness), 'midrun.txt')`,
+      `  const marker = markerPath(markerDir(markerDir(harness)), '.oracle-gaps-midrun.txt')`,
       `  let text = ''`,
       `  try { text = readMarker(marker, 'utf8') } catch { return }`,
       `  if (!text.startsWith('pending:')) return`,
       `  const value = text.slice('pending:'.length).trim()`,
       plan.midrunTarget === `data`
         ? `  writeEdit(new URL('./data.json', import.meta.url), \`{"open":\${value}}\\n\`)`
-        : `  writeEdit(new URL('./strict.ts', import.meta.url), \`export const strict = \${value}\\n\`)`,
+        : plan.midrunTarget === `gate`
+          ? // The gate file, as the gate kind writes it, open or shut.
+            `  writeEdit(new URL('./gate.json', import.meta.url), value === 'true' ? ${JSON.stringify(gateTextFor(plan.inputRead, true))} : ${JSON.stringify(gateTextFor(plan.inputRead, false))})`
+          : `  writeEdit(new URL('./strict.ts', import.meta.url), \`export const strict = \${value}\\n\`)`,
       `  writeEdit(marker, 'done\\n')`,
       `})`,
     )
@@ -6581,13 +6597,21 @@ const MIDRUN_EDITORS = {
     test: `edits the data during the check`,
     message: `the data this run read is closed`,
   },
+  gate: {
+    test: `edits the gate during the check`,
+    message: `the gate this run read is shut`,
+  },
 }
 
 /** What a mid-run edit changes: the data file only when file b reads one. */
 const midrunTargetOf = (history) =>
-  history.midrunTarget === `data` && (history.fsRead ?? `none`) !== `none`
-    ? `data`
-    : `helper`
+  // A gate file that the history's gate kind reads (`midrunGate`, a build-only
+  // flag: the drawn `midrunTarget` keeps its values, so main's draws stay).
+  history.midrunGate === true && gateFiles[history.inputRead] !== undefined
+    ? `gate`
+    : history.midrunTarget === `data` && (history.fsRead ?? `none`) !== `none`
+      ? `data`
+      : `helper`
 
 // Law 9's fixture state: the history, and what the edits outside it set.
 const initialState = (plan) => ({
@@ -7149,8 +7173,8 @@ function fixtureFiles(plan, state = initialState(plan)) {
       `// the plugin's file was edited to ${state.inputOpen ? `open` : `shut`}\n`
   // Each mid-run edit changes file a's own text too (a count of them), so
   // the daemon runs file a's tests again in the check the edit lands in,
-  // instead of reusing their evidence: the marker sits in the daemon's
-  // session directory, which is no input of a run.
+  // instead of reusing their evidence. The marker is runner-owned, so no run
+  // takes it as an input.
   if (plan.midrun)
     files[`tests/${plan.midrunBy}.test.ts`] +=
       `// mid-run edits: ${state.midruns}\n`
@@ -7324,9 +7348,11 @@ function applyEdit(state, edit) {
   // A mid-run edit leaves file b's helper as the helper edit does.
   if (edit === `helper`) return { ...state, strict: !state.strict }
   if (edit === `midrun`)
-    return midrunTargetOf(state.history) === `data`
-      ? { ...state, dataOpen: !state.dataOpen, midruns: state.midruns + 1 }
-      : { ...state, strict: !state.strict, midruns: state.midruns + 1 }
+    return midrunTargetOf(state.history) === `gate`
+      ? { ...state, inputOpen: !state.inputOpen, midruns: state.midruns + 1 }
+      : midrunTargetOf(state.history) === `data`
+        ? { ...state, dataOpen: !state.dataOpen, midruns: state.midruns + 1 }
+        : { ...state, strict: !state.strict, midruns: state.midruns + 1 }
   if (edit === `lazy`) return { ...state, lazyOpen: !state.lazyOpen }
   if (edit === `fsData`) return { ...state, dataOpen: !state.dataOpen }
   if (edit === `inputGate`) return { ...state, inputOpen: !state.inputOpen }
@@ -7584,6 +7610,8 @@ function readSummary(summary) {
 
 export {
   drawn,
+  gateFiles,
+  gateTextFor,
   NO_STOPS,
   NO_LATER_STEPS,
   NO_FAULTS,

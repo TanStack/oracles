@@ -200,7 +200,11 @@ const spelledAbsolute = (path) =>
 // holds this file) and the copies of test files
 // (`.oracle-gaps-<pid>-<n>-<name>`). A user's path that only contains
 // `.oracle-gaps` is an input like any other.
-const isRunnerFile = (path) => /\/\.oracle-gaps-\d+[-/]/.test(path)
+// The mid-run test marker (`.oracle-gaps-midrun.txt`, one per package) is
+// the test harness's own file, so it is runner-owned too.
+const isRunnerFile = (path) =>
+  /\/\.oracle-gaps-\d+[-/]/.test(path) ||
+  path.endsWith(`/.oracle-gaps-midrun.txt`)
 
 /**
  * A wrapper keeps every own property of the function it wraps (its name

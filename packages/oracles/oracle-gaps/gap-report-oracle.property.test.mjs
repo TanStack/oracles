@@ -699,6 +699,8 @@ import {
   sourceArgument,
   outsideRepository,
   ENV_PREFIX,
+  gateFiles,
+  gateTextFor,
   MUTANT_LIMIT_MS,
   HEARTBEAT_MS,
   FULL_LIMIT_MS,
@@ -3565,22 +3567,34 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       // root, the tests' files live where `tests` links to).
       const target = fixturePathOf(
         plan,
-        plan.midrunTarget === `data` ? `tests/data.json` : `tests/strict.ts`,
+        plan.midrunTarget === `data`
+          ? `tests/data.json`
+          : plan.midrunTarget === `gate`
+            ? gateFiles[plan.inputRead]
+            : `tests/strict.ts`,
       )
       const after = files[target]
-      const value = after.includes(`true`)
-      // The marker goes in the running daemon's session directory, where
-      // the test finds it beside the runner's harness. With no daemon
-      // running (a step before killed it), no edit lands.
-      const [daemonPid] = daemonsOf(dir)
-      const marker =
-        daemonPid && join(dir, `.oracle-gaps-${daemonPid}`, `midrun.txt`)
-      if (marker && existsSync(dirname(marker)))
-        writeFileSync(marker, `pending:${value}\n`)
+      const value =
+        plan.midrunTarget === `gate`
+          ? after === gateTextFor(plan.inputRead, true)
+          : after.includes(`true`)
       const before = {
         ...files,
-        [target]: after.replace(String(value), String(!value)),
+        [target]:
+          plan.midrunTarget === `gate`
+            ? gateTextFor(plan.inputRead, !value)
+            : after.replace(String(value), String(!value)),
       }
+      // The marker sits in the package, not in the daemon's session directory:
+      // the check that the edit overlaps restarts the daemon (file b's text
+      // counts its mid-run edits, which the session reads), and a restart
+      // removes the session directory. The name is one for the package, since
+      // the restarted daemon has another process id. It is runner-owned
+      // (inputs.mjs isRunnerFile), so no run takes it as an input. With no
+      // daemon running (a step before killed it), no edit lands.
+      const [daemonPid] = daemonsOf(dir)
+      const marker = daemonPid && join(dir, `.oracle-gaps-midrun.txt`)
+      if (marker) writeFileSync(marker, `pending:${value}\n`)
       const during = runCli(dir, before, { ...how, daemon: true })
       const landed =
         marker &&
@@ -3600,7 +3614,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       // a run under it would let the marker's edit, and not the helper's or
       // the data's, decide whether a run is stored.
       markerStored ||= storedInputs(dir).some((path) =>
-        path.endsWith(`/midrun.txt`),
+        path.endsWith(`/.oracle-gaps-midrun.txt`),
       )
       midrunChecks = { during, before: runCli(dir, before, how), landed }
       // The check the edit overlapped, through the daemon, and the cold run of
@@ -7601,6 +7615,7 @@ const ownedIncrementalStates = [
   `an unchanged check through the daemon computed nothing while a test read a source through fs`,
   `a capture row read while the worker wrote it`,
   `a run edited the data it had read, during a check through the daemon`,
+  `a run edited the gate it had read, during a check through the daemon`,
   `edit fsData changed the cold result`,
   `an edit to data read through sync changed the cold result`,
   `an edit to data read through promise changed the cold result`,
@@ -8544,6 +8559,7 @@ oracleProperty({
           inputSteps: NO_INPUT_STEPS,
           childWrite: false,
           childEnvironment: `node`,
+          midrunGate: false,
           failingLaw: `none`,
           failingLawAt: `end`,
           failingLawCalls: `none`,
@@ -8767,6 +8783,7 @@ oracleProperty({
           inputSteps: NO_INPUT_STEPS,
           childWrite: false,
           childEnvironment: `node`,
+          midrunGate: false,
         },
       },
       {
@@ -8939,6 +8956,7 @@ oracleProperty({
           inputSteps: NO_INPUT_STEPS,
           childWrite: false,
           childEnvironment: `node`,
+          midrunGate: false,
         },
       },
       {
@@ -9138,6 +9156,7 @@ oracleProperty({
           inputSteps: NO_INPUT_STEPS,
           childWrite: false,
           childEnvironment: `node`,
+          midrunGate: false,
         },
       },
     ],
@@ -9975,6 +9994,7 @@ oracleProperty({
           steps: [`midrun`],
           midrunBy: `b`,
           midrunTarget: `helper`,
+          midrunGate: false,
           fsRead: `none`,
           lazyGate: false,
         }),
@@ -10030,6 +10050,7 @@ oracleProperty({
           steps: [`midrun`],
           midrunBy: `b`,
           midrunTarget: `data`,
+          midrunGate: false,
           fsRead: `sync`,
           lazyGate: false,
         }),
@@ -12302,6 +12323,7 @@ oracleProperty({
           // In an environment that transforms file b for the client, as a
           // jsdom environment does (`childEnvironment`).
           childEnvironment: `client`,
+          midrunGate: false,
         }),
       },
       ...[
@@ -12385,6 +12407,7 @@ oracleProperty({
           steps: [`recheck`],
           childWrite: false,
           childEnvironment: `node`,
+          midrunGate: false,
           consoleOutput: true,
         }),
       },
@@ -12411,6 +12434,66 @@ oracleProperty({
         `requireType`,
         false,
       ]),
+      {
+        // File b's test edits the gate that its own verdict reads, during a
+        // check through the daemon (`midrunGate`, I12 for the gate kinds). A run
+        // that read the old text and settled after the edit is not stored, so
+        // the check that follows equals a cold run of the state after the edit.
+        name: `an edit to a gate that a test reads, during a check through the daemon`,
+        enters: [
+          `an edit landed during a check through the daemon`,
+          `edit midrun changed the cold result`,
+          `a run edited the gate it had read, during a check through the daemon`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 0 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          cliPath: `plain`,
+          concurrentStart: false,
+          lazyGate: false,
+          fsRead: `none`,
+          prePlugin: false,
+          inputRead: `stat`,
+          keepStamp: false,
+          laterSteps: NO_LATER_STEPS,
+          inputSteps: NO_INPUT_STEPS,
+          steps: [`midrun`],
+          midrunBy: `b`,
+          midrunGate: true,
+          contexts: 1,
+          budget: `two`,
+          // The driver finds the daemon's session directory beside the package, so
+          // the package is not a sibling of the check's directory here.
+          siblingDir: false,
+          childWrite: false,
+          childEnvironment: `node`,
+        }),
+      },
     ]),
   },
   resolve: resolveHistory,
