@@ -143,3 +143,22 @@ rewrite.
 This is a targeted `--only` run, not a full generated inventory or a readiness
 claim. Performance work and the slow compatibility replay remain assigned to
 the other agent. No speedup or copying-cost law is included here.
+
+## Initial PR integration
+
+The [initial PR record](initial-pr-review.json) identifies the tested code commit
+after integration with the latest main. All 1,298 baseline tests in the 12
+selected oracle files pass, and all 26 selected authored regressions are killed.
+The additional controls exercise gap diagnostics and refusal exit status so
+every oracle file in the focused config participates. The run remains partial.
+
+The options oracle follows main's merged defaults, retired-option flags and
+resolved Git revision object. A controlled Git response keeps generated
+settings within the existing two-second budget. A real Git receiving probe
+confirms revision resolution and repeated sources. This changes test setup,
+not production behavior, and keeps all seeds, runs and constructed cases.
+
+The first integrated run exposed stale expectations. A real-Git-per-history
+fixture then exceeded that campaign budget. Those provisional attempts are
+retained as failures, not combined with the final passing run. Subprocess
+mutation transport, full compatibility and performance work remain follow-ups.

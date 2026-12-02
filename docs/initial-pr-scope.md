@@ -1,6 +1,6 @@
 # Initial workflow-evaluation PR
 
-The candidate PR contains the small reusable evaluation workflow and the
+The initial draft PR contains the small reusable evaluation workflow and the
 approved CLI changes. It does not introduce an agent-process runner.
 
 - **Evaluation workflow:** project brief, trial/round/review templates, scenario
@@ -41,9 +41,18 @@ and implementation-choice questions, synchronous loop timeouts and unowned
 runner code. The [gap-closure record](../packages/oracles/docs/decisions/gap-closure.md)
 supersedes the earlier inventories and retains the remaining keys. Their
 presence does not show a parser failure, and the parser controls do not close
-them. The current review is a self-review over uncommitted bytes, not an
-independent review of a final commit.
+them. The initial integration record identifies the tested code commit and all 26
+selected regression controls. An independent final-head review remains open.
+The [integration record](../packages/oracles/docs/decisions/initial-pr-review.json)
+also records all 1,298 passing baseline tests across the 12 selected oracle files.
 
 Before merging: resolve the coverage findings under the repository rules,
 review the complete proposed diff at its final commit, add the release note,
-and run the required PR checks. Publishing or merging has not been requested.
+and run the required PR checks. The initial PR is for review. Merging has not been requested.
+
+## Follow-ups after the initial PR
+
+Subprocess mutation transport and new performance work remain separate. The
+initial PR preserves the merged runtime and evidence-store changes from main.
+It does not add the proposed copying-cost law or apply its candidate speedup.
+Known gaps remain recorded; opening this draft does not close them.
