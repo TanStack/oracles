@@ -6744,7 +6744,12 @@ const gateFiles = {
   rplus: `tests/gate.json`,
   threadNested: `tests/gate.json`,
   childLost: `tests/gate.json`,
-  linkDotDot: `tests/a/gate.json`,
+  // The file the read of `link/../gate.json` opens. A kernel resolves `..` after
+  // a symbolic link (POSIX: a/gate.json, CR-22). win32 resolves `..` lexically
+  // before the link is followed, so the same spelling opens tests/gate.json
+  // (CI's Windows ENOENT on tests\gate.json, 5db6b8ed fixed seed 20261105).
+  linkDotDot:
+    process.platform === `win32` ? `tests/gate.json` : `tests/a/gate.json`,
   threadStrict: `tests/gate.json`,
 }
 /** Whether the gate input is one that the config's own plugin reads. */
