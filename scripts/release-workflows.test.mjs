@@ -70,6 +70,12 @@ test('only guarded publication jobs enter the release queue', () => {
   }
 })
 
+test('version PR maintenance precedes validation without suppressing checks after failure', () => {
+  assert.equal(version.jobs.version.needs, undefined)
+  assert.equal(version.jobs.checks.needs, 'version')
+  assert.equal(version.jobs.checks.if, '${{ !cancelled() }}')
+})
+
 test('main pushes only maintain the version PR and releases use the merge commit', () => {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   assert.equal(manifest.scripts['changeset:publish'], 'changeset publish')
