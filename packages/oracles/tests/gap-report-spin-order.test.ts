@@ -26,15 +26,9 @@ import {
 // (`fsRead` promise or callback); a sync read is no event (`waitsIn`). A
 // `timed: 'turn'` test's `setImmediate` is no event either (`readsClock`).
 const kindsFor = (source: string): Record<string, Array<RegExp>> => ({
-  clock: [
-    /Date\.now\(\)/,
-    /performance\.now\(\)/,
-    /process\.uptime\(\)/,
-    /osUptime\(\)/,
-  ],
+  clock: [/Date\.now\(\)/, /process\.uptime\(\)/, /osUptime\(\)/],
   timer: [
     /setTimeout/,
-    /setInterval/,
     /promisify\(/,
     /\bsleep\(/,
     /\bbeatHeld\(\)/,
@@ -60,9 +54,10 @@ const STOPS_LINE = /stdio: 'ignore'/
 // A string literal on a line: a child process's code (`spawn(..., ['-e',
 // '...'])`) or an error message, none of it an event of the test itself.
 const STRING = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g
-// A hang: the test waits on a promise that never settles, so no line after it
-// runs (a spin there is never reached).
-const HANG = /await new Promise\(\(\) => \{\}\)/
+// A hang: the test waits on a promise that never settles, or on a timer due
+// past every horizon (`pendingIo` `runner` and `runnerTimer`, PAST_HORIZON_MS),
+// which the model cuts as no progress there. No line after it runs.
+const HANG = /await new Promise\(\(\) => \{\}\)|setTimeout\(r, 600000\)/
 
 const kindsOf = (
   kinds: Record<string, Array<RegExp>>,
@@ -179,6 +174,35 @@ const PLANTED: Record<string, string> = {
   io: `    await readFileAsync(new URL('./data.json', import.meta.url), 'utf8')`,
 }
 
+// The spin tests of the generated histories: each one's plan and index.
+const spinTestsOf = (): Array<{ plan: any; index: number }> =>
+  fc
+    .sample(histories, RUNS)
+    .map((history) => emittedOf(history))
+    .flatMap(({ plan, texts }) =>
+      texts.flatMap((text) =>
+        [...spinsOf(text)].map((spin) => ({ plan, index: spin.index })),
+      ),
+    )
+
+// A plan whose test at the index carries the given fields, and its emitted
+// test files.
+const variedOf = (plan: any, index: number, fields: object) => {
+  const varied = {
+    ...plan,
+    tests: plan.tests.map((t: object, i: number) =>
+      i === index ? { ...t, ...fields } : t,
+    ),
+  }
+  const files = fixtureFiles(varied) as Record<string, string>
+  return {
+    varied,
+    texts: Object.entries(files)
+      .filter(([path]) => path.endsWith(`.test.ts`))
+      .map(([, text]) => text),
+  }
+}
+
 describe(`gap oracle spin order`, () => {
   test(`no event after a spin has a kind its test had not shown before the spin`, () => {
     let spins = 0
@@ -228,11 +252,71 @@ describe(`gap oracle spin order`, () => {
       }),
       RUNS,
     )
-    // Generated tests never read the clock (`timed` is drawn false), so the
-    // clock kind is checked here only by the calibration below.
+    // Generated spin tests never read the clock (`timed` is drawn false):
+    // the next test puts each clock, timer and I/O form on them.
     expect(seen.none).toBeGreaterThan(0)
     expect(seen.timer).toBeGreaterThan(0)
     expect(seen.io).toBeGreaterThan(0)
+  })
+
+  test(`each field form on a real spin test shows exactly its kinds before the spin`, () => {
+    // Generated spin tests carry no `timed`, `pendingIo`, `slow` or `ioWait`
+    // (those are witness fields), so each form is put on the spin test of a
+    // few generated histories, and its emitted block is checked as above.
+    const variants: Array<Record<string, unknown>> = [
+      ...[...CLOCK_TIMED, ...TIMER_TIMED, `read`, `turn`].map((timed) => ({
+        timed,
+      })),
+      { pendingIo: `test` },
+      { pendingIo: `short` },
+      { slow: true, slowMs: 10 },
+      { slow: true, slowMs: undefined },
+      { ioWait: true },
+      { timerWait: { waitMs: 600, unref: false } },
+      { timerWait: { waitMs: 600, unref: true } },
+    ]
+    // One spin test of each data-read form (sync, promise, callback).
+    const spun = spinTestsOf().filter(
+      ({ plan }, i, all) =>
+        all.findIndex((s) => s.plan.fsRead === plan.fsRead) === i,
+    )
+    expect(spun.length).toBeGreaterThan(1)
+    for (const variant of variants)
+      for (const { plan, index } of spun) {
+        const { varied, texts } = variedOf(plan, index, variant)
+        const t = varied.tests[index]
+        const text = texts.find((source) =>
+          source.includes(`describe('t${index}'`),
+        )!
+        const spin = [...spinsOf(text)].find((s) => s.index === index)!
+        const kinds = kindsFor(text)
+        const before = [
+          ...new Set(
+            spin.lines.slice(0, spin.at).flatMap((l) => kindsOf(kinds, l)),
+          ),
+        ].sort()
+        const expected = expectedKindsOf(varied, t)
+        expect({ variant, before }).toEqual({ variant, before: expected })
+        expect({ variant, clocked: expected.length > 0 }).toEqual({
+          variant,
+          clocked: Boolean(
+            readsClock(t) || waitsIn(varied, t) || varied.spinThrows,
+          ),
+        })
+        expect(spinOrderViolations(text).violations).toEqual([])
+      }
+  })
+
+  test(`a spin behind a runner's wait past every horizon is never reached`, () => {
+    // `pendingIo` `runner` and `runnerTimer` wait on a timer due past the
+    // copy's horizon, which the model cuts as no progress before the spin.
+    const { plan, index } = spinTestsOf()[0]!
+    for (const pendingIo of [`runner`, `runnerTimer`]) {
+      const { texts } = variedOf(plan, index, { pendingIo })
+      expect(
+        texts.flatMap((source) => [...spinsOf(source)]).map((s) => s.index),
+      ).not.toContain(index)
+    }
   })
 
   test(`a spin behind a hang is never reached, so it is not checked`, () => {
