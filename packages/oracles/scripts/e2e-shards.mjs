@@ -242,6 +242,7 @@ export const shards = {
     `random seed: a config fault in a run that owns nothing`,
     `random seed: a declaration fault: apiLessTypescript`,
     `calibration: a crash is reported as a kill`,
+    `calibration: a kill is reported as a crash, and names the error`,
     `calibration: a daemon is left after --stop-daemon`,
     `calibration: a refused run is reported as complete`,
     `determinism: constructed history: a .cjs config that calls require`,
