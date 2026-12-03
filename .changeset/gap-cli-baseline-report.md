@@ -1,5 +1,5 @@
 ---
-'@tanstack/oracles': minor
+'@tanstack/oracles': patch
 ---
 
 The `oracle-gaps` report leads with the baseline, and a failing oracle file no longer stops the run.

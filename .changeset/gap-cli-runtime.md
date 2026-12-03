@@ -1,5 +1,5 @@
 ---
-'@tanstack/oracles': minor
+'@tanstack/oracles': patch
 ---
 
 The `oracle-gaps` CLI bounds a mutant's copies by counts, not by wall-clock limits, reports long runs, stops the processes it started, and writes nothing beside the tests.

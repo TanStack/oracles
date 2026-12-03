@@ -2,13 +2,12 @@ name: PR
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
-  # Only a newer push to the same pull request cancels a run. Every commit on
-  # main keeps its run, so every commit gets a preview.
+  # Cancel superseded PR checks. version.yml calls this on main pushes;
+  # release.yml calls it after a Changesets version PR is merged.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -62,6 +61,7 @@ jobs:
       - run: pnpm run typecheck
       # The classifier's unit check: sample changes and the sets they must turn on.
       - run: pnpm run test:ci-paths
+      - run: pnpm run test:release
       - run: pnpm --filter @tanstack/oracles run test
       # Checks the partition of the end-to-end gap oracle into CI shards
       # (packages/oracles/scripts/e2e-shards.mjs) ahead of the shard jobs,

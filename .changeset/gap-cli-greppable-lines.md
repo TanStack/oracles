@@ -1,5 +1,5 @@
 ---
-'@tanstack/oracles': minor
+'@tanstack/oracles': patch
 ---
 
 Every line the `oracle-gaps` CLI writes for a check now starts with `oracle-gaps: ` and its kind, on stdout and stderr alike, cold and through `--daemon`, so an agent can act on the results as they stream with `grep '^oracle-gaps: '` and filter one kind by the word after the prefix:
