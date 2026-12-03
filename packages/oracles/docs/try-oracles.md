@@ -5,8 +5,7 @@ description: Try Oracles with your coding agent on a function, feature or intera
 
 Pick a project you know well and let your coding agent investigate one function, feature or troublesome interaction. Paste the prompt below to start.
 
-> [!NOTE]
-> Outline draft for review. The prompt downloads the explore skill from GitHub’s `main` branch; the skill installs the latest npm release.
+The prompt downloads the explore skill from GitHub’s `main` branch. The skill installs the latest npm release.
 
 ## What to expect
 

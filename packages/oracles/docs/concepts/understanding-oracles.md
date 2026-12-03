@@ -5,9 +5,6 @@ description: Independent models, generated histories and executable design knowl
 
 Oracles brings powerful and sophisticated testing and specification ideas into the everyday work of developing software with coding agents.
 
-> [!NOTE]
-> Outline draft for review. One conceptual overview will connect the ideas; deeper sources remain linked rather than becoming a prerequisite course.
-
 ## Start with one rule
 
 > The header must never cover the page content.

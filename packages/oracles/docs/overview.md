@@ -7,9 +7,6 @@ Oracles helps you and your coding agent find bugs, tackle difficult changes and 
 
 Define how your software should behave, then check real implementations against those requirements. Your coding agent helps find violations and strengthen the checks as you learn more about the code.
 
-> [!NOTE]
-> Outline draft for review. The sections below define the initial page’s coverage.
-
 ## Build what you’ve been putting off
 
 Fix bugs you’ve learned to live with. Revisit designs you’ve been afraid to change. Try a more ambitious algorithm. Better verification gives us room to attempt more.

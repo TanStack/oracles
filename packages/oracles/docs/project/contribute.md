@@ -5,9 +5,6 @@ description: Help build Oracles or join the deeper investigation into agent-driv
 
 Bring a codebase you’ve wanted to improve or a behavior you’ve struggled to test. Help us explore what becomes possible when coding agents have better ways to check their work.
 
-> [!NOTE]
-> Outline draft for review. Joining destinations, meeting logistics and contribution commands still need concrete details.
-
 ## Work on a difficult problem together
 
 - Investigate a stubborn bug, a risky refactor or an algorithm you’ve wanted to try.
