@@ -52,8 +52,8 @@ const suite = `oracle-gaps.report > `
 // shard count it has today (its floor).
 const partitions = {
   'oracle-gaps-fixed-seed': { select: `fixed seed 20261105: `, floor: 9 },
-  'oracle-gaps-random': { select: `random seed: `, floor: 12 },
-  'oracle-gaps-determinism': { select: `determinism: `, floor: 19 },
+  'oracle-gaps-random': { select: `random seed: `, floor: 13 },
+  'oracle-gaps-determinism': { select: `determinism: `, floor: 20 },
   'oracle-gaps-fixed-seed-windows': {
     select: `fixed seed 20261105: `,
     floor: 11,

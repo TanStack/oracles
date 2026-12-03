@@ -1,0 +1,26 @@
+{
+  "name": "@tanstack/bug-search",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Bug-search benchmark runner: library snapshots, answer-key checks, and which known bugs an oracle catches",
+  "author": "Kyle Mathews",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "bug-search": "./src/bin.ts"
+  },
+  "scripts": {
+    "bug-search": "node ./src/bin.ts",
+    "lint": "eslint src tests vitest.config.ts --fix",
+    "test": "pnpm --filter @tanstack/oracles build && vitest --run --maxWorkers=2",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@tanstack/oracles": "workspace:*",
+    "fast-check": "^4.10.2",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

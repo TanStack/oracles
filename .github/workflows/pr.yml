@@ -174,7 +174,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
   test-oracle-gaps-random:
-    name: Gap report end-to-end oracle (random seed, ${{ matrix.shard }}/12)
+    name: Gap report end-to-end oracle (random seed, ${{ matrix.shard }}/13)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -193,7 +193,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's random units, in twelve weighted shards. Each run
+      # The end-to-end oracle's random units, in thirteen weighted shards. Each run
       # draws a fresh campaign seed (the ORACLE_SEED line in the log). A failing
       # unit prints its Replay line and its history, cut at 2,000 characters
       # (#81), and does not shrink (GAP_E2E_SHRINKS=0; the maintainer's decision
@@ -209,7 +209,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           GAP_E2E_SHRINKS: 0
   test-oracle-gaps-determinism:
-    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/19)
+    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/20)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
@@ -220,7 +220,28 @@ jobs:
       fail-fast: false
       matrix:
         shard:
-          [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+          [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+          ]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -228,7 +249,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's determinism units, in nineteen shards, the witness
+      # The end-to-end oracle's determinism units, in twenty shards, the witness
       # module's two halves among them (the maintainer's decision "#90 job
       # stays blocking", 2026-11-16). Each unit runs a history twice and
       # compares the results and fixed lines; heartbeats are checked for shape.
