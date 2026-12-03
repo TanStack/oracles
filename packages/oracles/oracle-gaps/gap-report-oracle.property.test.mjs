@@ -2872,6 +2872,9 @@ function readRunIn(dir, out, status, stderr, cli, stdout, derived) {
       laws: r.laws,
       // The cut that ended a timeout (classify.mjs `outcomeOf`).
       cause: r.outcome === `timeout` ? r.detail : undefined,
+      // The error that a crash's first failing test threw (classify.mjs
+      // `outcomeOf`), so a classification violation names the crash.
+      crash: r.outcome === `crashed` ? r.detail : undefined,
       // The built-in law of a kill that a cut by count or state decided
       // (bounded work or no progress), null for a behavioral law.
       builtIn:
@@ -3053,6 +3056,26 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     markDirs.push(marks)
     return marks
   }
+  // The hold's mark is a fresh directory in every run, so a restart's recorded
+  // environment names it by the order it first appeared in this history, which
+  // is the same in each run of it (the determinism law). Its path is not an
+  // observation.
+  const holdMarks = new Map()
+  const markOrdinal = (path) => {
+    if (!holdMarks.has(path)) holdMarks.set(path, holdMarks.size + 1)
+    return holdMarks.get(path)
+  }
+  const recordedEnv = (env) =>
+    env === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(env).map(([name, value]) => [
+            name,
+            name === `ORACLE_GAPS_TEST_HOLD_OVERLAP`
+              ? `hold mark ${markOrdinal(value)}`
+              : value,
+          ]),
+        )
   // How many runs the daemon computed in a check of a state that nothing
   // changed, where it owes none (undefined elsewhere).
   let unchangedComputed
@@ -3275,8 +3298,8 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             previousStep,
             pid: ordinalOf(daemon.checkPid),
             previousPid: priorDaemon?.pid,
-            env: sentEnv,
-            previousEnv: priorDaemon?.env,
+            env: recordedEnv(sentEnv),
+            previousEnv: recordedEnv(priorDaemon?.env),
             cliCode,
             previousCode: priorDaemon?.cliCode,
             inputOpen: startOpen,
@@ -6595,7 +6618,7 @@ function check(plan, observations, expected) {
     if (kind !== owed.kind)
       return violation(
         `cli`,
-        `${site(got)}: ${kind}, owed ${owed.kind}`,
+        `${site(got)}: ${kind}, owed ${owed.kind}${got.crash === undefined ? `` : `; the crash threw ${JSON.stringify(got.crash)}`}`,
         owed.kind === `unowned` || kind === `unowned`
           ? `ownership`
           : `classification`,
@@ -7607,6 +7630,19 @@ const calibrations = [
       (m) => !m.probe && m.outcome === `crashed`,
       (m) => {
         m.outcome = `killed`
+      },
+    ),
+  },
+  {
+    // The violation names the error of the crash it reports (its `crash`).
+    name: `a kill is reported as a crash, and names the error`,
+    law: `classification`,
+    difference: `the crash threw "calibration error"`,
+    corrupt: firstWhere(
+      (m) => !m.probe && m.outcome === `killed`,
+      (m) => {
+        m.outcome = `crashed`
+        m.crash = `calibration error`
       },
     ),
   },
