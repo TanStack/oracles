@@ -57,15 +57,23 @@ const SPIN = /^\s*for \(;;\) (?!\{\})/
 // it is no event of the model's terms.
 const STOPS_LINE = /stdio: 'ignore'/
 
+// A string literal on a line: a child process's code (`spawn(..., ['-e',
+// '...'])`) or an error message, none of it an event of the test itself.
+const STRING = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g
+// A hang: the test waits on a promise that never settles, so no line after it
+// runs (a spin there is never reached).
+const HANG = /await new Promise\(\(\) => \{\}\)/
+
 const kindsOf = (
   kinds: Record<string, Array<RegExp>>,
   line: string,
-): Array<string> =>
-  STOPS_LINE.test(line)
-    ? []
-    : Object.keys(kinds).filter((kind) =>
-        kinds[kind]!.some((re) => re.test(line)),
-      )
+): Array<string> => {
+  if (STOPS_LINE.test(line)) return []
+  const code = line.replace(STRING, `''`)
+  return Object.keys(kinds).filter((kind) =>
+    kinds[kind]!.some((re) => re.test(code)),
+  )
+}
 
 // The lines of each test the emitter writes, by the test's index in the plan:
 // a `describe('t<index>'` block closes with a `})` at column 0, and no line of
@@ -87,13 +95,16 @@ function testBlocks(
   return blocks
 }
 
-// Each spinData spin of a source: its test's index, lines, and the spin's line.
+// Each spinData spin of a source that a copy can reach: its test's index,
+// lines, and the spin's line. A spin after a hang is never reached: the hang
+// and the spin share their condition, so a copy that would spin hangs first.
 function* spinsOf(
   source: string,
 ): Generator<{ index: number; lines: Array<string>; at: number }> {
   for (const { index, lines } of testBlocks(source))
     for (const [at, line] of lines.entries())
-      if (SPIN.test(line)) yield { index, lines, at }
+      if (SPIN.test(line) && !lines.slice(0, at).some((l) => HANG.test(l)))
+        yield { index, lines, at }
 }
 
 // The reusable check: the event lines after a spinData spin with a kind its
@@ -130,6 +141,37 @@ const emittedOf = (history: unknown) => {
 
 const RUNS = { seed: 20261201, numRuns: 300 }
 
+// The event kinds a spinData test's fields emit, sorted: each field the
+// model's `readsClock`, `waitsIn` or `spinThrows` counts, by the kind of the
+// line it writes (a spinData test always reads the data, `fsGated`).
+const CLOCK_TIMED = [`clock`, `spiedclock`, `uptime`, `osuptime`, `after`]
+const TIMER_TIMED = [
+  `timer`,
+  `nodetimer`,
+  `sleep`,
+  `abort`,
+  `waitasync`,
+  `wait`,
+  `loopdelay`,
+]
+const expectedKindsOf = (plan: any, t: any): Array<string> =>
+  [
+    CLOCK_TIMED.includes(t.timed) && `clock`,
+    (TIMER_TIMED.includes(t.timed) ||
+      Boolean(t.timerWait) ||
+      Boolean(t.slow) ||
+      Boolean(plan.spinThrows)) &&
+      `timer`,
+    (t.timed === `read` ||
+      Boolean(t.pendingIo) ||
+      Boolean(t.ioWait) ||
+      plan.fsRead === `promise` ||
+      plan.fsRead === `callback`) &&
+      `io`,
+  ]
+    .filter((kind): kind is string => typeof kind === `string`)
+    .sort()
+
 // One planted line of each kind, written right after a spin.
 const PLANTED: Record<string, string> = {
   clock: `    if (Date.now() < 0) throw new Error('planted after the spin')`,
@@ -156,12 +198,13 @@ describe(`gap oracle spin order`, () => {
     expect(spins).toBeGreaterThan(0)
   })
 
-  test(`a spin's test shows an event before the spin exactly when the model calls it clocked`, () => {
-    // The detector against the model's own terms, both ways. An event the
-    // model counts but no pattern matches fails it. So does a pattern that
-    // matches an event the model does not count: such a match would add a kind
-    // before the spin and hide a later event from the order law.
-    const seen = { clocked: 0, unclocked: 0 }
+  test(`a spin's test shows before the spin exactly the event kinds its fields give`, () => {
+    // The detector against the emitter's fields, kind by kind. An event that
+    // no pattern matches fails it, and so does a pattern that matches a line
+    // that is no event: such a match adds a kind before the spin and hides a
+    // later event of that kind from the order law. The model's terms agree:
+    // a test with no expected kind is one they call unclocked.
+    const seen: Record<string, number> = { none: 0, clock: 0, timer: 0, io: 0 }
     fc.assert(
       fc.property(histories, (history) => {
         const { plan, texts } = emittedOf(history)
@@ -169,24 +212,49 @@ describe(`gap oracle spin order`, () => {
           const kinds = kindsFor(text)
           for (const { index, lines, at } of spinsOf(text)) {
             const t = plan.tests[index]
-            const clocked = Boolean(
-              readsClock(t) || waitsIn(plan, t) || plan.spinThrows,
+            const expected = expectedKindsOf(plan, t)
+            for (const kind of expected.length ? expected : [`none`])
+              seen[kind]! += 1
+            const before = [
+              ...new Set(lines.slice(0, at).flatMap((l) => kindsOf(kinds, l))),
+            ].sort()
+            expect({ index, before }).toEqual({ index, before: expected })
+            expect(expected.length > 0).toBe(
+              Boolean(readsClock(t) || waitsIn(plan, t) || plan.spinThrows),
             )
-            seen[clocked ? `clocked` : `unclocked`] += 1
-            const before = lines.slice(0, at).flatMap((l) => kindsOf(kinds, l))
-            expect({ index, before, sawEvent: before.length > 0 }).toEqual({
-              index,
-              before,
-              sawEvent: clocked,
-            })
           }
         }
         return true
       }),
       RUNS,
     )
-    expect(seen.clocked).toBeGreaterThan(0)
-    expect(seen.unclocked).toBeGreaterThan(0)
+    // Generated tests never read the clock (`timed` is drawn false), so the
+    // clock kind is checked here only by the calibration below.
+    expect(seen.none).toBeGreaterThan(0)
+    expect(seen.timer).toBeGreaterThan(0)
+    expect(seen.io).toBeGreaterThan(0)
+  })
+
+  test(`a spin behind a hang is never reached, so it is not checked`, () => {
+    // A `pulse` hang shares the spin's condition, so a copy that would spin
+    // hangs first (seen once in 3,000 generated histories). Its repeating
+    // timer is then no event before a spin.
+    const source = [
+      `describe('t0', () => {`,
+      `    if (changed) { setInterval(() => {}, 100); await new Promise(() => {}) }`,
+      `    if (changed && (await readData()).open) {`,
+      `      for (;;) f0(1, [])`,
+      `    }`,
+      `    if (Date.now() < 0) throw new Error('after')`,
+      `})`,
+    ].join(`\n`)
+    expect(spinOrderViolations(source)).toEqual({ spins: 0, violations: [] })
+    expect(
+      spinOrderViolations(source.replace(/^.*setInterval.*$/m, ``)),
+    ).toEqual({
+      spins: 1,
+      violations: [`if (Date.now() < 0) throw new Error('after')`],
+    })
   })
 
   test(`flags an event of each kind planted after a spin whose test had not shown that kind`, () => {
