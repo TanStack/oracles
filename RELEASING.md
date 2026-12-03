@@ -24,9 +24,9 @@ Before the first release:
    Use a granular npm token with bypass 2FA enabled for automation. npm
    trusted publishers can be configured after the packages exist.
 
-After this setup reaches `main`, the Version Packages workflow runs the same
-checks and previews as a pull request, then opens **ci: Version Packages**
-from `changeset-release/main`. Main pushes only create or update that PR;
+After this setup reaches `main`, the Version Packages workflow opens or updates
+**ci: Version Packages** from `changeset-release/main`, then runs the same
+checks and previews as a pull request. Main pushes only maintain that PR;
 they cannot publish packages.
 
 Merging that version PR into `main` triggers the Release workflow. It accepts
@@ -65,8 +65,8 @@ pnpm add -D @tanstack/eslint-plugin-oracles eslint
 
 1. Run `pnpm changeset` with each user-facing change and select the affected
    packages and bump types. Commit the generated Markdown file with the change.
-2. Merge the change to `main`. Once checks pass, Changesets updates the version
-   pull request with versions, changelogs, and the lockfile.
+2. Merge the change to `main`. Changesets updates the version pull request
+   with versions, changelogs, and the lockfile before main validation starts.
 3. Review and merge the `changeset-release/main` version pull request. That
    merge starts release validation, then publishes the merged package versions
    to npm and creates GitHub releases.
