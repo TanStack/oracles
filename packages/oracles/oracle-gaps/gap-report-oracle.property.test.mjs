@@ -3060,6 +3060,10 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   let lastFiles
   let lastStep
   let lastDaemon
+  // The gate text the last check wrote (`gateSeen`), and the text on disk after
+  // it (`gateOnDisk`): a pluginWrite warm rewrites the file as open (law 9).
+  let gateSeen = true
+  let gateOnDisk = true
   const daemonOrdinals = new Map()
   const ordinalOf = (pid) => {
     if (!daemonOrdinals.has(pid))
@@ -3226,8 +3230,23 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       daemon.checkPid !== undefined &&
       (priorDaemon === undefined ||
         ordinalOf(daemon.checkPid) !== priorDaemon.pid)
+    // The text the check starts on: a step that edits the gate (its state
+    // differs from the state the last check wrote) starts on the edit's state;
+    // any other step starts on the text the previous check left on disk, which
+    // a warm of the plugin rewrote as `open` (the restart law compares it).
+    const writesGate = state.inputOpen !== gateSeen
+    const startOpen =
+      plan.inputRead === `pluginWrite` && !writesGate
+        ? gateOnDisk
+        : state.inputOpen
     const leftOpen =
-      plan.inputRead === `pluginWrite` && warmedHere ? true : state.inputOpen
+      plan.inputRead === `pluginWrite`
+        ? warmedHere
+          ? true
+          : startOpen
+        : state.inputOpen
+    gateSeen = state.inputOpen
+    gateOnDisk = leftOpen
     lastDaemon =
       daemon.checkPid === undefined
         ? undefined
@@ -3252,7 +3271,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             previousEnv: priorDaemon?.env,
             cliCode,
             previousCode: priorDaemon?.cliCode,
-            inputOpen: state.inputOpen,
+            inputOpen: startOpen,
             previousInputOpen: priorDaemon?.inputOpen,
             reported: daemon.reported === true,
             previousReported: priorDaemon?.reported,
