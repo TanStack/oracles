@@ -289,7 +289,12 @@
  *    through the daemon names its own report in its done line.
  *    The daemon that serves a check is the one that served the check before
  *    it, unless an environment variable, the CLI's code, or a plugin gate
- *    file changed in between (the restart rule, G34: model restartOwed). A
+ *    file changed in between (the restart rule, G34: model restartOwed). The
+ *    environment is the one each CLI sent, and a daemon keeps the environment
+ *    of the CLI that started it: two checks at once that start it with the
+ *    test-only hold variable (ORACLE_GAPS_TEST_HOLD_OVERLAP), so a check from
+ *    a CLI without it restarts the daemon (daemon.mjs, envKey of the request
+ *    against the daemon's own). A
  *    pluginWrite gate file is the file the config's plugin writes as `open` at
  *    each warm of the session, so a check whose daemon warmed leaves it open,
  *    and a hand edit that the next warm wrote back (or one that sets it to the
@@ -3166,6 +3171,10 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const hold = overlapMark
       ? { env: { ORACLE_GAPS_TEST_HOLD_OVERLAP: overlapMark } }
       : {}
+    // The environment each of the checks at once sends: the hold's, which
+    // replaces the plan's (`...hold` above). The daemon they start keeps it, so
+    // the next check from another environment restarts the daemon (law 9).
+    const sentEnv = twice ? (hold.env ?? how.env) : how.env
     const [daemon, ...others] = twice
       ? (
           await runClisAtOnce(dir, files, [
@@ -3251,7 +3260,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         ? undefined
         : {
             pid: ordinalOf(daemon.checkPid),
-            env: how.env,
+            env: sentEnv,
             cliCode,
             inputOpen: leftOpen,
             reported: daemon.reported === true,
@@ -3266,7 +3275,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             previousStep,
             pid: ordinalOf(daemon.checkPid),
             previousPid: priorDaemon?.pid,
-            env: how.env,
+            env: sentEnv,
             previousEnv: priorDaemon?.env,
             cliCode,
             previousCode: priorDaemon?.cliCode,
