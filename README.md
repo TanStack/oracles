@@ -51,8 +51,8 @@ agent.
   unmutated work. The copy whose work passes it fails `bounded work` on the
   routes of its tests that did that work, and no later copy runs. A spin that
   the clock can reach (its test read the clock, waited on a timer, or did I/O
-  of its own), or a spin or no-progress cut that only flaky tests reached,
-  kills nothing: the mutant is `indeterminate`, a gap. The backstop is the
+  of its own before the spin), or a spin or no-progress cut whose cut test is
+  flaky, kills nothing: the mutant is `indeterminate`, a gap. The backstop is the
   other gap: the mutant is a `timeout`, with `(cause: backstop)` on
   its gap line and `detail` in `results.json`, and no later copy runs. A kill
   in an earlier owner still decides. `--first-limit` and `--mutant-limit` are retired:

@@ -18,12 +18,13 @@ import {
 // verdict's re-read of the data after the spin is allowed: the spin's own
 // condition reads the same data before it. The check asserts two things for
 // every spinData spin of every emitted test file: each event after the spin has
-// a kind its test showed before the spin, and a test that the model's terms
-// call clocked shows an event before the spin.
+// a kind its test showed before the spin, and its test shows an event before
+// the spin exactly when the model's terms call it clocked.
 
 // The event kinds of the model's clock, timer and I/O terms, as the emitter
 // writes them. A file's `readData` is I/O only when it reads asynchronously
-// (`fsRead` promise or callback); a sync read is no event (`waitsIn`).
+// (`fsRead` promise or callback); a sync read is no event (`waitsIn`). A
+// `timed: 'turn'` test's `setImmediate` is no event either (`readsClock`).
 const kindsFor = (source: string): Record<string, Array<RegExp>> => ({
   clock: [
     /Date\.now\(\)/,
@@ -33,7 +34,6 @@ const kindsFor = (source: string): Record<string, Array<RegExp>> => ({
   ],
   timer: [
     /setTimeout/,
-    /setImmediate/,
     /setInterval/,
     /promisify\(/,
     /\bsleep\(/,
@@ -156,13 +156,12 @@ describe(`gap oracle spin order`, () => {
     expect(spins).toBeGreaterThan(0)
   })
 
-  test(`a spin whose test the model calls clocked shows an event before the spin`, () => {
-    // The detector's completeness against the model's own terms: an event the
-    // model counts but no pattern matches would make this fail. It is one-way
-    // on purpose: the patterns may see more than the model counts (a
-    // `setImmediate` turn is no clock read for `readsClock`), which only makes
-    // the order law stricter.
-    let clocked = 0
+  test(`a spin's test shows an event before the spin exactly when the model calls it clocked`, () => {
+    // The detector against the model's own terms, both ways. An event the
+    // model counts but no pattern matches fails it. So does a pattern that
+    // matches an event the model does not count: such a match would add a kind
+    // before the spin and hide a later event from the order law.
+    const seen = { clocked: 0, unclocked: 0 }
     fc.assert(
       fc.property(histories, (history) => {
         const { plan, texts } = emittedOf(history)
@@ -170,19 +169,24 @@ describe(`gap oracle spin order`, () => {
           const kinds = kindsFor(text)
           for (const { index, lines, at } of spinsOf(text)) {
             const t = plan.tests[index]
-            if (!(readsClock(t) || waitsIn(plan, t) || plan.spinThrows))
-              continue
-            clocked += 1
-            expect(
-              lines.slice(0, at).flatMap((l) => kindsOf(kinds, l)),
-            ).not.toEqual([])
+            const clocked = Boolean(
+              readsClock(t) || waitsIn(plan, t) || plan.spinThrows,
+            )
+            seen[clocked ? `clocked` : `unclocked`] += 1
+            const before = lines.slice(0, at).flatMap((l) => kindsOf(kinds, l))
+            expect({ index, before, sawEvent: before.length > 0 }).toEqual({
+              index,
+              before,
+              sawEvent: clocked,
+            })
           }
         }
         return true
       }),
       RUNS,
     )
-    expect(clocked).toBeGreaterThan(0)
+    expect(seen.clocked).toBeGreaterThan(0)
+    expect(seen.unclocked).toBeGreaterThan(0)
   })
 
   test(`flags an event of each kind planted after a spin whose test had not shown that kind`, () => {
