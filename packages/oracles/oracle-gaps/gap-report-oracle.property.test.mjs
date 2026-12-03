@@ -553,16 +553,18 @@ import { appendFileSync as __appendFileSync } from 'node:fs'
  * than the seed and the gate's, a new file that changes how an
  * unchanged import resolves, a change to the Vite config or the installed
  * packages, or checks at once other than the two that start the daemon.
- * Own output (law 9, round 13, 2026-12-02; the maintainer has not yet accepted
- * this limit): a file a run's own process tree creates or copies, which the run
- * reads as absent, and a directory the run makes entries in, are the run's own
- * output, no input of it (the constructed histories `ownOutput`: a test whose
- * child makes the file it checks for, a copy its child reads, a listing before a
- * write). A file the run reads present and then changes is an input that moved,
- * so its run is not stored (a file the test rewrites with different content each
- * run). The limit: a later run that finds a leftover of an earlier run at such a
- * path reuses the stored run as if the path were absent or unlisted, so a test
- * whose outcome depends on its own leftover is not hermetic, and is not covered.
+ * Own output (law 9, round 13, 2026-12-02; accepted 2026-12-02 (maintainer)):
+ * a file a run's own process tree creates or copies, which the run reads as
+ * absent, and a directory the run makes entries in, are the run's own output,
+ * no input of it (the constructed histories `ownOutput`: a test whose child
+ * makes the file it checks for, a copy its child reads, a listing before a
+ * write). mkdir and mkdtemp count as writes. A file the run reads present and
+ * then changes is an input that moved, so its run is not stored (a file the
+ * test rewrites with different content each run). The limit, accepted
+ * 2026-12-02 (maintainer): a later run that finds a leftover of an earlier run
+ * at such a path reuses the stored run as if the path were absent or unlisted,
+ * so a test whose outcome depends on its own leftover is not hermetic, and is
+ * not covered.
  * The harness keeps every global a copy defines configurable, by wrapping
  * `Object.defineProperty`, `Object.defineProperties`, and
  * `Reflect.defineProperty`, so that each copy in the shared realm starts
