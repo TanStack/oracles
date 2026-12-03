@@ -97,7 +97,15 @@ repository's `package.json`, the warning is harmless: run the probe with
 module). Copy it unchanged into the scratch directory, under a name that
 Node can load, such as `index.mjs`, and tell the developer that you did.
 
-**The code is TypeScript.** Run the probe with `npx tsx`.
+**The code is TypeScript.** Run the probe with `npx tsx`. A probe with
+top-level `await`, in a scratch folder with no `package.json`, is compiled as
+CommonJS and fails ("Top-level await is currently not supported with the
+'cjs' output format"): name it `.mts`.
+
+**A probe compiles TypeScript snippets** (to check what the types accept),
+and the compiler fails on `@types/node` or cannot find it (`TS2688`). Set
+`types: []` in the probe's compiler options, so only what the snippet imports
+is loaded.
 
 **A probe needs `fast-check` or another package from the repository.** A
 probe in the scratch directory cannot import the repository's packages by
