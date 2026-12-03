@@ -19,8 +19,10 @@
  *
  * Limits: one explicit output path, one source and the installed Node/Vitest
  * versions. Other options are judged by the argument oracles. Each history has
- * a twelve-second budget; this is the one process-wiring witness, not a second
- * implementation of the argument model.
+ * a twelve-second budget, including its two determinism runs. Each command
+ * shape registers separately so that the framework does not run all eight
+ * CLI invocations inside one test. This is the process-wiring witness; the
+ * pure property above it judges the argument-composition decision.
  */
 import { spawn } from 'node:child_process'
 import {
@@ -268,10 +270,10 @@ oracleProperty({ id: 'fixture.bit', owns: ['source.mjs#bit'],
       // participation and ending are the public facts the law compares. Raw
       // progress logs contain durations and temporary paths, so are not traces.
       reportOut:
-        report?.options.out === undefined
+        report?.options?.out === undefined
           ? undefined
           : relative(root, report.options.out),
-      sources: report?.options.sources,
+      sources: report?.options?.sources,
       baseline: report?.baseline,
       done: [...run.stdout.matchAll(/^oracle-gaps: done (completed)/gm)].map(
         (match) => match[1],
@@ -302,70 +304,76 @@ oracleProperty({ id: 'fixture.bit', owns: ['source.mjs#bit'],
   }
   if (failure) throw failure
 }
-oracleProperty({
-  id: 'oracle-gaps.daemon-arguments',
-  owns: [
-    'oracle-gaps/index.mjs#checkThroughDaemon',
-    'oracle-gaps/index.mjs#superviseRun',
-  ],
-  law: {
-    statement:
-      'For every valid fixture command, cold and daemon runs preserve the selected source, resolved report destination and completed baseline when Node end-of-options syntax is present or absent.',
-    authority:
-      'Existing incremental-equals-cold law; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: use the standard Node argument parser.',
-    limits:
-      'The four enumerated process-wiring histories above. The argument oracles judge other syntax and semantic validation.',
-  },
-  histories: {
-    enumerated: [false, true].flatMap((daemon) =>
-      [false, true].map((terminator) => ({ daemon, terminator })),
-    ),
-    states: ['ordinary options', 'end of options', 'cold', 'daemon'],
-  },
-  timeout: 12000,
-  model: () => ({
-    code: 0,
-    reportOut: 'report',
-    sources: ['source.mjs'],
-    baseline: [{ file: 'oracle.property.test.mjs', valid: true }],
-    done: ['completed'],
-  }),
-  driver,
-  reached: ({ terminator, daemon }) => [
-    terminator ? 'end of options' : 'ordinary options',
-    daemon ? 'daemon' : 'cold',
-  ],
-  check: (_h, trace, expected) => {
-    const run = trace.find((row) => row.checkpoint === 'daemon')?.value
-    return (
-      differs(
-        'daemon',
-        'daemon argument meaning',
+// Keep the four command shapes and both determinism runs per shape. An
+// enumerated property has one aggregate determinism test, so each shape gets
+// its own registration and its own unchanged twelve-second test budget.
+for (const daemon of [false, true])
+  for (const terminator of [false, true])
+    oracleProperty({
+      id: `oracle-gaps.daemon-arguments.${daemon ? 'daemon' : 'cold'}.${terminator ? 'terminated' : 'ordinary'}`,
+      owns: [
+        'oracle-gaps/index.mjs#checkThroughDaemon',
+        'oracle-gaps/index.mjs#superviseRun',
+      ],
+      law: {
+        statement:
+          'For every valid fixture command, cold and daemon runs preserve the selected source, resolved report destination and completed baseline when Node end-of-options syntax is present or absent.',
+        authority:
+          'Existing incremental-equals-cold law; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: use the standard Node argument parser.',
+        limits:
+          'This registration covers one of the four process-wiring command shapes, crossed over cold/daemon and ordinary/end-of-options syntax. The argument oracles judge other syntax and semantic validation.',
+      },
+      histories: {
+        enumerated: [{ daemon, terminator }],
+        states: [
+          terminator ? 'end of options' : 'ordinary options',
+          daemon ? 'daemon' : 'cold',
+        ],
+      },
+      timeout: 12000,
+      model: () => ({
+        code: 0,
+        reportOut: 'report',
+        sources: ['source.mjs'],
+        baseline: [{ file: 'oracle.property.test.mjs', valid: true }],
+        done: ['completed'],
+      }),
+      driver,
+      reached: ({ terminator, daemon }) => [
+        terminator ? 'end of options' : 'ordinary options',
+        daemon ? 'daemon' : 'cold',
+      ],
+      check: (_h, trace, expected) => {
+        const run = trace.find((row) => row.checkpoint === 'daemon')?.value
+        return (
+          differs(
+            'daemon',
+            'daemon argument meaning',
+            {
+              code: run?.code,
+              reportOut: run?.reportOut,
+              sources: run?.sources,
+              baseline: run?.baseline?.map((row) => ({
+                file: row.file,
+                valid: row.passed > 0 && row.failed === 0,
+              })),
+              done: run?.done,
+            },
+            expected,
+          ) ?? pass
+        )
+      },
+      calibrations: [
         {
-          code: run?.code,
-          reportOut: run?.reportOut,
-          sources: run?.sources,
-          baseline: run?.baseline?.map((row) => ({
-            file: row.file,
-            valid: row.passed > 0 && row.failed === 0,
-          })),
-          done: run?.done,
+          name: 'valid arguments refused at the receiver',
+          history: { enumerated: 0 },
+          law: 'daemon argument meaning',
+          corrupt: (trace) =>
+            trace.map((row) =>
+              row.checkpoint === 'daemon'
+                ? { ...row, value: { ...row.value, code: 2 } }
+                : row,
+            ),
         },
-        expected,
-      ) ?? pass
-    )
-  },
-  calibrations: [
-    {
-      name: 'valid arguments refused at the receiver',
-      history: { enumerated: 1 },
-      law: 'daemon argument meaning',
-      corrupt: (trace) =>
-        trace.map((row) =>
-          row.checkpoint === 'daemon'
-            ? { ...row, value: { ...row.value, code: 2 } }
-            : row,
-        ),
-    },
-  ],
-})
+      ],
+    })
