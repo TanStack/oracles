@@ -24,14 +24,14 @@
 // that drops NODE_OPTIONS (#143), and a new file that changes how an unchanged
 // import resolves. A worker thread a test starts is covered (capture-setup.mjs).
 // Own output (law 9, round 13, accepted 2026-12-02 (maintainer)): a path that
-// the run's own process tree created or copied, which the run read as absent,
-// is not an input, and a directory the run added entries to is not an input;
-// mkdir and mkdtemp count as writes (inputs.mjs, capture-setup.mjs, settleIn).
-// A path the run read present and then changed is an input that moved, so its
-// run is not stored. Limit, accepted 2026-12-02 (maintainer): a later run that
-// finds a leftover of an earlier run at such a path reuses the stored run as if
-// the path were absent or unlisted, so a test whose outcome depends on that
-// leftover is not hermetic, and not covered.
+// the run's own process tree wrote, created or copied before the read, is not
+// an input, and a directory the run added entries to is not an input; mkdir
+// and mkdtemp count as writes (inputs.mjs, capture-setup.mjs, settleIn). A path
+// the run read present and then changed, which the tree did not write first, is
+// an input that moved, so its run is not stored. Limit, accepted 2026-12-02
+// (maintainer): a later run that finds a leftover of an earlier run at such a
+// path reuses the stored run, so a test whose outcome depends on that leftover
+// is not hermetic, and not covered.
 // Vitest's own results cache is the runner's output (inputs.mjs isRunnerFile).
 // Node's own reads of the package.json files that a require consults (main,
 // type) are covered by a wrapper on Module._resolveFilename in the copy

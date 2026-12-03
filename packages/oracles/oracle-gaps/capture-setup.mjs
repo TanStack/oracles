@@ -311,7 +311,9 @@ function foldChildren() {
     if (line === ``) continue
     const [op, key, hash] = JSON.parse(line)
     if (op === `W`) wrote.add(key)
-    else if (!wrote.has(key) && !reads.has(key)) reads.set(key, hash)
+    // A child's stat or listing of a path the tree wrote before it is the
+    // tree's own output too: its key names the file, as ownOutput maps it.
+    else if (!wrote.has(ownKeyOf(key)) && !reads.has(key)) reads.set(key, hash)
   }
   childRead += Buffer.byteLength(text.slice(0, end + 1))
 }
@@ -321,7 +323,12 @@ function foldChildren() {
  */
 function ownOutput(key) {
   foldChildren()
-  return wrote.has(key.replace(/^(stat|statx):/, `fs:`))
+  return wrote.has(ownKeyOf(key))
+}
+// The write log's key for a read's key: a stat, metadata, or listing of a path
+// names the path, which the log keys as `fs:` (the tree's writes and makes).
+function ownKeyOf(key) {
+  return key.replace(/^(stat|statx|dirs?):/, `fs:`)
 }
 // Rule: an append to the run's own capture rows or test-output.log reads
 // nothing first, since the runner created that file for this run, so its

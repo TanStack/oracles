@@ -773,6 +773,9 @@ export const shards = {
     `fixed seed 20261105: an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it`,
     `random seed: an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it`,
     `determinism: constructed history: an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it`,
+    `fixed seed 20261105: an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes`,
+    `random seed: an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes`,
+    `determinism: constructed history: an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes`,
   ],
 }
 
