@@ -677,8 +677,11 @@ export async function openSession(pkg, pause = async () => {}) {
         : realPathOf(resolved) === posix(resolved)
           ? `resolved ${resolved}, a real path`
           : `resolved ${resolved}, not its real path ${realPathOf(resolved)}`
+    // The layout comes before the error's text, and the text's line breaks are
+    // flattened: the refusal's first line is the one a driver reads (the CI
+    // failure of the held histories, 3a3d54b1 showed no layout at all).
     throw new Refusal(
-      `the package's Vitest failed to load: ${error?.message ?? error} (${layout}; NODE_OPTIONS ${JSON.stringify(process.env.NODE_OPTIONS ?? null)}; execArgv ${JSON.stringify(process.execArgv)})`,
+      `the package's Vitest failed to load (${layout}; NODE_OPTIONS ${JSON.stringify(process.env.NODE_OPTIONS ?? null)}; execArgv ${JSON.stringify(process.execArgv)}): ${String(error?.message ?? error).replaceAll(`\n`, ` / `)}`,
       `Install a working Vitest in the package, so that vitest/node loads from it.`,
     )
   }
