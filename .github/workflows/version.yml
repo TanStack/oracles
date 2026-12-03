@@ -1,0 +1,46 @@
+name: Version Packages
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: version-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.repository == 'TanStack/oracles'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: true # Changesets pushes the version PR branch.
+      - name: Setup Tools
+        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
+      - name: Create or update version PR
+        uses: changesets/action@e0145edc7d9d8679003495b11f87bd8ef63c0cba # v1.5.3
+        with:
+          version: pnpm run changeset:version
+          branch: main
+          commit: 'ci: Version Packages'
+          title: 'ci: Version Packages'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  checks:
+    name: Validate
+    needs: version
+    # Open the version PR before the validation fan-out competes for runners.
+    # Still validate main if version PR maintenance fails.
+    if: ${{ !cancelled() }}
+    # Keep the same-commit syntax supported by actionlint's workflow parser.
+    uses: ./.github/workflows/pr.yml # zizmor: ignore[self-repository]

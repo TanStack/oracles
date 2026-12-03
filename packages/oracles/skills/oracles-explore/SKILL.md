@@ -1,9 +1,22 @@
 ---
 name: oracles-explore
-description: Explore an area of a codebase with @tanstack/oracles, or the whole repository. Probe the real API to prove each finding, propose a potential oracle and its potential laws, build it, fix confirmed bugs oracle first, and close gaps until bugs or design questions turn up. The first time in a repository, it also onboards the developer: what the session will do, new words explained as they come up, a walk-through, and the choice to finish setting up. Use when someone is trying @tanstack/oracles, asks where an oracle would help, or asks to explore an area ("explore the clearQueue API").
+description: 'Explore an area of a codebase with @tanstack/oracles, or the whole repository. Probe the real API to prove each finding, propose a potential oracle and its potential laws, build it, fix confirmed bugs oracle first, and close gaps until bugs or design questions turn up. The first time in a repository, it also onboards the developer: what the session will do, new words explained as they come up, a walk-through, and the choice to finish setting up. Use when someone is trying @tanstack/oracles, asks where an oracle would help, or asks to explore an area ("explore the clearQueue API").'
 ---
 
 # Explore with oracles
+
+## Install the latest release
+
+Before exploring, install `@tanstack/oracles@latest` from npm as a dev
+dependency, using the repository’s package manager. For example, with pnpm:
+
+```sh
+pnpm add -D @tanstack/oracles@latest
+```
+
+Use the installed package’s `skills/oracles-explore/` directory as the base
+for relative links in this file, even if you downloaded this skill elsewhere.
+The linked skills and docs then match the installed release. Continue below.
 
 ## First session, or a later one
 
@@ -181,8 +194,8 @@ is for later, not a reason to stop.
 (first session) Send your first message as soon as you have read this
 skill and glanced at the repository's README and `package.json`, before
 any other tool call: before reading the code, the tests, or the other
-skills, and before any probe. Installing this package, when the prompt
-that brought you here asked for it, does not count: it comes first. The developer should see what is about to
+skills, and before any probe. Installing the latest release as described
+above comes first. The developer should see what is about to
 happen right away. Write it for this repository, in plain words, in your own sentences,
 in a short paragraph and a short list:
 

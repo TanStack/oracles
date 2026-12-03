@@ -1,19 +1,37 @@
 # @tanstack/oracles
 
-Oracle testing for TypeScript: an agent states what your code promises, then
-checks your real code against an independent model of those promises.
+TanStack Oracles helps you define how software should behave and check real
+implementations against those requirements. Use it with a coding agent to find
+bugs, tackle difficult changes and build more ambitious software.
+
+It combines property-based testing, model-based testing, fuzzing and mutation
+testing. You decide the rules; the agent builds checks that explore generated
+inputs and sequences of operations. Independent models judge the behavior, and
+deliberately introduced faults test whether the checks notice failures. The
+decisions you capture become executable memory for the next agent.
+
+Start with one function, feature or troublesome interaction. Keep the oracle
+alongside your existing tests, or ask the agent to port the tests into your
+unit-test suite.
+
+## Try it
+
+Open a coding agent in a project you know well and paste this prompt:
 
 ```text
 Show me what oracle testing with @tanstack/oracles can find in this repository.
 
-1. Find the current commit of TanStack/oracles. Run
-   `git ls-remote https://github.com/TanStack/oracles refs/heads/main`, and use
-   the first 7 characters of the hash as <sha>.
-2. Install https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@<sha> as a dev
-   dependency, with this repository's package manager.
-3. Read node_modules/@tanstack/oracles/skills/oracles-explore/SKILL.md in full,
-   and follow it. Use <sha> wherever a skill asks for the commit to pin.
+Download https://raw.githubusercontent.com/TanStack/oracles/main/packages/oracles/skills/oracles-explore/SKILL.md
+
+Read it in full and follow it to explore this repository with Oracles.
 ```
+
+The skill installs the latest npm release of `@tanstack/oracles`. JavaScript
+and TypeScript have the strongest integration today. Oracles can already be
+used with other languages, and porting the full toolkit to them is a top priority.
+
+<details>
+<summary>Tooling and contributor reference</summary>
 
 ## Time limits
 
@@ -75,3 +93,5 @@ The rest of the hooks are older, and each is inert unless its variable is set:
 - `ORACLE_GAPS_TEST_UNSUPERVISED` (any value): runs a check without its supervisor, the path that a run took on win32 before the supervisor covered it.
 - `ORACLE_GAPS_TEST_HOLD_UNTIL` (a file path): after its done line, the process keeps its exit until the file exists. The hold fails loudly after 60 s and leaves `<path>.unreleased` behind.
 - `ORACLE_GAPS_TEST_WARM_PROBE` (a file path): the first config warm-up stands still on a service in the run's process group, which a stop signal ends, and holds the process 200 ms after the signal, as Vitest's handler does. The probe writes the service's pid to the path, so a test can stop the service by name (#139).
+
+</details>

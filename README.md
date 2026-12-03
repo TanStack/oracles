@@ -1,17 +1,41 @@
 # TanStack Oracles
 
-Oracle-based testing for TypeScript: state a law, generate the histories where
-it matters, and check production against an independent model.
+TanStack Oracles helps you define how software should behave and check real
+implementations against those requirements. Use it with a coding agent to find
+bugs, tackle difficult changes and build more ambitious software.
 
-This package is under construction while it is extracted from TanStack DB's
-oracle suite. It is not published to npm yet; previews are published from
-every commit with [pkg.pr.new](https://pkg.pr.new).
+It combines property-based testing, model-based testing, fuzzing and mutation
+testing. You decide the rules; the agent builds checks that explore generated
+inputs and sequences of operations. Independent models judge the behavior, and
+deliberately introduced faults test whether the checks notice failures. The
+decisions you capture become executable memory for the next agent.
+
+Start with one function, feature or troublesome interaction. Keep the oracle
+alongside your existing tests, or ask the agent to port the tests into your
+unit-test suite.
+
+## Try it
+
+Open a coding agent in a project you know well and paste this prompt:
+
+```text
+Show me what oracle testing with @tanstack/oracles can find in this repository.
+
+Download https://raw.githubusercontent.com/TanStack/oracles/main/packages/oracles/skills/oracles-explore/SKILL.md
+
+Read it in full and follow it to explore this repository with Oracles.
+```
+
+The skill installs the latest npm release of `@tanstack/oracles`. JavaScript
+and TypeScript have the strongest integration today. Oracles can already be
+used with other languages, and porting the full toolkit to them is a top priority.
+
+<details>
+<summary>Tooling and contributor reference</summary>
+
+For npm releases, see [the release instructions](RELEASING.md).
 
 ## Packages
-
-To try it, paste the prompt in
-[`packages/oracles/README.md`](packages/oracles/README.md) into your coding
-agent.
 
 - `packages/oracles` (`@tanstack/oracles`): the oracle framework, its skills
   and docs, and the `oracle-gaps` CLI. The CLI lists the production behavior that a
@@ -307,28 +331,6 @@ runs cold` and runs the check in its own process, which reports what the
   and stay no input (maintainer decision, 2026-11-13, with `watchFile` in the
   family of `watch`).
 
-- `packages/eslint-plugin-oracles` (`@tanstack/eslint-plugin-oracles`): the
-  `oracle/*` lint rules. The rules recognize the framework by its package
-  specifier and by a relative module with its file name. A project names its
-  variable prefix and its replay-selection modules in `settings.oracles`.
-
-The `recommended` and `production` configs leave out tool config files: the
-configs of ESLint, Vite, and Vitest (`vite.config.ts`, `vitest.unit.config.mjs`)
-and any config named for oracles (`*.oracle.config.*`, such as
-`eslint.oracle.config.mjs`). A config file is never an oracle file or
-production source. A companion oracle module, such as `foo-oracle.ts`, keeps
-the oracle rules, and so does a source module named `src/foo.config.ts`.
-
-A config that spreads a preset and sets its own `ignores` replaces the
-preset's, so merge them:
-
-```js
-{
-  ...oracles.configs.production,
-  ignores: [...oracles.configs.production.ignores, 'packages/x/src/machinery/**'],
-}
-```
-
 ## Bind calibrations to histories
 
 A calibration's `history` selects an existing input directly:
@@ -402,288 +404,4 @@ stay silent and do not consume that warning. Bind both probe controls together w
 `probeHistories`. Search will be removed after consumers migrate, before the
 first npm release.
 
-## The `oracle/no-unit-test` rule
-
-An oracle file registers its tests only through `oracleProperty`. Its
-histories hold its fixed regressions and enumerated cases, its calibrations
-show that the check rejects wrong answers, and its declared states hold its
-reach. The rule reports every other test registration in an oracle file as a
-unit test, whatever its body calls. Move such a test to an ordinary test file.
-
-A registration is a call of a test function, with members such as `.each`,
-`.skip`, or `.concurrent`. A call to an imported helper that registers its
-caller's body is a registration too. `oracle/no-unit-test`,
-`oracle/no-disabled`, and `oracle/oracle-property-only` share one account of
-a test function, so they agree on every call. A callee's root is a test
-function when its binding resolves to a test framework's test function or
-suite, or to a fixture of one (`test.extend(fixtures)`). Where the binding
-comes from decides, not its name alone: see
-[Where a test function comes from](#where-a-test-function-comes-from). The
-rules follow these bindings:
-
-- a named, default, or namespace import (`vitest.it`), a member of
-  `require('<specifier>')`, and an unbound name that a test environment
-  declares as a global;
-- a variable's initializer, a destructuring (`const { it: t } = vitest`),
-  and each plain assignment (`let t; t = it`);
-- a cast (`as`, `!`, `satisfies`), and either branch of a conditional or
-  logical expression (`flag ? it.skip : it`), so a callee that may be a
-  test function is reported;
-- a fixture, a tagged-template `.each`, `oracleReplayTest(it)`, and a
-  framework's factory call (`mergeTests(a, b)`, uvu's `suite('S')`,
-  `jest-each`'s `each(table)`, Lab's `script()`);
-- an export of a project's test module (a relative module, a `#` import,
-  or a workspace package): a constant, a re-export, `export * as`, a
-  default export, and a relay of an imported binding, through star
-  exports. A cycle of modules or of variables resolves to nothing, and each
-  export is resolved once per lint.
-
-A binding that resolves to anything else is no test function, whatever its
-name: a local function named `bench`, a namespace of an ordinary relative
-module (`patterns.test(...)`), or Ramda's `test`. A member that is no
-registration, such as Playwright's `test.step`, registers nothing, bound or
-not. A `describe` or `suite` is exempt by the function that it resolves to,
-not by its local name. In a cycle of modules, the answer does not depend on
-which binding the lint reads first.
-
-The rules do not recognize these forms:
-
-- a test function passed as a parameter to a local helper
-  (`function reg(t) { t('n', fn) }`). `oracle/no-disabled` reports the
-  `reg(it)` call instead;
-- a call through a package that the rules cannot classify that passes no
-  string title before its function (`fixture(fn)`, `fixture(fn, 'n')`),
-  because a library's `pMap(xs, fn)` and `effect(fn)` look the same (see
-  [Where a test function comes from](#where-a-test-function-comes-from));
-- a test function that a body receives as a parameter (`t.test(...)` in
-  tap, `it.layer(L)(name, (it) => ...)` in `@effect/vitest`), QUnit's
-  `test.if(name, condition, fn)`, Japa's chain after the call
-  (`test('n').skip(true)`), and an options object that disables a test
-  (`{ skip: true }`);
-- a computed member whose name is not a string literal, and a variable that
-  a destructuring assignment (not a declaration) writes;
-- a modifier call, such as `.skipIf(flag)`, that another module binds and
-  exports. A relayed `.skip` is counted at the call.
-  A call to an imported helper that registers a test of its own is reported
-  too, because that test would appear under the oracle file. An
-  `oracleProperty` call whose options are not an object literal with a `check`
-  is reported, because the rule cannot see its check.
-
-A test whose body is empty, such as `it('x', () => {})`, `test('x', async
-() => {})`, or a skipped placeholder `it.skip('x', () => {})`, checks
-nothing. The rule reports it: remove it, or use `it.todo`.
-
-## Where a test function comes from
-
-The rules cannot read a package, and they never read one under
-`node_modules`. They classify a binding by its source, in this order:
-
-1. `settings.oracles.testPackages` maps a specifier, or a prefix that ends
-   in `*`, to a framework's specifier (`'@playwright/test'`) or to a table
-   of its exports and their roles (`{ authTest: 'test', group: 'suite' }`).
-   `settings.oracles.nonTestPackages` lists specifiers, or prefixes, whose
-   exports are no test functions.
-2. The known test frameworks, with their default, named, and namespace
-   exports, the modifiers that an export carries (Jest's `xit` is skipped,
-   node:test's `only` is focused), and their factories: `vitest`,
-   `@vitest/runner`, `vite-plus/test`, `@fast-check/vitest`,
-   `@fast-check/jest`, `@fast-check/ava`, `@effect/vitest`,
-   `@playwright/test`, `playwright/test`, `@playwright/experimental-ct-*`,
-   `@jest/globals`, `jest-each`, `mocha`, `mocha-steps`, `node:test`, `test`
-   (node:test as an npm package), `ava`, `tap`, `tape`, `zora`, `brittle`,
-   `uvu`, `bun:test`, `@std/testing/bdd`, `jsr:@std/testing...`, `qunit`,
-   `@japa/runner`, and `@hapi/lab`. The members that keep a registration
-   are each framework's, such as Playwright's `.fail`, Jest's `.failing`,
-   node:test's `.expectFailure`, Deno's `.ignore`, and Bun's `.if` and
-   `.todoIf`.
-3. The known packages that export other functions under these names:
-   Ramda, Rambda, remeda, lodash, mitata, `@thi.ng/*`, benny, tinybench,
-   `@tensorflow/*`, `step`, chai, `@vitest/expect`, `vitest/*`, Vitest's
-   browser packages, `@testing-library/*`, Storybook, Cypress's module API,
-   `@wdio/globals`, and iter-tools. Their exports are never reported.
-4. A project's own modules: a relative module, a `#` import through the
-   nearest package.json's `imports`, and a workspace package, whose
-   `node_modules` entry resolves to a real path outside every
-   `node_modules` directory (a pnpm, npm, or Yarn workspace link). The rules
-   read its `exports` target for the `import` or `default` condition, never
-   its `types`, so a fixtures package that re-exports Playwright's `test`,
-   or exports `base.extend(...)` or `base.skip`, is followed. A published
-   package's `src/` is production, which no rule reads.
-5. Any other source is unknown: a package that no setting or table names,
-   and that is not a project module. Every import from it, named, default,
-   or namespace, under any local name, is a source the rules cannot
-   classify. `settings.oracles.unknownSources` decides:
-   - `'report'` (the default): a title-shaped call through it, with a
-     string or template title first and a function after it as every
-     framework's registration has, gets one `unknownTestSource` report from
-     `oracle/no-unit-test`, at its import, and no other report. So does a
-     call to a relative helper that makes such a call. A call with no title
-     before its function, such as `pMap(xs, fn)`, `debounce(fn, 10)`, or
-     `effect(fn)`, gets none. The report is owed in an `oracle-` machinery
-     file too, where `oracle/no-disabled` alone guards the tests.
-   - `'test'`: an export whose name some framework uses for a test function
-     (`it`, `test`, `xit`, `skip`, `step`, and the rest) is read as that
-     framework's, as the rules read any package's `it`, `test`, `describe`,
-     `suite`, and `bench` before 2026-11-12. Any other export is none.
-
-   There is no `'ignore'` mode (maintainer decision, 2026-11-12). A
-   configuration that still says `'ignore'` is malformed, and the rules read
-   it as `'report'`. To silence a package, list it in
-   `settings.oracles.nonTestPackages`.
-
-   A `#` import whose `imports` target is a package (`"#vitest":
-"vitest"`) is classified as that package.
-
-An unbound name is a test function when a test environment declares it as
-a global: Vitest's `globals`, and Jest's, Mocha's, and Jasmine's (`it`,
-`test`, `specify`, `xit`, `fit`, `describe`, `suite`, `context`,
-`xdescribe`, `fdescribe`, and the rest), and `Deno.test` and `QUnit.test`.
-`module`, `run`, `step`, and `fail` are left out, because other
-environments declare them for other things.
-
-A registration's body follows its first argument, a title. Only a
-framework whose title is optional takes a function first as the body:
-node:test (and the `test` package), tap, tape, brittle, and `Deno.test`
-(`test(fn)`, `test(options, fn)`). Elsewhere a function first is no body.
-Playwright's `test.skip`, `test.fixme`, `test.fail`, and `test.slow` with
-no arguments, a reason only, a boolean condition, or a condition callback
-(`test.skip(({ browserName }) => ..., 'reason')`) are annotations, at file,
-describe, or test scope: they register nothing, so `oracle/no-unit-test`
-reports nothing for them, and `oracle/no-disabled` reports the `skip` and
-`fixme` ones, which switch tests off. For Playwright, `test.skip('reason')`
-is such an annotation; for other frameworks, `it.skip('name')` with no body
-disables nothing.
-
-A setting that the rules cannot use is reported at line 1 as
-`malformedSetting`, and it is read as unset, all of it: a
-`settings.oracles` that is not an object (`null`, a string, a number, an
-array), a `testPackages` that is not an object or that maps a specifier to
-anything but a known framework's specifier or a table of `'test'` and
-`'suite'` roles (`'constructor'` is no framework), a `nonTestPackages` that
-is not an array of strings, and an `unknownSources` that is not `'report'` or
-`'test'`. That includes `'ignore'`, which is no mode: its message names
-`settings.oracles.nonTestPackages` as the replacement.
-
-```js
-{
-  settings: {
-    oracles: {
-      testPackages: {
-        'pw-fixtures': '@playwright/test',
-        '@acme/legacy-fixtures': { authTest: 'test' },
-      },
-      nonTestPackages: ['@acme/regex'],
-    },
-  },
-}
-```
-
-## Decisions
-
-The decisions that the rules and their oracles cite:
-
-- **2026-11-12, maintainer: recognize test functions precisely.** "agree
-  with reversed decision -- false positives are annoying and we should be
-  able to be precise". It reverses the coordinator decision of 2026-11-11
-  that failed closed on any package's `it`, `test`, `describe`, `suite`, or
-  `bench`. The rules classify a binding by its source
-  ([Where a test function comes from](#where-a-test-function-comes-from)),
-  and `settings.oracles.unknownSources` defaults to `'report'`.
-- **2026-11-12, coordinator, under that decision: an unknown source is
-  reported by the call's shape, not its name.** A title-shaped call through
-  any import of an unknown source gets `unknownTestSource`, whatever its
-  local name; a call with no title before its function stays silent.
-- **2026-11-12, coordinator: where a registration's body may be is each
-  framework's grammar.** A function first is a body only where the
-  framework's title is optional (node:test, tap, tape, brittle,
-  `Deno.test`). Playwright's `test.skip(condition, description)` and its
-  other annotation forms register nothing: `oracle/no-disabled` reports the
-  disabling ones and `oracle/no-unit-test` reports nothing, and that is how
-  the rules agree on them. This replaces the same day's earlier instruction
-  that every rule find a body in any argument position, which made
-  `oracle/no-unit-test` report an annotation as a unit test.
-- **Maintainer approval of the v21 cleanup plan, 2026-11-12: remove the
-  `unknownSources: 'ignore'` mode.** A global ignore mode would let an unknown
-  source pass silently. Silence for a package comes only from
-  `settings.oracles.nonTestPackages`, an explicit entry that a reviewer can
-  read. The modes are `'report'` (the default) and `'test'`. A configuration
-  that still says `'ignore'` gets `malformedSetting`, with a message that
-  names `nonTestPackages`, and the rules read the setting as unset. They never
-  throw.
-- **Maintainer approval of the v21 cleanup plan, 2026-11-12: one id for a
-  malformed setting, `malformedSetting`.** `oracle/no-unit-test` and `oracle/oracle-property-only`
-  report every malformed `settings.oracles` entry under this id, at line 1,
-  and read it as unset (or as an empty list). It replaces the id
-  `malformedSourceSetting`, and the two rules no longer use separate ids.
-
-The limits that these decisions accept, which the oracles
-(`lint.test-source-recognition`, `lint.test-function-agreement`) state:
-
-- **Maintainer approval of the v21 cleanup plan, 2026-11-12: the
-  identifier-title limit is accepted as a recorded limit.** An unknown source's call that passes no title before its
-  function is silent, whatever it does (`fixture(fn)`). So is one whose title
-  is a binding or a call (`it(name, fn)`, `it(String(n), fn)`, and a helper's
-  `t(name, fn)` with a parameter `name`), because such a call cannot be told
-  apart from `pMap(items, fn)`; only a string or template title makes it
-  title-shaped. Name the package in `settings.oracles.testPackages` to have
-  it judged. A known framework's registration counts whatever its title
-  expression is.
-- An unknown source's title-shaped call is reported even when it is no
-  test, such as a library's `step('install', fn)`, `module('m', fn)`, or
-  Pinia's `defineStore('main', () => ...)`. Name the package in
-  `settings.oracles.nonTestPackages`.
-- The rules never read a package under `node_modules`, a published
-  package's `src/`, a TypeScript `paths` alias, a dynamic `import()`, or a
-  nested `exports` condition other than `import` and `default` (such as
-  `{ node: { import: ... } }`).
-- A test function that a body receives as a parameter, QUnit's
-  `test.if(name, condition, fn)`, Japa's chain after the call, and an
-  options object that disables a test are not recognized.
-- Each lint parses the project modules that an oracle file imports. A
-  long-lived ESLint process reuses a parse while the module is unchanged;
-  a fresh process, such as an agent's post-edit hook, parses each module
-  again (about half a second for a 6000-line module). The lint selection
-  helper `resolveImportedTestModule` keeps one session for its process, so
-  a long-lived caller sees the paths of its first answers.
-
-## The `oracle/no-oracle-disable` rule
-
-An ESLint directive that would silence an `oracle/*` rule is reported: a
-directive whose rule list names an oracle rule, a directive with no rule list
-(it silences every rule), and an inline config comment that names an oracle
-rule. Rule names may be quoted. The forms are the line, next-line, and block
-forms, with or without a `-- description`. Oracle rules cannot be disabled
-inline, so the directive is the report.
-
-A report sits on the directive's own line. A directive that names this rule or
-has no rule list can hide its own report, and so can a directive under an
-earlier block directive. Those reports sit at line 1, column 0 instead.
-
-Residuals the rule cannot close:
-
-- A directive on line 1 that names this rule or has no rule list covers the
-  file's start, so no report can sit there.
-- In production source, a config comment that turns this rule off
-  (`eslint oracle/no-oracle-disable: "off"`) switches the rule off for the file.
-  ESLint then runs no rule, and none reports it.
-- `noInlineConfig` in the `recommended` config makes ESLint ignore every
-  directive of every rule in an oracle file, not only the oracle rules. A
-  directive for another rule in an oracle file has no effect.
-
-## The `oracle/oracle-property-only` rule
-
-In an oracle file, a generated-history campaign must run through
-`oracleProperty`, whose constructed histories make each declared state's reach
-required. The rule reports:
-
-- a raw campaign: `fc.assert` or `fc.check` on a fast-check binding, from
-  `fast-check` or `@fast-check/vitest`, and a `.prop` registration of a test
-  root;
-- an import of `createOracleReach` or `runOracleCampaign`, from any module.
-
-A framework implementation module is exempt.
-
-No configuration exempts any other file.
-
-A non-array `settings.oracles.implementationModules` or `replayWitnessModules` is
-reported at line 1 as `malformedSetting`, and it is read as an empty list.
+</details>

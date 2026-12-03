@@ -19,9 +19,12 @@
     "format": "prettier --ignore-unknown '**/*' --write",
     "format:check": "prettier --ignore-unknown '**/*' --check",
     "changeset": "changeset",
+    "changeset:version": "changeset version && pnpm install --no-frozen-lockfile",
+    "changeset:publish": "changeset publish",
     "test:publint": "pnpm --filter \"./packages/**\" exec publint --strict",
     "test:sherif": "sherif",
     "test:ci-paths": "node scripts/classify-changes-check.mjs",
+    "test:release": "node --test scripts/release-workflows.test.mjs",
     "prepare": "husky"
   },
   "devDependencies": {
@@ -40,6 +43,7 @@
     "sherif": "^1.10.0",
     "typescript": "^5.9.2",
     "vite": "^7.3.7",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "yaml": "2.9.1"
   }
 }

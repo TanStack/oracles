@@ -1,0 +1,5 @@
+---
+'@tanstack/oracles': patch
+---
+
+The documentation now describes the `oracle-gaps` time limits as they work; the behaviour does not change. The 0.0.1 notes said that a copy's backstop is `--hang-limit` plus 3 s per second of its file's time. It is `--hang-limit` (60 s by default) plus 300 times the file's unmutated time. The call budget counts calls, not the time between them, so in a file whose unmutated tests make fewer than about 333 calls, a copy inside its call budget can still pass the backstop; it is a gap, never a kill. The notes also said that a spin the clock can reach is a `timeout` named `(cause: spin)`. Such a spin, like a spin or no-progress cut whose cut test is flaky, makes the mutant `indeterminate`, a gap; only the backstop makes a `timeout`. A verdict that a copy recorded before any cut, on a reproducible route, still kills the mutant. After a backstop cut, no later copy of an operator mutant runs; an authored mutant runs the copy of every owner, and a kill in any owner decides it.
