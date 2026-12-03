@@ -76,3 +76,15 @@ release. `pnpm changeset status` shows the pending release plan.
 
 For a manual publish from a built version commit, run
 `pnpm run changeset:publish`.
+
+## Recovering a tag push after npm publication
+
+If npm publication succeeds but GitHub rejects the package tags because the
+token lacks `workflows` permission, the packages are already published.
+This can happen when the release uses an older merge commit whose workflows
+differ from the current workflow. A maintainer with Contents and Workflows
+write access can push the package tags at that exact merge commit, then rerun
+the failed release job to finish the GitHub releases. Do not publish a new
+package version for this metadata failure. The built-in `GITHUB_TOKEN` cannot
+be granted Workflows write access through workflow YAML; unattended recovery
+requires a GitHub App token or fine-grained PAT with that permission.
