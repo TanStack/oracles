@@ -35,11 +35,15 @@ describe(`a count that one process raises while another reads it`, () => {
   // Only a count that has no file yet is 0. Any other error is a broken
   // hook, not a count of 0: a hold that read 0 for its first count would be
   // released by polls it never waited for (v21.2 R57, a hold released by a
-  // count). Here the path runs through a regular file (ENOTDIR).
+  // count). The error here is one every platform gives: a path with a NUL
+  // byte. A path through a regular file is ENOTDIR on POSIX but ENOENT on
+  // win32, so it cannot be the case.
   test(`an error other than a missing file is not a count of 0`, () => {
     const file = fresh()
     raiseCount(file)
-    expect(() => countOf(join(file, `inner`))).toThrow(/ENOTDIR/)
+    expect(() => countOf(`${file}\0`)).toThrow(
+      expect.objectContaining({ code: `ERR_INVALID_ARG_VALUE` }),
+    )
   })
 
   // A rename would leave this handle on the old file (POSIX) or fail (win32).
