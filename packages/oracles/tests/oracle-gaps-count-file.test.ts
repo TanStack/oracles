@@ -1,11 +1,8 @@
-// The gap CLI's test-only hooks keep two counts that one process raises
-// while another polls them: the watchdog's polls, which the torn-row hold
-// waits on (#211), and the sampler's samples, which a test's pipe child waits
-// on (#311). Both were written with writeWhole, a temporary file and a rename.
-// On win32 a rename onto a file that another process has open fails (EPERM),
-// so a raise beside a reader that polls the file threw (CI run 45323185381
-// left `batch-4948-1.polls.4948.tmp` behind, and its hold never ended). A
-// raise appends to the one file and never replaces it.
+// The gap CLI's test hooks keep counts that one process raises while another
+// polls them: the torn-row hold (#211) and the sampler (#311). A raise appends
+// one byte and never replaces the file: on win32 a rename onto a file another
+// process has open fails (EPERM), as CI run 45323185381 showed by leaving
+// `batch-4948-1.polls.4948.tmp` behind.
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { closeSync, fstatSync, mkdtempSync, openSync, rmSync } from 'node:fs'
@@ -45,8 +42,8 @@ describe(`a count that one process raises while another reads it`, () => {
     expect(() => countOf(join(file, `inner`))).toThrow(/ENOTDIR/)
   })
 
-  // The cause, on every platform: a raise that replaces the file (a rename
-  // onto it) is what win32 refuses while a reader has the file open.
+  // A rename would leave this handle on the old file (POSIX) or fail (win32).
+  // The append keeps both on the one file.
   test(`a raise never replaces the file that a reader holds open`, () => {
     const file = fresh()
     raiseCount(file)

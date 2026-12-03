@@ -1242,9 +1242,8 @@ if (state.capture) {
   realInterval(function () {
     const now = realNow()
     if (!testing || reported) return
-    // A raise, not a rewrite: the test's pipe child reads this count while
-    // the sampler raises it, and on win32 a rename onto a file open
-    // elsewhere throws here, outside any test (#311).
+    // A raise, not a rewrite, because the test's pipe child reads this count
+    // meanwhile (#311).
     if (samplesAt) raiseCount(join(samplesAt, `${process.pid}-${threadId}`))
     const io = testsIo()
     // A timer due after the copy's full time limit cannot end its wait in
