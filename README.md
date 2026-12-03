@@ -42,7 +42,7 @@ agent.
   test's own I/O is pending, while timers and I/O the runner keeps for itself,
   such as Vitest's task-update timer or a write that forwards the test's
   console output, do not count); or by the backstop, when it runs past `--hang-limit` (60 s by default) plus
-  3 s per second of its file's unmutated time (`backstop`). A spin and no
+  300 times its file's unmutated time (`backstop`). A spin and no
   progress are kills: the built-in law `bounded work` or `no progress` fails
   on the route of the test that was running, so on a reproducible route the
   mutant is `killed`, and on another route the next owner's copy still runs.
