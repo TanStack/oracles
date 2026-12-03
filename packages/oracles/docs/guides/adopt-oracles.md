@@ -7,8 +7,7 @@ Start with one important behavior and keep what you learn. An oracle can sit alo
 
 The decisions you capture become executable memory. When a change violates one, the oracle brings the relevant rule and a failing case back into view.
 
-> [!NOTE]
-> Outline draft for review. The concrete package, runner and lint integration currently targets JavaScript/TypeScript; identify adaptations for other languages explicitly.
+The package, test runner and lint integration described here currently target JavaScript and TypeScript.
 
 ## Choose what to keep
 

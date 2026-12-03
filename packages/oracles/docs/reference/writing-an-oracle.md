@@ -5,9 +5,6 @@ description: A complete example and reference for the JavaScript/TypeScript orac
 
 Reference for the current JavaScript/TypeScript integration. Start with one small, complete oracle and the production module it checks.
 
-> [!NOTE]
-> Outline draft for review. The complete example and option descriptions must match the selected release; [PR #250](https://github.com/TanStack/oracles/pull/250) supplies candidate material to verify.
-
 ## One complete oracle
 
 - A tiny production module with a precise observable promise.

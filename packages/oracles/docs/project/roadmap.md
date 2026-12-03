@@ -5,8 +5,7 @@ description: Better verification, more ambitious software and an open toolkit to
 
 We can fix bugs we’ve learned to live with. We can revisit designs we’ve been afraid to change. We can build things that used to be too expensive to verify. Oracles is an early toolkit for exploring how far better verification can take software development with coding agents.
 
-> [!NOTE]
-> Outline draft for review. Research topics below are candidates for public discussion, not dated delivery commitments.
+The research topics below are candidates for public discussion, not dated delivery commitments.
 
 ## What could we build with this?
 

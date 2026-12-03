@@ -5,9 +5,6 @@ description: Run the gap check, interpret its output and replay a failure.
 
 Command and output reference for the current JavaScript/TypeScript gap-check CLI.
 
-> [!NOTE]
-> Outline draft for review. Expand each section using the release CLI help and output captured from the complete example.
-
 ## Run a check
 
 ```sh
