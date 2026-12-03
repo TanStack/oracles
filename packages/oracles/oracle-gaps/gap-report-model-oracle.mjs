@@ -7020,10 +7020,27 @@ export const PLUGIN_INPUT_READS = new Set([
 // inputsChanged) compares the file's text with what it wrote, so a hand edit
 // that the next warm wrote back is no change of the session's input.
 const envOf = (env) => JSON.stringify(Object.entries(env ?? {}).sort())
+// The gate kinds the session reads at config time (its open and each warm-up),
+// so the session holds them as inputs from the start of a daemon's session.
+export const CONFIG_GATE_READS = new Set([
+  `pluginConfig`,
+  `tsconfig`,
+  `configListing`,
+  `pluginWrite`,
+])
+// A transform-time read (pluginTransform) is a unit's input, not a session
+// read: the plugin's transform runs where a unit computes, and the session
+// records the gate only then. So a gate change owes a restart only after a
+// check that ran a unit (`ran`: the previous check's computed units), where the
+// transform could have read the gate in the session (law 9's limit: a check
+// that ran a unit for other files only is judged the same).
 export const restartOwed = (plan, check, previous) =>
   envOf(check.env) !== envOf(previous.env) ||
   check.cliCode !== previous.cliCode ||
-  (PLUGIN_INPUT_READS.has(plan.inputRead) &&
+  (CONFIG_GATE_READS.has(plan.inputRead) &&
+    check.inputOpen !== previous.inputOpen) ||
+  (plan.inputRead === `pluginTransform` &&
+    previous.ran > 0 &&
     check.inputOpen !== previous.inputOpen)
 
 // The steps after which a check's daemon is a new process by the step's own

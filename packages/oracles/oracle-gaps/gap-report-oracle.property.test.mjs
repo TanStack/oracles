@@ -323,6 +323,13 @@
  *    more checks would still be a replacement the law does not judge; the
  *    exemption is bounded by the durations of the checks between the removal
  *    and the next tick.
+ *    A transform-time gate read (pluginTransform) is a unit input, not a
+ *    session read: a plugin's transform runs where a unit computes, so a gate
+ *    change owes a restart only after a check that ran a unit (model
+ *    restartOwed, CONFIG_GATE_READS and `ran`; decision 2026-12-03). The
+ *    config-time gate kinds (pluginConfig, tsconfig, configListing,
+ *    pluginWrite) owe the restart on every change. Limit: a check that ran a
+ *    unit for other files only is judged the same way.
  * 10. **The runner runs the package as Vitest does.** From any install path
  *    (one with a space and `#` included), for any spelling of `--source`
  *    (`./`, a redundant segment, an absolute path through a symbolic link
@@ -3299,6 +3306,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             pid: ordinalOf(daemon.checkPid),
             env: sentEnv,
             cliCode,
+            // The units this check computed: a transform-time gate read is a
+            // session input only where a unit ran (restartOwed).
+            ran: computedRuns(daemon),
             inputOpen: leftOpen,
             reported: daemon.reported === true,
             fellBack,
@@ -3322,6 +3332,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             previousReported: priorDaemon?.reported,
             fellBack,
             previousFellBack: priorDaemon?.fellBack,
+            previousRan: priorDaemon?.ran,
           }
     // The restart observation is recorded only where the restart law judges
     // it (model: restartJudged): a refused check's daemon pid depends on when
@@ -6147,6 +6158,7 @@ function incrementalCheck(observations, expected, plan) {
           env: r.previousEnv,
           cliCode: r.previousCode,
           inputOpen: r.previousInputOpen,
+          ran: r.previousRan,
         },
       )
       const restarted = r.pid !== r.previousPid
