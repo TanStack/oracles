@@ -6,7 +6,14 @@
 // real path, `realpathSync.native`, is taken on both sides of a comparison:
 // the JavaScript `realpathSync` keeps an 8.3 short name (RUNNER~1), which the
 // native call expands, so the two never agree on Windows.
-import { realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join, relative } from 'node:path'
 
 /**
@@ -31,6 +38,46 @@ export function writeWhole(file, text) {
   const temporary = `${file}.${process.pid}.tmp`
   writeFileSync(temporary, text)
   renameSync(temporary, file)
+}
+
+/**
+ * Raises the count in `file` by one: one byte appended, so the count is the
+ * file's size (`countOf`). A count that one process raises while another
+ * reads it is never written with `writeWhole`. On win32 a rename onto a file
+ * that another process has open fails (EPERM), so a raise beside a reader
+ * that polls the file would throw. That happened to the torn-row hold's polls
+ * (#211) and to the sampler's samples (#311). An append replaces nothing, so a
+ * reader cannot block it, and a reader sees every raise in order.
+ */
+export const raiseCount = (file) => appendFileSync(file, `.`)
+
+/**
+ * The count that `raiseCount` raised in `file`, or 0 if the file does not
+ * exist yet. Any other error throws: a count misread as 0 would release a
+ * hold by raises it never waited for (v21.2 R57).
+ */
+export function countOf(file) {
+  return countStatOf(file)?.size ?? 0
+}
+
+/**
+ * The identity of the count file `file` (its inode, a file id on win32), or
+ * undefined if it does not exist yet. A reader that waits on a count compares
+ * it across its reads: raises keep one file, so a changed identity means the
+ * count was rewritten by a rename, the write that win32 refuses beside an open
+ * reader (#211, #311), and the reader fails loudly rather than pass.
+ */
+export function countIdOf(file) {
+  return countStatOf(file)?.ino
+}
+
+function countStatOf(file) {
+  try {
+    return statSync(file)
+  } catch (error) {
+    if (error?.code === `ENOENT`) return undefined
+    throw error
+  }
 }
 
 /** The real path of `path`, in forward slashes. */

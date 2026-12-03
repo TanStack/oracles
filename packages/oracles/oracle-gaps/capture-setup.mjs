@@ -34,7 +34,7 @@ import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { threadId } from 'node:worker_threads'
 import { afterAll, beforeEach, chai, expect, inject, vi } from 'vitest'
-import { posix, writeWhole } from './paths.mjs'
+import { countIdOf, countOf, posix, raiseCount, writeWhole } from './paths.mjs'
 
 const run =
   inject(`oracleGaps`) ??
@@ -224,22 +224,33 @@ function appendClosingRow(row) {
     return appendFileSync(state.capture, row)
   const half = row.length >> 1
   appendFileSync(state.capture, row.slice(0, half))
-  const counted = () => {
-    try {
-      return Number(readFileSync(`${hold}.polls`, `utf8`))
-    } catch {
-      return 0
-    }
-  }
-  const seen = counted()
+  // The watchdog raises the count by an append (raiseCount), so this read
+  // never blocks a raise (#211). The count keeps one file: a watchdog that
+  // rewrote it by a rename, which win32 refuses beside this read, marks the
+  // hold `replaced` on every platform, and a count this read cannot take marks
+  // it `unreadable`. Either fails the witness, as `unreached` does.
+  const polls = `${hold}.polls`
   const pause = new Int32Array(new SharedArrayBuffer(4))
-  // The bound only keeps a broken watchdog from holding the worker forever.
-  let waited = 0
-  while (counted() < seen + 2 && waited < 60_000) {
-    Atomics.wait(pause, 0, 0, 10)
-    waited += 10
+  let marker
+  try {
+    const seen = countOf(polls)
+    let id = countIdOf(polls)
+    // The bound only keeps a broken watchdog from holding the worker forever.
+    let waited = 0
+    while (marker === undefined && countOf(polls) < seen + 2) {
+      if (waited >= 60_000) marker = `unreached`
+      else {
+        Atomics.wait(pause, 0, 0, 10)
+        waited += 10
+        const now = countIdOf(polls)
+        if (id === undefined) id = now
+        else if (now !== id) marker = `replaced`
+      }
+    }
+    marker ??= `reached`
+  } catch {
+    marker = `unreadable`
   }
-  const marker = counted() >= seen + 2 ? `reached` : `unreached`
   writeWhole(`${hold}.${marker}`, ``)
   appendFileSync(state.capture, row.slice(half))
 }
@@ -1161,9 +1172,11 @@ const testsTimerDue = (now, horizon) =>
         timer._idleStart + timer._idleTimeout - now <= horizon),
   )
 // Test-only hooks for the CLI's own oracle, not for users. With
-// ORACLE_GAPS_TEST_SAMPLES (a directory), the sampler writes how many times
-// it has judged the running test to `<pid>-<threadId>` there, so a witness
-// can hold its own I/O open for a count of samples rather than for a time.
+// ORACLE_GAPS_TEST_SAMPLES (a directory), the sampler raises a count in
+// `<pid>-<threadId>` there each time it judges a running test (raiseCount: the
+// file's size), so a witness can hold its own I/O open for a count of samples
+// rather than for a time. The count only rises; a witness waits for it to
+// rise by its own number from where it first read it.
 // With ORACLE_GAPS_TEST_RUNNER_WRITE (a directory), the runner itself holds
 // one write pending through each test, on a local pipe whose reader never
 // reads, as a write that forwards output can stay pending on win32; a copy
@@ -1181,13 +1194,11 @@ if (state.capture) {
   let testing = false
   let since
   let reported = false
-  let samples = 0
   beforeEach(() => {
     if (continuing) return
     testing = true
     since = undefined
     ioDone.value = false
-    samples = 0
   })
   beforeEach((context) => {
     if (continuing) return
@@ -1231,8 +1242,9 @@ if (state.capture) {
   realInterval(function () {
     const now = realNow()
     if (!testing || reported) return
-    if (samplesAt)
-      writeWhole(join(samplesAt, `${process.pid}-${threadId}`), `${++samples}`)
+    // A raise, not a rewrite, because the test's pipe child reads this count
+    // meanwhile (#311).
+    if (samplesAt) raiseCount(join(samplesAt, `${process.pid}-${threadId}`))
     const io = testsIo()
     // A timer due after the copy's full time limit cannot end its wait in
     // time, so it does not keep the copy busy: a test waiting on it would be

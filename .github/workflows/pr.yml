@@ -294,11 +294,10 @@ jobs:
       - test-oracle-gaps-determinism
       - test-vitest-5
       - test-vitest-5-oracle-framework
-      # The blocking Windows jobs (the end-to-end job is not a dependency
-      # until it is blocking, #211 and #311).
       - windows-unit
       - windows-gap-classify
       - windows-gap-oracles
+      - windows-gap-end-to-end
       - windows-gap-cli
     if: >-
       always() &&
@@ -408,12 +407,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
     runs-on: windows-latest
-    # Not blocking yet. The maintainer's decision (register M 2026-11-30) makes
-    # these jobs blocking once they stay green on #99's final runs. They did
-    # not: the torn-row witness (#211) and a bounded-retention flake (#311)
-    # failed on #99's last runs. Remove this line when both are fixed. Windows
-    # fixed seed 3/11's one failure on 985b8048 is owned by #185.
-    continue-on-error: true
+    # Blocking (register M 2026-11-30, BLK-6). Windows fixed seed 3/11's one
+    # failure on 985b8048 stays an open counterexample, owned by #185.
     timeout-minutes: 20
     strategy:
       fail-fast: false
