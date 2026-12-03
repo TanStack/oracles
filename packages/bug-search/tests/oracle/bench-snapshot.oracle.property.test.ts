@@ -761,7 +761,7 @@ oracleProperty({
         ? got.error === null
         : expected.seal
           ? got.error !== null && got.error.includes(`${NAME}: the seal of`)
-          : namesLimit(got.error, expected.failing, expected.limit),
+          : namesLimit(got.error, expected.failing!, expected.limit!),
     }
     return (
       differs(`outcome`, `setup`, actual, {

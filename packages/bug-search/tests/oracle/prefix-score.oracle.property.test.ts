@@ -982,7 +982,7 @@ oracleProperty({
       law: `caught`,
       history: { constructed: `more flips than the judge sees` },
       corrupt: (trace, plan) => {
-        const every = flipsOf(plan.bugs[0]).map((k, i) => ({
+        const every = flipsOf(plan.bugs[0]!).map((k, i) => ({
           bug: `B0`,
           key: k,
           ...valuesOf(i),
@@ -998,7 +998,7 @@ oracleProperty({
       law: `caught`,
       history: { constructed: `more flips than the judge sees` },
       corrupt: (trace, plan) => {
-        const six = flipsOf(plan.bugs[0])
+        const six = flipsOf(plan.bugs[0]!)
           .slice(0, 6)
           .map((k, i) => ({ bug: `B0`, key: k, ...valuesOf(i) }))
         return trace.map((o) =>
