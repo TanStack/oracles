@@ -3095,6 +3095,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   const ordinalOf = (pid) => {
     if (!daemonOrdinals.has(pid))
       daemonOrdinals.set(pid, daemonOrdinals.size + 1)
+    // DIAGNOSTIC (test-only, to revert): ordinal -> real pid, for violation text.
+    globalThis.__oracleRealPids ??= new Map()
+    globalThis.__oracleRealPids.set(daemonOrdinals.get(pid), pid)
     return daemonOrdinals.get(pid)
   }
   // The check through the daemon during which a mid-run edit landed, and a
@@ -6140,8 +6143,8 @@ function incrementalCheck(observations, expected, plan) {
         return violation(
           `incremental`,
           owed
-            ? `the check through the daemon at ${step} kept the daemon that served its previous check (pid ${r.pid}), though a tracked input changed`
-            : `the check through the daemon at ${step} was served by a new daemon (pid ${r.previousPid} to ${r.pid}), though no tracked input changed`,
+            ? `the check through the daemon at ${step} kept the daemon that served its previous check (pid ${r.pid}, real ${globalThis.__oracleRealPids?.get(r.pid)} from ${globalThis.__oracleRealPids?.get(r.previousPid)}), though a tracked input changed`
+            : `the check through the daemon at ${step} was served by a new daemon (pid ${r.previousPid} to ${r.pid}, real ${globalThis.__oracleRealPids?.get(r.previousPid)} to ${globalThis.__oracleRealPids?.get(r.pid)}), though no tracked input changed`,
           `restart iff a tracked input changed`,
         )
     }
