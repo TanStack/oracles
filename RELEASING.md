@@ -33,7 +33,10 @@ Merging that version PR into `main` triggers the Release workflow. It accepts
 only a merged PR from this repository's `changeset-release/main` branch,
 runs validation, and publishes the exact merge commit. Closing the PR without
 merging it, merging another PR, or pushing directly to `main` does not
-publish packages. Changesets creates per-package git tags and GitHub releases.
+publish packages. Publication runs directly, so remaining changesets cannot
+start another version PR. The workflow pushes the package tags and creates
+GitHub releases from each version's changelog entry. Reruns retain existing
+GitHub releases.
 
 Before merging the first version PR, confirm that both public package
 manifests are set to `0.0.1`.
@@ -42,10 +45,12 @@ If GitHub does not start CI on the bot-created version pull request, a
 maintainer can close and reopen it to trigger `pull_request` checks.
 `GITHUB_TOKEN` does not trigger workflows on its own pushes.
 
-After the first publication, configure each package's trusted publisher on
-npm with organization **TanStack**, repository **oracles**, and workflow
-filename **release.yml**. Allow direct publishing. Then remove `NPM_TOKEN`
-from Actions so later releases use GitHub OIDC. The workflow grants
+Immediately before the first OIDC release, configure each package's trusted
+publisher on npm with organization **TanStack**, repository **oracles**, and
+workflow filename **release.yml**. Allow direct publishing, then remove
+`NPM_TOKEN` from Actions. Complete the first successful OIDC publication within
+two days. If the configuration expires, delete it and create a new one before
+retrying within two days. The workflow grants
 `id-token: write`; the Node version in `.nvmrc` includes a compatible npm
 CLI (trusted publishing needs npm 11.5.1 or newer).
 

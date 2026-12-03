@@ -5,11 +5,6 @@ on:
     types: [closed]
     branches: [main]
 
-# Serialize releases so another version-PR merge cannot cancel a publish.
-concurrency:
-  group: release-main
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
@@ -26,11 +21,15 @@ jobs:
 
   release:
     needs: checks
+    # Skipped PR closures never enter this queue. Retain eligible pending jobs.
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
-      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -45,11 +44,61 @@ jobs:
       - name: Check packages
         run: pnpm run test:publint
       - name: Publish packages
-        uses: changesets/action@e0145edc7d9d8679003495b11f87bd8ef63c0cba # v1.5.3
-        with:
-          publish: pnpm run changeset:publish
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ -n "$NPM_TOKEN" ]; then
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/release.npmrc"
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPM_CONFIG_USERCONFIG"
+          fi
+
+          # Invoke only publication, even if future changesets remain at this merge.
+          pnpm run changeset:publish
+
+          head_commit=$(git rev-parse HEAD)
+          release_manifests=()
+          tag_refs=()
+          for manifest in packages/*/package.json; do
+            if [ "$(jq -r '.private // false' "$manifest")" = true ]; then
+              continue
+            fi
+            name=$(jq -r '.name' "$manifest")
+            version=$(jq -r '.version' "$manifest")
+            tag="$name@$version"
+            tagged_commit=$(git rev-list -n 1 "$tag" 2>/dev/null) || continue
+            if [ "$tagged_commit" != "$head_commit" ]; then
+              continue
+            fi
+
+            release_manifests+=("$manifest")
+            tag_refs+=("refs/tags/$tag")
+          done
+
+          # Push all eligible tags before creating releases so a fresh retry
+          # can recover after a GitHub API failure.
+          if [ "${#tag_refs[@]}" -eq 0 ]; then
+            exit 0
+          fi
+          git push --atomic origin "${tag_refs[@]}"
+          for manifest in "${release_manifests[@]}"; do
+            name=$(jq -r '.name' "$manifest")
+            version=$(jq -r '.version' "$manifest")
+            tag="$name@$version"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              continue
+            fi
+            notes=$(mktemp "$RUNNER_TEMP/release-notes.XXXXXX")
+            awk -v heading="## $version" '
+              $0 == heading { found = 1; next }
+              found && /^## / { exit }
+              found { print }
+              END { if (!found) exit 1 }
+            ' "$(dirname "$manifest")/CHANGELOG.md" > "$notes"
+            gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes"
+          done
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # New npm packages need a token for their first publication. Once
           # trusted publishers are configured, remove the secret to use OIDC.
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }} # zizmor: ignore[use-trusted-publishing]
