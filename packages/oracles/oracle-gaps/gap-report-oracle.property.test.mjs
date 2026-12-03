@@ -4041,6 +4041,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           cold: false,
         }),
       )
+      // The daemon writes its served mark after its reply, and the reply
+      // resolves once the CLI's socket closes, so the CLI may exit before the
+      // mark exists: the mark is awaited, not sampled (diag, 2026-12-03).
+      for (
+        let waited = 0;
+        pidOf(servedMark) === undefined && waited < 10_000;
+        waited += 20
+      )
+        await new Promise((r) => setTimeout(r, 20))
       warm = pidOf(servedMark)
       // The warm daemon is stopped before the pause is armed: an armed daemon
       // holds the stop's own connection unread, so the stop would never end.
