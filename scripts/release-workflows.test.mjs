@@ -32,38 +32,9 @@ test('only guarded publication jobs enter the release queue', () => {
     queue: 'max',
   })
   assert.equal(release.jobs.release.needs, 'checks')
-  const eligible = new Function(
-    'github',
-    'needs',
-    'cancelled',
-    `return (${release.jobs.release.if.replace(/^\$\{\{\s*|\s*\}\}$/g, '')})`,
-  )
-  const context = {
-    repository: 'TanStack/oracles',
-    event_name: 'pull_request',
-    ref: 'refs/heads/main',
-  }
-  assert.equal(
-    eligible(context, { checks: { result: 'success' } }, () => false),
-    true,
-  )
-  assert.equal(
-    eligible(context, { checks: { result: 'failure' } }, () => false),
-    false,
-  )
-  context.event_name = 'workflow_dispatch'
-  assert.equal(
-    eligible(context, { checks: { result: 'skipped' } }, () => false),
-    true,
-  )
-  context.ref = 'refs/heads/feature'
-  assert.equal(
-    eligible(context, { checks: { result: 'skipped' } }, () => false),
-    false,
-  )
+  assert.equal(release.jobs.release.if, undefined)
   assert.deepEqual(release.on, {
     pull_request: { types: ['closed'], branches: ['main'] },
-    workflow_dispatch: null,
   })
   const allowed = new Function('github', `return (${release.jobs.checks.if})`)
   const event = {
@@ -118,73 +89,10 @@ test('main pushes only maintain the version PR and releases use the merge commit
   const checkout = release.jobs.release.steps.find((step) =>
     step.uses?.startsWith('actions/checkout@'),
   )
-  assert.equal(checkout.with.ref, '${{ steps.release-pr.outputs.merge_sha }}')
-})
-
-test('manual release resolves only the verified merged version PR', (t) => {
-  const resolver = release.jobs.release.steps.find(
-    (step) => step.id === 'release-pr',
+  assert.equal(
+    checkout.with.ref,
+    '${{ github.event.pull_request.merge_commit_sha }}',
   )
-  assert.ok(resolver, 'release metadata must be verified before checkout')
-  const temporary = mkdtempSync(join(tmpdir(), 'release-pr-metadata-'))
-  t.after(() => rmSync(temporary, { recursive: true, force: true }))
-  const bin = join(temporary, 'bin')
-  mkdirSync(bin)
-  const gh = join(bin, 'gh')
-  writeFileSync(gh, '#!/bin/sh\ncat "$RELEASE_METADATA_FIXTURE"\n')
-  chmodSync(gh, 0o755)
-  const merge = 'a1323afacd8c663ff10b624ac424b3d9443d654b'
-  const valid = {
-    merged: true,
-    merge_commit_sha: merge,
-    base: { ref: 'main' },
-    head: {
-      ref: 'changeset-release/main',
-      repo: { full_name: 'TanStack/oracles' },
-    },
-  }
-  const fixture = join(temporary, 'pr.json')
-  const output = join(temporary, 'output')
-  const execute = () =>
-    execFileSync('bash', ['-euo', 'pipefail', '-c', resolver.run], {
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        RELEASE_METADATA_FIXTURE: fixture,
-        RELEASE_PR: '345',
-        GITHUB_REPOSITORY: 'TanStack/oracles',
-        EXPECTED_MERGE_SHA: merge,
-        GITHUB_OUTPUT: output,
-      },
-      stdio: 'pipe',
-    })
-  writeFileSync(fixture, JSON.stringify(valid))
-  execute()
-  assert.equal(readFileSync(output, 'utf8'), `merge_sha=${merge}\n`)
-  for (const change of [
-    (pr) => {
-      pr.merged = false
-    },
-    (pr) => {
-      pr.base.ref = 'feature'
-    },
-    (pr) => {
-      pr.head.ref = 'feature'
-    },
-    (pr) => {
-      pr.head.repo.full_name = 'fork/oracles'
-    },
-    (pr) => {
-      pr.merge_commit_sha = 'b'.repeat(40)
-    },
-  ]) {
-    const invalid = structuredClone(valid)
-    change(invalid)
-    writeFileSync(fixture, JSON.stringify(invalid))
-    writeFileSync(output, '')
-    assert.throws(execute)
-    assert.equal(readFileSync(output, 'utf8'), '')
-  }
 })
 
 const fakeCommands = `#!/usr/bin/env node

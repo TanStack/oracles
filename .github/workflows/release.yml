@@ -4,8 +4,6 @@ on:
   pull_request:
     types: [closed]
     branches: [main]
-  # Temporary first-release retry: PR #345 is already merged and verified.
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,10 +21,6 @@ jobs:
 
   release:
     needs: checks
-    if: >-
-      ${{ !cancelled() && github.repository == 'TanStack/oracles' &&
-      (needs.checks.result == 'success' ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     # Skipped PR closures never enter this queue. Retain eligible pending jobs.
     concurrency:
       group: release-main
@@ -37,27 +31,11 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - name: Verify merged version PR
-        id: release-pr
-        run: |
-          set -euo pipefail
-          merge_sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$RELEASE_PR" | jq -er \
-            --arg repo "$GITHUB_REPOSITORY" --arg merge "$EXPECTED_MERGE_SHA" '
-              select(.merged == true and .base.ref == "main" and
-                .head.ref == "changeset-release/main" and
-                .head.repo.full_name == $repo and .merge_commit_sha == $merge) |
-              .merge_commit_sha
-            ')
-          printf 'merge_sha=%s\n' "$merge_sha" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_PR: ${{ github.event.pull_request.number || '345' }}
-          EXPECTED_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha || 'a1323afacd8c663ff10b624ac424b3d9443d654b' }}
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
-          ref: ${{ steps.release-pr.outputs.merge_sha }}
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: true # Changesets pushes release tags.
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
