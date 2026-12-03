@@ -310,6 +310,7 @@ async function drive(k: Key, observe: Observe): Promise<void> {
             Promise.resolve(
               rev.endsWith(`^`) ? `${rev.slice(0, -1)}-before` : `${rev}-after`,
             ),
+          has: () => Promise.resolve(true),
         },
         runRepro,
         print: (l) => rows.push(l),

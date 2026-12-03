@@ -7,6 +7,7 @@
  * ```ts
  * prefix lib --oracle dir; prefix lib --oracle dir // → the second runs nothing and prints the same report
  * (oracle file changed) prefix lib --oracle dir   // → runs again, the same report
+ * (its helper changed) prefix lib --oracle dir    // → runs again, the same report
  * prefix lib --oracle dir --timeout-s 30          // → runs again, the same report
  * prefix lib --oracle dir --seed 2                // → runs again
  * prefix lib --oracle hang --timeout-s 0.5        // → B1 couldn't run, and no run record is kept
@@ -60,17 +61,20 @@ const holds = (loads: string) =>
     `import fc from 'fast-check'`,
     `import { differs, oracleProperty, pass } from '@tanstack/oracles'`,
     `import { clamp } from '../src/clamp.mjs'`,
+    `import { owed } from './model.mjs'`,
     `appendFileSync(${JSON.stringify(loads)}, 'load\\n')`,
     `oracleProperty({`,
     `  id: 'lib.clamp.number',`,
     `  law: { statement: 'clamp returns a number', authority: 'probe', limits: 'integers' },`,
     `  histories: { arbitrary: fc.record({ x: fc.integer(), lo: fc.integer({ max: 0 }), hi: fc.integer({ min: 0 }) }), runs: 20, fixedSeeds: [3] },`,
-    `  model: () => 'number',`,
+    `  model: owed,`,
     `  driver: ({ x, lo, hi }, observe) => { observe('type', typeof clamp(x, lo, hi)) },`,
     `  check: (_h, trace, owed) => differs('type', 'type', trace[0]?.value, owed) ?? pass,`,
     `})`,
     ``,
   ].join(`\n`)
+// The oracle's model, in a helper module beside it (an oracle with a companion model): staged and keyed with it.
+const MODEL = `export const owed = () => 'number'\n`
 const neverEnds = (loads: string) =>
   [
     `import { appendFileSync } from 'node:fs'`,
@@ -134,6 +138,8 @@ async function runs(b: Bench, observe: Observe) {
   const file = join(dir, `test`, `holds.oracle.property.test.ts`)
   mkdirSync(join(dir, `test`), { recursive: true })
   writeFileSync(file, holds(b.loads))
+  const helper = join(dir, `test`, `model.mjs`)
+  writeFileSync(helper, MODEL)
   const prefix = (...a: Array<string>) =>
     b.call([`prefix`, `lib`, `--oracle`, dir, `--judge`, `none`, ...a])
   observe(`first`, await prefix())
@@ -143,6 +149,8 @@ async function runs(b: Bench, observe: Observe) {
   observe(`again started a batch`, b.batched() !== started)
   writeFileSync(file, `${holds(b.loads)}// changed\n`)
   observe(`changed file`, await prefix())
+  writeFileSync(helper, `${MODEL}// changed\n`)
+  observe(`changed helper`, await prefix())
   observe(`changed setting`, await prefix(`--timeout-s`, `30`))
   observe(`changed seed`, await prefix(`--seed`, `2`))
   const hang = join(b.root, `hang`)
@@ -179,6 +187,7 @@ const STEPS = [
   `first`,
   `again`,
   `changed file`,
+  `changed helper`,
   `changed setting`,
   `changed seed`,
   `rebuilt snapshot`,
@@ -224,8 +233,8 @@ function checkRewritten(trace: ReadonlyArray<Observation>) {
 oracleProperty({
   id: `bug-search.cli.cache`,
   law: {
-    statement: `For every prefix command, a repeated run comes whole from the cache with the same report, a changed oracle file, setting or seed, or a snapshot built again, runs again, and a run stopped by the time limit is never kept; every run of a command runs the oracle files as the command read them when it began, and leaves no copy of them behind, and a record that a crash left torn runs again.`,
-    authority: `packages/bug-search/README.md, prefix, The run cache: "The same command again runs nothing; a changed oracle file, setting or seed runs again. A run is not kept when it was stopped by a time limit" and "a snapshot built again runs everything again". Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the cache key is the oracle contents, settings, version and seed or replay, and the snapshot build.`,
+    statement: `For every prefix command, a repeated run comes whole from the cache with the same report, a changed oracle file or file beside it (a helper an oracle file imports), setting or seed, or a snapshot built again, runs again, and a run stopped by the time limit is never kept; every run of a command runs the oracle files as the command read them when it began, and leaves no copy of them behind, and a record that a crash left torn runs again.`,
+    authority: `packages/bug-search/README.md, prefix, The run cache: "The same command again runs nothing; a changed oracle file, setting or seed runs again. A run is not kept when it was stopped by a time limit" and "a snapshot built again runs everything again". Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the cache key is the oracle contents, settings, version and seed or replay, and the snapshot build. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: prefix stages every file of the oracle folder, and its runs are keyed on every file's path and contents.`,
     limits: `One repo, one usable bug, an oracle that finds nothing (replays are the cli law's and the cache key law's); each command's runs are compared as none or some.`,
   },
   owns: [`src/cli.ts#run`, `src/cli.ts#main`, `src/prefix/command.ts`],
@@ -237,6 +246,7 @@ oracleProperty({
       first: true,
       again: false,
       'changed file': true,
+      'changed helper': true,
       'changed setting': true,
       'changed seed': true,
       'rebuilt snapshot': true,
@@ -297,6 +307,12 @@ oracleProperty({
           `changed file`,
           `cache`,
           report(at(trace, `changed file`)),
+          owed.report,
+        ) ??
+        differs(
+          `changed helper`,
+          `cache`,
+          report(at(trace, `changed helper`)),
           owed.report,
         ) ??
         differs(

@@ -12,7 +12,7 @@
  *   // → a retry asks only the requests the first try left unanswered
  *   // → judge_missing: the requests that no attempt answered, a throw counting as none
  * judgeItems('r', dir, sameItems, keyLines, judge, options) // → asks nothing: unchanged requests reuse their verdicts
- * new CacheOnlyJudge().decide(request) // → no answer, and no model is asked
+ * new CacheOnlyJudge().decide(request) // → a promise with no answer, and no model is asked
  * new ClaudeJudge().decide(request) // → the object that `claude -p` wrote for the batch file
  * ```
  *
@@ -42,7 +42,9 @@
  * candidate key lines are unchanged since a run judged it, a rerun in the same
  * directory does not ask the judge again; any change to what the judge sees
  * asks again (bug-search.judge.cache). The cache-only judge never asks: for
- * every request it gives no answer, and no model process starts
+ * every request it gives no answer, and no model process starts; its result is
+ * one of the two the `Judge` type allows a judge with no answer, a promise that
+ * rejects or a promise of an object that answers no entry, never a bare value
  * (bug-search.judge.cache-only). For every batch, the Claude judge runs
  * `claude -p` with a low-cost, fast model (the `haiku` alias) on the batch file, and its answer is the object the
  * process writes: decide returns that object, and throws when no object was
@@ -425,14 +427,30 @@ oracleProperty({
 
 // ---------- J3a: the cache-only judge ----------
 
-const onlyOwed = { answered: [] as Array<number>, spawns: 0 }
+/**
+ * The allowed set of results for a judge with no answer. `Judge.decide` returns a
+ * `Promise<Record<string, unknown>>`, so it may reject or resolve to an object; with
+ * no answer, the object answers no entry (`answered` is owed empty below). A bare
+ * value is outside the type: an untyped caller that chains `.then` on it crashes.
+ */
+const noAnswerResults = [
+  { form: `rejected` },
+  { form: `resolved`, object: true },
+]
+const onlyOwed = {
+  results: noAnswerResults,
+  answered: [] as Array<number>,
+  spawns: 0,
+}
+const isAllowed = (allowed: ReadonlyArray<unknown>, got: unknown) =>
+  allowed.some((a) => byJson(a, got) === 0)
 
 oracleProperty({
   id: `bug-search.judge.cache-only`,
   law: {
-    statement: `The cache-only judge never asks: for every request it gives no answer, and no model process starts.`,
-    authority: `packages/bug-search/README.md, The judge: "\`--judge cache-only\` never calls a model: it answers only from them, and counts a request they lack as unanswered."`,
-    limits: `Any no-answer result is accepted, a rejection or an empty object alike, so the message of a rejection is not checked. The fake \`claude\` is on PATH, so a judge that spawned the model would be seen.`,
+    statement: `The cache-only judge never asks: for every request it gives no answer, and no model process starts. Its result is one of the two the Judge type allows a judge with no answer: a promise that rejects, or a promise of an object that answers no entry.`,
+    authority: `packages/bug-search/README.md, The judge: "\`--judge cache-only\` never calls a model: it answers only from them, and counts a request they lack as unanswered." The \`Judge\` interface in src/judge.ts: decide returns a Promise<Record<string, unknown>>. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: the no-answer results are an allowed set with two members, a rejection and an object that answers nothing.`,
+    limits: `Either member of the allowed set passes, so the reason of a rejection is not checked. The fake \`claude\` is on PATH, so a judge that spawned the model would be seen.`,
   },
   owns: [`src/judge.ts#CacheOnlyJudge.decide`],
   histories: {
@@ -450,6 +468,9 @@ oracleProperty({
   driver: (h, observe) => driveOnly(h, observe),
   check: (_h, trace, owed) =>
     returns(trace, `never asks`) ??
+    (isAllowed(owed.results, seen(trace, `result`))
+      ? undefined
+      : differs(`result`, `never asks`, seen(trace, `result`), owed.results)) ??
     differs(`answered`, `never asks`, seen(trace, `answered`), owed.answered) ??
     differs(`spawns`, `never asks`, seen(trace, `spawns`), owed.spawns) ??
     pass,
@@ -461,6 +482,26 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((o) =>
           o.checkpoint === `answered` ? { ...o, value: [0] } : o,
+        ),
+    },
+    {
+      name: `the cache-only judge returns a bare value, not a promise`,
+      law: `never asks`,
+      history: { fixed: `two requests, none cached` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `result` ? { ...o, value: { form: `bare` } } : o,
+        ),
+    },
+    {
+      name: `the cache-only judge resolves to a value that is not an object`,
+      law: `never asks`,
+      history: { fixed: `two requests, none cached` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `result`
+            ? { ...o, value: { form: `resolved`, object: false } }
+            : o,
         ),
     },
   ],

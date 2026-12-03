@@ -118,18 +118,29 @@ export async function verifyKey(
   // The key is read once: its classes and its look-alike lines come from the same text.
   const parsed = readKey(repo.key)
   const order = await (deps.commits ?? keyCommits)(repo.full, parsed)
-  const { classes, unusable } = await keyClasses(
-    repo,
-    order,
-    deps.trees,
-    parsed,
+  const reproOf = (id: string) => join(repo.keyReproDir, `${id}.mjs`)
+  // A bug whose repro is missing builds no tree: its row needs only whether its fixes have a parent.
+  const named: Pick<TreeSource, `tree`> = {
+    tree: async (r, rev) => ((await deps.trees.has(r, rev)) ? rev : null),
+  }
+  const split = await Promise.all(
+    [true, false].map((withRepro) =>
+      keyClasses(repo, order, withRepro ? deps.trees : named, {
+        ...parsed,
+        entries: parsed.entries.filter(
+          (e) => existsSync(reproOf(e.id)) === withRepro,
+        ),
+      }),
+    ),
   )
+  const classes = split.flatMap((k) => k.classes)
+  const unusable = split.flatMap((k) => k.unusable)
   const { lookalikes } = parsed
   // A class runs its repros one after another, so `limit` lanes bound the
   // repros in flight.
   const limit = deps.parallel ?? knobsFromEnv().reproProcs
   const runs = await mapPool(classes, limit, async (c): Promise<ClassRun> => {
-    const rep = join(repo.keyReproDir, `${c.id}.mjs`)
+    const rep = reproOf(c.id)
     if (!existsSync(rep)) return { id: c.id, missing: rep }
     const snap = await deps.runRepro(repo, rep, repo.snap)
     const pairs: Array<{ before: ExitStatus; after: ExitStatus }> = []

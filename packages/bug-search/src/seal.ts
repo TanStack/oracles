@@ -25,7 +25,7 @@ import {
   readdirSync,
   readlinkSync,
 } from 'node:fs'
-import { dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import type { Repo } from './repos.ts'
 
 /** What `snap.done.json` holds: the setup inputs, the digest, and the seal id of this build. */
@@ -107,32 +107,56 @@ export function diffFiles(
   return { changed, added, removed }
 }
 
-/** Every directory and file under `path` (not following symlinks), with its lstat. */
-function eachEntry(path: string, f: (p: string, isDir: boolean) => void): void {
+/**
+ * Every directory and file under `path` (not following symlinks), and whether
+ * it is a node_modules directory or lies in one.
+ */
+function eachEntry(
+  path: string,
+  f: (p: string, isDir: boolean, inNodeModules: boolean) => void,
+  inNodeModules = false,
+): void {
   if (!existsSync(path)) return
   const st = lstatSync(path)
   if (st.isSymbolicLink()) return
-  f(path, st.isDirectory())
-  if (st.isDirectory())
-    for (const name of readdirSync(path)) eachEntry(join(path, name), f)
+  const isDir = st.isDirectory()
+  const nm = inNodeModules || (isDir && basename(path) === SKIPPED)
+  f(path, isDir, nm)
+  if (isDir)
+    for (const name of readdirSync(path)) eachEntry(join(path, name), f, nm)
+}
+
+/**
+ * How a mode change treats node_modules directories. With `keepNodeModules`
+ * (a snapshot's and a tree's) they are left as their setup left them: an
+ * installer may link their files from a store that other projects share, so a
+ * mode change there is the store's.
+ */
+export interface ModeOptions {
+  keepNodeModules?: boolean
 }
 
 /**
  * Removes the write bits of every file and directory under `path` (execute
- * bits stay). Symlinks are left alone.
+ * bits stay). Symlinks are left alone, and with `keepNodeModules`, all that a
+ * node_modules directory holds, itself included.
  */
-export function makeReadOnly(path: string): void {
-  eachEntry(path, (p) => chmodSync(p, lstatSync(p).mode & 0o7777 & ~0o222))
+export function makeReadOnly(path: string, o: ModeOptions = {}): void {
+  eachEntry(path, (p, _isDir, nm) => {
+    if (!(nm && o.keepNodeModules))
+      chmodSync(p, lstatSync(p).mode & 0o7777 & ~0o222)
+  })
 }
 
 /**
- * Adds owner read and write bits (and owner execute on directories) under
- * `path`, so it can be removed or rebuilt. Symlinks are left alone.
+ * Adds the owner's read, write and execute bits to every directory under
+ * `path`, so that it can be removed: a removal needs those of the directories
+ * only. Files keep their modes (one in node_modules may be a store's).
  */
 export function makeWritable(path: string): void {
-  eachEntry(path, (p, isDir) =>
-    chmodSync(p, (lstatSync(p).mode & 0o7777) | 0o600 | (isDir ? 0o100 : 0)),
-  )
+  eachEntry(path, (p, isDir) => {
+    if (isDir) chmodSync(p, (lstatSync(p).mode & 0o7777) | 0o700)
+  })
 }
 
 /** Where a manifest repo's finished-setup marker is: beside its snapshot. */

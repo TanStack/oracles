@@ -73,7 +73,7 @@ export async function archiveInto(
       runCapture(`tar`, [`-x`, `-f`, tarFile, `-C`, dir]),
     )
   } finally {
-    // git archive -o makes its file even when it fails, and the folder beside it exists, so there is always one.
-    rmSync(tarFile)
+    // git archive -o makes its file even when the commit is broken, but not when git cannot start (its clone is gone).
+    rmSync(tarFile, { force: true })
   }
 }

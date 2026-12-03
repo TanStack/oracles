@@ -42,6 +42,7 @@ import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import {
   explorations,
   placebo,
+  placeboFixes,
   replays,
   requestText,
   verdicts,
@@ -101,18 +102,27 @@ const line = (b: number) =>
   `B${b} | the bug's behavior | call -> wrong | f${b}00000 | 2024`
 // Each fix of bug b has its own sha; its parent is another key fix, a root commit, or a plain commit.
 const sha = (b: number, k: number) => `${b}${k}aaaaa`
+// Failure 3's Replay line lacks its unit: it is kept, and never replayed.
+const LACKS = 3
 const failure = (i: number): Failure => ({
   property: `lib.law-${i % 2}`,
   history: `{"x":${i}}`,
   expected: `"e${i}"`,
   actual: `"a${i}"`,
-  replay: {
-    property: `lib.law-${i % 2}`,
-    unit: `random seed: generated`,
-    test: `^lib\\.law-${i % 2}(?: | > )random seed: generated$`,
-    seed: 3,
-    path: `${i}`,
-  },
+  replay:
+    i === LACKS
+      ? {
+          property: `lib.law-${i % 2}`,
+          test: `^lib\\.law-${i % 2}(?: | > )fixed history: x$`,
+          lacks: [`ORACLE_UNIT`],
+        }
+      : {
+          property: `lib.law-${i % 2}`,
+          unit: `random seed: generated`,
+          test: `^lib\\.law-${i % 2}(?: | > )random seed: generated$`,
+          seed: 3,
+          path: `${i}`,
+        },
 })
 type Plan = ReturnType<typeof resolve>
 function resolve(h: KeyH) {
@@ -259,23 +269,26 @@ function checkRuns(p: Plan, trace: ReadonlyArray<Observation>) {
   const owedReplay = p.bugs.flatMap((b) =>
     b.pairs.flatMap((x) => {
       const e = p.found.get(`${b.id}\u0000${x.sha}`)!
+      // A failure whose Replay line lacks a variable is not replayed.
       return `failures` in e
-        ? e.failures.flatMap((f) => [
-            {
-              bug: b.id,
-              sha: x.sha,
-              key: failureKey(f),
-              version: `snapshot`,
-              tree: `tree:snapshot`,
-            },
-            {
-              bug: b.id,
-              sha: x.sha,
-              key: failureKey(f),
-              version: `fix`,
-              tree: x.after,
-            },
-          ])
+        ? e.failures
+            .filter((f) => f.replay.lacks === undefined)
+            .flatMap((f) => [
+              {
+                bug: b.id,
+                sha: x.sha,
+                key: failureKey(f),
+                version: `snapshot`,
+                tree: `tree:snapshot`,
+              },
+              {
+                bug: b.id,
+                sha: x.sha,
+                key: failureKey(f),
+                version: `fix`,
+                tree: x.after,
+              },
+            ])
         : []
     }),
   )
@@ -408,6 +421,7 @@ const states = [
   `fix^ is a root commit`,
   `an exploration that couldn't run`,
   `an answer that is not the bug's id`,
+  `a failure whose Replay line lacks a variable`,
 ]
 const reached = (p: Plan) => [
   ...(p.unusable.length ? [states[0]!] : []),
@@ -424,6 +438,11 @@ const reached = (p: Plan) => [
       n >= 0,
   )
     ? [states[4]!]
+    : []),
+  ...(p.h.bugs.some(
+    (b) => b.usable && b.fixes.some((f) => f.ran && f.found[LACKS]),
+  )
+    ? [states[5]!]
     : []),
 ]
 const two = (g: KeyH): Array<BugH> => [g.bugs[0]!, g.bugs[1] ?? g.bugs[0]!]
@@ -496,6 +515,26 @@ const constructed = [
     }),
   },
 ]
+constructed.push({
+  name: states[5]!,
+  enters: [states[5]!],
+  build: (g: KeyH): KeyH => ({
+    bugs: [
+      {
+        ...g.bugs[0]!,
+        usable: true,
+        fixes: [
+          {
+            ...g.bugs[0]!.fixes[0]!,
+            ran: true,
+            found: [true, false, false, true],
+          },
+        ],
+      },
+      ...g.bugs.slice(1),
+    ],
+  }),
+})
 const histories = {
   arbitrary: keyH,
   runs: 100,
@@ -507,9 +546,9 @@ const histories = {
 oracleProperty({
   id: `bug-search.prefix.what-runs`,
   law: {
-    statement: `For every usable bug, the plan explores each fix's fix^ and replays each failure found there on the snapshot and on that fix; unusable bugs are listed apart and are not part of the total.`,
-    authority: `${README}, prefix: "For each usable bug, \`prefix\` explores the commit before each of its fixes (fix^) with the oracle files" and each failure "is replayed exactly, by its property, unit, seed and path, on the snapshot and on the fix"; Answer keys: "A bug is unusable, and is listed apart and left out of the total". ${DECIDED}: prefix leaves unusable bugs out of the total and lists them. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23: explore each bug's fix^, confirm by exact replay.`,
-    limits: `Up to three bugs with two fixes each and four failures. Bug ids are distinct (the key rejects a repeated id).`,
+    statement: `For every usable bug, the plan explores each fix's fix^ and replays each failure found there on the snapshot and on that fix, except a failure whose Replay line lacks its seed, path or unit, which is not replayed; unusable bugs are listed apart and are not part of the total.`,
+    authority: `${README}, prefix: "For each usable bug, \`prefix\` explores the commit before each of its fixes (fix^) with the oracle files" and each failure "is replayed exactly, by its property, unit, seed and path, on the snapshot and on the fix"; Answer keys: "A bug is unusable, and is listed apart and left out of the total". ${DECIDED}: prefix leaves unusable bugs out of the total and lists them. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23: explore each bug's fix^, confirm by exact replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: a failure whose Replay line lacks one of its variables is kept and counts as unable to replay.`,
+    limits: `Up to three bugs with two fixes each and four failures, the fourth with a Replay line that lacks its unit. Bug ids are distinct (the key rejects a repeated id).`,
   },
   owns: [`src/prefix/plan.ts#explorations`, `src/prefix/plan.ts#replays`],
   histories,
@@ -519,6 +558,29 @@ oracleProperty({
   driver: drive,
   check: checkRuns,
   calibrations: [
+    {
+      name: `a failure whose Replay line lacks its unit is replayed`,
+      law: `what runs`,
+      history: { constructed: states[5]! },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `replays`
+            ? {
+                ...o,
+                value: [
+                  ...(o.value as Array<unknown>),
+                  {
+                    bug: `B0`,
+                    sha: `00aaaaa`,
+                    key: failureKey(failure(LACKS)),
+                    version: `snapshot`,
+                    tree: `tree:snapshot`,
+                  },
+                ],
+              }
+            : o,
+        ),
+    },
     {
       name: `an unusable bug is explored`,
       law: `what runs`,
@@ -569,6 +631,79 @@ oracleProperty({
                   ),
                 ),
               }
+            : o,
+        ),
+    },
+  ],
+})
+
+// ---------- the placebo's trees ----------
+
+/** The fix^^ trees a placebo plan asks for, and the inputs it gives `placebo`, with git and the tree cache faked. */
+async function drivePlaceboTrees(
+  p: Plan,
+  observe: (checkpoint: string, value: unknown) => void,
+) {
+  const parentOf = new Map(p.fixes.map((f) => [f.sha, f.parentSha]))
+  const treeOf = new Map(p.fixes.map((f) => [f.sha, f.grandparent]))
+  const asked: Array<string> = []
+  try {
+    const fixes = await placeboFixes(
+      p.bugs,
+      new Set(p.keyShas),
+      (fix) => Promise.resolve(parentOf.get(fix)!),
+      (fix) => {
+        asked.push(fix)
+        return Promise.resolve(treeOf.get(fix) ?? null)
+      },
+    )
+    observe(`fixes`, fixes)
+  } catch (e) {
+    observe(`threw`, e instanceof Error ? e.message : String(e))
+  }
+  observe(`asked`, [...asked].sort())
+}
+
+oracleProperty({
+  id: `bug-search.prefix.placebo-trees`,
+  law: {
+    statement: `For every placebo plan, prefix builds the fix^^ tree of exactly the pairs that are not confounded, and gives the placebo rule each fix's parent and, for those pairs, that tree.`,
+    authority: `${README}, prefix, Placebo: a pair is skipped when its fix^ is a fix the key names. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: prefix --placebo builds no fix^^ tree for a confounded pair.`,
+    limits: `Commits and trees are given by fakes; resolving them in git and building them are the tree cache's.`,
+  },
+  owns: [`src/prefix/plan.ts#placeboFixes`],
+  histories,
+  resolve,
+  model: (p: Plan) => {
+    const confounded = (f: Plan[`fixes`][number]) =>
+      p.keyShas.includes(f.parentSha)
+    return {
+      asked: p.fixes
+        .filter((f) => !confounded(f))
+        .map((f) => f.sha)
+        .sort(),
+      fixes: p.fixes.map((f) => ({
+        ...f,
+        grandparent: confounded(f) ? null : f.grandparent,
+      })),
+    }
+  },
+  reached,
+  driver: drivePlaceboTrees,
+  check: (_p, trace, owed) =>
+    differs(`threw`, `placebo trees`, seen(trace, `threw`), undefined) ??
+    differs(`asked`, `placebo trees`, seen(trace, `asked`), owed.asked) ??
+    differs(`fixes`, `placebo trees`, seen(trace, `fixes`), owed.fixes) ??
+    pass,
+  calibrations: [
+    {
+      name: `the fix^^ tree of a confounded pair is built`,
+      law: `placebo trees`,
+      history: { constructed: states[1]! },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `asked`
+            ? { ...o, value: [...(o.value as Array<string>), `00aaaaa`].sort() }
             : o,
         ),
     },

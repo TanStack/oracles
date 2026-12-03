@@ -77,7 +77,11 @@ const JUDGED = 5
 
 // ---------- the bench, as generated ----------
 
-type Outcome = `fail` | `pass` | `cnr`
+/**
+ * A replay's outcome; `unplayed` (on the snapshot side only) is a failure whose Replay line lacks a variable: it is
+ * kept, never replayed, and its replays couldn't run on either side.
+ */
+type Outcome = `fail` | `pass` | `cnr` | `unplayed`
 type Answer = `yes` | `no` | `none`
 const POOL = 7
 type RunsH = {
@@ -102,6 +106,10 @@ type Bench = {
 }
 
 const outcome = fc.constantFrom<Outcome>(`fail`, `pass`, `cnr`)
+const outcomeBefore = fc.oneof(
+  { arbitrary: outcome, weight: 6 },
+  { arbitrary: fc.constant<Outcome>(`unplayed`), weight: 1 },
+)
 const runsH: fc.Arbitrary<RunsH> = fc.record({
   // A run that couldn't run is rarer than one that ran.
   cnr: fc.oneof(
@@ -109,7 +117,7 @@ const runsH: fc.Arbitrary<RunsH> = fc.record({
     { arbitrary: fc.constant(true), weight: 1 },
   ),
   found: fc.array(fc.boolean(), { minLength: POOL, maxLength: POOL }),
-  before: fc.array(outcome, { minLength: POOL, maxLength: POOL }),
+  before: fc.array(outcomeBefore, { minLength: POOL, maxLength: POOL }),
   after: fc.array(outcome, { minLength: POOL, maxLength: POOL }),
 })
 const bench: fc.Arbitrary<Bench> = fc.record({
@@ -145,18 +153,25 @@ const bench: fc.Arbitrary<Bench> = fc.record({
 // have four, two and one failures: one law alone can fill the five the judge
 // is shown.
 const LAW = [0, 1, 0, 2, 0, 1, 0]
-const failure = (i: number, variant = false): Failure => ({
+const failure = (i: number, variant = false, lacks = false): Failure => ({
   property: `p${LAW[i]}`,
   history: `{"h":${Math.floor(i / 2)}}`,
   expected: `"e${i}"`,
   actual: variant ? `"v${i}"` : `"a${i}"`,
-  replay: {
-    seed: 1,
-    path: `${i}`,
-    property: `p${LAW[i]}`,
-    unit: `random seed: generated`,
-    test: `^p${LAW[i]}(?: | > )random seed: generated$`,
-  },
+  // A Replay line without its unit: the failure's own test, and the variable it lacks.
+  replay: lacks
+    ? {
+        property: `p${LAW[i]}`,
+        test: `^p${LAW[i]}(?: | > )fixed history: h$`,
+        lacks: [`ORACLE_UNIT`],
+      }
+    : {
+        seed: 1,
+        path: `${i}`,
+        property: `p${LAW[i]}`,
+        unit: `random seed: generated`,
+        test: `^p${LAW[i]}(?: | > )random seed: generated$`,
+      },
 })
 const key = (i: number) => failureKey(failure(i))
 const bugId = (b: number) => `B${b}`
@@ -165,19 +180,20 @@ const keyText = (b: number) => `SECRET-KEY-TEXT-${b}`
 // ---------- the plan: the bench as the scorer's input ----------
 
 const replay = (o: Outcome): ReplayResult =>
-  o === `cnr` ? { couldNotRun: `replay failed` } : o
+  o === `cnr` || o === `unplayed` ? { couldNotRun: `replay failed` } : o
 const exploration = (r: RunsH, variant = false): Exploration =>
   r.cnr
     ? { couldNotRun: `load failed` }
     : {
         failures: [...Array(POOL).keys()]
           .filter((i) => r.found[i])
-          .map((i) => failure(i, variant)),
+          .map((i) => failure(i, variant, r.before[i] === `unplayed`)),
       }
 const replays = (r: RunsH, side: `before` | `after`) =>
   new Map(
     [...Array(POOL).keys()]
-      .filter((i) => !r.cnr && r.found[i])
+      // An unplayed failure is never replayed: the prefix command has no result for it.
+      .filter((i) => !r.cnr && r.found[i] && r.before[i] !== `unplayed`)
       .map((i) => [key(i), replay(r[side][i]!)] as const),
   )
 const fixRuns = (f: FixH, placebo: boolean): FixRuns => ({
@@ -261,8 +277,15 @@ function shuffled(bugs: Array<BugRuns>, s: Array<number>): Array<BugRuns> {
 // ---------- the model: each law over the bench ----------
 
 const ran = (r: RunsH, i: number) => !r.cnr && r.found[i]!
+/** Failure i's outcome on one side: an unplayed failure is unplayed on both. */
+const sideOf = (r: RunsH, side: `before` | `after`, i: number): Outcome =>
+  r.before[i] === `unplayed` ? `unplayed` : r[side][i]!
+/** A replay that couldn't run: it ran and failed to run, or it was never played. */
+const noRun = (o: Outcome) => o === `cnr` || o === `unplayed`
 const flipIn = (r: RunsH, i: number) =>
-  ran(r, i) && r.before[i] === `fail` && r.after[i] === `pass`
+  ran(r, i) &&
+  sideOf(r, `before`, i) === `fail` &&
+  sideOf(r, `after`, i) === `pass`
 const flipsOf = (b: BugH) =>
   [...Array(POOL).keys()]
     .filter((i) => b.fixes.some((f) => flipIn(f.runs, i)))
@@ -291,7 +314,7 @@ type Owed = {
 function owed(h: Bench): Owed {
   const count = (b: BugH, side: `before` | `after`, o: Outcome) =>
     [...Array(POOL).keys()].filter((i) =>
-      b.fixes.some((f) => ran(f.runs, i) && f.runs[side][i] === o),
+      b.fixes.some((f) => ran(f.runs, i) && sideOf(f.runs, side, i) === o),
     ).length
   const answers = new Map<string, Answer>()
   h.bugs.forEach((b, n) => {
@@ -305,7 +328,9 @@ function owed(h: Bench): Owed {
   const pairCouldNotRun = (r: RunsH) =>
     r.cnr ||
     [...Array(POOL).keys()].some(
-      (i) => ran(r, i) && (r.before[i] === `cnr` || r.after[i] === `cnr`),
+      (i) =>
+        ran(r, i) &&
+        (noRun(sideOf(r, `before`, i)) || noRun(sideOf(r, `after`, i))),
     )
   return {
     bugs: h.bugs.map((b, n) => ({
@@ -328,7 +353,8 @@ function owed(h: Bench): Owed {
           [...Array(POOL).keys()].some(
             (i) =>
               ran(f.runs, i) &&
-              (f.runs.before[i] === `cnr` || f.runs.after[i] === `cnr`),
+              (noRun(sideOf(f.runs, `before`, i)) ||
+                noRun(sideOf(f.runs, `after`, i))),
           ),
       ),
       stillFailOnFix: count(b, `after`, `fail`),
@@ -666,6 +692,15 @@ const reached = (h: Bench, trace: ReadonlyArray<Observation>, o: Owed) => [
     ? [`two fixes flip one failure with different values`]
     : []),
   ...(h.split === `test` ? [`quiet outside train`] : []),
+  ...(h.bugs.some((b) =>
+    b.fixes.some((f) =>
+      [...Array(POOL).keys()].some(
+        (i) => ran(f.runs, i) && f.runs.before[i] === `unplayed`,
+      ),
+    ),
+  )
+    ? [`a failure whose Replay line lacks a variable`]
+    : []),
 ]
 const all = (o: Outcome) => Array<Outcome>(POOL).fill(o)
 const allFound = Array<boolean>(POOL).fill(true)
@@ -676,6 +711,30 @@ const flipsEverywhere: RunsH = {
   after: all(`pass`),
 }
 const constructed = [
+  {
+    // Failure 0 would flip if it were replayed (it passes on the fix); its Replay line lacks its unit, so it is not.
+    name: `a failure whose Replay line lacks a variable`,
+    enters: [`a failure whose Replay line lacks a variable`],
+    build: (g: Bench): Bench => ({
+      ...g,
+      bugs: [
+        {
+          ...g.bugs[0]!,
+          fixes: [
+            {
+              runs: {
+                ...flipsEverywhere,
+                before: [`unplayed`, ...all(`fail`).slice(1)],
+              },
+              placebo: g.bugs[0]!.fixes[0]!.placebo,
+              variant: false,
+            },
+          ],
+        },
+        ...g.bugs.slice(1),
+      ],
+    }),
+  },
   {
     name: `more flips than the judge sees`,
     enters: [`more flips than the judge sees`],
@@ -860,8 +919,8 @@ const DECIDED = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23`
 oracleProperty({
   id: `bug-search.prefix.stable-flip`,
   law: {
-    statement: `For every known bug, a failure found by exploring its fix^ is a stable flip when its replay fails on the snapshot and passes on the fix, and none of those runs couldn't run.`,
-    authority: `${README}, prefix, Stable flip: "a found failure whose replay fails on the snapshot and passes on the fix, with none of those runs unable to run." ${DECIDED}: explore each bug's fix^, confirm by exact replay on the snapshot and the fix.`,
+    statement: `For every known bug, a failure found by exploring its fix^ is a stable flip when its replay fails on the snapshot and passes on the fix, and none of those runs couldn't run; a failure whose Replay line lacks its seed, path or unit is no flip, and its replays count as runs that couldn't run.`,
+    authority: `${README}, prefix, Stable flip: "a found failure whose replay fails on the snapshot and passes on the fix, with none of those runs unable to run." ${DECIDED}: explore each bug's fix^, confirm by exact replay on the snapshot and the fix. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: a failure whose Replay line lacks one of its variables is kept, counts as unable to replay, and gives no flip; the rest of the run is scored.`,
     limits: `At most three bugs with two fixes each, and a pool of seven failures. Bug ids are distinct (the key rejects a repeated id).`,
   },
   owns: [`src/prefix/score.ts`],
@@ -880,6 +939,21 @@ oracleProperty({
         if (!s.score) return undefined
         const bugs = s.score.bugs.map((b, n) =>
           n === 0 ? { ...b, flips: [failure(0)] } : b,
+        )
+        return trace.map((o) =>
+          o.checkpoint === `score` ? { ...o, value: { ...s.score, bugs } } : o,
+        )
+      },
+    },
+    {
+      name: `a failure whose Replay line lacks its unit flips`,
+      law: `stable flip`,
+      history: { constructed: `a failure whose Replay line lacks a variable` },
+      corrupt: (trace) => {
+        const s = seen(trace)
+        if (!s.score) return undefined
+        const bugs = s.score.bugs.map((b, n) =>
+          n === 0 ? { ...b, flips: [failure(0, false, true), ...b.flips] } : b,
         )
         return trace.map((o) =>
           o.checkpoint === `score` ? { ...o, value: { ...s.score, bugs } } : o,

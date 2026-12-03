@@ -17,6 +17,8 @@ export interface Replay {
   seed?: number
   path?: string
   unit?: string
+  /** The variables a campaign's Replay line lacks: the failure is kept, and is not replayed (it couldn't run). */
+  lacks?: Array<string>
 }
 
 /** One law violation: the property (one law) and its shrunk history. */
@@ -108,12 +110,14 @@ function found(e: Exploration): Map<string, Failure> {
     : new Map()
 }
 
-/** Whether a run couldn't run: its exploration, or a replay of a failure it found. */
+/** Whether a run couldn't run: its exploration, or a replay of a failure it found (one that is not replayed too). */
 const couldNotRun = (explore: Exploration, before: Replays, after: Replays) =>
   `couldNotRun` in explore ||
-  [...found(explore).keys()].some(
-    (k) =>
-      typeof before.get(k) === `object` || typeof after.get(k) === `object`,
+  [...found(explore)].some(
+    ([k, f]) =>
+      f.replay.lacks !== undefined ||
+      typeof before.get(k) === `object` ||
+      typeof after.get(k) === `object`,
   )
 
 /** The failures of a run that fail on `before` and pass on `after`. */

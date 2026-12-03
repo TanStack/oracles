@@ -63,9 +63,11 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
+  watch,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -75,6 +77,7 @@ import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import { TreeCache, linkDeps, snapshotDeps } from '../../src/trees.ts'
 import { snapshotRepo } from '../../src/snapshot.ts'
 import { FAKE_PNPM } from './cli-bench.ts'
+import { noWait } from './no-wait.ts'
 import type { Repo } from '../../src/repos.ts'
 
 const SCRATCH =
@@ -196,10 +199,11 @@ function inspectTree(
             `link:${readlinkSync(p).split(real).join(`<tree>`)}`,
           ])
       } else if (st.isDirectory()) {
-        if (st.mode & 0o222) writable.push(rel)
+        // A node_modules folder and what it holds are left as built (their files may be a shared store's).
+        if (!nm && st.mode & 0o222) writable.push(rel)
         walk(p, nm)
       } else {
-        if (st.mode & 0o222) writable.push(rel)
+        if (!nm && st.mode & 0o222) writable.push(rel)
         if (!nm)
           files.push([
             rel,
@@ -535,7 +539,7 @@ async function snapshotOf(
     up.c1,
     h.nm ? NM_SETUP : [`echo s > s.txt`],
   )
-  await snapshotRepo(repo, { cache, log: () => {} })
+  await snapshotRepo(repo, { cache, log: noWait() })
   return {
     cache,
     repo,
@@ -594,8 +598,8 @@ async function driveContent(
 oracleProperty({
   id: `bench-trees.content`,
   law: {
-    statement: `For every commit of a finished snapshot, its tree is that commit's archive, read-only, and every path under the snapshot's node_modules folders (its own, and one in any folder the tree has) resolves in the tree as in the snapshot, except that a link into the snapshot's own source (outside every node_modules folder) resolves to the same path in the tree.`,
-    authority: `README.md, Runtime state (\`<cache>/trees/<name>-<hash>/<sha>\`: git archive of a commit, node_modules linked from the snapshot) and Sealed snapshots and trees (a tree is built only from a finished snapshot; read-only once built). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a tree's node_modules matches the snapshot's, except that a link that resolves into the snapshot's own source (a workspace package) resolves to the same path in the tree; the same holds in nested node_modules folders (packages/*/node_modules).`,
+    statement: `For every commit of a finished snapshot, its tree is that commit's archive, read-only outside its node_modules folders (which are left as built), and every path under the snapshot's node_modules folders (its own, and one in any folder the tree has) resolves in the tree as in the snapshot, except that a link into the snapshot's own source (outside every node_modules folder) resolves to the same path in the tree.`,
+    authority: `README.md, Runtime state (\`<cache>/trees/<name>-<hash>/<sha>\`: git archive of a commit, node_modules linked from the snapshot) and Sealed snapshots and trees (a tree is built only from a finished snapshot; read-only once built). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a tree's node_modules matches the snapshot's, except that a link that resolves into the snapshot's own source (a workspace package) resolves to the same path in the tree; the same holds in nested node_modules folders (packages/*/node_modules). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: a tree's node_modules folders are left as built, as a snapshot's are, since an install hard-links their files from a shared store.`,
     limits: `Three commits, one symlink, a nested file, an execute bit, one commit that tracks a node_modules file and has no packages; thirteen node_modules paths, as the fixture's setup makes them; one tree asked for again after the folder it resolved to was deleted. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: the promise is for direct imports. Code that imports a workspace package by name loads the tree's copy; a third-party package that imports one (through the pnpm store, or from a hoisted node_modules) loads the snapshot's, since Node resolves a package's own dependencies from where its files live.`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
@@ -1548,7 +1552,7 @@ async function driveCurrent(
       if (ev === `snap-1` || ev === `snap-2`) {
         variant = ev === `snap-1` ? `v1` : `v2`
         current = repo(variant)
-        await snapshotRepo(current, { cache, force: true, log: () => {} })
+        await snapshotRepo(current, { cache, force: true, log: noWait() })
       } else if (ev === `unfinish`) rmSync(done, { force: true })
       else if (ev === `remove` || ev === `vanish`) {
         if (existsSync(snap)) execFileSync(`chmod`, [`-R`, `u+w`, snap])
@@ -1573,7 +1577,7 @@ async function driveCurrent(
             if (build.settled) break
             variant = variant === `v1` ? `v2` : `v1`
             current = repo(variant)
-            await snapshotRepo(current, { cache, force: true, log: () => {} })
+            await snapshotRepo(current, { cache, force: true, log: noWait() })
             writeFileSync(tryFile(`ack`, n), ``)
           }
           writeFileSync(gate, ``)
@@ -1615,7 +1619,7 @@ async function driveCurrent(
                 await snapshotRepo(current, {
                   cache,
                   force: true,
-                  log: () => {},
+                  log: noWait(),
                 })
               }
             } finally {
@@ -1640,13 +1644,16 @@ async function driveCurrent(
   }
 }
 
+/** The current-tree law, shared by its two properties. */
+const CURRENT_LAW = {
+  statement: `For every tree served, its snapshot is finished, and the tree was built from that snapshot as it is now: a rebuilt snapshot gets new trees, so a tree of an earlier build is never served after a rebuild; a tree request whose snapshot is rebuilt during each of its 3 tries fails, naming the rebuilds.`,
+  authority: `README.md, Trees and their node_modules ("A tree is built only from a finished snapshot": a manifest repo's snap.done.json must exist before any tree of it is built or used). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: concurrent snapshot runs on one repo are supported; a tree reader takes no lock, so a tree built while its snapshot is rebuilt is not served for the new build. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: the retries are capped; a request whose snapshot keeps being rebuilt fails after 3 tries.`,
+  limits: `One commit; the snapshot's output is one file and one node_modules file, which a tree-setup command copies. Rebuilds use a new output each time, so the two builds differ. A rebuild during a tree's build comes after its tree setup copied the snapshot's output; one after a built tree is served comes once it is read.`,
+}
+
 oracleProperty({
   id: `bench-trees.current`,
-  law: {
-    statement: `For every tree served, its snapshot is finished, and the tree was built from that snapshot as it is now: a rebuilt snapshot gets new trees, so a tree of an earlier build is never served after a rebuild; a tree request whose snapshot is rebuilt during each of its 3 tries fails, naming the rebuilds.`,
-    authority: `README.md, Trees and their node_modules ("A tree is built only from a finished snapshot": a manifest repo's snap.done.json must exist before any tree of it is built or used). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: concurrent snapshot runs on one repo are supported; a tree reader takes no lock, so a tree built while its snapshot is rebuilt is not served for the new build. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: the retries are capped; a request whose snapshot keeps being rebuilt fails after 3 tries.`,
-    limits: `One commit; the snapshot's output is one file and one node_modules file, which a tree-setup command copies. Rebuilds use a new output each time, so the two builds differ. A rebuild during a tree's build comes after its tree setup copied the snapshot's output; one after a built tree is served comes once it is read.`,
-  },
+  law: CURRENT_LAW,
   owns: [`src/trees.ts#TreeCache.tree`],
   histories: {
     arbitrary: currentArb,
@@ -1850,6 +1857,7 @@ type SetupKind =
   | `times out`
   | `pnpm hang`
   | `changed`
+  | `links store files`
 const setupKinds: Array<SetupKind> = [
   `copies from the snapshot`,
   `writes its own path`,
@@ -1857,15 +1865,18 @@ const setupKinds: Array<SetupKind> = [
   `times out`,
   `pnpm hang`,
   `changed`,
+  `links store files`,
 ]
+/** A store outside the tree, as pnpm's: a read-only and a writable file, which a tree setup links into node_modules. */
+const TREE_STORE_MODES = { ro: 0o444, rw: 0o644 } as const
 // A lone pnpm install, run by the stand-in pnpm on PATH (FAKE_PNPM in cli-bench.ts): it writes its marker and hangs.
 const PNPM_HANG = `pnpm install --mode=fresh`
 
 oracleProperty({
   id: `bench-trees.setup`,
   law: {
-    statement: `For every commit of a finished snapshot, its tree runs the manifest's treeSetup commands in the tree with $SNAP and $TREE set; a command that fails or passes its limit fails the tree, naming the command and the limit; a pnpm install that wrote its marker counts as done, with a warning that names the limit; and a changed treeSetup gets a new tree.`,
-    authority: `README.md, Repos: \`treeSetup\` holds shell commands run in each fix-commit tree ($SNAP set), and \`setupTimeoutSec\` is the seconds one setup or treeSetup command may run. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the documented behaviors become laws.`,
+    statement: `For every commit of a finished snapshot, its tree runs the manifest's treeSetup commands in the tree with $SNAP and $TREE set; a command that fails or passes its limit fails the tree, naming the command and the limit; a pnpm install that wrote its marker counts as done, with a warning that names the limit; a changed treeSetup gets a new tree; and a file a command links into the tree's node_modules keeps its mode.`,
+    authority: `README.md, Repos: \`treeSetup\` holds shell commands run in each fix-commit tree ($SNAP set), and \`setupTimeoutSec\` is the seconds one setup or treeSetup command may run. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the documented behaviors become laws. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: a tree's node_modules folders are left as built, since an install hard-links their files from a shared store.`,
     limits: `One command per tree; limits of 0.2 s (a hang), 1 s (the pnpm stand-in) and 10 s; the pnpm stand-in, a script on PATH, writes its marker by hand into a tree whose snapshot has no node_modules.`,
   },
   owns: [`src/trees.ts#TreeCache.tree`],
@@ -1901,6 +1912,9 @@ oracleProperty({
       }
     if (k === `changed`)
       return { served: plus([[`t.txt`, `file:B\n:0`]]), newPath: true }
+    // The links are under node_modules, which the served files leave out; the store keeps its modes.
+    if (k === `links store files`)
+      return { served: plus([]), store: Object.values(TREE_STORE_MODES) }
     return {
       refused:
         k === `exits`
@@ -1917,7 +1931,21 @@ oracleProperty({
     const savedPath = process.env.PATH
     process.env.PATH = `${bin}:${savedPath ?? ``}`
     try {
-      const s = await sharedSnapshot(root, k !== `pnpm hang`)
+      // A snapshot without node_modules, so the tree's node_modules is a folder of its own (not a link to the snapshot's).
+      const s = await sharedSnapshot(
+        root,
+        k !== `pnpm hang` && k !== `links store files`,
+      )
+      const store = join(root, `store`)
+      mkdirSync(store)
+      for (const [name, mode] of Object.entries(TREE_STORE_MODES)) {
+        writeFileSync(join(store, `${name}.js`), `${name}\n`)
+        chmodSync(join(store, `${name}.js`), mode)
+      }
+      const storeModes = () =>
+        Object.keys(TREE_STORE_MODES).map(
+          (n) => statSync(join(store, `${n}.js`)).mode & 0o7777,
+        )
       const commands: Record<SetupKind, Array<string>> = {
         'copies from the snapshot': [
           `cp "$SNAP/node_modules/dep/index.js" "$TREE/from-snap.txt" && [ "$PWD" = "$TREE" ] && echo same > here.txt`,
@@ -1929,6 +1957,9 @@ oracleProperty({
         'times out': [`${SAYS}; sleep 30`],
         'pnpm hang': [PNPM_HANG],
         changed: [`echo A > t.txt`],
+        'links store files': [
+          `mkdir -p node_modules/dep && ln '${store}/ro.js' node_modules/dep/ro.js && ln '${store}/rw.js' node_modules/dep/rw.js`,
+        ],
       }
       const logged: Array<string> = []
       let got0: Array<[string, string]> = []
@@ -1973,6 +2004,7 @@ oracleProperty({
             logged.some((l) => l.includes(`pnpm did not exit within 1s`)),
           )
         if (k === `changed`) observe(`new path`, dir !== first)
+        if (k === `links store files`) observe(`store`, storeModes())
       } catch (e) {
         observe(`error`, (e as Error).message)
         observe(`left`, leftUnder(s.troot))
@@ -2015,10 +2047,22 @@ oracleProperty({
       (k === `changed`
         ? differs(`new path`, `setup`, seen(trace, `new path`), true)
         : undefined) ??
+      (exp.store !== undefined
+        ? differs(`store`, `setup`, seen(trace, `store`), exp.store)
+        : undefined) ??
       pass
     )
   },
   calibrations: [
+    {
+      name: `the tree's seal removes the write bit of a store file`,
+      law: `setup`,
+      history: { enumerated: setupKinds.indexOf(`links store files`) },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `store` ? { ...o, value: [0o444, 0o444] } : o,
+        ),
+    },
     {
       name: `a changed treeSetup served the old tree`,
       law: `setup`,
@@ -2041,24 +2085,30 @@ const noCommitRevs = [
 oracleProperty({
   id: `bench-trees.no-commit`,
   law: {
-    statement: `For every revision that names no commit (a root commit's parent, a name no ref holds), the tree cache has no tree: it returns null and builds nothing.`,
-    authority: `src/trees.ts, TreeSource.tree: the directory of the tree at rev, or null when rev names no commit (verify and prefix read a fix whose fix^ is a root commit this way). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the documented behaviors become laws.`,
-    limits: `Two revisions of one snapshot's clone.`,
+    statement: `For every revision that names no commit (a root commit's parent, a name no ref holds), the tree cache has no tree: it returns null, says it has no such commit, and builds nothing; for a commit, it says it has one and builds nothing.`,
+    authority: `src/trees.ts, TreeSource.tree: the directory of the tree at rev, or null when rev names no commit (verify and prefix read a fix whose fix^ is a root commit this way). Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-25: the documented behaviors become laws. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: verify builds no tree for a bug whose repro is missing, so the tree source tells whether a revision names a commit without building its tree.`,
+    limits: `Two revisions of one snapshot's clone, and one of its commits.`,
   },
-  owns: [`src/trees.ts#TreeCache.tree`],
+  owns: [`src/trees.ts#TreeCache.tree`, `src/trees.ts#TreeCache.has`],
   histories: { enumerated: [...noCommitRevs] },
   label: (r) => r,
-  model: () => ({ tree: null, left: [] as Array<string> }),
+  model: () => ({
+    tree: null,
+    has: false,
+    hasCommit: true,
+    left: [] as Array<string>,
+  }),
   driver: bounded(async (r: (typeof noCommitRevs)[number], observe) => {
     const root = scratch()
     try {
       const s = await sharedSnapshot(root, true)
       const trees = new TreeCache({ root: s.troot, log: () => {} })
-      const tree = await trees.tree(
-        s.repo,
-        r === `a name no ref holds` ? `no-such-ref` : `${s.c1}^`,
-      )
-      observe(`tree`, { tree, left: leftUnder(s.troot) })
+      const rev = r === `a name no ref holds` ? `no-such-ref` : `${s.c1}^`
+      const has = await trees.has(s.repo, rev)
+      // A commit the clone has: `has` says so, and builds no tree for it either.
+      const hasCommit = await trees.has(s.repo, s.c2)
+      const tree = await trees.tree(s.repo, rev)
+      observe(`tree`, { tree, has, hasCommit, left: leftUnder(s.troot) })
     } finally {
       release(root)
     }
@@ -2075,7 +2125,212 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((o) =>
           o.checkpoint === `tree`
-            ? { ...o, value: { tree: `/x`, left: [] } }
+            ? {
+                ...o,
+                value: { tree: `/x`, has: false, hasCommit: true, left: [] },
+              }
+            : o,
+        ),
+    },
+    {
+      name: `has builds the commit's tree`,
+      law: `no commit`,
+      history: { enumerated: 0 },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `tree`
+            ? {
+                ...o,
+                value: {
+                  ...(o.value as object),
+                  left: [`lib-1a2b/c2`],
+                },
+              }
+            : o,
+        ),
+    },
+  ],
+})
+
+// ---------- the moment before an archive ----------
+
+/**
+ * Runs `request` with a git first on the PATH that holds the first `git archive` until `during` has run: the moment
+ * after the tree cache looked the commit up and before it archives it. Every other git command, and that archive once
+ * let go, is the real git's. Each step waits on a file event, not on the clock.
+ */
+async function duringArchive<T>(
+  root: string,
+  request: () => Promise<T>,
+  during: () => Promise<void> | void,
+): Promise<T> {
+  const bin = join(root, `archive-gate`)
+  mkdirSync(bin)
+  const held = join(bin, `held`)
+  const real = execFileSync(`sh`, [`-c`, `command -v git`], {
+    encoding: `utf8`,
+  }).trim()
+  // The paths come from the environment, so no path is quoted inside the script.
+  writeFileSync(
+    join(bin, `git`),
+    `#!/bin/sh\nif [ ! -e "$TREES_ORACLE_HELD" ]; then for a in "$@"; do if [ "$a" = archive ]; then : > "$TREES_ORACLE_HELD"; while [ ! -e "$TREES_ORACLE_GO" ]; do sleep 0.01; done; break; fi; done; fi\nexec "$TREES_ORACLE_GIT" "$@"\n`,
+    { mode: 0o755 },
+  )
+  const keys = [
+    `PATH`,
+    `TREES_ORACLE_HELD`,
+    `TREES_ORACLE_GO`,
+    `TREES_ORACLE_GIT`,
+  ] as const
+  const saved = keys.map((k) => process.env[k])
+  Object.assign(process.env, {
+    PATH: `${bin}:${process.env.PATH ?? ``}`,
+    TREES_ORACLE_HELD: held,
+    TREES_ORACLE_GO: join(bin, `go`),
+    TREES_ORACLE_GIT: real,
+  })
+  try {
+    const run = request()
+    const ended = run.then(
+      () => {},
+      () => {},
+    )
+    const isHeld = new Promise<void>((done) => {
+      const watcher = watch(bin, () => {
+        if (existsSync(held)) {
+          watcher.close()
+          done()
+        }
+      })
+      void ended.then(() => watcher.close())
+    })
+    await Promise.race([isHeld, ended])
+    if (existsSync(held)) await during()
+    writeFileSync(join(bin, `go`), ``)
+    return await run
+  } finally {
+    keys.forEach((k, i) =>
+      saved[i] === undefined
+        ? delete process.env[k]
+        : (process.env[k] = saved[i]),
+    )
+  }
+}
+
+// ---------- a clone replaced during a build ----------
+
+/**
+ * A rebuild from another url, whose upstream lacks the commit, while the tree is archived: done by then, or still in
+ * its setup (its marker gone).
+ */
+const replacedKinds = [
+  `a rebuild from another url while the tree is archived`,
+  `a rebuild from another url still in its setup when the tree is archived`,
+] as const
+
+oracleProperty({
+  id: `bench-trees.current.clone-replaced`,
+  law: CURRENT_LAW,
+  owns: [`src/trees.ts#TreeCache.tree`],
+  histories: { enumerated: [...replacedKinds] },
+  label: (k) => k,
+  // The try saw the snapshot rebuilt, so it starts over on the new build, whose clone has no such commit: no tree. A
+  // rebuild still in its setup leaves the snapshot unfinished, so the next try is refused.
+  model: (k: (typeof replacedKinds)[number]) => ({
+    tree: null,
+    error: k === replacedKinds[0] ? null : `not finished`,
+    builds: [] as Array<string>,
+  }),
+  driver: bounded(async (k: (typeof replacedKinds)[number], observe) => {
+    const root = scratch()
+    try {
+      const s = await snapshotOf(root, { nm: false })
+      // Another upstream, with one commit of its own.
+      const other = join(root, `other`)
+      mkdirSync(other)
+      git(other, [`init`, `-q`])
+      writeFileSync(join(other, `b.txt`), `b\n`)
+      git(other, [`add`, `-A`])
+      git(other, [`commit`, `-q`, `-m`, `other`])
+      const cutoff = git(other, [`rev-parse`, `HEAD`])
+      // The rebuild still in its setup: the setup says it started, then waits for the request to end.
+      const signals = join(root, `rebuild-signals`)
+      mkdirSync(signals)
+      const started = join(signals, `started`)
+      const gate = join(signals, `gate`)
+      const waits = k !== replacedKinds[0]
+      let rebuilt: Promise<unknown> = Promise.resolve()
+      let tree: string | null = null
+      let error: string | null = null
+      try {
+        tree = await duringArchive(
+          root,
+          () =>
+            new TreeCache({ root: s.troot, log: () => {} }).tree(s.repo, s.c2),
+          async () => {
+            rebuilt = snapshotRepo(
+              {
+                ...s.repo,
+                url: other,
+                cutoff,
+                setup: waits
+                  ? [
+                      `: > '${started}'; while [ ! -e '${gate}' ]; do sleep 0.01; done`,
+                    ]
+                  : s.repo.setup,
+              },
+              { cache: s.cache, force: true, log: noWait() },
+            )
+            if (!waits) await rebuilt
+            else
+              await Promise.race([
+                rebuilt,
+                new Promise<void>((done) => {
+                  const watcher = watch(signals, () => {
+                    if (existsSync(started)) {
+                      watcher.close()
+                      done()
+                    }
+                  })
+                }),
+              ])
+          },
+        )
+      } catch (e) {
+        const message = (e as Error).message.split(root).join(`<root>`)
+        error = message.includes(`its snapshot is not finished`)
+          ? `not finished`
+          : message
+      } finally {
+        writeFileSync(gate, ``)
+        await rebuilt
+      }
+      observe(`tree`, {
+        tree,
+        error,
+        // A build's own folder (`<sha>.b-<pid>-<n>`) is gone once the request ends.
+        builds: leftUnder(s.troot).filter((p) => /\.b-\d+-\d+/.test(p)),
+      })
+    } finally {
+      release(root)
+    }
+  }),
+  check: (_k, trace, exp) =>
+    noThrow(trace, `current`) ??
+    differs(`tree`, `current`, seen(trace, `tree`), exp) ??
+    pass,
+  calibrations: [
+    {
+      name: `the try that saw the rebuild fails with the archive's error`,
+      law: `current`,
+      history: { enumerated: 0 },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `tree`
+            ? {
+                ...o,
+                value: { tree: null, error: `git archive failed`, builds: [] },
+              }
             : o,
         ),
     },
@@ -2089,6 +2344,7 @@ const failureKinds = [
   `a tree-setup command`,
   `a file at the tree's path`,
   `a tree-setup command that removes its own tree`,
+  `a clone that is gone when the tree is archived`,
 ] as const
 
 oracleProperty({
@@ -2161,8 +2417,23 @@ oracleProperty({
                 setupTimeoutSec: 10,
               }
             : s.repo
+      const request = () =>
+        new TreeCache({ root: s.troot, log: () => {} }).tree(repo, s.c2)
+      // The clone is moved away (by hand, say) between the lookup and the archive, and back once the request ends.
+      const away = `${s.repo.full}.away`
       try {
-        await new TreeCache({ root: s.troot, log: () => {} }).tree(repo, s.c2)
+        await (k === `a clone that is gone when the tree is archived`
+          ? duringArchive(root, request, () => {
+              renameSync(s.repo.full, away)
+              said = spawnSync(
+                process.env.TREES_ORACLE_GIT!,
+                [`-C`, s.repo.full, `archive`, `--format=tar`, s.c2],
+                { encoding: `utf8` },
+              ).stderr.trim()
+            }).finally(() => {
+              if (existsSync(away)) renameSync(away, s.repo.full)
+            })
+          : request())
         observe(`error`, null)
       } catch (e) {
         observe(
@@ -2177,8 +2448,9 @@ oracleProperty({
       }
       observe(
         `owed`,
-        k === `git archive`
-          ? [`git archive ${s.c2} failed`, said]
+        k === `git archive` ||
+          k === `a clone that is gone when the tree is archived`
+          ? [`git archive ${s.c2} failed`, said.split(root).join(`<root>`)]
           : k === `a tree-setup command`
             ? [
                 `tree setup failed in ${s.c2}`,

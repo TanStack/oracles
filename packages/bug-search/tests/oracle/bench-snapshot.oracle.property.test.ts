@@ -81,6 +81,7 @@ import {
   snapshotRepo,
   upstreamsOnce,
 } from './bench-snapshot-fixture.ts'
+import { noWait } from './no-wait.ts'
 import type { Url } from './bench-snapshot-fixture.ts'
 import type { Repo } from '../../src/repos.ts'
 
@@ -264,7 +265,7 @@ oracleProperty({
             : fx.sha[s.cutoff]!
         const repo = repoFor(cache, urls[s.url], sha)
         try {
-          await snapshotRepo(repo, { cache, force: s.force, log: () => {} })
+          await snapshotRepo(repo, { cache, force: s.force, log: noWait() })
           const base = join(cache, `repos`, NAME)
           observe(`step ${i}`, {
             origin: here(
@@ -348,20 +349,44 @@ const FAKE_PNPM = [
   ``,
 ].join(`\n`)
 
-/** A setup command by kind: its text, and whether the model says it passes. */
-const SETUP_CMD: Record<string, { text: string; passes: boolean }> = {
+/** A setup command by kind: its text, whether the model says it passes, and whether it warns (a lone pnpm install that wrote its marker and did not exit). */
+const SETUP_CMD: Record<
+  string,
+  { text: string; passes: boolean; warns?: true }
+> = {
   ok: { text: `echo ok`, passes: true },
   exit: { text: `exit 3`, passes: false },
   hang: { text: `sleep 30`, passes: false },
   // A lone pnpm install, run by the stand-in `pnpm` on PATH (FAKE_PNPM): it writes its marker, or an old one, or
   // none, and then hangs; with --mode=done it writes its marker and exits.
-  pnpmFresh: { text: `pnpm install --mode=fresh`, passes: true },
+  pnpmFresh: { text: `pnpm install --mode=fresh`, passes: true, warns: true },
   pnpmStale: { text: `pnpm install --mode=stale`, passes: false },
   pnpmNone: { text: `pnpm install --mode=none`, passes: false },
   // `pnpm i` is a pnpm install too.
-  pnpmI: { text: `pnpm i`, passes: true },
+  pnpmI: { text: `pnpm i`, passes: true, warns: true },
   // pnpm, but no install: its marker does not make a hang a success.
   pnpmRun: { text: `pnpm run --mode=fresh`, passes: false },
+  // A script named install is run, not pnpm's install; and the `i` that -C takes is a folder, not the command.
+  pnpmRunInstall: { text: `pnpm run install --mode=fresh`, passes: false },
+  pnpmDirI: { text: `pnpm -C i run --mode=fresh`, passes: false },
+  // Options and no command: no install either.
+  pnpmNoCommand: { text: `pnpm --mode=fresh`, passes: false },
+  // An option before the command, with its value apart, still makes one pnpm install.
+  pnpmDirInstall: {
+    text: `pnpm --dir . install --mode=fresh`,
+    passes: true,
+    warns: true,
+  },
+  pnpmFilterInstall: {
+    text: `pnpm --filter . install --mode=fresh`,
+    passes: true,
+    warns: true,
+  },
+  pnpmFInstall: {
+    text: `pnpm -F . install --mode=fresh`,
+    passes: true,
+    warns: true,
+  },
   // A lone install by another package manager.
   npmLone: { text: `npm install`, passes: false },
   // The install ends; the command then hangs in what comes after it: that is no pnpm install that did not exit.
@@ -379,9 +404,9 @@ const SETUP_CMD: Record<string, { text: string; passes: boolean }> = {
     text: `mkdir -p node_modules && echo x > node_modules/.modules.yaml`,
     passes: true,
   },
-  // A command that passes but leaves a folder the seal cannot enter (installers' node_modules are sealed too).
+  // A command that passes but leaves a folder the seal cannot enter (outside node_modules, which the seal leaves alone).
   unsealable: {
-    text: `mkdir -p node_modules/locked && chmod 000 node_modules/locked`,
+    text: `mkdir -p locked && chmod 000 locked`,
     passes: true,
   },
   npmFresh: {
@@ -456,6 +481,36 @@ const setupHistories: Array<SetupHistory> = [
     commands: [`pnpmRun`],
   },
   {
+    name: `manifest limit, pnpm runs a script named install`,
+    limit: `manifest`,
+    commands: [`pnpmRunInstall`],
+  },
+  {
+    name: `manifest limit, a pnpm command whose folder is named i`,
+    limit: `manifest`,
+    commands: [`pnpmDirI`],
+  },
+  {
+    name: `manifest limit, pnpm with options and no command`,
+    limit: `manifest`,
+    commands: [`pnpmNoCommand`],
+  },
+  {
+    name: `manifest limit, a pnpm install after an option`,
+    limit: `manifest`,
+    commands: [`pnpmDirInstall`],
+  },
+  {
+    name: `manifest limit, a pnpm install after a filter`,
+    limit: `manifest`,
+    commands: [`pnpmFilterInstall`],
+  },
+  {
+    name: `manifest limit, a pnpm install after a short filter`,
+    limit: `manifest`,
+    commands: [`pnpmFInstall`],
+  },
+  {
     name: `manifest limit, a lone npm install with a marker`,
     limit: `manifest`,
     commands: [`npmLone`],
@@ -504,6 +559,8 @@ const setupStates = [
   `a seal that fails`,
   `a hang after a pnpm install`,
   `a command that only names pnpm install`,
+  `a pnpm command with install or i in a place that is not its command`,
+  `a pnpm install after an option`,
 ]
 
 // The stand-in pnpm is a script of its own: it gets a second to write its marker, so that a loaded machine does not
@@ -542,13 +599,36 @@ function setupReached(h: SetupHistory): Array<string> {
         c === `pnpmNamed` ||
         c === `pnpmI` ||
         c === `pnpmRun` ||
+        c === `pnpmRunInstall` ||
+        c === `pnpmDirI` ||
+        c === `pnpmNoCommand` ||
+        c === `pnpmDirInstall` ||
+        c === `pnpmFilterInstall` ||
+        c === `pnpmFInstall` ||
         c === `npmLone` ||
         c === `npmFresh`,
     )
   )
     out.push(`a command that passes its limit`)
-  if (h.commands.includes(`pnpmFresh`) || h.commands.includes(`pnpmI`))
+  if (h.commands.some((c) => SETUP_CMD[c]!.warns))
     out.push(`a pnpm install that writes its marker and does not exit`)
+  if (
+    h.commands.includes(`pnpmRunInstall`) ||
+    h.commands.includes(`pnpmDirI`) ||
+    h.commands.includes(`pnpmNoCommand`)
+  )
+    out.push(
+      `a pnpm command with install or i in a place that is not its command`,
+    )
+  if (
+    h.commands.some(
+      (c) =>
+        c === `pnpmDirInstall` ||
+        c === `pnpmFilterInstall` ||
+        c === `pnpmFInstall`,
+    )
+  )
+    out.push(`a pnpm install after an option`)
   if (h.commands.includes(`pnpmStale`))
     out.push(`a pnpm install whose marker is older than its start`)
   if (h.commands.includes(`exit`)) out.push(`a command that exits non-zero`)
@@ -596,7 +676,7 @@ oracleProperty({
     const failing = h.commands.findIndex((c) => !SETUP_CMD[c]!.passes)
     // A pnpm install that wrote its marker and did not exit warns, when the setup gets that far.
     const ran = failing < 0 ? h.commands : h.commands.slice(0, failing)
-    const warned = ran.includes(`pnpmFresh`) || ran.includes(`pnpmI`)
+    const warned = ran.some((c) => SETUP_CMD[c]!.warns)
     // A snapshot is finished only once sealed (README: the marker holds the sealed digest; a finished snapshot is
     // read-only): a seal that fails leaves it unfinished, with an error that names the seal.
     if (failing < 0 && h.commands.includes(`unsealable`))
@@ -641,13 +721,13 @@ oracleProperty({
       if (h.over)
         await snapshotRepo(
           { ...repo, setup: [SETUP_CMD.ok!.text] },
-          { cache, log: () => {} },
+          { cache, log: noWait() },
         )
       try {
         await snapshotRepo(repo, {
           cache,
           force: Boolean(h.over),
-          log: (l) => logged.push(l),
+          log: noWait((l) => logged.push(l)),
         })
         observe(`outcome`, { finished: existsSync(marker), error: null })
       } catch (e) {
@@ -1008,7 +1088,7 @@ oracleProperty({
           const status = await snapshotRepo(repo, {
             cache,
             force: Boolean(s.force),
-            log: () => {},
+            log: noWait(),
           })
           observe(`step ${i}`, {
             status,
@@ -1167,7 +1247,7 @@ oracleProperty({
         // A first snapshot clones; then the clone loses a blob only a2 holds, and git's own words for archiving a2.
         await snapshotRepo(
           { ...repo, cutoff: fx.sha.a1! },
-          { cache, log: () => {} },
+          { cache, log: noWait() },
         )
         const full = join(cache, `repos`, NAME, `full`)
         const blob = git(full, [`rev-parse`, `${fx.sha.a2}:src/index.txt`])
@@ -1200,7 +1280,7 @@ oracleProperty({
         await snapshotRepo(repo, {
           cache,
           force: k === `archive`,
-          log: () => {},
+          log: noWait(),
         })
         observe(`error`, null)
       } catch (e) {

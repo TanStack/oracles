@@ -37,14 +37,14 @@ when any bug fails. With several repos, each repo's lines start with
 
 `prefix` options:
 
-| Option                             | Meaning                                                                                                                                                                          |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--oracle DIR`                     | The oracle files: every `*.oracle.property.test.{ts,js,mjs,…}` under DIR, outside `node_modules`.                                                                                |
-| `--seed N`                         | The exploration's campaign seed, any safe integer (1).                                                                                                                           |
-| `--judge claude\|cache-only\|none` | Who confirms a flip (claude: a low-cost, fast model, `--model haiku`; Haiku, Luna or similar). `cache-only` answers only from earlier verdicts; `none` counts every stable flip. |
-| `--placebo`                        | Also apply the rules to each (fix^^, fix^) pair, a pair without the fix.                                                                                                         |
-| `--quiet`                          | Counts and bug ids only, no key text; refused for a repo outside `train`, before anything runs.                                                                                  |
-| `--timeout-s S`                    | Seconds one oracle test may run (60).                                                                                                                                            |
+| Option                             | Meaning                                                                                                                                                                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--oracle DIR`                     | The oracle files: every `*.oracle.property.test.{ts,js,mjs,…}` under DIR, outside `node_modules`. Every other file of DIR (outside `node_modules` and `.git`), such as a model an oracle file imports, is staged beside them. |
+| `--seed N`                         | The exploration's campaign seed, any safe integer (1).                                                                                                                                                                        |
+| `--judge claude\|cache-only\|none` | Who confirms a flip (claude: a low-cost, fast model, `--model haiku`; Haiku, Luna or similar). `cache-only` answers only from earlier verdicts; `none` counts every stable flip.                                              |
+| `--placebo`                        | Also apply the rules to each (fix^^, fix^) pair, a pair without the fix.                                                                                                                                                      |
+| `--quiet`                          | Counts and bug ids only, no key text; refused for a repo outside `train`, before anything runs.                                                                                                                               |
+| `--timeout-s S`                    | Seconds one oracle test may run (60).                                                                                                                                                                                         |
 
 Environment: `BUG_SEARCH_CACHE` and `BUG_SEARCH_KEYS` (used when the flag is
 not given), `BUG_SEARCH_REPRO_PROCS` (a cap on repro processes; no cap when
@@ -92,7 +92,8 @@ parentheses. An indented or bulleted line that looks like a bug line is
 reported, not read. A repeated id is an error.
 
 A bug is unusable, and is listed apart and left out of the total, when no
-fix sha names a commit of the clone, or when its only fix is a root commit.
+fix sha names a commit of the clone, or when its only fix is a root commit. `verify` also fails a bug whose repro file is missing, and builds no tree
+for it.
 
 ## Runtime state
 
@@ -120,8 +121,12 @@ Everything the runner writes goes under the cache: `--cache`, else
 A snapshot is sealed when its setup finishes. The seal (`src/seal.ts`) hashes
 every file and symlink under `snap/` except `node_modules` directories (a file
 or link named `node_modules` is hashed), removes the write bits (execute bits
-stay), and only then records each file's sha256 in `snap.done.json`; a seal
-that fails leaves the snapshot unfinished. `verify` and `prefix` recompute the
+stay) outside those directories, and only then records each file's sha256 in
+`snap.done.json`; a seal that fails, its hashing included, leaves the snapshot
+unfinished, with an error that names the seal. The seal and `snapshot --force`
+leave `node_modules` directories as the setup left them: pnpm and bun
+hard-link their files from a store that other projects share, so a mode
+change there would be the store's. `verify` and `prefix` recompute the
 digest first; on a mismatch they stop and name the changed, added and removed
 files. A snapshot that is gone is refused too, even one that sealed no file.
 
@@ -129,7 +134,8 @@ A tree is built only from a finished snapshot. It is a `git archive` of the
 commit with the snapshot's `node_modules` folders linked in (the root one, and
 one in any folder the tree has as a folder of its own, such as
 `packages/a/node_modules`; a `node_modules` that is a link to a folder counts),
-read-only once built. A link of the snapshot's `node_modules` into its own
+read-only once built outside its `node_modules` folders, which are left as
+built, as a snapshot's are. A link of the snapshot's `node_modules` into its own
 source, such as a workspace package (`node_modules/a -> ../packages/a`),
 points at the same path in the tree, so code that imports `a` by name runs
 the tree's `packages/a`. That holds for direct imports: a third-party package
@@ -138,6 +144,8 @@ that itself imports `a` (through the pnpm store, or from a hoisted
 package's own dependencies from where its files live. A tree is built in a folder of its own, where its
 `treeSetup` runs with `$TREE` naming it, and published by a link at `<sha>`.
 A link whose folder is gone (deleted by hand) is replaced by the next build.
+A build that fails because its snapshot was rebuilt meanwhile (a new url
+replaces the clone) starts over on the new build.
 A tree built while its snapshot is rebuilt (`snapshot --force` at the same
 time) is not served: the tree is built again for the new build. A request
 tries 3 times; if the snapshot is rebuilt during each try, it fails, naming
@@ -173,10 +181,13 @@ run is counted apart (the placebo line's `N of which couldn't run`): it is
 neither noise nor skipped.
 
 **The run cache.** Each oracle run's record is kept under a key of the oracle
-files and their contents, the runner's settings, the tree as built (its commit
-and its build's folder, so a changed `treeSetup` runs again) and the run (the
-exploration seed, or the replayed failure). The same command again runs
-nothing; a changed oracle file, setting or seed runs again. A run is not kept
+folder's files and their contents, the runner's settings, the tree as built
+(its commit and its build's folder, so a changed `treeSetup` runs again), the
+framework the runs load (vitest's and fast-check's versions, and
+`@tanstack/oracles`' version and built files, so a rebuilt framework runs
+again) and the run (the exploration seed, or the replayed failure). The same
+command again runs nothing; a changed oracle file or file beside it, setting
+or seed runs again. A run is not kept
 when it was stopped by a time limit, when its vitest ended without its final
 report, or when an error outside any test came with it (that error belongs to
 the whole batch); a snapshot built again runs everything again. The judge
@@ -210,7 +221,9 @@ fixed-seed unit's drawn base replays through the random unit). The names are
 joined as the runner's vitest joins them, so the pattern selects that one test
 whatever the names hold, unless two tests' names join the same. The runner
 drops the `ORACLE_` variables of its own environment, so a job runs with its
-own selection only.
+own selection only. A failure whose Replay line lacks its seed, path or unit
+is kept but not replayed: it gives no flip, its bug counts as couldn't run,
+and the rest of the run is scored.
 
 **Time limits.** One oracle test may run `--timeout-s`. Today that holds for
 plain vitest tests only: an `oracleProperty` unit keeps its own limit (120 s
@@ -253,7 +266,9 @@ Each `setup` and `treeSetup` command may run for the manifest's
 a timeout the command's whole process group is killed, and the snapshot or
 tree fails with a message that names the command and its limit. pnpm
 sometimes finishes an install and never exits: a command that is a lone
-`pnpm install` (or `pnpm i`, with its flags, and nothing after it) and times
+`pnpm install` (or `pnpm i`, with its flags, and nothing after it; pnpm's
+command is its first word after its own options, so `pnpm -C dir install`
+is one and `pnpm run install` is not) and times
 out after it wrote `node_modules/.modules.yaml` (new, or with another time
 than before it ran) counts as a success, with a warning that pnpm did not
 exit.

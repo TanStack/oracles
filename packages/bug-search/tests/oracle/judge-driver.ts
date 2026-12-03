@@ -349,19 +349,28 @@ export async function driveOnly(h: OnlyH, observe: Observe): Promise<void> {
         candidates: { K1: `K1 | behavior one` },
       }))
       const judge: Judge = new CacheOnlyJudge()
+      // The result's form before it is awaited: an untyped caller that chains `.then` sees a bare value as a crash.
+      const result: unknown = judge.decide({
+        repo: `r`,
+        batch: `0`,
+        attempt: 0,
+        inPath: join(root, `judge-in-0.json`),
+        outPath: join(root, `judge-out-0.json`),
+        entries,
+      })
       let got: unknown
-      try {
-        got = await judge.decide({
-          repo: `r`,
-          batch: `0`,
-          attempt: 0,
-          inPath: join(root, `judge-in-0.json`),
-          outPath: join(root, `judge-out-0.json`),
-          entries,
-        })
-      } catch {
-        got = undefined
-      }
+      if (typeof (result as { then?: unknown } | null)?.then !== `function`)
+        observe(`result`, { form: `bare` })
+      else
+        try {
+          got = await result
+          observe(`result`, {
+            form: `resolved`,
+            object: !!got && typeof got === `object` && !Array.isArray(got),
+          })
+        } catch {
+          observe(`result`, { form: `rejected` })
+        }
       const answered =
         got && typeof got === `object` && !Array.isArray(got)
           ? range(ids.length).filter(

@@ -22,6 +22,7 @@ import { assertSnapshotIntact, readSnapDone } from '../seal.ts'
 import {
   explorations,
   placebo,
+  placeboFixes,
   replays,
   requestText,
   verdicts,
@@ -31,6 +32,8 @@ import {
   cacheable,
   exploration,
   exploreEnv,
+  frameworkId,
+  packageDir,
   replayEnv,
   replayResult,
   runOracles,
@@ -53,9 +56,10 @@ import type {
 
 export interface PrefixOptions {
   repo: Repo
-  /** The oracle files' root and their repo-relative paths. */
+  /** The oracle folder, its oracle files, and every file in it (helpers too), by relative path. */
   oracleRoot: string
   oracleFiles: ReadonlyArray<string>
+  stagedFiles: ReadonlyArray<string>
   trees: TreeSource
   /** The clone's commits for the key, oldest first (keyCommits). */
   commits: (full: string, parsed: ParsedKey) => Promise<Array<string>>
@@ -95,12 +99,13 @@ async function cachedRuns(
   o: PrefixOptions,
   files: ReadonlyArray<readonly [string, string]>,
   seal: string,
+  framework: string,
   jobs: ReadonlyArray<OracleJob>,
 ): Promise<Map<string, RunRecord>> {
   const dir = join(o.cacheRoot, o.repo.name, `runs`)
   const settings = { timeoutSec: o.timeoutSec }
   const recordFile = (j: OracleJob) =>
-    join(dir, `${cacheKey(j, files, settings, seal)}.json`)
+    join(dir, `${cacheKey(j, files, settings, seal, framework)}.json`)
   const out = new Map<string, RunRecord>()
   const todo: Array<OracleJob> = []
   for (const j of jobs) {
@@ -113,6 +118,7 @@ async function cachedRuns(
       jobs: todo,
       oracleRoot: o.oracleRoot,
       oracleFiles: o.oracleFiles,
+      stagedFiles: o.stagedFiles,
       timeoutSec: o.timeoutSec,
       scratchRoot: join(o.cacheRoot, `scratch`),
     })
@@ -224,7 +230,7 @@ export async function prefixScore(o: PrefixOptions): Promise<PrefixResult> {
   assertSnapshotIntact(repo)
   const stage = join(o.cacheRoot, `staged`, randomUUID())
   try {
-    for (const f of o.oracleFiles) {
+    for (const f of o.stagedFiles) {
       mkdirSync(dirname(join(stage, f)), { recursive: true })
       copyFileSync(join(o.oracleRoot, f), join(stage, f))
     }
@@ -246,24 +252,21 @@ async function scoreWith(
     id: c.id,
     pairs: c.pairs,
   }))
-  const files = [...o.oracleFiles]
+  const files = [...o.stagedFiles]
     .sort()
     .map((f) => [f, readFileSync(join(o.oracleRoot, f), `utf8`)] as const)
+  // The framework the runs load, once per command: a rebuilt @tanstack/oracles runs everything again.
+  const framework = frameworkId(packageDir)
 
   // Explore: each fix's parent, and with placebo on each unconfounded fix^^.
   const keyShas = new Set(parsed.entries.flatMap((e) => fixShas(e, order)))
   const placeboOf: ReturnType<typeof placebo> = o.placebo
     ? placebo(
-        await Promise.all(
-          bugs.flatMap((b) =>
-            b.pairs.map(async (p) => ({
-              bug: b.id,
-              sha: p.sha,
-              // A pair's fix has a parent: the key's classes leave out a root fix.
-              parentSha: await o.revParse(repo.full, `${p.sha}^`),
-              grandparent: await o.trees.tree(repo, `${p.sha}^^`),
-            })),
-          ),
+        await placeboFixes(
+          bugs,
+          keyShas,
+          (sha) => o.revParse(repo.full, `${sha}^`),
+          (sha) => o.trees.tree(repo, `${sha}^^`),
         ),
         keyShas,
       )
@@ -280,6 +283,7 @@ async function scoreWith(
     o,
     files,
     seal,
+    framework,
     explores.map((e, i) => ({
       id: `explore ${i}`,
       tree: e.tree,
@@ -321,6 +325,7 @@ async function scoreWith(
     o,
     files,
     seal,
+    framework,
     replayPlan.map((r, i) => ({
       id: `replay ${i}`,
       tree: r.tree,

@@ -101,7 +101,8 @@ async function lockRepo(
     // A lock whose holder is gone (a run that died, or one of this pid without this process's mark) is taken over.
     // One still being written reads as pid 0, which names this process's own group, so it counts as held. Every pass
     // waits once, so the next try comes on a timer.
-    const text = readFileSync(lock, `utf8`)
+    // A lock given back between the create and this read reads as empty, as one still being written does.
+    const text = readOr(lock)
     const holder = Number(text.split(` `)[0])
     const gone = holder === process.pid ? text !== MARK : !alive(holder)
     if (gone) rmSync(lock, { force: true })
@@ -110,6 +111,15 @@ async function lockRepo(
       told = true
     }
     await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
+/** A file's text, or `` when it cannot be read (it is gone). */
+function readOr(path: string): string {
+  try {
+    return readFileSync(path, `utf8`)
+  } catch {
+    return ``
   }
 }
 
@@ -130,7 +140,7 @@ async function snapshotLocked(
   o: SnapshotOptions,
 ): Promise<SnapshotStatus> {
   const p = manifestPaths(o.cache, repo.name)
-  // A sealed snapshot is read-only; its files can only be removed after that is undone.
+  // A sealed snapshot is read-only; its files can only be removed once its directories are writable again.
   const remove = (path: string) => {
     makeWritable(path)
     rmSync(path, { recursive: true, force: true })
@@ -181,7 +191,7 @@ async function snapshotLocked(
 
   if (existsSync(p.snap)) {
     if (same && !o.force) {
-      makeReadOnly(p.snap)
+      makeReadOnly(p.snap, { keepNodeModules: true })
       return `up-to-date`
     }
     remove(p.snap)
@@ -212,9 +222,10 @@ async function snapshotLocked(
     throw new Error(`${repo.name}: ${p.snap} vanished during setup`)
   // Hash after setup (installers write package.json and friends), then seal: the snapshot becomes read-only, and only
   // then is the marker, which lists every file's digest, published (written aside and renamed into place).
-  const digest = digestSnapshot(p.snap)
+  let digest: ReturnType<typeof digestSnapshot>
   try {
-    makeReadOnly(p.snap)
+    digest = digestSnapshot(p.snap)
+    makeReadOnly(p.snap, { keepNodeModules: true })
   } catch (e) {
     throw new Error(
       `${repo.name}: the seal of ${p.snap} failed: ${(e as Error).message}`,

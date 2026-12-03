@@ -125,12 +125,15 @@ const shellWords = (text: string): Array<string> =>
     ),
   )
 
-/** The `NAME=value` words of a printed command, by name: a Replay line prints every variable this reads. */
+/** The `NAME=value` words of a printed command, by name; undefined for a name it does not print. */
 function printedVariables(text: string) {
   const words = shellWords(text)
   return (name: string) =>
-    words.find((w) => w.startsWith(`${name}=`))!.slice(name.length + 1)
+    words.find((w) => w.startsWith(`${name}=`))?.slice(name.length + 1)
 }
+
+/** The variables a campaign's Replay line must print for its failure to be replayed. */
+const REPLAY_VARIABLES = [`ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_UNIT`]
 
 /**
  * vitest's name filter for a test: its names, escaped, joined as the runner's vitest joins them (a space in vitest 4,
@@ -143,7 +146,7 @@ const namePattern = (names: ReadonlyArray<string>) =>
 
 /**
  * A failure's replay: the failing test's own name pattern, and for a campaign's failure the seed, path and unit its
- * Replay line prints (the framework prints all three).
+ * Replay line prints. A Replay line that lacks one of them replays nothing: the replay names what it lacks.
  */
 function replayOf(
   t: TestRecord,
@@ -155,14 +158,16 @@ function replayOf(
     .find((l) => l !== undefined)
   if (replay === undefined) return { property, test: namePattern(t.names) }
   const value = printedVariables(replay)
+  const lacks = REPLAY_VARIABLES.filter((n) => value(n) === undefined)
+  if (lacks.length) return { property, test: namePattern(t.names), lacks }
   // The unit the Replay line names may be another than the failing test's (a fixed-seed unit's drawn base replays
   // through the random unit): the replay selects that unit, in the failing test's suites.
-  const unit = value(`ORACLE_UNIT`)
+  const unit = value(`ORACLE_UNIT`)!
   return {
     property,
     test: namePattern([...t.names.slice(0, -1), unit]),
     seed: Number(value(`ORACLE_SEED`)),
-    path: value(`ORACLE_PATH`),
+    path: value(`ORACLE_PATH`)!,
     unit,
   }
 }
@@ -234,8 +239,8 @@ export function replayEnv(r: Replay): {
 // ---------- the cache ----------
 
 /**
- * The run-record cache's key of a job: the oracle files and their contents,
- * the runner's settings, the snapshot build its trees were made from (the
+ * The run-record cache's key of a job: the oracle folder's files and their
+ * contents, the runner's settings, the framework the runs load (frameworkId), the snapshot build its trees were made from (the
  * snapshot's seal, new with each build), the version of the job's tree (its
  * commit, or the snapshot, in its build's folder, whose hash covers the snapshot's path, seal and treeSetup) and what the job runs (its environment, which
  * holds the run multiplier, and its selected test). Never its id, which only
@@ -246,6 +251,7 @@ export function cacheKey(
   files: ReadonlyArray<readonly [string, string]>,
   settings: { timeoutSec: number },
   snapshot: string,
+  framework: string,
 ): string {
   // The set of files: each path once, in path order.
   const byPath = new Map(files)
@@ -258,6 +264,7 @@ export function cacheKey(
         sorted,
         settings,
         snapshot,
+        framework,
         [basename(dirname(job.tree)), basename(job.tree)],
         job.env,
         job.test,
@@ -276,8 +283,36 @@ export const cacheable = (r: RunRecord): boolean =>
 // ---------- the wiring ----------
 
 const require = createRequire(import.meta.url)
-const packageDir = (name: string) =>
+export const packageDir = (name: string) =>
   dirname(require.resolve(`${name}/package.json`))
+
+/** Every file under a folder, by path relative to it. */
+function filesUnder(root: string, dir = ``): Array<string> {
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = dir ? `${dir}/${e.name}` : e.name
+    return e.isDirectory() ? filesUnder(root, rel) : [rel]
+  })
+}
+
+/**
+ * The framework a run loads, as an id: vitest's and fast-check's versions, and @tanstack/oracles' version and built
+ * files (a workspace build changes its files, not its version). `dirOf` names each package's folder.
+ */
+export function frameworkId(dirOf: (name: string) => string): string {
+  const h = createHash(`sha256`)
+  for (const name of [`vitest`, `fast-check`, `@tanstack/oracles`]) {
+    const { version } = JSON.parse(
+      readFileSync(join(dirOf(name), `package.json`), `utf8`),
+    ) as { version: string }
+    h.update(`${name}\0${version}\0`)
+  }
+  const dist = join(dirOf(`@tanstack/oracles`), `dist`)
+  for (const f of filesUnder(dist).sort())
+    h.update(`${f}\0`)
+      .update(readFileSync(join(dist, f)))
+      .update(`\0`)
+  return h.digest(`hex`)
+}
 /**
  * How the runner's vitest joins a test's names for its name filter: a space, as vitest 4 (this package's) does. A
  * vitest that joins with ` > ` (vitest 5) fails the replay laws, whose model reads the installed vitest's version.
@@ -297,9 +332,10 @@ export const STALL_MARGIN_SEC = 60
 
 export interface RunOraclesOptions {
   jobs: ReadonlyArray<OracleJob>
-  /** The oracle files' root, and the files under it, by repo-relative path. */
+  /** The oracle folder, its oracle files (the ones vitest runs), and every file in it (helpers too), by relative path. */
   oracleRoot: string
   oracleFiles: ReadonlyArray<string>
+  stagedFiles: ReadonlyArray<string>
   /** Seconds one test may run. */
   timeoutSec: number
   /** The batch stops once no test has ended for timeoutSec plus this (STALL_MARGIN_SEC). */
@@ -447,7 +483,7 @@ export async function runOracles(
   try {
     const projects = o.jobs.map((job, i) => {
       const dir = join(batch, String(i))
-      const plan = layoutPlan(o.oracleFiles, (d) =>
+      const plan = layoutPlan(o.stagedFiles, (d) =>
         existsSync(join(job.tree, d)) ? readdirSync(join(job.tree, d)) : [],
       )
       // The job's folder, then the real folders on the oracle files' paths (sorted: each parent first).
@@ -465,7 +501,7 @@ export async function runOracles(
         test: {
           name: job.id,
           root: dir,
-          include: plan.copies,
+          include: [...new Set(o.oracleFiles)].sort(),
           env: job.env,
           testTimeout: o.timeoutSec * 1000,
           ...(job.test ? { testNamePattern: job.test } : {}),

@@ -4,7 +4,7 @@
  * `tests/oracle/cli.oracle.property.test.ts`.
  */
 import { readdirSync, statSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   JUDGE_ATTEMPTS,
@@ -72,21 +72,23 @@ type Values = Partial<
 > &
   Partial<Record<`help` | `force` | `placebo` | `quiet`, boolean>>
 
-/** The oracle files under a folder, by path relative to it. */
-function oracleFilesIn(root: string): Array<string> {
+/** Every file under a folder (outside its node_modules and .git folders), by path relative to it. */
+function filesIn(root: string): Array<string> {
   const out: Array<string> = []
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
       const p = join(dir, name)
-      if (name === `node_modules`) continue
-      if (statSync(p).isDirectory()) walk(p)
-      else if (/\.oracle\.property\.test\.[cm]?[jt]s$/.test(name))
-        out.push(relative(root, p))
+      if (statSync(p).isDirectory()) {
+        if (name !== `node_modules` && name !== `.git`) walk(p)
+      } else out.push(relative(root, p))
     }
   }
   walk(root)
   return out.sort()
 }
+
+const isOracleFile = (path: string) =>
+  /\.oracle\.property\.test\.[cm]?[jt]s$/.test(basename(path))
 
 function judgeOf(name: string | undefined): Judge | undefined {
   if (name === undefined || name === `claude`)
@@ -185,13 +187,16 @@ export async function main(
   const seed = seedOf(v.seed)
   const timeoutSec = number(v[`timeout-s`], `--timeout-s`, 60)
   const oracleRoot = resolve(v.oracle)
-  const oracleFiles = oracleFilesIn(oracleRoot)
+  // Every file of the folder is staged (an oracle file's helpers too); vitest runs the oracle files.
+  const stagedFiles = filesIn(oracleRoot)
+  const oracleFiles = stagedFiles.filter(isOracleFile)
   if (!oracleFiles.length)
     throw new Error(`no *.oracle.property.test.* file under ${oracleRoot}`)
   const r = await prefixScore({
     repo,
     oracleRoot,
     oracleFiles,
+    stagedFiles,
     trees,
     commits: keyCommits,
     revParse,

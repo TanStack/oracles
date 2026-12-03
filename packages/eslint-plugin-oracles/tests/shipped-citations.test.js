@@ -32,15 +32,16 @@ import { expect, test } from 'vitest'
 
 const repo = fileURLToPath(new URL(`../../../`, import.meta.url))
 const own = join(repo, `packages`, `eslint-plugin-oracles`)
-// The published packages: a private one (such as the bug-search benchmark) is never installed in a consumer's
-// node_modules, so nothing it cites is read there.
-const packages = readdirSync(join(repo, `packages`))
-  .map((name) => join(repo, `packages`, name))
-  .filter(
-    (dir) =>
-      JSON.parse(readFileSync(join(dir, `package.json`), `utf8`)).private !==
-      true,
-  )
+// Every package is where a citation can name a file; only the published ones are scanned: a private one (such as
+// the bug-search benchmark) is never installed in a consumer's node_modules, so nothing it cites is read there.
+const allPackages = readdirSync(join(repo, `packages`)).map((name) =>
+  join(repo, `packages`, name),
+)
+const packages = allPackages.filter(
+  (dir) =>
+    JSON.parse(readFileSync(join(dir, `package.json`), `utf8`)).private !==
+    true,
+)
 const topLevel = /^(packages|scripts|docs|\.agents|\.github)\//
 
 const PATH =
@@ -99,10 +100,10 @@ function strays(dir, file, text) {
       )
       const names =
         topLevel.test(cited) ||
-        [dirname(join(dir, file)), dir, repo, ...packages].some((base) =>
+        [dirname(join(dir, file)), dir, repo, ...allPackages].some((base) =>
           existsSync(join(base, cited)),
         ) ||
-        packages.some((other) => existsSync(join(other, `src`, cited)))
+        allPackages.some((other) => existsSync(join(other, `src`, cited)))
       return names && !ships
     })
   const names = [...text.matchAll(NAME)]

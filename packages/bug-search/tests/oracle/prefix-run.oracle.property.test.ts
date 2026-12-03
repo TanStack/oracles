@@ -13,7 +13,8 @@
  *   // → { failures: [{ property: 'p', history: 'H', expected, actual, replay }] }
  * exploration({ tests: [a determinism test failed] }) // → { couldNotRun: … }
  * exploreEnv(11) // → ORACLE_SEED=11, ORACLE_RUNS_MULTIPLIER=50
- * cacheKey(job, files, settings) // → the same key exactly when two jobs are the same run
+ * cacheKey(job, files, settings, snapshot, framework) // → the same key exactly when two jobs are the same run
+ * frameworkId(dirOf) // → the same id exactly when vitest, fast-check and the built @tanstack/oracles agree
  * ```
  *
  * Why can the runner not just link the tree's `test` folder and drop the
@@ -59,7 +60,10 @@
  * Limits: an oracle file never has the path of a tree folder; paths are
  * plain (no `..`); run records come from the runner's own reporter.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join as joinPath } from 'node:path'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import {
@@ -68,6 +72,7 @@ import {
   cacheable,
   exploration,
   exploreEnv,
+  frameworkId,
   layoutPlan,
   readRecords,
   replayEnv,
@@ -290,6 +295,8 @@ type TestH = {
   unit: number
   kind: Kind
   replayable: boolean
+  // A replayable campaign failure whose Replay line lacks a variable: 0 none, 1 its seed, 2 its path, 3 its unit.
+  lacks: number
   // Names a shell must quote (an apostrophe) and a pattern must escape (parentheses).
   quoted: boolean
   // The suites around the property: none, one, or two.
@@ -316,6 +323,10 @@ const testH: fc.Arbitrary<TestH> = fc.record({
     `skip`,
   ),
   replayable: fc.boolean(),
+  lacks: fc.oneof(
+    { arbitrary: fc.constant(0), weight: 6 },
+    { arbitrary: fc.integer({ min: 1, max: 3 }), weight: 1 },
+  ),
   quoted: fc.boolean(),
   suite: fc.nat({ max: 2 }),
 })
@@ -343,7 +354,12 @@ const unitName = (t: TestH) =>
 // The unit a campaign's Replay line names: a fixed-seed unit's failure past its fixed bases is a drawn base, which the
 // framework replays through the random unit of its property (oracle-property.ts, the drawn-base Replay line).
 const replayUnit = (t: TestH) => (t.unit === 2 ? RANDOM_UNIT : unitName(t))
-const replayed = (t: TestH) => t.kind === `cause` && t.replayable
+const replayed = (t: TestH) =>
+  t.kind === `cause` && t.replayable && t.lacks === 0
+// A campaign failure whose printed Replay line lacks one variable: it replays by nothing.
+const LACKED = [``, `ORACLE_SEED`, `ORACLE_PATH`, `ORACLE_UNIT`]
+const incomplete = (t: TestH) =>
+  t.kind === `cause` && t.replayable && t.lacks > 0
 const SUITES = [[], [`lib`], [`lib`, `core (v2)`]] as const
 // A test's names as vitest holds them: its suites, the property, the unit.
 const namesOf = (t: TestH) => [...SUITES[t.suite]!, propOf(t), unitName(t)]
@@ -430,7 +446,16 @@ const violationMessage = (t: TestH) =>
     ...rerunLine(t),
   ].join(`\n`)
 const replayLine = (t: TestH) =>
-  `Replay: ORACLE_SEED=${7 + t.history} ORACLE_PATH=${t.history}:1 ORACLE_PROPERTY=${sq(propOf(t))} ORACLE_UNIT=${sq(replayUnit(t))} vitest run -t ${sq(printedPattern(targetOf(t)))}`
+  [
+    `Replay:`,
+    ...[
+      `ORACLE_SEED=${7 + t.history}`,
+      `ORACLE_PATH=${t.history}:1`,
+      `ORACLE_PROPERTY=${sq(propOf(t))}`,
+      `ORACLE_UNIT=${sq(replayUnit(t))}`,
+    ].filter((w) => !w.startsWith(`${LACKED[t.lacks]}=`)),
+    `vitest run -t ${sq(printedPattern(targetOf(t)))}`,
+  ].join(` `)
 function record(h: RecordH): RunRecord {
   const tests = h.tests.map((t): TestRecord => {
     const names = namesOf(t)
@@ -494,7 +519,9 @@ const replayOwed = (t: TestH) =>
         seed: 7 + t.history,
         path: `${t.history}:1`,
       }
-    : { property: propOf(t) }
+    : incomplete(t)
+      ? { property: propOf(t), lacks: [LACKED[t.lacks]!] }
+      : { property: propOf(t) }
 type OwedRun =
   | { couldNotRun: string }
   | {
@@ -545,6 +572,7 @@ const recordStates = [
   `a replayed failure with quoted names inside suites`,
   `a failure selected by its name alone`,
   `a drawn base replayed through the random unit`,
+  `a failure whose Replay line lacks a variable`,
 ]
 const recordReached = (h: RecordH) => [
   ...(h.tests.some((t) => t.kind === `cause`) ? [recordStates[0]!] : []),
@@ -565,8 +593,30 @@ const recordReached = (h: RecordH) => [
   ...(h.tests.some((t) => replayed(t) && t.unit === 2)
     ? [recordStates[9]!]
     : []),
+  ...(h.tests.some(incomplete) ? [recordStates[10]!] : []),
 ]
 const recordConstructed = [
+  {
+    // One campaign failure for each variable its Replay line may lack.
+    name: recordStates[10]!,
+    enters: [recordStates[10]!],
+    build: (g: RecordH): RecordH => ({
+      ...g,
+      load: false,
+      timedOut: false,
+      unhandled: false,
+      tests: [1, 2, 3].map((lacks) => ({
+        property: lacks - 1,
+        history: lacks - 1,
+        unit: 0,
+        kind: `cause` as const,
+        replayable: true,
+        lacks,
+        quoted: false,
+        suite: 0,
+      })),
+    }),
+  },
   {
     name: recordStates[0]!,
     enters: [recordStates[0]!],
@@ -582,6 +632,7 @@ const recordConstructed = [
           unit: 0,
           kind: `cause`,
           replayable: true,
+          lacks: 0,
           quoted: false,
           suite: 0,
         },
@@ -604,6 +655,7 @@ const recordConstructed = [
           unit: 1,
           kind: `own`,
           replayable: false,
+          lacks: 0,
           quoted: false,
           suite: 0,
         },
@@ -623,6 +675,7 @@ const recordConstructed = [
           unit: 0,
           kind: `other`,
           replayable: false,
+          lacks: 0,
           quoted: false,
           suite: 0,
         },
@@ -660,6 +713,7 @@ const recordConstructed = [
           unit: 1,
           kind: `cause`,
           replayable: true,
+          lacks: 0,
           quoted: true,
           suite: 2,
         },
@@ -669,6 +723,7 @@ const recordConstructed = [
           unit: 0,
           kind: `pass`,
           replayable: false,
+          lacks: 0,
           quoted: true,
           suite: 1,
         },
@@ -691,6 +746,7 @@ const recordConstructed = [
           unit: 1,
           kind: `own`,
           replayable: false,
+          lacks: 0,
           quoted: true,
           suite: 1,
         },
@@ -713,6 +769,7 @@ const recordConstructed = [
           unit: 0,
           kind: `mixed`,
           replayable: true,
+          lacks: 0,
           quoted: false,
           suite: 0,
         },
@@ -736,6 +793,7 @@ recordConstructed.push({
         unit: 2,
         kind: `cause`,
         replayable: true,
+        lacks: 0,
         quoted: false,
         suite: 1,
       },
@@ -822,8 +880,8 @@ function checkExploration(
 oracleProperty({
   id: `bug-search.prefix.failures`,
   law: {
-    statement: `For every run record that ran, its failures are exactly the distinct (property, shrunk history) pairs of its law violations, each with its expected and actual values and the replay of one of its failing tests.`,
-    authority: `${README}, prefix: "Each failure it finds (a law, its shrunk history, the expected and actual values)"; the framework's OracleViolation carries the law, the history and the values, and a campaign's error prints its replay.`,
+    statement: `For every run record that ran, its failures are exactly the distinct (property, shrunk history) pairs of its law violations, each with its expected and actual values and the replay of one of its failing tests; a campaign failure whose Replay line lacks its seed, path or unit is kept, and its replay names the variables it lacks instead.`,
+    authority: `${README}, prefix: "Each failure it finds (a law, its shrunk history, the expected and actual values)"; the framework's OracleViolation carries the law, the history and the values, and a campaign's error prints its replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: a failure whose Replay line lacks one of its variables is kept and counts as unable to replay.`,
     limits: `Run records as the runner's reporter writes them. Two tests whose names join to the same string under vitest's -t filter are one name to it, so a replay cannot select one of them alone.`,
   },
   owns: [`src/prefix/run.ts#exploration`],
@@ -837,6 +895,31 @@ oracleProperty({
     ),
   check: checkExploration,
   calibrations: [
+    {
+      name: `a failure whose Replay line lacks its unit gets a seed and path of its own`,
+      law: `failures`,
+      history: { constructed: recordStates[10]! },
+      corrupt: (trace) =>
+        trace.map((o) => {
+          const v = o.value as { failures?: Array<{ replay: object }> }
+          return o.checkpoint === `exploration` && v.failures?.length
+            ? {
+                ...o,
+                value: {
+                  failures: v.failures.map((f) => ({
+                    ...f,
+                    replay: {
+                      ...f.replay,
+                      lacks: undefined,
+                      seed: 1,
+                      path: `0`,
+                    },
+                  })),
+                },
+              }
+            : o
+        }),
+    },
     {
       name: `a duplicate failure counts twice`,
       law: `failures`,
@@ -1232,6 +1315,7 @@ type CacheH = {
     | `tree build`
     | `seed`
     | `replay`
+    | `framework`
 }
 const contents = fc.constantFrom<Contents>(`x`, `y`, null)
 const cacheH: fc.Arbitrary<CacheH> = fc.record({
@@ -1269,6 +1353,7 @@ const cacheH: fc.Arbitrary<CacheH> = fc.record({
     `tree build`,
     `seed`,
     `replay`,
+    `framework`,
   ),
 })
 const NAMES = {
@@ -1280,6 +1365,8 @@ type CacheInput = {
   files: ReadonlyArray<readonly [string, string]>
   settings: { timeoutSec: number }
   snapshot: string
+  /** The framework the runs load (frameworkId). */
+  framework: string
 }
 // A job as the command makes it: a tree named by its version in its build's folder (README, runtime state: the folder's
 // hash covers the snapshot's path, its seal and treeSetup), and the environment of its exploration seed or replay.
@@ -1301,6 +1388,7 @@ const inputOf = (c: CacheH): CacheInput => ({
   settings: { timeoutSec: c.timeoutSec },
   // The snapshot build the trees were made from (its seal).
   snapshot: `seal-1`,
+  framework: `framework-1`,
 })
 const changed = (c: CacheH): CacheInput => {
   const a = inputOf(c)
@@ -1329,6 +1417,9 @@ const changed = (c: CacheH): CacheInput => {
     case `snapshot`:
       // The same commit's tree after the snapshot was built again.
       return { ...a, snapshot: `seal-2` }
+    case `framework`:
+      // The same run after @tanstack/oracles was rebuilt, or vitest or fast-check changed.
+      return { ...a, framework: `framework-2` }
     case `version`:
       return { ...a, job: jobOf(`explore 0`, `${c.version}c`, c.run) }
     case `tree build`:
@@ -1376,13 +1467,13 @@ const changed = (c: CacheH): CacheInput => {
   }
 }
 const runKey = (c: CacheInput) =>
-  cacheKey(c.job, c.files, c.settings, c.snapshot)
+  cacheKey(c.job, c.files, c.settings, c.snapshot, c.framework)
 oracleProperty({
   id: `bug-search.prefix.cache`,
   law: {
-    statement: `For every two runs, they share a cache key exactly when they have the same oracle files and contents, runner settings, snapshot build, version (the tree as built: its commit and its build's folder), and exploration seed or replayed failure; and a run stopped by the time limit, a run whose vitest ended without a report, and a run whose record holds an error outside any test are never cached.`,
-    authority: `${README}, prefix, The run cache: "The same command again runs nothing; a changed oracle file, setting or seed runs again. A run is not kept when it was stopped by a time limit, when its vitest ended without its final report, or when an error outside any test came with it". ${DECIDED}: the cache key is the oracle contents, settings, version and seed or replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the key also holds the snapshot build (its seal), so a rebuilt snapshot runs again; a run whose vitest crashed is not kept. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a run whose record holds an error outside any test is not kept (it depends on the jobs that shared its batch). ${README}, runtime state: a tree's folder hash covers the snapshot's path, its seal and treeSetup.`,
-    limits: `Two files at most, one changed input at a time.`,
+    statement: `For every two runs, they share a cache key exactly when they have the same oracle folder files and contents, runner settings, snapshot build, version (the tree as built: its commit and its build's folder), framework (vitest's and fast-check's versions and @tanstack/oracles' built files), and exploration seed or replayed failure; and a run stopped by the time limit, a run whose vitest ended without a report, and a run whose record holds an error outside any test are never cached.`,
+    authority: `${README}, prefix, The run cache: "The same command again runs nothing; a changed oracle file, setting or seed runs again. A run is not kept when it was stopped by a time limit, when its vitest ended without its final report, or when an error outside any test came with it". ${DECIDED}: the cache key is the oracle contents, settings, version and seed or replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: the key also holds the snapshot build (its seal), so a rebuilt snapshot runs again; a run whose vitest crashed is not kept. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a run whose record holds an error outside any test is not kept (it depends on the jobs that shared its batch). ${README}, runtime state: a tree's folder hash covers the snapshot's path, its seal and treeSetup. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: the key covers every file of the oracle folder, and the framework the runs load.`,
+    limits: `Two files at most, one changed input at a time; the framework is given as its id (frameworkId's own law judges the id).`,
   },
   owns: [`src/prefix/run.ts#cacheKey`, `src/prefix/run.ts#cacheable`],
   histories: {
@@ -1471,6 +1562,135 @@ oracleProperty({
       name: `a changed oracle file hits the old key`,
       law: `cache`,
       history: { fixed: `changed content` },
+      corrupt: (trace) =>
+        trace.map((o) => (o.checkpoint === `same` ? { ...o, value: true } : o)),
+    },
+  ],
+})
+
+// ---------- the framework ----------
+
+type FrameworkChange =
+  | `none`
+  | `vitest`
+  | `fast-check`
+  | `oracles version`
+  | `oracles dist content`
+  | `oracles dist file added`
+  | `oracles dist file renamed`
+  | `oracles file outside dist`
+const frameworkChanges: Array<FrameworkChange> = [
+  `none`,
+  `vitest`,
+  `fast-check`,
+  `oracles version`,
+  `oracles dist content`,
+  `oracles dist file added`,
+  `oracles dist file renamed`,
+  `oracles file outside dist`,
+]
+type Install = {
+  versions: Record<`vitest` | `fast-check` | `@tanstack/oracles`, string>
+  /** Files of @tanstack/oracles, by path in its folder. */
+  oracles: Record<string, string>
+}
+const BASE_INSTALL: Install = {
+  versions: {
+    vitest: `4.1.0`,
+    'fast-check': `3.23.0`,
+    '@tanstack/oracles': `0.1.0`,
+  },
+  oracles: {
+    'dist/index.js': `export const a = 1\n`,
+    'dist/cjs/index.cjs': `exports.a = 1\n`,
+    'README.md': `# oracles\n`,
+  },
+}
+function changedInstall(c: FrameworkChange): Install {
+  const v = BASE_INSTALL.versions
+  const o = BASE_INSTALL.oracles
+  switch (c) {
+    case `none`:
+      return BASE_INSTALL
+    case `vitest`:
+      return { ...BASE_INSTALL, versions: { ...v, vitest: `4.1.1` } }
+    case `fast-check`:
+      return { ...BASE_INSTALL, versions: { ...v, 'fast-check': `3.23.1` } }
+    case `oracles version`:
+      return {
+        ...BASE_INSTALL,
+        versions: { ...v, '@tanstack/oracles': `0.1.1` },
+      }
+    case `oracles dist content`:
+      return {
+        ...BASE_INSTALL,
+        oracles: { ...o, 'dist/cjs/index.cjs': `exports.a = 2\n` },
+      }
+    case `oracles dist file added`:
+      return { ...BASE_INSTALL, oracles: { ...o, 'dist/extra.js': `` } }
+    case `oracles dist file renamed`: {
+      const { 'dist/index.js': moved, ...rest } = o
+      return {
+        ...BASE_INSTALL,
+        oracles: { ...rest, 'dist/main.js': moved! },
+      }
+    }
+    case `oracles file outside dist`:
+      return { ...BASE_INSTALL, oracles: { ...o, 'README.md': `# changed\n` } }
+  }
+}
+/** Writes an install's three package folders under `dir`; returns its `dirOf`. */
+function writeInstall(dir: string, i: Install): (name: string) => string {
+  const at = (name: string) => joinPath(dir, name.replace(`/`, `__`))
+  for (const [name, version] of Object.entries(i.versions)) {
+    mkdirSync(at(name), { recursive: true })
+    writeFileSync(
+      joinPath(at(name), `package.json`),
+      JSON.stringify({ name, version }),
+    )
+  }
+  for (const [file, text] of Object.entries(i.oracles)) {
+    mkdirSync(dirname(joinPath(at(`@tanstack/oracles`), file)), {
+      recursive: true,
+    })
+    writeFileSync(joinPath(at(`@tanstack/oracles`), file), text)
+  }
+  return at
+}
+
+oracleProperty({
+  id: `bug-search.prefix.framework`,
+  law: {
+    statement: `For every two installs of the framework the runs load, their framework ids agree exactly when vitest's version, fast-check's version, @tanstack/oracles' version, and the paths and contents of @tanstack/oracles' built files (its dist folder) agree.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: the run cache key covers the framework the runs load, so that a rebuilt @tanstack/oracles (whose version a workspace build does not change), or another vitest or fast-check, runs again.`,
+    limits: `One changed input at a time; small dist folders; a file of @tanstack/oracles outside dist (its README) is not part of what runs.`,
+  },
+  owns: [`src/prefix/run.ts#frameworkId`],
+  histories: { enumerated: frameworkChanges },
+  label: (c) => c,
+  model: (c: FrameworkChange) => ({
+    same: c === `none` || c === `oracles file outside dist`,
+  }),
+  driver: (c, observe) => {
+    const root = mkdtempSync(joinPath(tmpdir(), `bug-search-framework-`))
+    try {
+      const a = writeInstall(joinPath(root, `a`), BASE_INSTALL)
+      const b = writeInstall(joinPath(root, `b`), changedInstall(c))
+      observe(
+        `same`,
+        attempt(() => frameworkId(a) === frameworkId(b)),
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  },
+  check: (_c, trace, owed) =>
+    differs(`same`, `framework`, seen(trace, `same`), owed.same) ?? pass,
+  calibrations: [
+    {
+      name: `a rebuilt dist keeps its id`,
+      law: `framework`,
+      history: { enumerated: frameworkChanges.indexOf(`oracles dist content`) },
       corrupt: (trace) =>
         trace.map((o) => (o.checkpoint === `same` ? { ...o, value: true } : o)),
     },

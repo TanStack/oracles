@@ -177,7 +177,7 @@ export interface KeyClasses {
 export async function keyClasses(
   repo: Repo,
   order: ReadonlyArray<string>,
-  trees: TreeSource,
+  trees: Pick<TreeSource, `tree`>,
   parsed: ParsedKey = readKey(repo.key),
 ): Promise<KeyClasses> {
   const classes: Array<KeyClass> = []

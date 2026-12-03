@@ -239,7 +239,10 @@ function fixtureTrees(plan: Plan): TreeSource {
     }
     return shas.includes(rev) ? `tree ${rev}` : null
   }
-  return { tree: (_repo: Repo, rev: string) => Promise.resolve(lookup(rev)) }
+  return {
+    tree: (_repo: Repo, rev: string) => Promise.resolve(lookup(rev)),
+    has: (_repo: Repo, rev: string) => Promise.resolve(lookup(rev) !== null),
+  }
 }
 
 function fixtureRepo(

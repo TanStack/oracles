@@ -93,6 +93,17 @@ const ORACLE = [
   ``,
 ].join(`\n`)
 const ORACLE_PATH = `test/clamp.oracle.property.test.ts`
+// The bench's own oracle takes its model from a helper module beside it, as an oracle with a companion model does:
+// each job loads it from its scratch folder, so the runner stages every file of the oracle folder.
+const HELPER_PATH = `test/clamp-model.mjs`
+const HELPER = `export const owed = ({ x, lo, hi }) => Math.min(hi, Math.max(lo, x))\n`
+const WITH_HELPER = ORACLE.replace(
+  `import { clamp } from '../src/clamp.mjs'`,
+  `import { clamp } from '../src/clamp.mjs'\nimport { owed } from './clamp-model.mjs'`,
+).replace(
+  `  model: ({ x, lo, hi }) => Math.min(hi, Math.max(lo, x)),`,
+  `  model: owed,`,
+)
 // The same oracle inside a suite, with names a shell must quote and a pattern must escape: a replay must select its
 // test through the suite (vitest names it 'the lib (v2) > lib's clamp > ...').
 const NESTED = ORACLE.replace(
@@ -119,6 +130,14 @@ const INHERITED = {
   ORACLE_PROPERTY: `another.law`,
   ORACLE_UNIT: `random seed: generated`,
   ORACLE_RUNS_MULTIPLIER: `1`,
+}
+
+/** Every file under a folder, by path relative to it. */
+function filesUnder(root: string, dir = ``): Array<string> {
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => {
+    const rel = dir ? `${dir}/${e.name}` : e.name
+    return e.isDirectory() ? filesUnder(root, rel) : [rel]
+  })
 }
 
 function library(root: string, name: string, source: string) {
@@ -246,7 +265,8 @@ async function benchHere(
       writeFileSync(join(root, name, ORACLE_PATH), text)
       return join(root, name)
     }
-    const good = oracle(`oracle`, ORACLE)
+    const good = oracle(`oracle`, WITH_HELPER)
+    writeFileSync(join(good, HELPER_PATH), HELPER)
     const nested = oracle(`nested`, NESTED)
     const long = oracle(`long`, LONG)
     const globbed = join(root, `globbed`)
@@ -285,6 +305,8 @@ async function benchHere(
         jobs,
         oracleRoot,
         oracleFiles,
+        // Every file of the oracle folder, as the CLI lists them.
+        stagedFiles: filesUnder(oracleRoot),
         timeoutSec,
         scratchRoot: join(root, `scratch`, `nested`),
         ...(stallMarginSec === undefined ? {} : { stallMarginSec }),
@@ -554,8 +576,8 @@ const sortJson = (xs: ReadonlyArray<unknown>) =>
 oracleProperty({
   id: `bug-search.prefix.runner`,
   law: {
-    statement: `For every bench run, runOracles runs each job on its own version with its own selection only (whatever ORACLE_ variables the runner inherits), and leaves no scratch folder and no vitest worker behind: a failure found on the buggy version carries its law, shrunk history and values, and replays as a failure there and as a pass on the correct version (by seed and path for a campaign, by name for a fixed history, through any suite and whatever its names hold); an oracle file that does not load and an error outside any test make the job couldn't-run with that reason, and the batch stops only when no test has ended for its stall limit (--timeout-s plus a margin); a job whose oracle files all ended keeps its result even when its vitest then ends without a report, and a job that did not is couldn't-run (time limit when stopped, no record when vitest crashed); a run with an error outside any test, a timed-out run and one whose vitest ended without a report are not cached; and no tree changes, and nothing is written in the folder it runs from.`,
-    authority: `The runner laws (bug-search.prefix.layout, .failures, .couldnt-run, .replay), end to end. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23: one scratch folder per version; confirm by exact replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: every batch leaves no scratch folder and no vitest worker behind. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a batch stops only at a stall limit, not a total limit; in a batch whose vitest ends without its report, a job whose oracle files all ended keeps its result for the run, uncached; a run with an error outside any test is not cached.`,
+    statement: `For every bench run, runOracles runs each job on its own version with its own selection only (whatever ORACLE_ variables the runner inherits) and with every file of the oracle folder beside its oracle files (so a helper module an oracle file imports loads), and leaves no scratch folder and no vitest worker behind: a failure found on the buggy version carries its law, shrunk history and values, and replays as a failure there and as a pass on the correct version (by seed and path for a campaign, by name for a fixed history, through any suite and whatever its names hold); an oracle file that does not load and an error outside any test make the job couldn't-run with that reason, and the batch stops only when no test has ended for its stall limit (--timeout-s plus a margin); a job whose oracle files all ended keeps its result even when its vitest then ends without a report, and a job that did not is couldn't-run (time limit when stopped, no record when vitest crashed); a run with an error outside any test, a timed-out run and one whose vitest ended without a report are not cached; and no tree changes, and nothing is written in the folder it runs from.`,
+    authority: `The runner laws (bug-search.prefix.layout, .failures, .couldnt-run, .replay), end to end. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: prefix stages every file of the oracle folder (except node_modules), and its runs are keyed on every file's path and contents. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-23: one scratch folder per version; confirm by exact replay. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-24: every batch leaves no scratch folder and no vitest worker behind. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-11-30: a batch stops only at a stall limit, not a total limit; in a batch whose vitest ends without its report, a job whose oracle files all ended keeps its result for the run, uncached; a run with an error outside any test is not cached.`,
     limits: `One scenario on one small library.`,
   },
   owns: [`src/prefix/run.ts#runOracles`, `src/prefix/run.ts#recordOf`],

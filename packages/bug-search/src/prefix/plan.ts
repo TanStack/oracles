@@ -38,22 +38,27 @@ export function replays(
     b.pairs.flatMap((p) => {
       const e = found.get(`${b.id}\u0000${p.sha}`)
       if (!e || !(`failures` in e)) return []
-      return e.failures.flatMap((failure) => [
-        {
-          bug: b.id,
-          sha: p.sha,
-          failure,
-          version: `snapshot` as const,
-          tree: snapshot,
-        },
-        {
-          bug: b.id,
-          sha: p.sha,
-          failure,
-          version: `fix` as const,
-          tree: p.after,
-        },
-      ])
+      // A failure whose Replay line lacks a variable is not replayed.
+      return e.failures.flatMap((failure) =>
+        failure.replay.lacks
+          ? []
+          : [
+              {
+                bug: b.id,
+                sha: p.sha,
+                failure,
+                version: `snapshot` as const,
+                tree: snapshot,
+              },
+              {
+                bug: b.id,
+                sha: p.sha,
+                failure,
+                version: `fix` as const,
+                tree: p.after,
+              },
+            ],
+      )
     }),
   )
 }
@@ -82,6 +87,33 @@ export function placebo(
           : { tree: f.grandparent },
     ]),
   )
+}
+
+/**
+ * Each fix's placebo inputs: its parent's sha, and the tree of fix^^ when the pair is not confounded (a confounded
+ * pair is never explored, so its tree is not built). The trees are built one at a time, as the key's are.
+ */
+export async function placeboFixes(
+  bugs: ReadonlyArray<PlanBug>,
+  keyShas: ReadonlySet<string>,
+  parentOf: (sha: string) => Promise<string>,
+  grandparentTree: (sha: string) => Promise<string | null>,
+): Promise<Parameters<typeof placebo>[0]> {
+  const out: Array<Parameters<typeof placebo>[0][number]> = []
+  for (const b of bugs)
+    for (const p of b.pairs) {
+      // A pair's fix has a parent: the key's classes leave out a root fix.
+      const parentSha = await parentOf(p.sha)
+      out.push({
+        bug: b.id,
+        sha: p.sha,
+        parentSha,
+        grandparent: keyShas.has(parentSha)
+          ? null
+          : await grandparentTree(p.sha),
+      })
+    }
+  return out
 }
 
 /** What the judge sees for one flip: the failure and the bug's key line as the only candidate. */

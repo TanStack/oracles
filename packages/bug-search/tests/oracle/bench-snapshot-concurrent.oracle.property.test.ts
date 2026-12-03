@@ -9,6 +9,7 @@
  * snapshotRepo(r, { force }) ‖ snapshotRepo(r)            // → `created`, then `up-to-date`
  * snapshotRepo(r) ‖ snapshotRepo(r)                       // → one `created`, one `up-to-date` (either order)
  * snapshotRepo(r) over a lock a dead run left              // → `created`, without waiting
+ * snapshotRepo(r) as the holder gives its lock back          // → `created`
  * ```
  *
  * What does an up-to-date check see while another run rebuilds? Without a
@@ -47,6 +48,7 @@ import {
   watch,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
 import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import { checkSnapshotIntact, readSnapDone } from '../../src/seal.ts'
@@ -71,6 +73,7 @@ type ConcurrentKind =
   | `a lock held by another user's live run`
   | `a lock held by a live run of this user`
   | `a lock naming this process that no run of it holds`
+  | `a lock its holder gives back as the run reads it`
 const concurrentKinds: Array<ConcurrentKind> = [
   `a forced rebuild while another run sets up`,
   `an up-to-date check while another run rebuilds`,
@@ -79,6 +82,7 @@ const concurrentKinds: Array<ConcurrentKind> = [
   `a lock held by another user's live run`,
   `a lock held by a live run of this user`,
   `a lock naming this process that no run of it holds`,
+  `a lock its holder gives back as the run reads it`,
 ]
 
 /** Each run's outcome, in the order the runs started: `created`, `up-to-date`, or the error. */
@@ -151,7 +155,8 @@ oracleProperty({
         k !== `a lock left by a run that died` &&
         k !== `a lock held by another user's live run` &&
         k !== `a lock held by a live run of this user` &&
-        k !== `a lock naming this process that no run of it holds`
+        k !== `a lock naming this process that no run of it holds` &&
+        k !== `a lock its holder gives back as the run reads it`
       const repo = repoFor(cache, fx.url.A, fx.sha.a1!, {
         setup: [gated ? waiting : `echo ok`],
       })
@@ -241,6 +246,34 @@ oracleProperty({
         holder?.kill(`SIGKILL`)
         const only = await Promise.allSettled([run])
         observe(`outcomes`, only.map(outcomeOf))
+      } else if (k === `a lock its holder gives back as the run reads it`) {
+        // A live holder gives its lock back between the run's create, which finds it, and the run's read of it: the
+        // read of that file first removes it, at that instant, with no timer.
+        const holder = spawn(`sleep`, [`30`], { stdio: `ignore` })
+        mkdirSync(dirname(lock), { recursive: true })
+        writeFileSync(lock, String(holder.pid))
+        // The builtin module itself, whose exports production's import sees after the sync.
+        const fs = process.getBuiltinModule(`node:fs`)
+        const read = fs.readFileSync
+        let given = false
+        fs.readFileSync = ((path: unknown, ...rest: Array<unknown>) => {
+          if (!given && path === lock) {
+            given = true
+            rmSync(lock, { force: true })
+          }
+          return (read as (...a: Array<unknown>) => unknown)(path, ...rest)
+        }) as typeof fs.readFileSync
+        syncBuiltinESMExports()
+        try {
+          const only = await Promise.allSettled([
+            bounded(snapshotRepo(repo, { cache, log })),
+          ])
+          observe(`outcomes`, only.map(outcomeOf))
+        } finally {
+          fs.readFileSync = read
+          syncBuiltinESMExports()
+          holder.kill(`SIGKILL`)
+        }
       } else if (gated) {
         const a = bounded(
           snapshotRepo(repo, { cache, force: true, log: () => {} }),

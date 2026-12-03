@@ -42,6 +42,8 @@ import type { Repo } from './repos.ts'
 export interface TreeSource {
   /** The directory of the tree at `rev`, or null when `rev` names no commit. */
   tree: (repo: Repo, rev: string) => Promise<string | null>
+  /** Whether `rev` names a commit, without building its tree. */
+  has: (repo: Repo, rev: string) => Promise<boolean>
 }
 
 export interface TreeCacheOptions {
@@ -263,13 +265,25 @@ export class TreeCache implements TreeSource {
    * built for the old seal stays in that seal's folder, which is never served
    * again).
    */
+  async has(repo: Repo, rev: string): Promise<boolean> {
+    return (await revParse(repo.full, rev)) !== ``
+  }
+
   async tree(repo: Repo, rev: string): Promise<string | null> {
     for (let t = 0; t < TREE_TRIES; t++) {
       const seal = finishedSeal(repo)
       const sha = await revParse(repo.full, rev)
       if (!sha) return null
       const dir = join(treeRepoDir(this.o.root, repo, seal), sha)
-      if (!isDir(dir)) await this.build(repo, sha, dir, seal)
+      if (!isDir(dir))
+        try {
+          await this.build(repo, sha, dir, seal)
+        } catch (e) {
+          // A build that failed while its snapshot was rebuilt (a new url replaces the clone) starts over on the new
+          // build; one whose snapshot is still that build failed on its own.
+          if (readSnapDone(repo)?.seal === seal) throw e
+          continue
+        }
       // Served only while its build is the snapshot's: a rebuild during the build (or the lookup) starts over.
       if (finishedSeal(repo) === seal) return dir
     }
@@ -302,7 +316,7 @@ export class TreeCache implements TreeSource {
         else if (r.code !== 0 || r.timedOut)
           throw new Error(setupFailure(where, cmd, r, timeoutSec, ` in ${sha}`))
       }
-      makeReadOnly(home)
+      makeReadOnly(home, { keepNodeModules: true })
       try {
         symlinkSync(home, dir)
       } catch (e) {

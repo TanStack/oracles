@@ -239,6 +239,8 @@ interface Fixture {
   commits: Array<string>
   runRepro: (repo: Repo, repro: string, root: string) => Promise<ExitStatus>
   peak: () => number
+  /** The trees verify asked for of a bug whose repro is missing. */
+  askedWithoutRepro: () => Array<string>
 }
 
 /** A key directory with its repro files, and the tree and runner it reads. */
@@ -252,6 +254,7 @@ function fixture(dir: string, p: Plan): Fixture {
   const keyPath = join(keyDir, `ANSWER-KEY.md`)
   const commits: Array<string> = []
   const roots = new Set<string>()
+  const noRepro = new Set<string>()
   const exits = new Map<string, ExitStatus>()
   const lines = [`# Answer key`]
   const n = p.classes.length
@@ -261,6 +264,7 @@ function fixture(dir: string, p: Plan): Fixture {
     // An unknown name is in no clone: it is never a commit the key can find.
     if (c.kind !== `unknown`) commits.push(...shas)
     if (c.kind === `root`) roots.add(shas[0]!)
+    if (c.kind === `no repro`) for (const x of shas) noRepro.add(x)
     lines.push(
       `${id} | behavior ${k + 1} | call -> x | ${shas.join(` `)} | family: boundary`,
     )
@@ -286,8 +290,14 @@ function fixture(dir: string, p: Plan): Fixture {
     }
     return commits.includes(rev) ? `${rev}-after` : null
   }
+  const asked: Array<string> = []
   const trees: TreeSource = {
-    tree: (_repo, rev) => Promise.resolve(treeOf(rev)),
+    tree: (_repo, rev) => {
+      asked.push(rev)
+      return Promise.resolve(treeOf(rev))
+    },
+    // Whether the revision names a commit; no tree is built.
+    has: (_repo, rev) => Promise.resolve(treeOf(rev) !== null),
   }
   let inFlight = 0
   let peak = 0
@@ -330,7 +340,15 @@ function fixture(dir: string, p: Plan): Fixture {
     cutoff: ``,
     setup: [],
   }
-  return { repo, trees, commits, runRepro, peak: () => peak }
+  return {
+    repo,
+    trees,
+    commits,
+    runRepro,
+    peak: () => peak,
+    askedWithoutRepro: () =>
+      asked.filter((rev) => noRepro.has(rev.replace(/\^$/, ``))),
+  }
 }
 
 async function drive(
@@ -367,6 +385,7 @@ async function drive(
     observe(`returned`, returned)
     observe(`threw`, threw === undefined ? undefined : here(threw))
     observe(`peak`, fx.peak())
+    observe(`trees without a repro`, fx.askedWithoutRepro())
   } finally {
     if (saved === undefined) delete process.env.BUG_SEARCH_REPRO_PROCS
     else process.env.BUG_SEARCH_REPRO_PROCS = saved
@@ -460,7 +479,17 @@ function checkUnusable(_p: Plan, trace: ReadonlyArray<Observation>, o: Owed) {
     if (r) return differs(`rows`, `unusable`, r.verdict, `no row`) ?? pass
   }
   const counts = seen(trace, `counts`) as { bad: number } | null
-  return differs(`counts`, `unusable`, counts?.bad, o.bad) ?? pass
+  return (
+    differs(`counts`, `unusable`, counts?.bad, o.bad) ??
+    // A bug whose repro is missing gets no tree: its row needs only whether its fixes have a parent.
+    differs(
+      `trees without a repro`,
+      `unusable`,
+      seen(trace, `trees without a repro`),
+      [],
+    ) ??
+    pass
+  )
 }
 
 function checkConcurrency(
@@ -625,8 +654,8 @@ oracleProperty({
 oracleProperty({
   id: `bug-search.verify.unusable`,
   law: {
-    statement: `For every key, each unusable bug (no fix sha found in the key line, only a root commit, or a missing repro) is a FAIL with its reason, and each indented or bulleted line that looks like a bug gets a warning.`,
-    authority: `${DOC} §5 and §Live fixes (verify reports a key line whose sha the clone lacks as "no fix sha found in the key line"). ${DECIDED}: verify fails unusable bugs and warns about look-alike lines.`,
+    statement: `For every key, each unusable bug (no fix sha found in the key line, only a root commit, or a missing repro) is a FAIL with its reason, verify builds no tree for a bug whose repro is missing, and each indented or bulleted line that looks like a bug gets a warning.`,
+    authority: `${DOC} §5 and §Live fixes (verify reports a key line whose sha the clone lacks as "no fix sha found in the key line"). ${DECIDED}: verify fails unusable bugs and warns about look-alike lines. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-02: verify builds no tree for a bug whose repro is missing.`,
     limits: `The key's own parse and its unusable reasons are key.ts's; this oracle judges what verify prints for the classification the key gives. A line is look-alike when it is indented or bulleted and starts with a bug id and " | ".`,
   },
   owns: [`src/verify.ts#verifyKey`],
@@ -636,6 +665,17 @@ oracleProperty({
   driver: drive,
   check: checkUnusable,
   calibrations: [
+    {
+      name: `a bug without its repro gets its trees built`,
+      law: `unusable`,
+      history: { constructed: STATE.missing },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `trees without a repro`
+            ? { ...o, value: [`f1`] }
+            : o,
+        ),
+    },
     {
       name: `a root-only bug printed without its reason`,
       law: `unusable`,
@@ -812,6 +852,7 @@ async function driveSealed(
         trees: {
           tree: (_r, rev) =>
             Promise.resolve(join(dir, rev.endsWith(`^`) ? `before` : `after`)),
+          has: () => Promise.resolve(true),
         },
         runRepro: () => {
           runs++
@@ -931,6 +972,7 @@ async function driveWiring(
     }
     const trees: TreeSource = {
       tree: (_repo, rev) => Promise.resolve(treeOf(rev)),
+      has: (_repo, rev) => Promise.resolve(treeOf(rev) !== null),
     }
     const repo: Repo = {
       name: `wiring`,

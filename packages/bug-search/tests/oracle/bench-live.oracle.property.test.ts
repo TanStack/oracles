@@ -64,6 +64,7 @@ import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import { revList } from '../../src/git.ts'
 import { buildLive } from '../../src/live.ts'
 import { snapshotRepo } from '../../src/snapshot.ts'
+import { noWait } from './no-wait.ts'
 import type { LivePatch } from '../../src/live.ts'
 import type { Repo } from '../../src/repos.ts'
 
@@ -363,6 +364,8 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
     `GIT_DIR`,
     `LIVE_ORACLE_LOG`,
     `LIVE_ORACLE_GIT`,
+    `LIVE_ORACLE_SYSCONFIG`,
+    `LIVE_ORACLE_SYSGIT`,
   ] as const
   const env = Object.fromEntries(SET.map((k) => [k, process.env[k]])) as Record<
     (typeof SET)[number],
@@ -405,10 +408,20 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
     const home = join(root, `home`)
     mkdirSync(home)
     // Another commit encoding writes an extra header, so a build that reads this config gets other shas.
+    const HOSTILE_CONFIG = `[user]\n\tname = intruder\n\temail = intruder@invalid\n[commit]\n\tgpgsign = true\n[i18n]\n\tcommitEncoding = ISO-8859-1\n[broken\n`
+    writeFileSync(join(home, `.gitconfig`), HOSTILE_CONFIG)
+    // A system config, as a machine can have one, with the same lines. Git reads it from GIT_CONFIG_SYSTEM unless
+    // GIT_CONFIG_NOSYSTEM is set; the build drops every inherited GIT_ variable, so a git on the PATH sets it for each
+    // command, as a git built with that system file would read it.
+    const sysBin = join(root, `sys-bin`)
+    mkdirSync(sysBin)
     writeFileSync(
-      join(home, `.gitconfig`),
-      `[user]\n\tname = intruder\n\temail = intruder@invalid\n[commit]\n\tgpgsign = true\n[i18n]\n\tcommitEncoding = ISO-8859-1\n[broken\n`,
+      join(sysBin, `git`),
+      `#!/bin/sh\nGIT_CONFIG_SYSTEM="$LIVE_ORACLE_SYSCONFIG" exec "$LIVE_ORACLE_SYSGIT" "$@"\n`,
     )
+    chmodSync(join(sysBin, `git`), 0o755)
+    const sysConfig = join(root, `system-gitconfig`)
+    writeFileSync(sysConfig, HOSTILE_CONFIG)
 
     const list = (relPaths: boolean, n = h.fixes.length): Array<LivePatch> =>
       h.fixes.slice(0, n).map((f) => {
@@ -417,9 +430,14 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
       })
     // The polluted environment, around buildLive alone (the oracle's own git reads the environment too): another
     // author, date and home (whose global config also has a malformed line, which a git that reads it refuses), a
-    // config given by the environment (another commit encoding), and an inherited GIT_DIR (as in a git hook) that
-    // names a folder that is no repository.
+    // config given by the environment (another commit encoding), an inherited GIT_DIR (as in a git hook) that
+    // names a folder that is no repository, and the system config.
     const POLLUTED = {
+      PATH: `${sysBin}:${process.env.PATH ?? ``}`,
+      LIVE_ORACLE_SYSCONFIG: sysConfig,
+      LIVE_ORACLE_SYSGIT: execFileSync(`sh`, [`-c`, `command -v git`], {
+        encoding: `utf8`,
+      }).trim(),
       HOME: home,
       GIT_AUTHOR_NAME: `intruder`,
       GIT_AUTHOR_DATE: `2001-01-01T00:00:00Z`,
@@ -491,7 +509,7 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
             live: { base, patches: list(false) },
           }
           try {
-            await snapshotRepo(repo, { cache, log: () => {} })
+            await snapshotRepo(repo, { cache, log: noWait() })
             const chain = git(full, [
               `rev-list`,
               `--reverse`,
@@ -503,7 +521,7 @@ async function scenario(h: Hist, parts: Parts): Promise<Observed> {
             // read after this, show the clone as the scorer then sees it).
             if (h.dropped) {
               const { live: _gone, ...without } = repo
-              await snapshotRepo(without, { cache, log: () => {} })
+              await snapshotRepo(without, { cache, log: noWait() })
             }
             return chain
           } catch (e) {
@@ -800,7 +818,7 @@ oracleProperty({
   law: {
     statement: `For every live-fix list, the commit shas depend only on the base, the patches and their order, with identity and date fixed: the same list gives the same shas with absolute or relative patch paths and under any environment or git config, a prefix of the list gives the prefix's shas, and every commit carries the fixed identity, date and message.`,
     authority: `PKG/docs/adding-a-benchmark.md, Live fixes, step 5 and its note: every live commit has the same author, committer and date (bug-search <bug-search@invalid>, 2026-11-14T00:00:00Z) and the message \`live fix <ID>\`, and no user or system git configuration takes part.`,
-    limits: `The polluted environment sets another author, another date, a global config that asks for a signature (with a malformed line), an inherited GIT_DIR that names no repository, and in the clone's own config a whitespace policy that rewrites a trailing-space line, a looser hunk match and another commit encoding; the prefixes are the lists' own first fixes.`,
+    limits: `The polluted environment sets another author, another date, a global config that asks for a signature (with a malformed line), a system config with the same lines, an inherited GIT_DIR that names no repository, and in the clone's own config a whitespace policy that rewrites a trailing-space line, a looser hunk match and another commit encoding; the prefixes are the lists' own first fixes.`,
   },
   owns: [`src/live.ts#buildLive`],
   histories: sourceOf(builds),

@@ -43,12 +43,18 @@ export function setupTimeoutSec(
 export function isPnpmInstall(command: string): boolean {
   const bare = command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, `''`)
   const words = bare.trim().split(/\s+/)
+  // pnpm's command is its first word after pnpm's own options and their values (`pnpm -C dir install`).
+  let i = 1
+  while (words[i]?.startsWith(`-`)) i += PNPM_VALUED.has(words[i]!) ? 2 : 1
   return (
     !/[;&|()<>`\n]|\$\(/.test(bare) &&
     words[0] === `pnpm` &&
-    words.slice(1).some((w) => w === `install` || w === `i`)
+    (words[i] === `install` || words[i] === `i`)
   )
 }
+
+/** pnpm's options before a command that take the next word as their value. */
+const PNPM_VALUED = new Set([`-C`, `--dir`, `-F`, `--filter`])
 
 /** A command's result; a pnpm install that timed out after writing its marker is a success, `pnpmHang`. */
 export type SetupResult =
