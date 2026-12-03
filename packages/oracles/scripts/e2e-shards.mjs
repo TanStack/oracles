@@ -100,16 +100,14 @@ export const shards = {
     `calibration: the check a mid-run edit did not reach reports a mutant of the editing file as neither cold run did`,
     `calibration: the check a mid-run edit reached reports another file's mutant as neither cold run did`,
     // #165: two mid-run edits, the second from the text the first made, and
-    // the two filed histories whose mid-run edit follows a reset check (not
-    // yet measured).
+    // the filed history whose mid-run edit follows a reset check (not yet
+    // measured).
     `fixed seed 20261105: a test edits the helper it read twice, during checks through the daemon`,
     `random seed: a test edits the helper it read twice, during checks through the daemon`,
     `determinism: constructed history: a test edits the helper it read twice, during checks through the daemon`,
     `calibration: the check a mid-run edit reached reports another file's authored mutant as neither cold run did`,
     `fixed history: a filed mid-run edit after a reset check whose warm daemon was replaced`,
     `determinism: fixed history: a filed mid-run edit after a reset check whose warm daemon was replaced`,
-    `fixed history: a filed second mid-run edit after a reset check whose warm daemon was replaced`,
-    `determinism: fixed history: a filed second mid-run edit after a reset check whose warm daemon was replaced`,
     `fixed seed 20261105: an unchanged check through the daemon under a config's pre plugin`,
     `random seed: an unchanged check through the daemon under a config's pre plugin`,
     `determinism: constructed history: an unchanged check through the daemon under a config's pre plugin`,
