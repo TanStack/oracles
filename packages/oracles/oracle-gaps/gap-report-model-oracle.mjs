@@ -1537,7 +1537,8 @@ const drawn = fc.record({
   // Drawn last (CR-2): the config's plugin object is frozen, so the runner cannot wrap its hooks (`frozenPlugin`).
   frozenPlugin: fc.constantFrom(false, false, false, false, true),
   // File b's own output (OWN_OUTPUT_READS): drawn last, so the draws above keep
-  // their values for every seed. Most histories run without it.
+  // their values for every seed. Most histories run without it. The arbitrary
+  // takes every shape, so a constructed history of one can shrink.
   ownOutput: fc.constantFrom(
     `none`,
     `none`,
@@ -1550,6 +1551,7 @@ const drawn = fc.record({
     `created`,
     `copied`,
     `listed`,
+    `childStat`,
   ),
 })
 
@@ -6930,6 +6932,7 @@ const childWriteRead = [
 // copy, and the test removes the directory), and `listed` (the test lists a
 // new directory, writes a file into it, and lists it again). Each is a
 // read of a path that the run itself changes before the check ends.
+const CHILD_OWN_STAT = `const fs = require('node:fs'), os = require('node:os'), path = require('node:path'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gap-own-stat-')); if (!fs.existsSync(dir)) throw new Error('the child saw no directory it made'); process.stdout.write(dir)`
 const OWN_OUTPUT_READS = {
   created: [
     `import { execFileSync as ownRun } from 'node:child_process'`,
@@ -6964,6 +6967,18 @@ const OWN_OUTPUT_READS = {
     `if (ownList(ownListDirectory).length !== 1) throw new Error('the directory did not hold the report')`,
     `if (!ownExists(ownListDirectory)) throw new Error('the directory the test made was gone')`,
     `ownRemove(ownListDirectory, { recursive: true, force: true })`,
+  ],
+  // The child process makes the directory and checks it (existsSync, a stat in
+  // the child) and passes its name back; the test then checks it too (present,
+  // made by its tree before the check) and removes it. Both reads are of the
+  // tree's own output, which the run must not record (check.mjs, foldChildren
+  // and ownOutput): recorded, the directory's removal would move an input.
+  childStat: [
+    `import { execFileSync as ownRun } from 'node:child_process'`,
+    `import { existsSync as ownExists, rmSync as ownRemove } from 'node:fs'`,
+    `const ownStatDirectory = ownRun(process.execPath, ['-e', ${JSON.stringify(CHILD_OWN_STAT)}], { encoding: 'utf8' })`,
+    `if (!ownExists(ownStatDirectory)) throw new Error('the test saw no directory its child made')`,
+    `ownRemove(ownStatDirectory, { recursive: true, force: true })`,
   ],
 }
 /** The variables a check of `state` runs with: the gate's, under `env`. */

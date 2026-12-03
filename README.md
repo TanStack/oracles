@@ -297,12 +297,13 @@ runs cold` and runs the check in its own process, which reports what the
   reused. A directory that a test stats or tests for is an input as a
   directory, not by its content.
 
-  A path that a run's own process tree created or copied, which the run read
-  as absent, is no input, and a directory the run added entries to is no input;
-  mkdir and mkdtemp count as writes (accepted 2026-12-02, maintainer). Limit,
-  accepted 2026-12-02 (maintainer): a later run that finds a leftover of an
-  earlier run at such a path reuses the stored run, so a test whose outcome
-  depends on that leftover is not hermetic.
+  A path that a run's own process tree wrote, created or copied before the
+  read, is no input, and a directory the run added entries to is no input;
+  mkdir and mkdtemp count as writes (accepted 2026-12-02, maintainer). A path
+  the run read present and then changed, which the tree did not write first,
+  is an input that moved. Limit, accepted 2026-12-02 (maintainer): a later run
+  that finds a leftover of an earlier run at such a path reuses the stored run,
+  so a test whose outcome depends on that leftover is not hermetic.
 
   The CLI sends its environment with each request, so it sends it only to a
   daemon socket that this user owns; a socket another user made in the

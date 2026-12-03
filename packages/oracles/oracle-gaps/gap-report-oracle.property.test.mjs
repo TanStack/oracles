@@ -560,17 +560,17 @@ import { appendFileSync as __appendFileSync } from 'node:fs'
  * unchanged import resolves, a change to the Vite config or the installed
  * packages, or checks at once other than the two that start the daemon.
  * Own output (law 9, round 13, 2026-12-02; accepted 2026-12-02 (maintainer)):
- * a file a run's own process tree creates or copies, which the run reads as
- * absent, and a directory the run makes entries in, are the run's own output,
- * no input of it (the constructed histories `ownOutput`: a test whose child
- * makes the file it checks for, a copy its child reads, a listing before a
- * write). mkdir and mkdtemp count as writes. A file the run reads present and
- * then changes is an input that moved, so its run is not stored (a file the
- * test rewrites with different content each run). The limit, accepted
- * 2026-12-02 (maintainer): a later run that finds a leftover of an earlier run
- * at such a path reuses the stored run as if the path were absent or unlisted,
- * so a test whose outcome depends on its own leftover is not hermetic, and is
- * not covered.
+ * a path the run's own process tree wrote, created or copied before the read,
+ * is not an input, and a directory the run added entries to is not an input;
+ * mkdir and mkdtemp count as writes (the constructed histories `ownOutput`: a
+ * test whose child makes the file it checks for, a copy its child reads, a
+ * listing before a write, a directory its child makes, checks, and removes). A
+ * path the run reads present and then changes, which the tree did not write
+ * first, is an input that moved, so its run is not stored (a file the test
+ * rewrites with different content each run). The limit, accepted 2026-12-02
+ * (maintainer): a later run that finds a leftover of an earlier run at such a
+ * path reuses the stored run, so a test whose outcome depends on its own
+ * leftover is not hermetic, and is not covered.
  * The harness keeps every global a copy defines configurable, by wrapping
  * `Object.defineProperty`, `Object.defineProperties`, and
  * `Reflect.defineProperty`, so that each copy in the shared realm starts
@@ -16804,6 +16804,10 @@ oracleProperty({
         ],
         [`copied`, `a copy its child process reads, in a directory it removes`],
         [`listed`, `a directory it lists before it writes a file into it`],
+        [
+          `childStat`,
+          `a directory its child process makes, checks for, and removes`,
+        ],
       ].map(([ownOutput, shape]) => ({
         name: `an unchanged check through the daemon while a test made the files it reads: ${shape}`,
         enters: [
