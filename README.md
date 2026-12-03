@@ -54,8 +54,10 @@ agent.
   of its own before the spin), or a spin or no-progress cut whose cut test is
   flaky, kills nothing: the mutant is `indeterminate`, a gap. The backstop is the
   other gap: the mutant is a `timeout`, with `(cause: backstop)` on
-  its gap line and `detail` in `results.json`, and no later copy runs. A kill
-  in an earlier owner still decides. `--first-limit` and `--mutant-limit` are retired:
+  its gap line and `detail` in `results.json`, and no later copy of an operator
+  mutant runs (an authored mutant runs the copy of every owner). These gap
+  cuts never kill, but a verdict that a copy recorded before the cut still kills the
+  mutant, and a kill in an earlier owner still decides. `--first-limit` and `--mutant-limit` are retired:
   they are checked and noted, and change nothing.
 
   The report, on stdout and in `summary.md`, leads with the baseline: each
