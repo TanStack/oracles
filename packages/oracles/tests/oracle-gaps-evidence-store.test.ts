@@ -203,8 +203,9 @@ describe.each(backends)(`evidence store (%s) size`, (name, open) => {
     // Four versions of half a megabyte, with room for the backend's framing;
     // the eight replaced versions must not have stayed in the store.
     expect(storeBytes(dir)).toBeLessThan(6 * half)
-  })
+  }, 60_000) // 60 s: the Windows runner's disk runs these flushes past the 5 s default
 
+  // 60 s: the Windows runner's disk runs these flushes past the 5 s default.
   test(`the pages of pruned units go back to the file system`, async () => {
     const dir = scratch()
     let clock = 1_000_000
@@ -230,7 +231,7 @@ describe.each(backends)(`evidence store (%s) size`, (name, open) => {
     // The store holds one small unit: the pruned units' pages are not kept
     // for later use, they leave the file (review of #314, F2).
     expect(storeBytes(dir)).toBeLessThan(4 * page)
-  })
+  }, 60_000)
 })
 
 describe.each(backends)(`evidence store (%s) pruning`, (name, open) => {
