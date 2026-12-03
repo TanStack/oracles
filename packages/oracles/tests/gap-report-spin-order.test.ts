@@ -25,6 +25,7 @@ import {
 // writes them. A file's `readData` is I/O only when it reads asynchronously
 // (`fsRead` promise or callback); a sync read is no event (`waitsIn`). A
 // `timed: 'turn'` test's `setImmediate` is no event either (`readsClock`).
+// `performance.now()` is written only for flaky tests, which never spin.
 const kindsFor = (source: string): Record<string, Array<RegExp>> => ({
   clock: [/Date\.now\(\)/, /process\.uptime\(\)/, /osUptime\(\)/],
   timer: [
@@ -272,10 +273,12 @@ describe(`gap oracle spin order`, () => {
       { slow: true, slowMs: 10 },
       { slow: true, slowMs: undefined },
       { ioWait: true },
+      // A `stops` test's child process (`STOPS_LINE`) is no event.
+      { stops: true },
       { timerWait: { waitMs: 600, unref: false } },
       { timerWait: { waitMs: 600, unref: true } },
     ]
-    // One spin test of each data-read form (sync, promise, callback).
+    // One spin test of each data-read form (`fsRead`).
     const spun = spinTestsOf().filter(
       ({ plan }, i, all) =>
         all.findIndex((s) => s.plan.fsRead === plan.fsRead) === i,
@@ -321,7 +324,7 @@ describe(`gap oracle spin order`, () => {
 
   test(`a spin behind a hang is never reached, so it is not checked`, () => {
     // A `pulse` hang shares the spin's condition, so a copy that would spin
-    // hangs first (seen once in 3,000 generated histories). Its repeating
+    // hangs first (seen in generated histories at 3,000 runs). Its repeating
     // timer is then no event before a spin.
     const source = [
       `describe('t0', () => {`,
