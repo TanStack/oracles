@@ -661,13 +661,24 @@ export async function openSession(pkg, pause = async () => {}) {
     pluginHooks(plugins, reading, unrecorded)
   const requireTarget = createRequire(join(pkg, `package.json`))
   let createVitest
+  let resolved
   try {
+    resolved = requireTarget.resolve(`vitest/node`)
     ;({ createVitest } = await warming(
-      () => import(pathToFileURL(requireTarget.resolve(`vitest/node`)).href),
+      () => import(pathToFileURL(resolved).href),
     ))
   } catch (error) {
+    // Where Vitest resolved and whether that is a real path (a symbolic link's
+    // target is what ESM imports from), named so a failure on another machine
+    // says which layout it had (the CI failure of the held histories).
+    const layout =
+      resolved === undefined
+        ? `resolved nothing`
+        : realPathOf(resolved) === posix(resolved)
+          ? `resolved ${resolved}, a real path`
+          : `resolved ${resolved}, not its real path ${realPathOf(resolved)}`
     throw new Refusal(
-      `the package's Vitest failed to load: ${error?.message ?? error}`,
+      `the package's Vitest failed to load: ${error?.message ?? error} (${layout}; NODE_OPTIONS ${JSON.stringify(process.env.NODE_OPTIONS ?? null)}; execArgv ${JSON.stringify(process.execArgv)})`,
       `Install a working Vitest in the package, so that vitest/node loads from it.`,
     )
   }
