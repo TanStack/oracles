@@ -162,6 +162,7 @@
     "an authored mutant's failing-law spin cut blocks it",
     "a behavioral kill decides before a later owner's copy passes the work budget",
     "an unregistered soft verdict before a later calibration spin survives the cut",
+    "a test edits the helper it read twice, during checks through the daemon",
     "an edit to a file in the package that keeps its size and modification time",
     "an edit to a file outside the package that a test reads",
     "an edit to a file under node_modules that a test reads",

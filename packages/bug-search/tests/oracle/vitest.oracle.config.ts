@@ -1,0 +1,16 @@
+// The oracle files alone, for the gap check (`--config
+// tests/oracle/vitest.oracle.config.ts`). The package's own config also runs
+// them with the rest of the suite.
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  root: fileURLToPath(new URL(`../..`, import.meta.url)),
+  test: {
+    name: `@tanstack/bug-search oracles`,
+    include: [`tests/oracle/**/*.oracle.property.test.ts`],
+    environment: `node`,
+    maxWorkers: 2,
+    testTimeout: 180_000,
+  },
+})

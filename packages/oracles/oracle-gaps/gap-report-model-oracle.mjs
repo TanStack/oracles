@@ -1691,6 +1691,22 @@ const plainStops = (stopRuns) =>
     : stopRuns.length === 0
       ? NO_STOPS
       : stopRuns
+// The neutral value of each drawn field that a history may leave out: a
+// history filed before the field was drawn (fixed histories of main, such as
+// #165) does not set it. A drawn record holds the constant, so the take-back
+// reads an absent field as it, as `faults` does, and the arbitrary takes the
+// history back.
+const drawnNeutral = {
+  inputRead: `none`,
+  keepStamp: false,
+  inputSteps: NO_INPUT_STEPS,
+  childWrite: false,
+  childEnvironment: `node`,
+  midrunGate: false,
+  scratchPlugin: false,
+  frozenPlugin: false,
+  ownOutput: `none`,
+}
 const histories = drawn.map(
   (history) => {
     const kept = keepsSteps(history) ? history : { ...history, steps: null }
@@ -1708,8 +1724,9 @@ const histories = drawn.map(
     if (!keepsSteps(history))
       throw new Error(`a history with the witness module takes no steps`)
     // A constructed backstop outside the drawn set (`hangMs`) comes back as null.
-    const { slowTwin, hangMs, ...drawnValue } =
+    const { slowTwin, hangMs, ...given } =
       /** @type {Record<string, unknown>} */ (value)
+    const drawnValue = { ...drawnNeutral, ...given }
     const tests = /** @type {Record<string, unknown>[]} */ (drawnValue.tests)
     const plain =
       /** @type {{ steps: unknown[] | null, stopRuns: Array<{ when: string }> } & Record<string, unknown>} */ ({
@@ -6043,6 +6060,10 @@ function blockingOf(plan) {
  * mid-run test is the baseline's passing test (law 14): its file reads the
  * edited text only after the edit lands, so a later check may see it fail;
  * the model follows the baseline here, as it does for the other baseline counts.
+ * After any landed edit, an odd or even number of them (`midrunFrom`), the
+ * test fails in every later check. The model predicts only the first state,
+ * where no edit has landed, and law 9 compares each later check with a cold
+ * run of its own state.
  *
  * Load reach goes to every test of an owner file that imports the module
  * (M 2026-11-06). A file imports it only when a plan test calls a function of
@@ -7030,7 +7051,7 @@ export const restartJudged = (step, previousStep, check, previous) =>
   !check.fellBack &&
   !previous.fellBack
 
-function oracleTestFile(plan, file) {
+function oracleTestFile(plan, file, state = undefined) {
   const sites = sitesOf(plan)
   const entries = [
     ...(plan.wholeFile === file ? [spell(SOURCE, plan.ownsSpelling)] : []),
@@ -7479,18 +7500,27 @@ function oracleTestFile(plan, file) {
   // helper, or the data file, with that value and marks the edit done, so
   // every later run of it, in this check or another, changes nothing. It
   // calls nothing of the source under test, so no mutant reaches it. In
-  // file b it first reads what it edits and fails unless the helper is
-  // strict or the data open, as in the history's first state: the run that
-  // lands the edit passes, and every run that reads the edited text fails,
-  // so a run stored under the edited text with the old verdict shows in
-  // the baseline (review of #55, F1).
+  // file b it first reads what it edits and fails unless the helper, or the
+  // data's `open`, holds what it held before the latest mid-run edit
+  // (`midrunFrom`; before any edit, the history's first state: strict, open):
+  // the run that lands the edit passes, and every run that reads the edited
+  // text fails, so a run stored under the edited text with the old verdict
+  // shows in the baseline (review of #55, F1). A second mid-run edit, or one
+  // after the helper edit, starts from an edited text, which a guard of the
+  // first state would fail on, so its edit would never land (#165).
+  const midrunRead =
+    plan.midrunTarget === `data`
+      ? `(await readData()).open`
+      : plan.midrunTarget === `gate`
+        ? `(await readInput()).open`
+        : `strict`
   if (plan.midrun && file === plan.midrunBy)
     out.push(
       `test('${MIDRUN_EDITORS[plan.midrunTarget].test}', async () => {`,
       ...(file === `a`
         ? [`  void strictAtLoad`]
         : [
-            `  if (!(${plan.midrunTarget === `data` ? `(await readData()).open` : plan.midrunTarget === `gate` ? `(await readInput()).open` : `strict`})) throw new Error('${MIDRUN_EDITORS[plan.midrunTarget].message}')`,
+            `  if (${(state?.midrunFrom ?? true) ? `!(${midrunRead})` : midrunRead}) throw new Error('${MIDRUN_EDITORS[plan.midrunTarget].message}')`,
           ]),
       // The marker sits in the package, beside the daemon's session directory
       // (the worker's first setup file is there), and it is runner-owned
@@ -7742,6 +7772,10 @@ const initialState = (plan) => ({
   inputOpen: true,
   // How many mid-run edits have landed (`midrun`).
   midruns: 0,
+  // What the mid-run edit's target held before the latest one landed, which
+  // file b's editing test requires (`oracleTestFile`); before any, the
+  // first state's.
+  midrunFrom: true,
   seed: 1,
   // Whether the check's `--config` names the second config (`altConfig`).
   altConfig: false,
@@ -8306,7 +8340,7 @@ function fixtureFiles(plan, state = initialState(plan)) {
     ].join(`\n`),
   }
   for (const file of oracleFilesOf(plan))
-    files[`tests/${file}.test.ts`] = oracleTestFile(plan, file)
+    files[`tests/${file}.test.ts`] = oracleTestFile(plan, file, state)
   // The hand edit of the file the plugin writes also changes file b's own
   // text, so the daemon runs b again and reads the edited file.
   if (
@@ -8502,10 +8536,25 @@ function applyEdit(state, edit) {
   if (edit === `helper`) return { ...state, strict: !state.strict }
   if (edit === `midrun`)
     return midrunTargetOf(state.history) === `gate`
-      ? { ...state, inputOpen: !state.inputOpen, midruns: state.midruns + 1 }
+      ? {
+          ...state,
+          inputOpen: !state.inputOpen,
+          midruns: state.midruns + 1,
+          midrunFrom: state.inputOpen,
+        }
       : midrunTargetOf(state.history) === `data`
-        ? { ...state, dataOpen: !state.dataOpen, midruns: state.midruns + 1 }
-        : { ...state, strict: !state.strict, midruns: state.midruns + 1 }
+        ? {
+            ...state,
+            dataOpen: !state.dataOpen,
+            midruns: state.midruns + 1,
+            midrunFrom: state.dataOpen,
+          }
+        : {
+            ...state,
+            strict: !state.strict,
+            midruns: state.midruns + 1,
+            midrunFrom: state.strict,
+          }
   if (edit === `lazy`) return { ...state, lazyOpen: !state.lazyOpen }
   if (edit === `fsData`) return { ...state, dataOpen: !state.dataOpen }
   if (edit === `inputGate`) return { ...state, inputOpen: !state.inputOpen }
