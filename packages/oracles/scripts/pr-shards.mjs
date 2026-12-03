@@ -487,7 +487,7 @@ export const partitions = {
     },
   },
   // The end-to-end gap oracle's fixed-seed units, which a pull request runs
-  // (`-t "fixed seed"`), in five jobs packed longest-first from the durations
+  // (`-t "fixed seed"`), in jobs packed longest-first from the durations
   // CI measured (the job runs with the verbose reporter, so its log prints
   // each test's time), against the maintainer's decision "Pack CI jobs to
   // about 9 min" (2026-11-17; P12: never over 10).
@@ -882,7 +882,53 @@ function listed({ args }) {
   }
 }
 
-const [command, ...operands] = process.argv.slice(2)
+/**
+ * The workflow's errors against the partitions. Each job that runs a
+ * partition's shard (`pr-shards.mjs pattern <partition> "$SHARD"`) must list
+ * every shard of it in its matrix: a missing shard would leave its tests out
+ * of CI with no error. The matrix may hold more entries, such as a job that
+ * runs other suites (test-oracle-gaps-fast), and an entry that is no shard
+ * fails when its job asks for the pattern. A job name that counts its jobs
+ * (`${{ matrix.shard }}/<n>`) must give the matrix's length.
+ */
+export function workflowErrors(text) {
+  // A Windows checkout ends the workflow's lines with CRLF.
+  const workflow = text.replaceAll(`\r\n`, `\n`)
+  const errors = []
+  for (const job of workflow.split(/\n(?= {2}[\w-]+:\n)/)) {
+    const id = job.match(/^ {2}([\w-]+):$/m)?.[1]
+    // A flow list, on the key's line or wrapped onto the next lines.
+    const matrix =
+      job
+        .match(/^ +shard:\s*\[([^\]]*)\]/m)?.[1]
+        .split(/[\s,]+/)
+        .filter((entry) => entry !== ``) ?? []
+    const counted = job.match(/\$\{\{ matrix\.shard \}\}\/(\d+)\)/)?.[1]
+    if (counted !== undefined && counted !== String(matrix.length))
+      errors.push(
+        `${id}: its name counts ${counted} jobs, and its matrix has ${matrix.length}`,
+      )
+    const used = job.matchAll(/pr-shards\.mjs pattern (\S+) "\$SHARD"/g)
+    for (const name of new Set([...used].map((match) => match[1]))) {
+      const shards = Object.keys(partitions[name]?.shards ?? {})
+      if (shards.length === 0) errors.push(`${id}: ${name} is no partition`)
+      const missing = shards.filter((shard) => !matrix.includes(shard))
+      if (missing.length > 0)
+        errors.push(
+          `${id}: its matrix does not run shards ${missing.join(`, `)} of ${name}`,
+        )
+    }
+  }
+  return errors
+}
+
+const workflowFile = join(
+  dirname(fileURLToPath(import.meta.url)),
+  `../../../.github/workflows/pr.yml`,
+)
+
+const main = process.argv[1] === fileURLToPath(import.meta.url)
+const [command, ...operands] = main ? process.argv.slice(2) : []
 if (command === `pattern`)
   process.stdout.write(`${patternOf(operands[0], operands[1])}\n`)
 else if (command === `check`) {
@@ -897,8 +943,15 @@ else if (command === `check`) {
     )
     process.exit(1)
   }
+  const unrun = workflowErrors(readFileSync(workflowFile, `utf8`))
+  if (unrun.length > 0) {
+    process.stderr.write(
+      `The CI jobs do not run every shard:\n${unrun.map((error) => `- ${error}`).join(`\n`)}\nEdit the job's matrix and name in .github/workflows/pr.yml to the partition's shards.\n`,
+    )
+    process.exit(1)
+  }
   process.stdout.write(
-    `${Object.keys(partitions).length} partitions split their tests exactly\n`,
+    `${Object.keys(partitions).length} partitions split their tests exactly, and pr.yml runs every shard\n`,
   )
 } else if (command !== undefined) {
   process.stderr.write(
