@@ -6972,6 +6972,12 @@ export const PLUGIN_INPUT_READS = new Set([
 // e2e oracle judges each pair of consecutive daemon checks that both reported
 // (check.pid) against this rule; a refused check's session is not judged
 // (law 9's limit).
+// For `pluginWrite` the gate file is the file the config's plugin writes at each
+// warm of the session (as `open`), so the `inputOpen` of a previous check is the
+// text that check left: `open` where its daemon warmed, else the hand edit's
+// state (the driver records it so). The daemon's session (check.mjs, `written`,
+// inputsChanged) compares the file's text with what it wrote, so a hand edit
+// that the next warm wrote back is no change of the session's input.
 const envOf = (env) => JSON.stringify(Object.entries(env ?? {}).sort())
 export const restartOwed = (plan, check, previous) =>
   envOf(check.env) !== envOf(previous.env) ||

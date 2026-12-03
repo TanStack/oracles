@@ -290,8 +290,14 @@ import { appendFileSync as __appendFileSync } from 'node:fs'
  *    through the daemon names its own report in its done line.
  *    The daemon that serves a check is the one that served the check before
  *    it, unless an environment variable, the CLI's code, or a plugin gate
- *    file changed in between (the restart rule, G34: model restartOwed). The
- *    law judges a pair of consecutive daemon checks only when both reported,
+ *    file changed in between (the restart rule, G34: model restartOwed). A
+ *    pluginWrite gate file is the file the config's plugin writes as `open` at
+ *    each warm of the session, so a check whose daemon warmed leaves it open,
+ *    and a hand edit that the next warm wrote back (or one that sets it to the
+ *    text it already holds) changes no tracked input: the daemon is kept, and
+ *    its check equals a cold run's (round 17, 2026-12-02; the probe in
+ *    check.mjs `inputsChanged` shows the session holds the rewritten text).
+ *    The law judges a pair of consecutive daemon checks only when both reported,
  *    neither check's step ends its daemon by its own act (a stop, kill or
  *    reset after the check, a start, a restart, a crash, a mid-run edit), and
  *    the CLI's daemon protocol did not replace the daemon between them: no
@@ -3197,6 +3203,19 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const fellBack =
       daemon.held === true ||
       daemon.stream.notes.some((note) => coldFallbackNote.test(note))
+    // The gate text that this check leaves for the next one (`inputOpen`). A
+    // pluginWrite gate is a file the config's plugin writes in configResolved,
+    // as `open` (gatePlugin), at every warm of the session: a daemon that
+    // warmed in this check (a start, or a new process id) leaves the file open,
+    // whatever the hand edit made, so the next check compares with `open`, not
+    // with the hand edit's state (law 9; the restart rule's pluginWrite limit).
+    // Any other check leaves the text the hand edit made.
+    const warmedHere =
+      daemon.checkPid !== undefined &&
+      (priorDaemon === undefined ||
+        ordinalOf(daemon.checkPid) !== priorDaemon.pid)
+    const leftOpen =
+      plan.inputRead === `pluginWrite` && warmedHere ? true : state.inputOpen
     lastDaemon =
       daemon.checkPid === undefined
         ? undefined
@@ -3204,7 +3223,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             pid: ordinalOf(daemon.checkPid),
             env: how.env,
             cliCode,
-            inputOpen: state.inputOpen,
+            inputOpen: leftOpen,
             reported: daemon.reported === true,
             fellBack,
             step,
