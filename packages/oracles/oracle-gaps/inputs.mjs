@@ -264,16 +264,20 @@ export function watchReads(record) {
     const options = kind === `list` ? args[0] : args[1]
     // A write that keeps the bytes it does not overwrite reads them first:
     // an append (a call named `append...`, or the flag `a`), and a
-    // read-write open without truncation (the flag `r+`, CR-21). Its read is
+    // read-write open without truncation (the flag `r+`, CR-21; a numeric
+    // flag without O_TRUNC, such as fs.constants.O_RDWR, CR-21). Its read is
     // an input unless the copy wrote the file first (133-3), so it records
     // `append` (a read) before the call, and `true` (the write) after it.
     const flag =
       typeof options === `object` && options !== null
-        ? String(options.flag ?? `w`)
+        ? (options.flag ?? `w`)
         : `w`
     const keeps =
       write &&
-      (/append/i.test(name) || flag.startsWith(`a`) || flag.startsWith(`r`))
+      (/append/i.test(name) ||
+        (typeof flag === `number`
+          ? (flag & fs.constants.O_TRUNC) === 0
+          : /^[ar]/.test(String(flag))))
     let path
     try {
       // A path keeps the spelling it was given: the kernel resolves `..`
@@ -407,13 +411,14 @@ export function watchReads(record) {
 }
 
 // The code of an eval worker with the preload first (CR-24). The preload goes
-// after the directive prologue (`'use strict'`), which must stay the first
+// after the directive prologue (every leading string-literal statement, such
+// as `'use strict'`, and `'custom'` before it), which must stay the first
 // statements of the code, or the worker's strictness changes.
 const preloadedCode = (code, preload) => {
-  // Leading space and comments, then `'use strict'` statements, each ended by
+  // Leading space and comments, then string-literal statements, each ended by
   // `;` or a line end (so `'use strict'.length` is not a directive).
   const prologue =
-    /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:(['"])use strict\1(?:[ \t]*;|[ \t]*(?=\n))\s*)*/.exec(
+    /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:(['"])(?:[^'"\\\n]|\\.)*\1(?:[ \t]*;|[ \t]*(?=\n))\s*)*/.exec(
       code,
     )[0]
   return `${prologue};require(${JSON.stringify(preload)});\n${code.slice(prologue.length)}`
