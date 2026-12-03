@@ -158,7 +158,10 @@ describe(`gap oracle spin order`, () => {
 
   test(`a spin whose test the model calls clocked shows an event before the spin`, () => {
     // The detector's completeness against the model's own terms: an event the
-    // model counts but no pattern matches would make this fail.
+    // model counts but no pattern matches would make this fail. It is one-way
+    // on purpose: the patterns may see more than the model counts (a
+    // `setImmediate` turn is no clock read for `readsClock`), which only makes
+    // the order law stricter.
     let clocked = 0
     fc.assert(
       fc.property(histories, (history) => {

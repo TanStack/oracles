@@ -43,14 +43,17 @@ agent.
   such as Vitest's task-update timer or a write that forwards the test's
   console output, do not count); or by the backstop, when it runs past `--hang-limit` (60 s by default) plus
   300 times its file's unmutated time (`backstop`). A spin and no
-  progress are kills: the built-in law `bounded work` or `no progress` fails
+  progress are kills, except as below: the built-in law `bounded work` or `no progress` fails
   on the route of the test that was running, so on a reproducible route the
   mutant is `killed`, and on another route the next owner's copy still runs.
   The copies of one mutant share a work budget, counted in site evaluations
   and not in time: the larger of 100,000 and ten times their owner files'
   unmutated work. The copy whose work passes it fails `bounded work` on the
-  routes of its tests that did that work, and no later copy runs. Only the
-  backstop is a gap: the mutant is a `timeout`, with `(cause: backstop)` on
+  routes of its tests that did that work, and no later copy runs. A spin that
+  the clock can reach (its test read the clock, waited on a timer, or did I/O
+  of its own), or a spin or no-progress cut that only flaky tests reached,
+  kills nothing: the mutant is `indeterminate`, a gap. The backstop is the
+  other gap: the mutant is a `timeout`, with `(cause: backstop)` on
   its gap line and `detail` in `results.json`, and no later copy runs. A kill
   in an earlier owner still decides. `--first-limit` and `--mutant-limit` are retired:
   they are checked and noted, and change nothing.
