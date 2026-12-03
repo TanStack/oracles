@@ -8113,6 +8113,8 @@ export {
   fixtureFiles,
   diffBaseOf,
   fixturePathOf,
+  readsClock,
+  waitsIn,
   written,
   writeFixture,
   applyEdit,
