@@ -6155,7 +6155,7 @@ function incrementalCheck(observations, expected, plan) {
     if (daemon.held && daemon.exit !== cold.exit)
       return violation(
         `incremental`,
-        `after ${step}, the daemon held the check and the CLI did not fall back to a cold check: it exited ${daemon.exit}${daemon.exit > 128 ? ` when the driver's backstop stopped it` : ``}, and the cold run exited ${cold.exit}`,
+        `after ${step}, the daemon held the check and the CLI did not fall back to a cold check: it exited ${daemon.exit}${daemon.exit > 128 ? ` when the driver's backstop stopped it` : ``} (${daemon.refusal ?? daemon.stderr ?? `no refusal`}), and the cold run exited ${cold.exit}`,
         `cold fallback`,
       )
     if (daemon.rewritten.length > 0)
