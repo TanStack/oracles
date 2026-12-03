@@ -108,6 +108,18 @@ import {
 } from './paths.mjs'
 import { stateDirOf } from './evidence.mjs'
 import { envHash, fileSha1, inputHash, watchReads } from './inputs.mjs'
+
+/**
+ * The URL a resolved module is imported from: its real path. Under Node's
+ * preserve-symlinks mode (NODE_PRESERVE_SYMLINKS=1, or --preserve-symlinks) a
+ * require resolves a package to its link, not its target, and an ESM import of
+ * the link does not find the dependencies that sit beside the target (pnpm
+ * links each package from node_modules/.pnpm): "Cannot find package
+ * '@vitest/utils'". The target is what Node imports by default, so the real
+ * path loads the same module in either mode.
+ */
+export const moduleUrlOf = (resolved) =>
+  pathToFileURL(realpathSync.native(resolved)).href
 import {
   baselineOf,
   blockedOr,
@@ -428,9 +440,7 @@ export async function workspaceBundles(pkg) {
   const requireVite = createRequire(
     createRequire(join(pkg, `package.json`)).resolve(`vite`),
   )
-  const esbuild = await import(
-    pathToFileURL(requireVite.resolve(`esbuild`)).href
-  )
+  const esbuild = await import(moduleUrlOf(requireVite.resolve(`esbuild`)))
   // A package's one ESM entry: its `exports` for `.`, under `import`, else
   // `node` or `default`. A package with no `exports`, or one that also
   // exports a subpath (other than its manifest), has none.
@@ -664,9 +674,7 @@ export async function openSession(pkg, pause = async () => {}) {
   let resolved
   try {
     resolved = requireTarget.resolve(`vitest/node`)
-    ;({ createVitest } = await warming(
-      () => import(pathToFileURL(resolved).href),
-    ))
+    ;({ createVitest } = await warming(() => import(moduleUrlOf(resolved))))
   } catch (error) {
     // Where Vitest resolved and whether that is a real path (a symbolic link's
     // target is what ESM imports from), named so a failure on another machine
@@ -681,7 +689,7 @@ export async function openSession(pkg, pause = async () => {}) {
     // flattened: the refusal's first line is the one a driver reads (the CI
     // failure of the held histories, 3a3d54b1 showed no layout at all).
     throw new Refusal(
-      `the package's Vitest failed to load (${layout}; NODE_OPTIONS ${JSON.stringify(process.env.NODE_OPTIONS ?? null)}; execArgv ${JSON.stringify(process.execArgv)}): ${String(error?.message ?? error).replaceAll(`\n`, ` / `)}`,
+      `the package's Vitest failed to load (${layout}; NODE_OPTIONS ${JSON.stringify(process.env.NODE_OPTIONS ?? null)}; NODE_PRESERVE_SYMLINKS ${JSON.stringify(process.env.NODE_PRESERVE_SYMLINKS ?? null)}; execArgv ${JSON.stringify(process.execArgv)}): ${String(error?.message ?? error).replaceAll(`\n`, ` / `)}`,
       `Install a working Vitest in the package, so that vitest/node loads from it.`,
     )
   }
@@ -984,7 +992,7 @@ export default async (env) => {
       const requireVite = createRequire(
         createRequire(requireTarget.resolve(`vitest/node`)).resolve(`vite`),
       )
-      esbuild = await import(pathToFileURL(requireVite.resolve(`esbuild`)).href)
+      esbuild = await import(moduleUrlOf(requireVite.resolve(`esbuild`)))
     } catch {
       return
     }
