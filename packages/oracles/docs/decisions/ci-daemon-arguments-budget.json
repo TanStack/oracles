@@ -1,0 +1,434 @@
+{
+  "baseCommit": "74a1eacfca9698b673329521dbfea7a279f8b476",
+  "changedSource": "packages/oracles/oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs",
+  "sourceSha256": "57e415e6f5061687040a867cd06feb879d1158fd6f15ddd234a9769f23451702",
+  "ciFailure": {
+    "head": "74a1eacfca9698b673329521dbfea7a279f8b476",
+    "run": 46985744159,
+    "jobs": [143842023185, 143842023215],
+    "test": "oracle-gaps.daemon-arguments > determinism",
+    "timeoutMs": 12000
+  },
+  "preservation": {
+    "base": "74a1eacfca9698b673329521dbfea7a279f8b476",
+    "preserved": {
+      "owns": true,
+      "timeout": true,
+      "model": true,
+      "reached": true,
+      "check": true,
+      "driverEntry": true,
+      "lawStatementAndAuthority": true
+    },
+    "commandShapes": [
+      {
+        "daemon": false,
+        "terminator": false
+      },
+      {
+        "daemon": false,
+        "terminator": true
+      },
+      {
+        "daemon": true,
+        "terminator": false
+      },
+      {
+        "daemon": true,
+        "terminator": true
+      }
+    ],
+    "before": {
+      "registrations": 1,
+      "determinismTests": 1,
+      "driverExecutionsInDeterminism": 8,
+      "calibrations": 1
+    },
+    "after": {
+      "registrations": 4,
+      "determinismTests": 4,
+      "driverExecutionsInDeterminism": 8,
+      "calibrations": 4
+    },
+    "timeoutMs": 12000,
+    "driverChange": "Only the options.out and options.sources reads now tolerate a refusal report without options; model and check unchanged.",
+    "historyMapping": "Original flatMap over daemon and terminator booleans equals the union of the four singleton enumerations; no tuple removed.",
+    "budgetMapping": "Each of four independently registered determinism tests now has the same 12000ms limit for its two executions. The aggregate time allowed across tests increases through partitioning; each history retains its budget.",
+    "totalWork": "Four history executions and eight determinism executions remain. Clean calibration executions increase from one to four."
+  },
+  "probe": [
+    {
+      "stage": "cold",
+      "ms": 1158,
+      "code": 0,
+      "timedOut": false
+    },
+    {
+      "daemon": false,
+      "terminator": false,
+      "ms": 1160,
+      "trace": [
+        {
+          "checkpoint": "daemon",
+          "value": {
+            "code": 0,
+            "reportOut": "report",
+            "sources": ["source.mjs"],
+            "baseline": [
+              {
+                "file": "oracle.property.test.mjs",
+                "ordinary": false,
+                "replays": true,
+                "passed": 4,
+                "failed": 0,
+                "skipped": 0
+              }
+            ],
+            "done": ["completed"]
+          }
+        }
+      ]
+    },
+    {
+      "stage": "cold",
+      "ms": 1173,
+      "code": 0,
+      "timedOut": false
+    },
+    {
+      "daemon": false,
+      "terminator": true,
+      "ms": 1174,
+      "trace": [
+        {
+          "checkpoint": "daemon",
+          "value": {
+            "code": 0,
+            "reportOut": "report",
+            "sources": ["source.mjs"],
+            "baseline": [
+              {
+                "file": "oracle.property.test.mjs",
+                "ordinary": false,
+                "replays": true,
+                "passed": 4,
+                "failed": 0,
+                "skipped": 0
+              }
+            ],
+            "done": ["completed"]
+          }
+        }
+      ]
+    },
+    {
+      "stage": "daemon",
+      "ms": 1319,
+      "code": 0,
+      "timedOut": false
+    },
+    {
+      "stage": "stop",
+      "ms": 158,
+      "code": 0,
+      "timedOut": false
+    },
+    {
+      "daemon": true,
+      "terminator": false,
+      "ms": 1478,
+      "trace": [
+        {
+          "checkpoint": "daemon",
+          "value": {
+            "code": 0,
+            "reportOut": "report",
+            "sources": ["source.mjs"],
+            "baseline": [
+              {
+                "file": "oracle.property.test.mjs",
+                "ordinary": false,
+                "replays": true,
+                "passed": 4,
+                "failed": 0,
+                "skipped": 0
+              }
+            ],
+            "done": ["completed"]
+          }
+        }
+      ]
+    },
+    {
+      "stage": "daemon",
+      "ms": 1286,
+      "code": 0,
+      "timedOut": false
+    },
+    {
+      "stage": "stop",
+      "ms": 128,
+      "code": 0,
+      "timedOut": false
+    },
+    {
+      "daemon": true,
+      "terminator": true,
+      "ms": 1416,
+      "trace": [
+        {
+          "checkpoint": "daemon",
+          "value": {
+            "code": 0,
+            "reportOut": "report",
+            "sources": ["source.mjs"],
+            "baseline": [
+              {
+                "file": "oracle.property.test.mjs",
+                "ordinary": false,
+                "replays": true,
+                "passed": 4,
+                "failed": 0,
+                "skipped": 0
+              }
+            ],
+            "done": ["completed"]
+          }
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "red": {
+      "role": "Unchanged-head Linux baseline; it passes locally despite the recorded CI timeout.",
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 25,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "nondeterministic": [],
+      "mutants": [
+        {
+          "id": "authored:daemon-output-after-terminator",
+          "outcome": "killed",
+          "by": [
+            "oracle-gaps.daemon-argument-composition > fixed seed 20261201: terminator"
+          ],
+          "laws": ["daemon argument composition"]
+        }
+      ],
+      "unmutatedProgress": "oracle-gaps: progress unmutated: 25 tests in 17.0s and 17.0s; nondeterministic: 0",
+      "completion": "oracle-gaps: done completed, 0 gaps, report <verification-output>"
+    },
+    "green-v2": {
+      "role": "Final focused gap check with all oracle tests.",
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 34,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "nondeterministic": [],
+      "mutants": [
+        {
+          "id": "authored:daemon-output-after-terminator",
+          "outcome": "killed",
+          "by": [
+            "oracle-gaps.daemon-argument-composition > fixed seed 20261201: terminator"
+          ],
+          "laws": ["daemon argument composition"]
+        }
+      ],
+      "unmutatedProgress": "oracle-gaps: progress unmutated: 34 tests in 21.0s and 20.6s; nondeterministic: 0",
+      "completion": "oracle-gaps: done completed, 0 gaps, report <verification-output>"
+    },
+    "control-v2-supervisor": {
+      "role": "Physical supervisor forwarding regression, selected terminated histories only.",
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "failure": "oracle-gaps.daemon-arguments.cold.terminated > {\"daemon\":false,\"terminator\":true}: OracleViolation: oracle-gaps.daemon-arguments.cold.terminated violated at checkpoint \"daemon\" (law: daemon argument meaning).",
+          "laws": [
+            "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs > oracle-gaps.daemon-arguments.cold.terminated > {\"daemon\":false,\"terminator\":true}",
+            "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs > oracle-gaps.daemon-arguments.cold.terminated > calibration: valid arguments refused at the receiver",
+            "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs > oracle-gaps.daemon-arguments.daemon.terminated > {\"daemon\":true,\"terminator\":true}",
+            "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs > oracle-gaps.daemon-arguments.daemon.terminated > calibration: valid arguments refused at the receiver"
+          ],
+          "passed": 4,
+          "failed": 4,
+          "skipped": 26
+        }
+      ],
+      "nondeterministic": [],
+      "mutants": [
+        {
+          "id": "authored:daemon-output-after-terminator",
+          "outcome": "survived",
+          "by": null,
+          "laws": null
+        }
+      ],
+      "unmutatedProgress": "oracle-gaps: progress unmutated: 8 tests in 2.6s and 2.4s; nondeterministic: 0",
+      "completion": "oracle-gaps: done completed, 1 gap (provisional), report <verification-output>",
+      "interpretation": "The baseline reports OracleViolation under daemon argument meaning. The selected composition mutant survives because its pure property is excluded by this control filter; this is not mutation-closure evidence."
+    },
+    "control-v2-daemon": {
+      "role": "Physical daemon forwarding regression, selected terminated histories only.",
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "failure": "oracle-gaps.daemon-arguments.daemon.terminated > {\"daemon\":true,\"terminator\":true}: OracleViolation: oracle-gaps.daemon-arguments.daemon.terminated violated at checkpoint \"daemon\" (law: daemon argument meaning).",
+          "laws": [
+            "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs > oracle-gaps.daemon-arguments.daemon.terminated > {\"daemon\":true,\"terminator\":true}",
+            "oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs > oracle-gaps.daemon-arguments.daemon.terminated > calibration: valid arguments refused at the receiver"
+          ],
+          "passed": 6,
+          "failed": 2,
+          "skipped": 26
+        }
+      ],
+      "nondeterministic": [],
+      "mutants": [
+        {
+          "id": "authored:daemon-output-after-terminator",
+          "outcome": "survived",
+          "by": null,
+          "laws": null
+        }
+      ],
+      "unmutatedProgress": "oracle-gaps: progress unmutated: 8 tests in 8.0s and 7.7s; nondeterministic: 0",
+      "completion": "oracle-gaps: done completed, 1 gap (provisional), report <verification-output>",
+      "interpretation": "The baseline reports OracleViolation under daemon argument meaning. The selected composition mutant survives because its pure property is excluded by this control filter; this is not mutation-closure evidence."
+    }
+  },
+  "scope": "Oracle registration and refusal-report observation only; no production or framework source changes. Partial gap-check verification, not a full module mutation inventory.",
+  "limits": [
+    "Windows verification awaits new-head CI.",
+    "CI-007 static-owned verification remains incomplete at the unchanged 590-second bound.",
+    "Subprocess mutation transport and independent final-head review remain open."
+  ],
+  "commands": {
+    "gapCheck": "node packages/oracles/oracle-gaps/index.mjs --package packages/oracles --source oracle-gaps/args.mjs --config vitest.daemon-budget.config.mjs --contexts 1 --seed 1 --hang-limit 1500 --mutants <mutants> --only authored:daemon-output-after-terminator --out <verification-output>",
+    "config": "export default { test: { include: ['oracle-gaps/gap-report-daemon-arguments-oracle.property.test.mjs'], environment: 'node', coverage: { enabled: false }, maxWorkers: 1 } }",
+    "hostileMutation": {
+      "id": "daemon-output-after-terminator",
+      "source": "oracle-gaps/args.mjs",
+      "find": "return [`--out`, out, ...argv]",
+      "replace": "return [...argv, `--out`, out]",
+      "intent": "Append a resolved report option after Node end-of-options syntax, so the receiver refuses the command.",
+      "author": "original pre-repair implementation, retained by Codex"
+    },
+    "controlFilter": "^oracle-gaps\\.daemon-arguments\\.(cold|daemon)\\.terminated(?: | > )",
+    "supervisorPhysicalReplacement": {
+      "find": "...resolvedOutputArgs(process.argv.slice(2), out),",
+      "replace": "...process.argv.slice(2), `--out`, out,"
+    },
+    "daemonPhysicalReplacement": {
+      "find": "resolvedOutputArgs(process.argv.slice(2), options.out),",
+      "replace": "[...process.argv.slice(2), `--out`, options.out],"
+    }
+  },
+  "selfReview": {
+    "scope": "This oracle repair only; not an independent final-head PR review.",
+    "ORC-001": "Same adopted argument law and authority; limits describe disjoint registrations whose union retains all four commands.",
+    "ORC-002": "Input-derived model unchanged.",
+    "ORC-003": "Opening budget prose and registration explanation updated with code.",
+    "ORC-004": "Both Boolean axes retained exhaustively; no filter or history removed.",
+    "ORC-005": "Real CLI and daemon paths retained; refusal reports reach the same comparison.",
+    "ORC-006": "Four refusal calibrations pass; pure composition regression killed; physical forwarding regressions report the intended law.",
+    "ORC-007": "Pure generated property unchanged; both fixed and random campaigns pass in the final 34-test baseline.",
+    "ORC-008": "Not triggered: no stateful model change.",
+    "ORC-009": "Existing vocabulary and observations retained.",
+    "ORC-010": "Fixture lifecycle and cleanup unchanged.",
+    "ORC-011": "Not triggered: no shared semantic fault hypothesis between model and production.",
+    "ORC-012": "This versioned record binds facts to the source hash and preserves verification limits.",
+    "ORC-013": "No wider transport claim than the bounded four real-process shapes; existing pure property covers the bounded argument grammar.",
+    "ORC-014": "Real Node/CLI receiving witness retained; Windows CI pending.",
+    "ORC-015": "Every registration requires its own option and transport states; all four reach tests pass.",
+    "ORC-016": "Only oracleProperty registers tests; oracle lint passes."
+  },
+  "mainIntegration": {
+    "mainCommit": "7ad4013eb84b989c23eb51c9739c5e0f05c6a087",
+    "repairCommit": "3db40d8299fd99de6b90150f5f2d42cee8094704",
+    "conflict": "Only the statement, authority and limits lines of oracle-gaps.report law metadata conflict. The resolution retains this branch statement/authority and main limits.",
+    "resolutionProof": "The resolved file equals git merge-tree output with that metadata selection; no executable merge conflict.",
+    "sourceSha256": {
+      "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "c9b47b42b47e92df5919ac1efac19241985ef937264cf9a050399ca9e5547bf5",
+      "packages/oracles/oracle-gaps/gap-report-oracle.property.test.mjs": "ae8c01a727b71ab2d40758a764c731a8bb51b346245ed066e6949107953c2d72"
+    },
+    "checks": {
+      "oracleAndModelLint": "pass",
+      "changedShardScriptLint": "pass",
+      "formatting": "pass",
+      "prShardPartition": "7 partitions split their tests exactly",
+      "e2eShardPartition": "5 shards partition the e2e tests"
+    },
+    "replays": {
+      "outsideSource": {
+        "seed": 20261105,
+        "path": "0:0:0:0:0:0:0",
+        "property": "oracle-gaps.report",
+        "unit": "random seed: a declaration fault: outsideSource",
+        "baseline": [
+          {
+            "file": "oracle-gaps/gap-report-oracle.property.test.mjs",
+            "ordinary": false,
+            "replays": false,
+            "passed": 1,
+            "failed": 0,
+            "skipped": 564
+          },
+          {
+            "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+            "ordinary": false,
+            "replays": true,
+            "passed": 0,
+            "failed": 0,
+            "skipped": 215
+          }
+        ],
+        "mutantOutcome": "unowned",
+        "interpretation": "Baseline compatibility only; the sampled formatter mutant is unowned."
+      },
+      "setupThrows": {
+        "seed": 20261105,
+        "path": "0:1:0:1",
+        "property": "oracle-gaps.report",
+        "unit": "random seed: a declaration fault: setupThrows",
+        "baseline": [
+          {
+            "file": "oracle-gaps/gap-report-oracle.property.test.mjs",
+            "ordinary": false,
+            "replays": false,
+            "passed": 1,
+            "failed": 0,
+            "skipped": 564
+          },
+          {
+            "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+            "ordinary": false,
+            "replays": true,
+            "passed": 0,
+            "failed": 0,
+            "skipped": 215
+          }
+        ],
+        "mutantOutcome": "unowned",
+        "interpretation": "Baseline compatibility only; the sampled formatter mutant is unowned."
+      }
+    }
+  }
+}

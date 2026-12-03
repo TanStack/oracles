@@ -43,6 +43,15 @@ export function loadAuthored(directory) {
       )
     }
     for (const mutant of Array.isArray(parsed) ? parsed : [parsed]) {
+      if (
+        mutant === null ||
+        typeof mutant !== `object` ||
+        Array.isArray(mutant)
+      )
+        throw new Refusal(
+          `${name}: each authored mutant must be an object`,
+          `Write each entry as an authored mutant object with ${fields.join(`, `)}.`,
+        )
       const missing = fields.filter(
         (field) => typeof mutant[field] !== `string` || mutant[field] === ``,
       )

@@ -16,7 +16,9 @@ agent.
 - `packages/oracles` (`@tanstack/oracles`): the oracle framework, its skills
   and docs, and the `oracle-gaps` CLI. The CLI lists the production behavior that a
   project's owning oracles leave unexercised or unjudged. A project runs it as
-  `oracle-gaps --package <dir> --source <src/x.ts,...>`, with
+  `oracle-gaps --package <dir> --source src/x.ts --source src/y.ts`. Each
+  `--source` may also contain a comma-separated list; repeated paths select
+  the same canonical file once. Run with
   `--env-prefix` set to the prefix that the project passes to
   `configureOracles`. `--config <file>`, relative to `--package`, selects the
   Vitest config; without it, the run loads the config that Vitest discovers,
@@ -72,17 +74,29 @@ agent.
   broken file by its path), `results.json` lists each failing file's
   `laws`, and the report says it is provisional. With
   `--only <id,...>`, the baseline runs only the owners of the selected
-  mutants. A `crashed` gap is not a kill: production threw where no law
+  mutants. Every requested ID must name a generated mutant or an authored
+  mutant loaded with `--mutants`. Unknown IDs, a valid ID mixed with a typo,
+  and `--only=` refuse before baseline tests, naming the unmatched selectors.
+  The CLI uses Node's built-in argument parser. Values beginning with a dash
+  use inline syntax, such as `--seed=-1` or `--source=--filename.ts`.
+  Malformed commands print a clear error and exit 2. They do not recover
+  `--out` or replace report files; report output applies after argument
+  resolution succeeds.
+  Known unowned targets retain their warnings; known stale authored patches
+  retain `does-not-apply`. Omit `--only` for a full check.
+  Generated IDs such as `file.mjs:M3` are positional: editing the source can
+  make an old ID name a different mutation. Obtain IDs from a current report.
+  A `crashed` gap is not a kill: production threw where no law
   judged it, and the error is on the gap's Detail line in `summary.md` and
   in its `detail` in `results.json`. Record the error in the driver, and
   state the law that decides that input's outcome.
 
   A survivor that changed no observation but made a test do more work is
-  `extra-work`: the mutant deleted a shortcut that exists only for speed,
-  such as an early return or an assignment in place of a slower call. A
-  test's work is the number of site evaluations that its instrumented
-  production code makes (calls, comparisons, `if`s, and each pass of a
-  loop's condition), a deterministic count, never a time. Only a test on a
+  `extra-work`. This describes the recorded observations in the tested
+  histories; a later public observation may still differ. A test's work is
+  the number of site evaluations that its instrumented production code
+  makes (calls, comparisons, `if`s, and each pass of a loop's condition), a
+  deterministic count, never a time. Only a test on a
   route that `oracleProperty` registers for production (a fixed seed, a
   fixed history, a case, or the random campaign) judges work, since only
   such a test can carry a bound. A test whose work varied between the two
@@ -94,9 +108,13 @@ agent.
   (`Date.now()`, `new Date()`, `performance.now()`, `process.hrtime`), or
   holds I/O open. A wait of one turn (`setImmediate`) reads no clock. Reads
   that the test runner, fast-check, or the oracle framework makes do not
-  count, and neither do reads under a fake clock. The gap's directive names the first such
-  test, its work before and after, and the bound that rejects the mutant.
-  Declare it on the owning property, for example
+  count, and neither do reads under a fake clock. The gap's diagnostic names
+  the first such test and its measured work before and after. Check a later
+  public observation before adding a work bound: the current histories may
+  have missed a behavior difference. The diagnostic points to the design
+  skill's gap guidance and does not choose a cost promise from the measurement.
+  Declare the bound for an adopted cost promise on the owning property,
+  for example
   `oracleProperty({ ..., work: { ratio: 1.1 } })`: a mutant whose work in
   one of the property's tests is more than `ratio` times the unmodified
   code's work there is killed under law `work bound`. `ratio` is a finite

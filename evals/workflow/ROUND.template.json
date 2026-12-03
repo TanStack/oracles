@@ -1,0 +1,67 @@
+{
+  "round": "fill-in",
+  "question": "fill-in",
+  "subjectDelta": "fill-in",
+  "baseline": {
+    "revision": "fill-in",
+    "framework": "path and SHA-256",
+    "plugin": "path and SHA-256"
+  },
+  "candidate": {
+    "revisionOrDelta": "fill-in",
+    "framework": "path and SHA-256",
+    "plugin": "path and SHA-256"
+  },
+  "budgetMinutesPerAttempt": "declare before launch",
+  "cases": [],
+  "trials": [],
+  "privateReviewDirectory": "outside participant folders",
+  "orchestration": "existing agent tools; record requested and resolved identities where exposed",
+  "agentProfiles": [
+    {
+      "id": "codex-higher",
+      "client": "codex",
+      "tier": "higher-capacity",
+      "requestedModel": "choose from available catalog",
+      "options": {
+        "reasoningEffort": "declare"
+      },
+      "freshContext": true
+    },
+    {
+      "id": "codex-lower",
+      "client": "codex",
+      "tier": "lower-capacity",
+      "requestedModel": "choose from available catalog",
+      "options": {
+        "reasoningEffort": "declare"
+      },
+      "freshContext": true
+    },
+    {
+      "id": "claude-higher",
+      "client": "claudeAgent",
+      "tier": "higher-capacity",
+      "requestedModel": "choose from available catalog",
+      "options": {
+        "effort": "declare"
+      },
+      "freshContext": true
+    },
+    {
+      "id": "claude-lower",
+      "client": "claudeAgent",
+      "tier": "lower-capacity",
+      "requestedModel": "choose from available catalog",
+      "options": {
+        "effort": "declare"
+      },
+      "freshContext": true
+    }
+  ],
+  "instructionConditions": ["baseline", "candidate"],
+  "repetitionsPerProfileCase": "declare before launch",
+  "comparison": "paired old/new within each profile; then inspect consistency across profiles",
+  "optionalInstructionControls": ["no-oracles-guidance"],
+  "guidanceExposure": "For each selected condition, name the material supplied/withheld. Keep task contracts, executable behavior and ordinary acceptance checks common."
+}

@@ -66,9 +66,9 @@
  *    Authority: the maintainer's decision of 2026-11-12 that a production
  *    branch that exists only for speed, reported as `not-observed`, is a
  *    gap CLI bug ("this is a bug then in the gap cli and should be fixed"),
- *    and the design decided with it that day: a speed shortcut is owed a
- *    cost law, not an exit, so a regression that deletes it must be
- *    catchable, by a deterministic count and never by wall-clock time.
+ *    and its deterministic work-bound design. An adopted cost law supplies
+ *    the bound; a measured work increase does not establish that promise
+ *    (Kyle Mathews, 2026-12-01). Work is counted, never timed.
  * 4. Failing that, a test that Vitest's own limit ended (its message is
  *    `Test timed out`) is a backstop, with a run that timed out: the mutant
  *    is `timeout`, a gap that never keeps a kill from deciding (deterministic
@@ -85,12 +85,12 @@
  *    reaches every test of that file, maintainer decision of 2026-11-06);
  *    `indeterminate` when no such test judged it; `extra-work` when a test
  *    whose work judges the mutant (law 3) did more work under it than with
- *    no mutant active, though no observation changed: the mutant deletes a
- *    shortcut that exists for speed, which only a cost law sees, so its
- *    directive names the first such test in report order, its two work
- *    counts and their ratio, and the work bound to declare on its property,
- *    the largest ratio in hundredths below the measured one (1 when the
- *    test did no work before), which rejects the mutant; a mutant whose
+ *    no mutant active, though no recorded observation changed. Its message
+ *    names the first such test in report order, both counts and the measured
+ *    ratio. A later public observation may expose changed behavior, so the
+ *    next step checks it before a work bound, uses an adopted cost law's
+ *    bound when applicable, and points to design step 8. It prescribes no
+ *    threshold from the measured rise (Kyle Mathews, 2026-12-01). A mutant whose
  *    work fell, or rose only in a test whose work does not judge it, is
  *    not `extra-work`; `dead-code` when the
  *    mutant carries the `dead code` evidence (no input distinguishes it);
@@ -728,16 +728,6 @@ const pastBound = (h, mi, x) =>
   x.t.bound !== undefined &&
   100 * workUnder(x.t, mi) > x.t.bound * x.t.work
 
-// The work bound that rejects a rise from `before` to `after` site
-// evaluations: the largest ratio in hundredths below the measured one, and
-// 1 when the test did no work before (any ratio rejects a rise from none).
-function boundBelow(before, after) {
-  if (before === 0) return `1.00`
-  let hundredths = 100
-  while ((hundredths + 1) * before < 100 * after) hundredths += 1
-  return (hundredths / 100).toFixed(2)
-}
-
 // A copy cut by its call count (`runSpin`) or by no progress (`runIdle`)
 // fails a built-in law on the route of the test that was running, and records
 // nothing else (M, 2026-11-16, "Spin, no progress and the work budget are
@@ -1016,7 +1006,7 @@ function judgedOutcome(h, mi, owners) {
     })
   }
   // A test whose work judges the mutant did more work, and nothing it
-  // observed changed: the mutant deleted a shortcut (law 5). The message
+  // observed changed. The counts do not identify the cause (law 5). The message
   // names the first such test in report order.
   const rose = compared.find(
     (x) => workJudges(h, mi, x) && workUnder(x.t, mi) > x.t.work,
@@ -1024,7 +1014,6 @@ function judgedOutcome(h, mi, owners) {
   if (rose)
     return sized(`extra-work`, {
       mention: [
-        `\`work: { ratio: ${boundBelow(rose.t.work, workUnder(rose.t, mi))} }\``,
         `\`${shownName(h, rose.fi, rose.ti)}\``,
         `rose from ${rose.t.work} to ${workUnder(rose.t, mi)} site evaluation${workUnder(rose.t, mi) === 1 ? `` : `s`}${rose.t.work > 0 ? ` (${(workUnder(rose.t, mi) / rose.t.work).toFixed(3)}× the unmodified run's)` : ``}.`,
       ],
@@ -1474,7 +1463,7 @@ const directives = {
     /^Observe the value this code changes in (`[^`]+`|the owner tests), and assert on it\. Where the mutated code computes the same result as the original, add a history where it computes something different\.$/,
   'not-judged': /^Make a law in `[^`]+` reject the changed value\.$/,
   'extra-work':
-    /^Declare `work: \{ ratio: \d+\.\d\d \}` on the `oracleProperty` that registers `[^`]+`, so that its work bound rejects this mutant: there it changed no observation, and its work rose from \d+ to \d+ site evaluations?( \(\d+\.\d{3}× the unmodified run's\))?\.$/,
+    /^In `[^`]+`, work rose from \d+ to \d+ site evaluations?( \(\d+\.\d{3}× the unmodified run's\))?\. The recorded observations were unchanged\. Check a later public observation before adding a work bound; use an adopted cost law's bound when it applies\. Read `oracles-design` section 8 \(Close every gap\)\.$/,
   indeterminate:
     /^(Make `[^`]+` deterministic: control its clock and its random seed, so its failures judge this code|Add an owner test that runs line \d+ and asserts on its result)\.$/,
   'dead-code': /^Remove the redundant code on line \d+\.$/,
@@ -1504,14 +1493,14 @@ const directives = {
 // What a legend line says a class is, before its directive, where the
 // class's name alone misleads (maintainer disposition G3, 2026-11-11): a
 // crash is a gap, not a kill (the v20 freeze, P3 and C1), and its error is
-// in the gap's Detail line. The extra-work line says first that a builtin
-// counts as one site, so a shortcut whose cost is in one is owed an
-// observation of that cost, not a very tight bound (maintainer, 2026-11-12).
+// in the gap's Detail line. Extra-work describes only the tested observations;
+// counted instrumentation hits are not elapsed time. The builtin-cost sentence
+// remains owed (maintainer, 2026-11-12; diagnostic decision, 2026-12-01).
 const meanings = {
   crashed:
     /^Production threw where no law judged it: a gap, not a kill\. Its error is on the gap's Detail line in summary\.md, and in its `detail` in results\.json\. /,
   'extra-work':
-    /^A call to a builtin counts as one site evaluation, whatever it costs \(`Object\.defineProperty`\): where a shortcut's cost is in one, make that cost an observation of the driver, such as a count of those calls, and let a law judge it, in place of a very tight bound\. /,
+    /^This describes the observations tried; a later public call may reveal a behavior difference\. Site evaluations count mutation-instrumentation hits, not elapsed time\. A call to a builtin counts as one site evaluation, whatever it costs \(`Object\.defineProperty`\): where a shortcut's cost is in one, make that cost an observation of the driver, such as a count of those calls, and let a law judge it, in place of a very tight bound\. /,
 }
 // A count of things, as the report words it.
 const counted = (n, thing) => `${n} ${thing}${n === 1 ? `` : `s`}`
@@ -2000,7 +1989,7 @@ const infectingPlaces = (h, mi, owners) =>
     (p) => !p.t.flaky && capturedRows(h, p.t).infected.includes(mi),
   )
 
-async function driver(h, observe) {
+async function classifyAndRender(h, observe) {
   const oracleFiles = new Set(
     h.files.flatMap((f, fi) => (f.oracle ? [fileName(h, fi)] : [])),
   )
@@ -2493,8 +2482,26 @@ async function driver(h, observe) {
   for (const state of states) observe(`reach`, state)
 }
 
+// A production exception on valid records is an observation. The completion
+// law rejects it before helpers try to interpret a missing report.
+async function driver(h, observe) {
+  try {
+    await classifyAndRender(h, observe)
+  } catch (error) {
+    observe(`driver-error`, { message: String(error?.message ?? error) })
+  }
+}
+
 // ## Comparison
 function check(h, observations, expected) {
+  const failure = observations.find((o) => o.checkpoint === `driver-error`)
+  if (failure)
+    return violation(
+      `classified`,
+      `valid records failed: ${failure.value.message}`,
+      `completion`,
+    )
+
   // The unmutated pass's lists, in report order (law 7).
   const unmutated = observations.find((o) => o.checkpoint === `pass`)?.value
   if (JSON.stringify(unmutated) !== JSON.stringify(expected.pass))
@@ -2507,6 +2514,26 @@ function check(h, observations, expected) {
   const got = observations.find((o) => o.checkpoint === `classified`)?.value
   if (!got)
     return violation(`classified`, `nothing was classified`, `completion`)
+  // Legends stand in for run data. Missing placeholders must not turn into
+  // concrete claims of absent tests/errors or undefined line/count fields.
+  // Instructions about a JavaScript `undefined` value remain legitimate.
+  // An unspecified operator also supplies no boolean-operand premise: the
+  // generic directive cannot assume it is a logical swap.
+  if (typeof got.stdout === `string`)
+    for (const line of got.stdout
+      .split(`\n`)
+      .filter((text) => text.startsWith(`oracle-gaps: legend `)))
+      if (
+        /line undefined|\(none\)|\(no message\)|\(background\)|Operands seen: none recorded|undefined site evaluation|from undefined|`undefined` and|and `undefined` disagree|is undefined,|with undefined,|(?:failed with|threw) `undefined`|undefined$/.test(
+          line,
+        ) ||
+        /one operand of `<operator>`.*falsy.*truthy/.test(line)
+      )
+        return violation(
+          `classified`,
+          `legend lost a data placeholder: ${line}`,
+          `stdout`,
+        )
   // A kill names a non-empty part of its behavioral laws (the runner may
   // stop at the first); an agreement-only kill names reach agreement.
   // A timeout names the cut that ended it (its `detail`, the cause).
@@ -2796,7 +2823,7 @@ function check(h, observations, expected) {
                           `oracle-gaps: legend extra-work: `.length,
                         ),
                       )
-                    ? `the extra-work legend line does not say that a builtin counts as one site, and what is owed for its cost`
+                    ? `the extra-work legend line does not qualify its observations and instrumentation count, or explain builtin cost`
                     : undefined
   if (leadProblem)
     return violation(`classified`, leadProblem, `stdout`, { actual: stdout })
@@ -3290,6 +3317,28 @@ const corruptStdout = (change) => (trace) => {
   return trace.map((o, i) => (i === index ? { ...o, value } : o))
 }
 const calibrations = [
+  {
+    name: `a generic operator legend invents a boolean premise`,
+    history: { constructed: `a logical swap is not distinguished` },
+    law: `stdout`,
+    corrupt: corrupt((value) => {
+      value.stdout = value.stdout.replace(
+        /^(oracle-gaps: legend not-distinguished:).*$/m,
+        '$1 Add a history where one operand of `<operator>` is falsy and the other is truthy.',
+      )
+    }),
+  },
+  {
+    name: `a legend invents a missing test`,
+    history: { constructed: `a mutant whose only owner fails its baseline` },
+    law: `stdout`,
+    corrupt: corrupt((value) => {
+      value.stdout = value.stdout.replace(
+        /^(oracle-gaps: legend .*)$/m,
+        `$1 (none)`,
+      )
+    }),
+  },
   {
     name: `the stdout ends without its completion line`,
     law: `stdout`,
@@ -4134,6 +4183,16 @@ const constructed = [
   single(`a loop-false is not distinguished`, [`not-distinguished`], {
     mutant: { operator: `loop-false` },
   }),
+  ...[`field-drop`, `optional-chain`].map((operator) =>
+    single(`a ${operator} is not distinguished`, [`not-distinguished`], {
+      mutant: { operator },
+    }),
+  ),
+  ...[`??`, `||`].map((original) =>
+    single(`a ${original} swap is not distinguished`, [`not-distinguished`], {
+      mutant: { operator: `binary-swap`, original },
+    }),
+  ),
   // Infected at module load only: loaded code reaches every test of the file,
   // so the comparison is not not-infected.
   single(`a comparison infected only at module load`, [`not-observed`], {
@@ -4417,9 +4476,17 @@ const constructed = [
 
 oracleProperty({
   id: `oracle-gaps.report-classify`,
+  owns: [
+    `oracle-gaps/report.mjs#messageOf`,
+    `oracle-gaps/report.mjs#meanings`,
+    `oracle-gaps/report.mjs#renderReport`,
+    `oracle-gaps/report.mjs#renderStdout`,
+    `oracle-gaps/report.mjs#authoredKey`,
+    `oracle-gaps/report.mjs#distinguishingDirective`,
+  ],
   law: {
-    statement: `From the records of the runs that judged it, each mutant, operator or authored, gets the outcome the law assigns: kills only by law verdicts on reproducible routes, agreement-only, random-only, and unregistered kills, timeouts, crashes, framework and setup errors as gaps, survivors split into not-judged, indeterminate, extra-work, dead-code, outside-annotation, branch-never-taken, not-infected, not-observed, and not-distinguished, and ordinary tests for information only; a test whose property declares a work bound, whose work judges the mutant, and whose work (site evaluations, never time) passes the bound's ratio of its unmutated work reports a verdict under law work bound on its route, and a survivor whose work rose in such a test, with no changed observation, is extra-work, whose directive names that test, both counts, and the bound to declare that rejects it. Every gap has one directive message from its kind's fixed set, with no exit; a not-observed directive also directs a history where the mutated code computes something different, and a not-infected message never prints two different operand values alike. A message or list that names tests or files (a gap's Owners line, the files that failed with no mutant active, and the nondeterministic tests included) names them in report order, by test file path compared by code unit and within a file in the baseline's record order, whatever order the runner joined the baseline's files in, a mutant run wrote a file's records in, or the owners were declared in; an operator mutant's owner files run in that order, and a kill names laws of the first that kills. The summary lists every gap and unowned mutant once with consistent counts; the stdout summary and the streamed gap lines cover every gap once, each on one line with its code or intent cut at 60 characters, and the results keep the full text. Each failing oracle file's baseline replay command, read by a POSIX shell, runs exactly its first failing test under Vitest 4's and Vitest 5's name joins, and the whole file when no test failed.`,
-    authority: `The maintainer's gap-check decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), as for oracle-gaps.report; the oracle rubric's outcome kinds (ORC-006); the frozen design's oracle over the checker's pure core (v19 P10, F4); the maintainer's few-seconds budget for an incremental test run (2026-11-05); the maintainer's findings F22 and the leftovers of #12 (2026-11-10); for the work law, the maintainer's decision of 2026-11-12 that a speed shortcut reported as not-observed is a gap CLI bug, and the design decided with it: a cost law, never an exit, judged by a deterministic count; for report order, the gap CLI's determinism requirement (oracle-gaps.report's determinism test and law 9, and the runner's "listed alike in every run") and the maintainer's decision of 2026-11-11 that the tests a report names depend on neither --contexts, worker timing, nor how owners are declared; Vitest's runner (@vitest/runner 4.1: -t is a regular expression matched against getTaskFullName, the suites' names and the test's joined by a space); POSIX.1-2017 Shell Command Language 2.2 and 2.6 for the replay's quoting.`,
+    statement: `From the records of the runs that judged it, each mutant, operator or authored, gets the outcome the law assigns: kills only by law verdicts on reproducible routes, agreement-only, random-only, and unregistered kills, timeouts, crashes, framework and setup errors as gaps, survivors split into not-judged, indeterminate, extra-work, dead-code, outside-annotation, branch-never-taken, not-infected, not-observed, and not-distinguished, and ordinary tests for information only; a test whose property declares a work bound, whose work judges the mutant, and whose work (site evaluations, never time) passes the bound's ratio of its unmutated work reports a verdict under law work bound on its route, and a survivor whose work rose in such a test, with no changed observation, is extra-work, whose diagnostic names that test and both counts, directs a later public observation before a work bound, uses an adopted cost law when applicable, and points to design step 8 without prescribing a threshold from the measured rise. Every gap has one directive message from its kind's fixed set, with no exit; a not-observed directive also directs a history where the mutated code computes something different, and a not-infected message never prints two different operand values alike. A message or list that names tests or files (a gap's Owners line, the files that failed with no mutant active, and the nondeterministic tests included) names them in report order, by test file path compared by code unit and within a file in the baseline's record order, whatever order the runner joined the baseline's files in, a mutant run wrote a file's records in, or the owners were declared in; an operator mutant's owner files run in that order, and a kill names laws of the first that kills. The summary lists every gap and unowned mutant once with consistent counts; the stdout summary and the streamed gap lines cover every gap once, each on one line with its code or intent cut at 60 characters, and the results keep the full text. Each failing oracle file's baseline replay command, read by a POSIX shell, runs exactly its first failing test under Vitest 4's and Vitest 5's name joins, and the whole file when no test failed.`,
+    authority: `The maintainer's gap-check decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), as for oracle-gaps.report; the oracle rubric's outcome kinds (ORC-006); the frozen design's oracle over the checker's pure core (v19 P10, F4); the maintainer's few-seconds budget for an incremental test run (2026-11-05); the maintainer's findings F22 and the leftovers of #12 (2026-11-10); for the work law, the maintainer's decision of 2026-11-12 that a speed shortcut reported as not-observed is a gap CLI bug, and the design decided with it: a cost law, never an exit, judged by a deterministic count; for report order, the gap CLI's determinism requirement (oracle-gaps.report's determinism test and law 9, and the runner's "listed alike in every run") and the maintainer's decision of 2026-11-11 that the tests a report names depend on neither --contexts, worker timing, nor how owners are declared; Vitest's runner (@vitest/runner 4.1: -t is a regular expression matched against getTaskFullName, the suites' names and the test's joined by a space); POSIX.1-2017 Shell Command Language 2.2 and 2.6 for the replay's quoting; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: make extra-work CLI advice factual and investigate a later public observation before using an adopted cost law's bound.`,
     limits: `That real runs produce these records is oracle-gaps.report's, and so is a real replay. The driver encodes operands as capture-setup.mjs \`shown\` does, by a copy of it; long strings are told apart by a 32-bit digest; no symbol operand is generated, and two symbols of one description print alike. Only the runner's single-file path records a test's names, and only it feeds the baseline. Test names hold no backtick and no \` > \`, and names within a file are distinct; the replay's file argument is judged as text, not as Vitest's substring filter over every file. Authored intents hold no word that the exit law forbids, and an author is not shortened. Report order within a file is the baseline's record order: that a file whose tests run concurrently writes its records in one order is not judged, and a failing test is ordered within its file as the reporter lists it, which a run cut off by a hang takes from the records. The "Changed observations in" list is the changed tests' first three, and only its first is compared. A test that only a mutant run records is not generated. A file that does not load keeps its records here, which the runner drops, and the driver leaves it out of every target, as the runner does; a failing law keeps its records and its reach, as the runner keeps them. The refusal text and the summary's left-out list are not judged, only the list of failing files they print. A failing law is generated only as a whole test of a file whose baseline is test: a describe's failing hook, a failing law's leftover state, and how the runner selects the tests of a file that has failing laws are oracle-gaps.report's. Work arrives as counts: that the capture counts site evaluations, and which work it does not count, is oracle-gaps.report's; a test that reaches a site but did no work is generated, which no real run records; an authored mutant's copy counts no work, so the work law does not judge it.`,
   },
   histories: {

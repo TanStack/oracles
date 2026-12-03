@@ -198,6 +198,7 @@ const ownFiles = [
   `analysis.mjs`,
   `classify.mjs`,
   `schemata.mjs`,
+  `return-validity.mjs`,
   `owners.mjs`,
   `report.mjs`,
   `stream.mjs`,
@@ -2345,7 +2346,7 @@ export default async (env) => {
     }
     const ownersOf = (mutant) => owned.at(mutant.source, mutant.position).owners
     // Keys are numbered over every mutant before the selection (report.mjs).
-    let queue = keyAndSelect(mutants, options)
+    let queue = keyAndSelect(mutants, options, authored)
     // Each authored mutant the run selects (every one without --only), with
     // its patched copy, or none where its edit does not apply.
     let chosen = authored

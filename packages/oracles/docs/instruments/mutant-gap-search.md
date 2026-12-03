@@ -51,12 +51,12 @@ Keep test bodies and assertions out of the design brief.
      it. State the law and find its authority (use
      [law discovery](law-discovery.md)).
    - **Dead code:** no legal history can observe the decision. Remove the code.
-   - **An allowed alternative:** the observations differ, and the adopted law
-     already allows both, as an allowed set with its clause. The mutant is a
-     valid implementation, so do not strengthen the law or change production
-     to kill it. Report it with the mutant's key, the clause, and the history,
-     separately from the kills. Until the gap check recognizes allowed sets,
-     it stays open in the report. Only the framework closes it.
+   - **A framework bug involving allowed results:** the observations differ,
+     and the adopted law already allows both, as an allowed set with its clause.
+     Give the key, clause and distinguishing history. Repair framework validity
+     or judging; do not strengthen the law, change correct production or add an
+     oracle exemption to manufacture a kill. The finding stays open until that
+     framework repair is verified.
    - **A law question:** the observations differ, and the contract only seems
      to allow both. Do not record that as acceptable. Give the developer the two
      observations and the history that shows them, and ask whether the law

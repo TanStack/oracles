@@ -272,10 +272,10 @@ function noticesAllowed(observed: Array<Notice>): boolean {
 
 Never pick the order that production happens to use: that would reject a
 valid implementation. A mutant that only switches production to the other
-allowed order survives a sound oracle. The law already answers the question,
-so report it as an allowed alternative: its key, the clause, and the history.
-Do not strengthen the law to kill it. Until the gap check recognizes allowed
-sets, it stays open in the report (see the
+allowed order survives a sound oracle. Report the framework bug with its key,
+the contract clause and the history. Repair the framework's validity or judging
+logic, and keep the gap open until that repair is verified. Preserve both
+allowed orders in the oracle (see the
 [mutant gap search](instruments/mutant-gap-search.md) card).
 
 ## Mixing styles

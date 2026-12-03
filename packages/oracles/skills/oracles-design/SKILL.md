@@ -553,13 +553,14 @@ comes with one instruction. Do what it says, within the rules below.
 
 - **There are no equivalent mutants.** A surviving mutant shows a missing
   history, observation, or law, or it shows dead code.
-- **An `extra-work` gap is a fast path.** The change gives the same results
-  but does more work. Keep the shortcut and declare the bound that the
-  directive names, `work: { ratio }` on the property, which kills it under
-  the law `work bound`. When the saving lives inside a builtin call, which
-  counts as one site, make that cost an explicit driver observation instead
-  of tightening the bound. A test whose work follows the clock judges no
-  work.
+- **An `extra-work` gap describes the observations tried.** The tested
+  histories recorded the same observations with more work; a later public
+  observation may differ. If an adopted cost law promises the saving,
+  declare that law's bound as `work: { ratio }` on the property, which kills
+  violations under `work bound`. When the saving lives inside a builtin
+  call, which counts as one site, make that cost an explicit driver
+  observation instead of tightening the bound. A test whose work follows
+  the clock judges no work.
 - **An effect that no check sees** is one that the driver does not record,
   or one that no history makes different. A changed condition can still lead
   to the same result when both branches agree on every generated input. Then
@@ -581,12 +582,11 @@ comes with one instruction. Do what it says, within the rules below.
   mutants aimed at that law alone.
 - **The only exclusions are probe-only code and the `super()` region of a
   derived constructor.**
-- **A survivor that the adopted law allows is an allowed alternative.** If a
-  mutant only moves production to another member of an allowed set, report it
-  with its key, the clause, and the history, apart from the kills. Do not
-  strengthen the law or change production to kill it. It stays open until the
-  framework recognizes allowed sets. The developer decides whether that blocks the
-  work.
+- **A checker demanding rejection of an allowed result has a framework bug.**
+  Give the key, the contract clause and the history that produces the result.
+  Repair the framework's validity or judging logic; do not strengthen the law,
+  change correct production or add an oracle exemption to manufacture a kill.
+  The finding stays open until the framework repair is verified.
 - **A stated limit does not close a gap.** If a survivor differs from the
   original only on inputs that the law's limits leave out (a null-prototype
   object, say), the gap is open. Report it with that reason, and recommend

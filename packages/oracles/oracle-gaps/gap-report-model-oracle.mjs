@@ -3,6 +3,8 @@
  * model (see gap-report-oracle.property.test.mjs for the laws). The static
  * oracle runs the CLI's static half in-process on these fixtures; the
  * end-to-end oracle runs the real CLI on them.
+ * The fixture exports devBuild so its exact return remains observable even
+ * when the generated callers demand only its Boolean value.
  */
 import {
   existsSync,
@@ -2695,8 +2697,8 @@ if ([...captureA].some((id) => !captureWitness.has(id)))
 // `resolve` renders the source, one statement per line (a mixed or probe
 // block takes four, an `else` statement two), and records each statement's
 // first line and text. Free functions come first in index order, then each
-// class's methods. A preamble defines `devBuild()`, now an ordinary function
-// that only the older probe form calls; the probe helpers `report` and
+// class's methods. A preamble exports `devBuild()`, whose exact return is
+// observable even when only the older probe form calls it; the probe helpers `report` and
 // `reportTwice`; and the mixed helper `reportAndPush`, which probes and also
 // writes output. The witness
 // function `w_probeonly` is a probe helper declared after its caller. The
@@ -2726,7 +2728,7 @@ const oldProbeCallText = (probe) =>
 const oldProbeText = (probe) =>
   `if (devBuild() && process.env.NODE_ENV !== 'production') ${oldProbeCallText(probe)}`
 const preamble = [
-  `function devBuild(): boolean {`,
+  `export function devBuild(): boolean {`,
   `  try {`,
   `    return process.env.NODE_ENV !== 'production'`,
   `  } catch {`,
@@ -7840,8 +7842,8 @@ function applyEdit(state, edit) {
 // directory holds a results.json, `{ status: "refused", cause, directive
 // }`, whose cause and directive are the block's, and a summary.md, and no
 // error.log: every ending removes the other ending's
-// files. Arguments the CLI cannot parse know their output directory only
-// when they name it (`--out`).
+// files. Malformed arguments do not recover an output directory (Kyle
+// Mathews, 2026-12-01); report files are used after argument resolution.
 //
 // An internal error is a bug in the CLI. It exits 3, says so in one
 // `oracle-gaps: error` line on stderr and none on stdout, with the line

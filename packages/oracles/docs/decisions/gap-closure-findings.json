@@ -1,0 +1,794 @@
+{
+  "baseCommit": "0175017bf0fbae54441bbf58474ebe2e330768d7",
+  "status": "uncommitted; focused behaviors verified; whole PR not ready under gap-closure rule",
+  "sha256": {
+    ".github/workflows/pr.yml": "9de37da8b18668358abff9f9fbc7c1379c862967180348a326d4f3cfcbc7f662",
+    "README.md": "a17245653c2b6c64879e7d49f06ef63049ed9ddcf686bb6b194070502599433a",
+    "packages/oracles/oracle-gaps/args.mjs": "8bf1f8111d8a95a8a719cbd111a60f01aab111737270057dd5cfd11a6d9f5029",
+    "packages/oracles/oracle-gaps/check.mjs": "afd95d1438dab803b8c51a01afb966e6113370fd57da444e7b898cb6d82e41a8",
+    "packages/oracles/oracle-gaps/ending.mjs": "7fb952f2f5f1d9c052af991de3b5083d04afb917e5994d5101be66d661684d66",
+    "packages/oracles/oracle-gaps/gap-report-classify-oracle.property.test.mjs": "7da255fb887f6654490e1d8598f317d76bf5ae9b33ccefbcf8ac13b3ef1032b9",
+    "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "e355bef80a40a2cc7d73f0186a6f0a8ef4a9121c370cc68da336c08d04db5c5f",
+    "packages/oracles/oracle-gaps/gap-report-oracle.property.test.mjs": "2383528edd26056c3ed70a68bdf14ba21234a997ff8b7dd0995f70f6a9536b20",
+    "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": "f8b029a78fb85fb09874233edb9704ac0ece074302ada775a6c21a90d23fbabe",
+    "packages/oracles/oracle-gaps/report.mjs": "3d943c36a5c27bda72e8da1eaa44dbb9f6ccc063a75eaf56301c2e580d36cf43",
+    "packages/oracles/package.json": "4bcf27f22fb8a003c37ccfb9d5304e08efa02b486dc8d1fb10f6177ffa16e1cb",
+    "packages/oracles/skills/oracles-design/SKILL.md": "b27c3996f395f8ffd923f2e80a2adc488f5ac1b292dbdedefebbff9e231f369b",
+    "packages/oracles/skills/oracles-explore/SKILL.md": "543ff75635b441ce56d14b1675836427e2b35e4529e0dfce64214e65f1959b4c",
+    "packages/oracles/skills/oracles-setup/SKILL.md": "1d690b49b805fc750a47463f331dd8b44c0ceb8eacf89793cd540f5bd14f25c2",
+    "packages/oracles/oracle-gaps/gap-report-ending-oracle.property.test.mjs": "e7d4ce8e4d4a6060e88fb3d33e9f1c7052268226a1df45a99d7897ebf20732c3",
+    "packages/oracles/oracle-gaps/gap-report-evidence-oracle.property.test.mjs": "2cd7a5ec2562be2f5ae5a70a517fedaae77c72eef6a0e8f759fca8e796d33ec2",
+    "packages/oracles/oracle-gaps/gap-report-extra-work-oracle.property.test.mjs": "20d613cc5184d28b5b9d09bb325e225982db86af21b1dd3fd2e12be52d74415c",
+    "packages/oracles/oracle-gaps/gap-report-native-pool-oracle.property.test.mjs": "7bf8a395ef48a5845baf473d80b04b29754bcaa347373bf1498a2d14ad846fa0",
+    "packages/oracles/oracle-gaps/gap-report-only-selection-oracle.property.test.mjs": "8520b79aac68946b03a44efc43b7e0d64c182749b369799bd8dd103e8d68c554",
+    "packages/oracles/oracle-gaps/gap-report-options-oracle.property.test.mjs": "7783d87d807b8074a2d55eebbd2c471aae4b5896f2931b2a380e44879fcb0325",
+    "packages/oracles/oracle-gaps/gap-report-parser-errors-oracle.property.test.mjs": "5853950199bcbfcbc10ddc1733a52d70a4f47ab3bd308dbe5fd0f698583b43ad",
+    "packages/oracles/oracle-gaps/gap-report-selection-identity-oracle.property.test.mjs": "53c0397d6b4cefe33d8a38fcd8dd9a34f6d3c62dc460ce1860cc5484debda188",
+    "packages/oracles/oracle-gaps/gap-report-source-args-oracle.property.test.mjs": "1fdd5af750a9566ff6ea992dfe3f5397f50bf21630e83b3c337a5863949d711d",
+    "packages/oracles/vitest.argument-cli.config.mjs": "5d80b0fd8398cb161f3d43ab0dc02ceec95c2b58173176b133bfb6f773730c1e",
+    "packages/oracles/vitest.extra-work.config.mjs": "b067390afd2d3dc9e80807ccb1137e142d645691659541ffd09358524692b431",
+    "packages/oracles/vitest.gap-closure.config.mjs": "52d8dfd84fd71aeb8584e9fbf3082aa0ba480071f73ca87851bfa64cefcc516a",
+    "packages/oracles/vitest.only-selection.config.mjs": "0bca7dd44912170e35564944f5243bec095ae2121d52d1b73ed16bf83eefffb6",
+    "packages/oracles/vitest.source-args.config.mjs": "723178df60dfa461d64cbd38defae728649e7b0a4fe9fcebf9502d8ca47bf88d"
+  },
+  "evidenceRoot": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy",
+  "report": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/report-inventory/summary.md",
+  "command": {
+    "argv": [
+      "node",
+      "packages/oracles/oracle-gaps/index.mjs",
+      "--package",
+      "packages/oracles",
+      "--source",
+      "oracle-gaps/args.mjs,oracle-gaps/report.mjs,oracle-gaps/check.mjs,oracle-gaps/ending.mjs",
+      "--config",
+      "vitest.gap-closure.config.mjs",
+      "--seed",
+      "1",
+      "--contexts",
+      "4",
+      "--out",
+      "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/report-inventory",
+      "--mutants",
+      "/Users/kyle.mathews/oracle-research/2026-12-01-close-cli-gaps-nv_1dzsu/authored",
+      "--first-limit",
+      "500",
+      "--hang-limit",
+      "1500",
+      "--mutant-limit",
+      "5000"
+    ],
+    "environment": {
+      "TMPDIR": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/tmp",
+      "TMP": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/tmp",
+      "TEMP": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/tmp"
+    }
+  },
+  "counts": {
+    "killed": 611,
+    "survived": 26,
+    "timeout": 5,
+    "unowned": 2158
+  },
+  "baseline": [
+    {
+      "file": "oracle-gaps/gap-report-classify-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 296,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-ending-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 81,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-evidence-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 74,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-extra-work-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 44,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-native-pool-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 156,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-only-selection-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 74,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-options-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 154,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-parser-errors-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-selection-identity-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 36,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-source-args-oracle.property.test.mjs",
+      "ordinary": false,
+      "passed": 58,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "nondeterministic": [],
+  "authored": [
+    {
+      "id": "authored:ignore-unknown",
+      "key": "oracle-gaps/report.mjs#authored:ignore-unknown",
+      "outcome": "killed",
+      "laws": ["every selector resolves"]
+    },
+    {
+      "id": "authored:ignore-mixed-unknown",
+      "key": "oracle-gaps/report.mjs#authored:ignore-mixed-unknown",
+      "outcome": "killed",
+      "laws": ["every selector resolves"]
+    },
+    {
+      "id": "authored:reject-loaded-authored",
+      "key": "oracle-gaps/report.mjs#authored:reject-loaded-authored",
+      "outcome": "killed",
+      "laws": ["known selection preserved"]
+    },
+    {
+      "id": "authored:empty-becomes-full",
+      "key": "oracle-gaps/args.mjs#authored:empty-becomes-full",
+      "outcome": "killed",
+      "laws": ["every selector resolves"]
+    },
+    {
+      "id": "authored:drop-known-generated",
+      "key": "oracle-gaps/report.mjs#authored:drop-known-generated",
+      "outcome": "killed",
+      "laws": ["known selection preserved", "repeatable per-source selection"]
+    },
+    {
+      "id": "authored:omit-unmatched-names",
+      "key": "oracle-gaps/report.mjs#authored:omit-unmatched-names",
+      "outcome": "killed",
+      "laws": ["every selector resolves"]
+    },
+    {
+      "id": "authored:only-last-source",
+      "key": "oracle-gaps/args.mjs#authored:only-last-source",
+      "outcome": "killed",
+      "laws": ["all source files once"]
+    },
+    {
+      "id": "authored:comma-first-only",
+      "key": "oracle-gaps/args.mjs#authored:comma-first-only",
+      "outcome": "killed",
+      "laws": ["all source files once"]
+    },
+    {
+      "id": "authored:source-duplicates",
+      "key": "oracle-gaps/args.mjs#authored:source-duplicates",
+      "outcome": "killed",
+      "laws": ["all source files once"]
+    },
+    {
+      "id": "authored:node-repeated-source-disabled",
+      "key": "oracle-gaps/args.mjs#authored:node-repeated-source-disabled",
+      "outcome": "killed",
+      "laws": [
+        "native dependency pool",
+        "every selector resolves",
+        "effective settings",
+        "all source files once"
+      ]
+    },
+    {
+      "id": "authored:node-not-strict",
+      "key": "oracle-gaps/args.mjs#authored:node-not-strict",
+      "outcome": "killed",
+      "laws": ["invalid options refuse", "every source is valid"]
+    },
+    {
+      "id": "authored:node-syntax-error-unwrapped",
+      "key": "oracle-gaps/args.mjs#authored:node-syntax-error-unwrapped",
+      "outcome": "killed",
+      "laws": ["invalid options refuse", "every source is valid"]
+    },
+    {
+      "id": "authored:restore-manual-parser",
+      "key": "oracle-gaps/args.mjs#authored:restore-manual-parser",
+      "outcome": "killed",
+      "laws": ["invalid options refuse", "internal failure fidelity"]
+    }
+  ],
+  "cacheReuseKills": [
+    {
+      "id": "oracle-gaps/args.mjs:M177",
+      "key": "oracle-gaps/args.mjs#defaultPool:value-undefined:const known = pools . get ( pkg )",
+      "laws": ["reuse native pool decision"]
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M179",
+      "key": "oracle-gaps/args.mjs#defaultPool:if-false:if ( known ?. stamps . every ( ( [ path , stamp ] ) => stampOf ( path ) === stamp ) ) return known . pool",
+      "laws": ["reuse native pool decision"]
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M180",
+      "key": "oracle-gaps/args.mjs#defaultPool:value-undefined:if ( known ?. stamps . every ( ( [ path , stamp ] ) => stampOf ( path ) === stamp ) ) return known . pool",
+      "laws": ["reuse native pool decision"]
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M183",
+      "key": "oracle-gaps/args.mjs#defaultPool:value-undefined:if ( known ?. stamps . every ( ( [ path , stamp ] ) => stampOf ( path ) === stamp ) ) return known . pool~2",
+      "laws": ["reuse native pool decision"]
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M186",
+      "key": "oracle-gaps/args.mjs#defaultPool:delete-call:pools . set ( pkg , decided )",
+      "laws": ["reuse native pool decision"]
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M204",
+      "key": "oracle-gaps/args.mjs#walkPool:value-undefined:stamps . push ( [ path , stampOf ( path ) ] )",
+      "laws": ["reuse native pool decision"]
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M229",
+      "key": "oracle-gaps/args.mjs#locate:value-undefined:stamps . push ( [ path , stampOf ( path ) ] )",
+      "laws": ["reuse native pool decision"]
+    }
+  ],
+  "sharedKeyComparisons": {
+    "complete-inventory": {
+      "sharedPreviouslyKilled": 488,
+      "lostKills": []
+    },
+    "boundary-inventory": {
+      "sharedPreviouslyKilled": 528,
+      "lostKills": []
+    },
+    "refined-inventory": {
+      "sharedPreviouslyKilled": 510,
+      "lostKills": []
+    },
+    "owned-ending-inventory": {
+      "sharedPreviouslyKilled": 589,
+      "lostKills": []
+    },
+    "owned-final-inventory": {
+      "sharedPreviouslyKilled": 598,
+      "lostKills": []
+    },
+    "cache-law-inventory": {
+      "sharedPreviouslyKilled": 605,
+      "lostKills": []
+    },
+    "previous-verified-inventory": {
+      "sharedPreviouslyKilled": 606,
+      "lostKills": []
+    }
+  },
+  "remaining": [
+    {
+      "id": "oracle-gaps/args.mjs:M167",
+      "source": "oracle-gaps/args.mjs",
+      "function": "runName",
+      "line": 270,
+      "operator": "value-undefined",
+      "original": "new Date().toISOString().replace(/[:.]/g, `-`)",
+      "replacement": "undefined",
+      "key": "oracle-gaps/args.mjs#runName:value-undefined:return `${ new Date ( ) . toISOString ( ) . replace ( / [ : . ] / g , `-` ) } - $ { randomBytes ( 4 ) . toString ( `hex` ) } `",
+      "outcome": "survived",
+      "class": "not-distinguished"
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M193",
+      "source": "oracle-gaps/args.mjs",
+      "function": "walkPool",
+      "line": 329,
+      "operator": "if-false",
+      "original": "seen.has(dir)",
+      "replacement": "false",
+      "key": "oracle-gaps/args.mjs#walkPool:if-false:if ( seen . has ( dir ) ) continue",
+      "outcome": "timeout",
+      "detail": "run time limit"
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M194",
+      "source": "oracle-gaps/args.mjs",
+      "function": "walkPool",
+      "line": 329,
+      "operator": "value-undefined",
+      "original": "seen.has(dir)",
+      "replacement": "undefined",
+      "key": "oracle-gaps/args.mjs#walkPool:value-undefined:if ( seen . has ( dir ) ) continue",
+      "outcome": "timeout",
+      "detail": "run time limit"
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M195",
+      "source": "oracle-gaps/args.mjs",
+      "function": "walkPool",
+      "line": 330,
+      "operator": "delete-call",
+      "original": "seen.add(dir)",
+      "replacement": ";",
+      "key": "oracle-gaps/args.mjs#walkPool:delete-call:seen . add ( dir )",
+      "outcome": "timeout",
+      "detail": "run time limit"
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M238",
+      "source": "oracle-gaps/args.mjs",
+      "function": "locate",
+      "line": 386,
+      "operator": "if-false",
+      "original": "dirname(dir) === dir",
+      "replacement": "false",
+      "key": "oracle-gaps/args.mjs#locate:if-false:if ( dirname ( dir ) === dir ) return undefined",
+      "outcome": "timeout",
+      "detail": "run time limit"
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M240",
+      "source": "oracle-gaps/args.mjs",
+      "function": "locate",
+      "line": 386,
+      "operator": "value-undefined",
+      "original": "dirname(dir)",
+      "replacement": "undefined",
+      "key": "oracle-gaps/args.mjs#locate:value-undefined:if ( dirname ( dir ) === dir ) return undefined",
+      "outcome": "timeout",
+      "detail": "run time limit"
+    },
+    {
+      "id": "oracle-gaps/args.mjs:M244",
+      "source": "oracle-gaps/args.mjs",
+      "function": "holdsAddon",
+      "line": 394,
+      "operator": "return-undefined",
+      "original": "false",
+      "replacement": "undefined",
+      "key": "oracle-gaps/args.mjs#holdsAddon:return-undefined:return false",
+      "outcome": "survived",
+      "class": "not-distinguished"
+    },
+    {
+      "id": "oracle-gaps/ending.mjs:M44",
+      "source": "oracle-gaps/ending.mjs",
+      "function": "write",
+      "line": 83,
+      "operator": "if-false",
+      "original": "out === undefined",
+      "replacement": "false",
+      "key": "oracle-gaps/ending.mjs#write:if-false:if ( out === undefined ) return false",
+      "outcome": "survived",
+      "class": "extra-work"
+    },
+    {
+      "id": "oracle-gaps/ending.mjs:M46",
+      "source": "oracle-gaps/ending.mjs",
+      "function": "write",
+      "line": 83,
+      "operator": "return-undefined",
+      "original": "false",
+      "replacement": "undefined",
+      "key": "oracle-gaps/ending.mjs#write:return-undefined:return false",
+      "outcome": "survived",
+      "class": "not-distinguished"
+    },
+    {
+      "id": "oracle-gaps/ending.mjs:M67",
+      "source": "oracle-gaps/ending.mjs",
+      "function": "write",
+      "line": 92,
+      "operator": "return-undefined",
+      "original": "false",
+      "replacement": "undefined",
+      "key": "oracle-gaps/ending.mjs#write:return-undefined:return false~2",
+      "outcome": "survived",
+      "class": "not-distinguished"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M27",
+      "source": "oracle-gaps/report.mjs",
+      "function": "random",
+      "line": 98,
+      "operator": "arithmetic-swap",
+      "original": "+",
+      "replacement": "-",
+      "key": "oracle-gaps/report.mjs#random:arithmetic-swap:const random = ( ) => ( seed = ( seed * 1103515245 + 12345 ) % 2 ** 31 ) / 2 ** 31",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M32",
+      "source": "oracle-gaps/report.mjs",
+      "function": "keyAndSelect",
+      "line": 101,
+      "operator": "loop-false",
+      "original": "i > 0",
+      "replacement": "false",
+      "key": "oracle-gaps/report.mjs#keyAndSelect:loop-false:for ( let i = own . length - 1 ; i > 0 ; i -= 1 ) { const j = Math . floor ( random ( ) * ( i + 1 ) ) ; [ own [ i ] , own [ j ] ] = [ own [ j ] , own [ i ] ] }",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M34",
+      "source": "oracle-gaps/report.mjs",
+      "function": "keyAndSelect",
+      "line": 101,
+      "operator": "binary-swap",
+      "original": ">",
+      "replacement": ">=",
+      "key": "oracle-gaps/report.mjs#keyAndSelect:binary-swap:for ( let i = own . length - 1 ; i > 0 ; i -= 1 ) { const j = Math . floor ( random ( ) * ( i + 1 ) ) ; [ own [ i ] , own [ j ] ] = [ own [ j ] , own [ i ] ] }",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M37",
+      "source": "oracle-gaps/report.mjs",
+      "function": "keyAndSelect",
+      "line": 102,
+      "operator": "arithmetic-swap",
+      "original": "+",
+      "replacement": "-",
+      "key": "oracle-gaps/report.mjs#keyAndSelect:arithmetic-swap:const j = Math . floor ( random ( ) * ( i + 1 ) ) ;",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M86",
+      "source": "oracle-gaps/report.mjs",
+      "function": "blocked",
+      "line": 169,
+      "operator": "binary-swap",
+      "original": "===",
+      "replacement": "!==",
+      "key": "oracle-gaps/report.mjs#blocked:binary-swap:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `In \\`${ testName ( work . test ) } \\ `, work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } \u00d7 the unmodified run 's)`}. The recorded observations were unchanged. Check a later public observation before adding a work bound; use an adopted cost law' s bound when it applies . Read \\ `oracles-design\\` section 8 (Close every gap).` , indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M135",
+      "source": "oracle-gaps/report.mjs",
+      "function": "placeholders",
+      "line": 220,
+      "operator": "field-drop",
+      "original": "infectedBy: `<file> > <test>`",
+      "replacement": "",
+      "key": "oracle-gaps/report.mjs#placeholders:field-drop:const placeholders = { line : `N` , wanted : `<outcome>` , original : `<operator>` , replacement : `<operator>` , operands : [ `<a> and <b>` ] , infectedBy : `<file> > <test>` , changedTests : [ `<file> > <test>` ] , nondeterministicBy : [ `<file> > <test>` ] , by : [ `<test>` ] , detail : `<error>` , input : `<input>` , blockedBy : [ `<file>` ] , work : { test : `<file> > <test>` , before : `<n>` , after : `<m>` , ratio : `<m/n>` , } , }~6",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M137",
+      "source": "oracle-gaps/report.mjs",
+      "function": "placeholders",
+      "line": 222,
+      "operator": "field-drop",
+      "original": "nondeterministicBy: [`<file> > <test>`]",
+      "replacement": "",
+      "key": "oracle-gaps/report.mjs#placeholders:field-drop:const placeholders = { line : `N` , wanted : `<outcome>` , original : `<operator>` , replacement : `<operator>` , operands : [ `<a> and <b>` ] , infectedBy : `<file> > <test>` , changedTests : [ `<file> > <test>` ] , nondeterministicBy : [ `<file> > <test>` ] , by : [ `<test>` ] , detail : `<error>` , input : `<input>` , blockedBy : [ `<file>` ] , work : { test : `<file> > <test>` , before : `<n>` , after : `<m>` , ratio : `<m/n>` , } , }~8",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M146",
+      "source": "oracle-gaps/report.mjs",
+      "function": "placeholders",
+      "line": 231,
+      "operator": "field-drop",
+      "original": "ratio: `<m/n>`",
+      "replacement": "",
+      "key": "oracle-gaps/report.mjs#placeholders:field-drop:const placeholders = { line : `N` , wanted : `<outcome>` , original : `<operator>` , replacement : `<operator>` , operands : [ `<a> and <b>` ] , infectedBy : `<file> > <test>` , changedTests : [ `<file> > <test>` ] , nondeterministicBy : [ `<file> > <test>` ] , by : [ `<test>` ] , detail : `<error>` , input : `<input>` , blockedBy : [ `<file>` ] , work : { test : `<file> > <test>` , before : `<n>` , after : `<m>` , ratio : `<m/n>` , } , }~17",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M187",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 318,
+      "operator": "binary-swap",
+      "original": ">",
+      "replacement": ">=",
+      "key": "oracle-gaps/report.mjs#renderReport:binary-swap:const lines = [ `# Oracle check report` , `` , `Run ${ run . id } . Inputs : $ { run . inputs } . `,\n    ` `,\n    ` $ { results . length } mutants ( $ { results . filter ( ( r ) => r . authored ) . length } authored ) . ` +\n      ` $ { killed . length } killed by a law on a reproducible route , ` +\n      ` $ { crashed . length } crashed production , ` +\n      ` ** $ { gaps . length } gaps ** . ` +\n      (unowned.length > 0\n        ? ` $ { unowned . length } mutants are in functions no oracle owns ( warnings ) . `\n        : ` `) +\n      (guards.length > 0\n        ? ` $ { guards . length } mutants of state - probe code ( guards , helpers , and calls to them ) are left out ; reach agreement and the bundle check own them . `\n        : ` `),\n    ` `,\n  ]",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M188",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 321,
+      "operator": "binary-swap",
+      "original": ">",
+      "replacement": ">=",
+      "key": "oracle-gaps/report.mjs#renderReport:binary-swap:const lines = [ `# Oracle check report` , `` , `Run ${ run . id } . Inputs : $ { run . inputs } . `,\n    ` `,\n    ` $ { results . length } mutants ( $ { results . filter ( ( r ) => r . authored ) . length } authored ) . ` +\n      ` $ { killed . length } killed by a law on a reproducible route , ` +\n      ` $ { crashed . length } crashed production , ` +\n      ` ** $ { gaps . length } gaps ** . ` +\n      (unowned.length > 0\n        ? ` $ { unowned . length } mutants are in functions no oracle owns ( warnings ) . `\n        : ` `) +\n      (guards.length > 0\n        ? ` $ { guards . length } mutants of state - probe code ( guards , helpers , and calls to them ) are left out ; reach agreement and the bundle check own them . `\n        : ` `),\n    ` `,\n  ]~2",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M189",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 326,
+      "operator": "if-true",
+      "original": "excluded.length > 0",
+      "replacement": "true",
+      "key": "oracle-gaps/report.mjs#renderReport:if-true:if ( excluded . length > 0 ) lines . push ( `Ordinary test files left out because they fail with no mutant active: ${ excluded . join ( `, ` ) } . `,\n      ` `,\n    )",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M191",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 326,
+      "operator": "binary-swap",
+      "original": ">",
+      "replacement": ">=",
+      "key": "oracle-gaps/report.mjs#renderReport:binary-swap:if ( excluded . length > 0 ) lines . push ( `Ordinary test files left out because they fail with no mutant active: ${ excluded . join ( `, ` ) } . `,\n      ` `,\n    )",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M206",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 364,
+      "operator": "if-false",
+      "original": "gaps.length === 0",
+      "replacement": "false",
+      "key": "oracle-gaps/report.mjs#renderReport:if-false:if ( gaps . length === 0 ) lines . push ( `None.` , `` )",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M208",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 364,
+      "operator": "delete-call",
+      "original": "lines.push(`None.`, ``)",
+      "replacement": ";",
+      "key": "oracle-gaps/report.mjs#renderReport:delete-call:lines . push ( `None.` , `` )",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M235",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 386,
+      "operator": "delete-call",
+      "original": "lines.push(``)",
+      "replacement": ";",
+      "key": "oracle-gaps/report.mjs#renderReport:delete-call:lines . push ( `` )",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M236",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 388,
+      "operator": "if-true",
+      "original": "unowned.length > 0",
+      "replacement": "true",
+      "key": "oracle-gaps/report.mjs#renderReport:if-true:if ( unowned . length > 0 ) { lines . push ( `## Unowned (warnings)` , `` , `No oracle's \\`owns\\` call tree contains these functions, so no test judges them.` , `` , ) for ( const [ group , rows ] of groupBy ( unowned , groupOf ) ) { lines . push ( `### ${ group } : $ { rows . length } $ { rows . length === 1 ? `mutant` : `mutants` } `,\n        ` `,\n        ...rows.map((r) => ` - Unowned : $ { codeSpan ( r . key ) } `),\n        ` `,\n      )\n    }\n  }",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M238",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 388,
+      "operator": "binary-swap",
+      "original": ">",
+      "replacement": ">=",
+      "key": "oracle-gaps/report.mjs#renderReport:binary-swap:if ( unowned . length > 0 ) { lines . push ( `## Unowned (warnings)` , `` , `No oracle's \\`owns\\` call tree contains these functions, so no test judges them.` , `` , ) for ( const [ group , rows ] of groupBy ( unowned , groupOf ) ) { lines . push ( `### ${ group } : $ { rows . length } $ { rows . length === 1 ? `mutant` : `mutants` } `,\n        ` `,\n        ...rows.map((r) => ` - Unowned : $ { codeSpan ( r . key ) } `),\n        ` `,\n      )\n    }\n  }",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M242",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "line": 397,
+      "operator": "binary-swap",
+      "original": "===",
+      "replacement": "!==",
+      "key": "oracle-gaps/report.mjs#renderReport:binary-swap:lines . push ( `### ${ group } : $ { rows . length } $ { rows . length === 1 ? `mutant` : `mutants` } `,\n        ` `,\n        ...rows.map((r) => ` - Unowned : $ { codeSpan ( r . key ) } `),\n        ` `,\n      )",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M279",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderStdout",
+      "line": 471,
+      "operator": "binary-swap",
+      "original": ">",
+      "replacement": ">=",
+      "key": "oracle-gaps/report.mjs#renderStdout:binary-swap:lines . push ( streamLine ( `function` , `${ group } $ { owners . length > 0 ? ` (owners: ${ owners . join ( `, ` ) } ) ` : ` `}` , ) , )",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M287",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderStdout",
+      "line": 483,
+      "operator": "if-true",
+      "original": "excluded.length > 0",
+      "replacement": "true",
+      "key": "oracle-gaps/report.mjs#renderStdout:if-true:if ( excluded . length > 0 ) lines . push ( streamLine ( `note` , `left out, failing with no mutant active: ${ excluded . join ( `, ` ) } `,\n      ),\n    )",
+      "outcome": "survived",
+      "class": "not-judged"
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M289",
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderStdout",
+      "line": 483,
+      "operator": "binary-swap",
+      "original": ">",
+      "replacement": ">=",
+      "key": "oracle-gaps/report.mjs#renderStdout:binary-swap:if ( excluded . length > 0 ) lines . push ( streamLine ( `note` , `left out, failing with no mutant active: ${ excluded . join ( `, ` ) } `,\n      ),\n    )",
+      "outcome": "survived",
+      "class": "not-judged"
+    }
+  ],
+  "unownedBySource": {
+    "oracle-gaps/check.mjs": 2158
+  },
+  "limits": [
+    "One mutation seed; scopes and oracles changed during gap fixing, so raw inventory totals are not a controlled improvement rate.",
+    "Opaque format/sampling alternatives and suspected private-falsy framework cases remain open.",
+    "Five synchronous loop timeouts are not kills.",
+    "No new agent comparison or Windows execution ran.",
+    "The continuation full scan explicitly uses its evidence-root tmp directory for TMPDIR/TMP/TEMP.",
+    "Newline-bearing baseline config cases run on POSIX only; the remaining report assertions are portable.",
+    "The private-return exception proposal was withdrawn; framework validity repair is tracked separately under the existing law."
+  ],
+  "generatedCount": 2787,
+  "authoredCount": 13,
+  "totalCount": 2800,
+  "baselineTestCount": 985,
+  "validation": [
+    {
+      "check": "build",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/build.log"
+    },
+    {
+      "check": "typecheck",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/typecheck.log"
+    },
+    {
+      "check": "lint",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/lint.log"
+    },
+    {
+      "check": "format",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/format.log"
+    },
+    {
+      "check": "diff",
+      "exit": 0,
+      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/diff.log"
+    },
+    {
+      "check": "verified-byte-identities",
+      "exit": 0,
+      "changed": []
+    }
+  ],
+  "newlyRejected": [
+    {
+      "id": "oracle-gaps/report.mjs:M199",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:const longest = Math . max ( 0 , ... section . lines . flatMap ( ( line ) => ( line . match ( / `+/g) ?? []).map((run) => run.length),\n    ),\n  )~4",
+      "outcome": "killed",
+      "laws": ["published evidence"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M202",
+      "key": "oracle-gaps/report.mjs#renderReport:arithmetic-swap:const fence = `\\`` . repeat ( Math . max ( 3 , longest + 1 ) )",
+      "outcome": "killed",
+      "laws": ["published evidence"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M205",
+      "key": "oracle-gaps/report.mjs#renderReport:if-true:if ( gaps . length === 0 ) lines . push ( `None.` , `` )",
+      "outcome": "killed",
+      "laws": ["published evidence"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M207",
+      "key": "oracle-gaps/report.mjs#renderReport:binary-swap:if ( gaps . length === 0 ) lines . push ( `None.` , `` )",
+      "outcome": "killed",
+      "laws": ["published evidence"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M239",
+      "key": "oracle-gaps/report.mjs#renderReport:delete-call:lines . push ( `## Unowned (warnings)` , `` , `No oracle's \\`owns\\` call tree contains these functions, so no test judges them.` , `` , )",
+      "outcome": "killed",
+      "laws": ["published evidence"]
+    }
+  ],
+  "previousVerification": {
+    "evidenceRoot": "/Users/kyle.mathews/oracle-research/2026-12-01-close-cli-gaps-nv_1dzsu",
+    "report": "/Users/kyle.mathews/oracle-research/2026-12-01-close-cli-gaps-nv_1dzsu/verified-inventory/summary.md",
+    "counts": {
+      "killed": 606,
+      "survived": 31,
+      "timeout": 5,
+      "unowned": 2158
+    },
+    "baselineTestCount": 976,
+    "sha256": {
+      ".github/workflows/pr.yml": "9de37da8b18668358abff9f9fbc7c1379c862967180348a326d4f3cfcbc7f662",
+      "README.md": "a17245653c2b6c64879e7d49f06ef63049ed9ddcf686bb6b194070502599433a",
+      "packages/oracles/oracle-gaps/args.mjs": "8bf1f8111d8a95a8a719cbd111a60f01aab111737270057dd5cfd11a6d9f5029",
+      "packages/oracles/oracle-gaps/check.mjs": "afd95d1438dab803b8c51a01afb966e6113370fd57da444e7b898cb6d82e41a8",
+      "packages/oracles/oracle-gaps/ending.mjs": "7fb952f2f5f1d9c052af991de3b5083d04afb917e5994d5101be66d661684d66",
+      "packages/oracles/oracle-gaps/gap-report-classify-oracle.property.test.mjs": "7da255fb887f6654490e1d8598f317d76bf5ae9b33ccefbcf8ac13b3ef1032b9",
+      "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "e355bef80a40a2cc7d73f0186a6f0a8ef4a9121c370cc68da336c08d04db5c5f",
+      "packages/oracles/oracle-gaps/gap-report-oracle.property.test.mjs": "2383528edd26056c3ed70a68bdf14ba21234a997ff8b7dd0995f70f6a9536b20",
+      "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": "f8b029a78fb85fb09874233edb9704ac0ece074302ada775a6c21a90d23fbabe",
+      "packages/oracles/oracle-gaps/report.mjs": "3d943c36a5c27bda72e8da1eaa44dbb9f6ccc063a75eaf56301c2e580d36cf43",
+      "packages/oracles/package.json": "4bcf27f22fb8a003c37ccfb9d5304e08efa02b486dc8d1fb10f6177ffa16e1cb",
+      "packages/oracles/skills/oracles-design/SKILL.md": "b27c3996f395f8ffd923f2e80a2adc488f5ac1b292dbdedefebbff9e231f369b",
+      "packages/oracles/skills/oracles-explore/SKILL.md": "543ff75635b441ce56d14b1675836427e2b35e4529e0dfce64214e65f1959b4c",
+      "packages/oracles/skills/oracles-setup/SKILL.md": "1d690b49b805fc750a47463f331dd8b44c0ceb8eacf89793cd540f5bd14f25c2",
+      "packages/oracles/oracle-gaps/gap-report-ending-oracle.property.test.mjs": "e7d4ce8e4d4a6060e88fb3d33e9f1c7052268226a1df45a99d7897ebf20732c3",
+      "packages/oracles/oracle-gaps/gap-report-evidence-oracle.property.test.mjs": "84878eb29b187e2fc6b8713c5ea17d5d25e2e3a258b5843449db1dd98edec61b",
+      "packages/oracles/oracle-gaps/gap-report-extra-work-oracle.property.test.mjs": "20d613cc5184d28b5b9d09bb325e225982db86af21b1dd3fd2e12be52d74415c",
+      "packages/oracles/oracle-gaps/gap-report-native-pool-oracle.property.test.mjs": "7bf8a395ef48a5845baf473d80b04b29754bcaa347373bf1498a2d14ad846fa0",
+      "packages/oracles/oracle-gaps/gap-report-only-selection-oracle.property.test.mjs": "8520b79aac68946b03a44efc43b7e0d64c182749b369799bd8dd103e8d68c554",
+      "packages/oracles/oracle-gaps/gap-report-options-oracle.property.test.mjs": "7783d87d807b8074a2d55eebbd2c471aae4b5896f2931b2a380e44879fcb0325",
+      "packages/oracles/oracle-gaps/gap-report-parser-errors-oracle.property.test.mjs": "5853950199bcbfcbc10ddc1733a52d70a4f47ab3bd308dbe5fd0f698583b43ad",
+      "packages/oracles/oracle-gaps/gap-report-selection-identity-oracle.property.test.mjs": "53c0397d6b4cefe33d8a38fcd8dd9a34f6d3c62dc460ce1860cc5484debda188",
+      "packages/oracles/oracle-gaps/gap-report-source-args-oracle.property.test.mjs": "1fdd5af750a9566ff6ea992dfe3f5397f50bf21630e83b3c337a5863949d711d",
+      "packages/oracles/vitest.argument-cli.config.mjs": "5d80b0fd8398cb161f3d43ab0dc02ceec95c2b58173176b133bfb6f773730c1e",
+      "packages/oracles/vitest.extra-work.config.mjs": "b067390afd2d3dc9e80807ccb1137e142d645691659541ffd09358524692b431",
+      "packages/oracles/vitest.gap-closure.config.mjs": "52d8dfd84fd71aeb8584e9fbf3082aa0ba480071f73ca87851bfa64cefcc516a",
+      "packages/oracles/vitest.only-selection.config.mjs": "0bca7dd44912170e35564944f5243bec095ae2121d52d1b73ed16bf83eefffb6",
+      "packages/oracles/vitest.source-args.config.mjs": "723178df60dfa461d64cbd38defae728649e7b0a4fe9fcebf9502d8ca47bf88d"
+    }
+  },
+  "supersededForFrameworkBy": "framework-return-validity.json"
+}
