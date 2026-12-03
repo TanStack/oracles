@@ -2246,23 +2246,25 @@ export default async (env) => {
     const mostCalls = new Map()
     const callBudgetFor = (file) =>
       Math.max(CALL_FLOOR, 100 * (mostCalls.get(file) ?? 0))
-    // A copy's wall-clock backstop reports a gap and never decides a kill, and no
-    // legal copy reaches it (M, 2026-11-23, "Backstops are fine, set high"). Its
-    // limit is the base, `--hang-limit` (args.mjs BACKSTOP_BASE_MS, 60 s), plus
-    // 300 times the file's unmutated seconds: the file's time at a scale of 100,
-    // the call budget over the most calls (C 2026-11-30, "The backstop's margin is
-    // 3x over the legal maximum"). The budget is 100 times the most calls, or
-    // CALL_FLOOR when that is larger. At 1,000 calls or more, a legal copy makes at
-    // most 100 times the file's calls, so it takes at most about 100 times the
-    // file's call time, which 300 times the file's time covers. Below 1,000 calls
-    // the floor lets a legal copy make up to 100,000 calls, more than 100 times the
-    // file's: a file under about 333 calls can have a legal copy past this
-    // backstop, which is cut as a gap, never a kill. That band is accepted under the
-    // maintainer's words for backstops ("set the timing high enough that if it does
-    // get hit it's a) rare and b) something is wrong"): such a copy does more than
-    // 300 times its file's work. Mutant copies have this one backstop. Vitest's
-    // per-test limit is separate and stays at its 65 s default (M 2026-11-30): a
-    // copy whose test passes it is cut by Vitest and is a gap, never a kill.
+    // A copy's wall-clock backstop reports a gap and never decides a kill (M
+    // 2026-11-23, "Backstops are fine, set high"). Its limit is the base,
+    // `--hang-limit` (args.mjs BACKSTOP_BASE_MS, 60 s), plus 300 times the file's
+    // unmutated seconds: the file's time at a scale of 100, the call budget over
+    // the most calls (C 2026-11-30, "The backstop's margin is 3x over the legal
+    // maximum"). The budget is 100 times the most calls, or CALL_FLOOR when that is
+    // larger. At 1,000 calls or more, a legal copy makes at most 100 times the
+    // file's calls, so it takes about 100 times the file's call time if its calls
+    // cost what they did unmutated, which 300 times the file's time covers. Below
+    // 1,000 calls the floor lets a legal copy make up to 100,000 calls, more than
+    // 100 times the file's: a file under about 333 calls can have a legal copy past
+    // this backstop. No finite limit avoids such a band, since the call budget
+    // counts calls and not the time between them, so the band is accepted (M
+    // 2026-12-02, "The backstop band is accepted"): a copy past the backstop is cut
+    // as a gap, never a kill. Scaling by the budget over the most calls, uncapped,
+    // gave a 0.1 s file with one call a 30,060 s backstop. Mutant copies have this
+    // one backstop. Vitest's per-test limit is separate and stays at its 65 s
+    // default (M 2026-11-30): a copy whose test passes it is cut by Vitest and is a
+    // gap, never a kill.
     const limitFor = (file) =>
       options.hangLimit + 3000 * (fileSeconds.get(file) ?? 10) * 100
     // A mutant's work budget (maintainer disposition G1, option A): the larger of

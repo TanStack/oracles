@@ -209,8 +209,8 @@ const SAMPLES_HELD = { test: 20, short: 2 }
 // test of it does about 110,000, past CALL_FLOOR: its copies' call budget is
 // a hundred times that (G6), and a copy that does a third more is inside it.
 const HEAVY_CALLS = 10_000
-// A wait long past any copy's horizon (the full limit and 3 s per second of
-// the file's time).
+// A wait long past any copy's horizon (the full limit plus 300 times the
+// file's time).
 const PAST_HORIZON_MS = 600_000
 // The calls that each copy of `w_slowpair` makes beyond its first: its test
 // calls the function this many more times where its output differs. A call
@@ -8136,6 +8136,8 @@ export {
   fixtureFiles,
   diffBaseOf,
   fixturePathOf,
+  readsClock,
+  waitsIn,
   written,
   writeFixture,
   applyEdit,

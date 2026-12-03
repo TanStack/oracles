@@ -36,8 +36,12 @@ used with other languages, and porting the full toolkit to them is a top priorit
 ## Time limits
 
 A mutant copy runs under a wall-clock backstop: `--hang-limit` (60 s by default)
-plus three times the most time a legal copy can take. That time comes from the
-file's unmutated run and its call budget. Vitest's per-test limit
+plus 300 times the file's unmutated time. A copy cut by the backstop is reported
+as a gap (`timeout`). The cut itself never kills, but a verdict that the copy
+recorded before the cut, on a reproducible route, still kills the mutant. The
+call budget counts calls, not the time between them, so in a file whose
+unmutated tests make fewer than about 333 calls, a copy that stays inside its
+call budget can still run past the backstop. Vitest's per-test limit
 (`--test-timeout`, 65 s by default) also applies to each copy's test. A copy
 whose test runs past it is cut and reported as a gap, never a kill. A heavy test
 should raise `--test-timeout`.
