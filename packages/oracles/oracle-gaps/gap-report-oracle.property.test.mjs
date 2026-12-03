@@ -4974,9 +4974,6 @@ async function driver(plan, observe) {
       cli.mutants.some((m) => m.authored && m.outcome === `blocked`)
     )
       states.add(`an authored mutant's failing-law spin cut blocks it`)
-    // A flaky test's later part spins past the call budget: its calls count
-    // toward the copy's budget (M, "An excluded test still runs"), so the cut
-    // by count is a gap, `indeterminate` (register C 2026-11-24).
     // A spinData copy whose own loop passes its call budget is cut in that
     // loop, before its spin and before the spinThrows timer, so the cut is
     // unclocked and kills (C 2026-11-29, "A cut is clocked only by what
@@ -5009,11 +5006,21 @@ async function driver(plan, observe) {
       states.add(
         `a spinThrows timer before a spinning copy's cut keeps the cut indeterminate`,
       )
+    // A flaky test's later part spins past the call budget: its calls count
+    // toward the copy's budget (M, "An excluded test still runs"), so the cut
+    // by count is a gap, `indeterminate` (register C 2026-11-24). Only a loop
+    // that stays under the budget in one part (19,999 calls, not the 30,000
+    // that pass it at once) with a later part (`then`) spins in that later
+    // part. No deterministic test loops, so the spin the run counts
+    // (`evidence.spin`) is the flaky test's. An indeterminate mutant from
+    // flaky-only reach, with no spin, does not enter it (#185). `indeterminate`
+    // is a survived mutant's class: no mutant's outcome is `indeterminate`.
     if (
-      plan.tests.some((t) => t.flaky && t.loops > 0 && t.then) &&
-      // `indeterminate` is a survived mutant's class, as the conditions above
-      // read it; no mutant's outcome is `indeterminate`, so a test of the
-      // outcome never held (#185).
+      plan.history.tests.some(
+        (t) => t.flaky && t.loops > 0 && t.loops < 30_000 && t.then,
+      ) &&
+      plan.history.tests.every((t) => t.flaky || !t.loops) &&
+      cli.evidence?.spin > 0 &&
       cli.mutants.some(
         (m) => m.source === SOURCE && m.class === `indeterminate`,
       )
@@ -16066,10 +16073,12 @@ oracleProperty({
       // "t0 > check 0" in file b runs a 19,999-call loop and its wait in each
       // of two parts, so the copy of mutant f0:34 is cut by count (spin) in
       // the second part, `indeterminate`, and the kill test after it never
-      // runs. Its fields are the drawn ones, so it is a constant rather than
-      // a builder (register C 2026-11-24). The fields the grammar gained after
-      // its capture are pinned neutral. Its constructed form was removed in
-      // 2e739873 because a copy of it could not be taken back (#185).
+      // runs. It is the filed history, replayed as it is (register M
+      // 2026-11-16, "Replay by history"), so it is a constant rather than a
+      // builder, and its bases are all this one history. The fields the
+      // grammar gained after its capture are pinned neutral. Its constructed
+      // form was removed in 2e739873 because a copy of it could not be taken
+      // back (#185).
       {
         name: `a flaky test's later part spins past the call budget`,
         enters: [`a flaky test's later part spins past the call budget`],
