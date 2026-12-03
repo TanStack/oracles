@@ -1,4 +1,3 @@
-import { appendFileSync as __appendFileSync } from 'node:fs'
 /**
  * # What does the gap report owe the oracle author?
  *
@@ -3282,10 +3281,6 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // it (model: restartJudged): a refused check's daemon pid depends on when
     // the previous daemon exits, and a held check's on the CLI's fallback, so
     // recording either would make the trace nondeterministic (law 9; S-3(a)).
-    __appendFileSync(
-      '/tmp/gap-pr/bv-trace.log',
-      `CHECK step=${step} prev=${previousStep} fault=${plan.fault} checkPid=${daemon.checkPid} reported=${daemon.reported} held=${daemon.held} refusal=${daemon.refusal !== undefined} exit=${daemon.exit} prevPid=${lastDaemon?.pid} notes=${JSON.stringify(daemon.stream?.notes?.slice(0, 2)?.map((n) => String(n).slice(0, 70)))} inputOpen=${state.inputOpen} steps=${plan.steps?.join(',')}\n`,
-    )
     const judged =
       restart !== undefined &&
       restartJudged(
