@@ -51,3 +51,18 @@ and are not gap-closure evidence.
 This repair does not complete the separate CI-007 static-owned verification
 attempt or the independent final-head review. Linux and Windows CI must verify
 the new registration boundaries on the pushed head.
+
+## Main integration
+
+After the repair was pushed, PR CI could not start because main advanced to
+`7ad4013eb84b989c23eb51c9739c5e0f05c6a087` (PR #326). The only merge
+conflict contains the report oracle's law metadata. The resolution retains
+this branch's approved malformed-argument statement and authority, and main's
+updated limits. The executable oracle and fixture changes merge automatically.
+
+The merged oracle pair passes lint and formatting. Both shard partition
+checks pass. The saved `outsideSource` and `setupThrows` replays also pass
+through the gap checker with their original seed, property, unit and path.
+Their sampled formatter mutation is unowned, so these two runs establish
+baseline compatibility only. The verification record includes the merged
+source hashes and replay results.

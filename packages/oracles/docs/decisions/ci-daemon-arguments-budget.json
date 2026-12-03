@@ -359,5 +359,76 @@
     "ORC-014": "Real Node/CLI receiving witness retained; Windows CI pending.",
     "ORC-015": "Every registration requires its own option and transport states; all four reach tests pass.",
     "ORC-016": "Only oracleProperty registers tests; oracle lint passes."
+  },
+  "mainIntegration": {
+    "mainCommit": "7ad4013eb84b989c23eb51c9739c5e0f05c6a087",
+    "repairCommit": "3db40d8299fd99de6b90150f5f2d42cee8094704",
+    "conflict": "Only the statement, authority and limits lines of oracle-gaps.report law metadata conflict. The resolution retains this branch statement/authority and main limits.",
+    "resolutionProof": "The resolved file equals git merge-tree output with that metadata selection; no executable merge conflict.",
+    "sourceSha256": {
+      "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "c9b47b42b47e92df5919ac1efac19241985ef937264cf9a050399ca9e5547bf5",
+      "packages/oracles/oracle-gaps/gap-report-oracle.property.test.mjs": "ae8c01a727b71ab2d40758a764c731a8bb51b346245ed066e6949107953c2d72"
+    },
+    "checks": {
+      "oracleAndModelLint": "pass",
+      "changedShardScriptLint": "pass",
+      "formatting": "pass",
+      "prShardPartition": "7 partitions split their tests exactly",
+      "e2eShardPartition": "5 shards partition the e2e tests"
+    },
+    "replays": {
+      "outsideSource": {
+        "seed": 20261105,
+        "path": "0:0:0:0:0:0:0",
+        "property": "oracle-gaps.report",
+        "unit": "random seed: a declaration fault: outsideSource",
+        "baseline": [
+          {
+            "file": "oracle-gaps/gap-report-oracle.property.test.mjs",
+            "ordinary": false,
+            "replays": false,
+            "passed": 1,
+            "failed": 0,
+            "skipped": 564
+          },
+          {
+            "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+            "ordinary": false,
+            "replays": true,
+            "passed": 0,
+            "failed": 0,
+            "skipped": 215
+          }
+        ],
+        "mutantOutcome": "unowned",
+        "interpretation": "Baseline compatibility only; the sampled formatter mutant is unowned."
+      },
+      "setupThrows": {
+        "seed": 20261105,
+        "path": "0:1:0:1",
+        "property": "oracle-gaps.report",
+        "unit": "random seed: a declaration fault: setupThrows",
+        "baseline": [
+          {
+            "file": "oracle-gaps/gap-report-oracle.property.test.mjs",
+            "ordinary": false,
+            "replays": false,
+            "passed": 1,
+            "failed": 0,
+            "skipped": 564
+          },
+          {
+            "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+            "ordinary": false,
+            "replays": true,
+            "passed": 0,
+            "failed": 0,
+            "skipped": 215
+          }
+        ],
+        "mutantOutcome": "unowned",
+        "interpretation": "Baseline compatibility only; the sampled formatter mutant is unowned."
+      }
+    }
   }
 }
