@@ -36,7 +36,7 @@ jobs:
         uses: changesets/action@e0145edc7d9d8679003495b11f87bd8ef63c0cba # v1.5.3
         with:
           version: pnpm run changeset:version
-          branch: changeset-release/main
+          branch: main
           commit: 'ci: Version Packages'
           title: 'ci: Version Packages'
         env:
