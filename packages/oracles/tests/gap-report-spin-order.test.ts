@@ -324,7 +324,7 @@ describe(`gap oracle spin order`, () => {
 
   test(`a spin behind a hang is never reached, so it is not checked`, () => {
     // A `pulse` hang shares the spin's condition, so a copy that would spin
-    // hangs first (seen in generated histories at 3,000 runs). Its repeating
+    // hangs first. Its repeating
     // timer is then no event before a spin.
     const source = [
       `describe('t0', () => {`,

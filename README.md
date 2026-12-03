@@ -56,9 +56,10 @@ agent.
   other gap: the mutant is a `timeout`, with `(cause: backstop)` on
   its gap line and `detail` in `results.json`, and no later copy of an operator
   mutant runs (an authored mutant runs the copy of every owner). These gap
-  cuts never kill, but a verdict that a copy recorded before the cut still kills the
-  mutant, and a kill in an earlier owner still decides. `--first-limit` and `--mutant-limit` are retired:
-  they are checked and noted, and change nothing.
+  cuts never kill, but a verdict that a copy recorded before the cut, on a
+  reproducible route, still kills the mutant, and a kill in an earlier owner
+  still decides. `--first-limit` and `--mutant-limit` are retired: they are
+  checked and noted, and change nothing.
 
   The report, on stdout and in `summary.md`, leads with the baseline: each
   test file's result with its test counts (ordinary files too), and for a
