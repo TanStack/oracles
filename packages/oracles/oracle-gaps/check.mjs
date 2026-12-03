@@ -3540,11 +3540,25 @@ export default async (env) => {
    * daemon then serves no more checks, since a plugin or a module may keep
    * what it read (daemon.mjs).
    */
-  const inputsChanged = () =>
-    [...warmReads, ...hookReads, ...written].some(
-      ([key, hash]) => !key.startsWith(`env:`) && inputHash(key) !== hash,
-    )
-  return { check, close, inputsChanged }
+  // The keys whose text changed since the session read or wrote them (the
+  // restart reason names them, daemon.mjs `restartReason`).
+  // The session's input state now: how many tracked inputs it compares, which
+  // changed (their keys), and each gate input's stored and current hash (a key
+  // that names a gate, for the daemon's log).
+  const inputState = () => {
+    const changed = []
+    const gates = []
+    let compared = 0
+    for (const [key, hash] of [...warmReads, ...hookReads, ...written]) {
+      if (key.startsWith(`env:`)) continue
+      compared += 1
+      const now = inputHash(key)
+      if (now !== hash) changed.push(key)
+      if (key.includes(`gate`)) gates.push({ key, stored: hash, now })
+    }
+    return { compared, changed, gates }
+  }
+  return { check, close, inputState }
 }
 
 /**

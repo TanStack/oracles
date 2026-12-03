@@ -32,6 +32,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
+  appendFileSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -176,9 +177,14 @@ function send(pkg, message, bounded = false) {
     socket.on(`connect`, () => socket.write(`${JSON.stringify(message)}\n`))
     if (bounded) {
       socket.setTimeout(WAIT_MS)
-      socket.on(`timeout`, () =>
-        mark === undefined ? done({ silent: true }) : writeMark(mark, ``),
-      )
+      socket.on(`timeout`, () => {
+        if (mark !== undefined) return writeMark(mark, ``)
+        logNote(
+          pkg,
+          `the CLI gave up waiting: ${WAIT_MS} ms with no beat or reply from the daemon; this check runs cold`,
+        )
+        done({ silent: true })
+      })
     }
     socket.on(`data`, (chunk) => {
       reply += chunk
@@ -416,6 +422,40 @@ async function takeLock(lock, socket) {
 // An environment as one value: its names and values, in name order.
 const envKey = (env) => JSON.stringify(Object.entries(env ?? {}).sort())
 
+// A line of daemon.log (the daemon's and the CLI's own notes, never a stream):
+// each names its time, so a stretch can be measured from the log.
+export const logNote = (pkg, text) => {
+  try {
+    appendFileSync(
+      join(stateDirOf(pkg), `daemon.log`),
+      `${new Date().toISOString()} oracle-gaps: pid ${process.pid}: ${text}\n`,
+    )
+  } catch {
+    // A note that cannot be written loses nothing a check reports.
+  }
+}
+
+// Why a request restarts this daemon, in the order the request handler has
+// always tested it (the first reason only), or undefined when none holds. An
+// input's changed keys are named, since a restart reason is a diagnosis.
+// It returns { why, inputs }: `inputs` is the session's input state (check.mjs
+// inputState) when the tracked inputs were compared, else undefined.
+function restartReason(message, code, ownEnv, session, codeIdentity) {
+  if (codeIdentity() !== code) return { why: `the code of this copy changed` }
+  if (message.code !== code) return { why: `the request is of other code` }
+  if (envKey(message.env) !== ownEnv)
+    return { why: `the request's environment differs from the daemon's` }
+  const inputs = session.inputState()
+  if (inputs.changed.length > 0) {
+    const shown = inputs.changed.slice(0, 8).join(`, `)
+    return {
+      why: `a tracked input changed: ${shown}${inputs.changed.length > 8 ? ` and ${inputs.changed.length - 8} more` : ``}`,
+      inputs,
+    }
+  }
+  return { why: undefined, inputs }
+}
+
 async function serve(pkg) {
   // The environment this daemon runs its checks under, which the CLI that
   // started it gave it, taken before the session sets anything in it.
@@ -506,7 +546,10 @@ async function serve(pkg) {
       if (!request.includes(`\n`)) return
       const message = JSON.parse(request)
       // A closing daemon serves nothing more; the caller waits for the next.
-      if (closing) return reply(connection, { closing: true })
+      if (closing) {
+        logNote(pkg, `declined a request: the daemon is closing`)
+        return reply(connection, { closing: true })
+      }
       if (message.stop) {
         closing = true
         queue = queue.then(() => shutdown(connection))
@@ -514,17 +557,23 @@ async function serve(pkg) {
       }
       waiting.add(connection)
       overlap?.accepted()
+      const arrived = Date.now()
       queue = queue.then(async () => {
         clearTimeout(idle)
         // A request queued before the session failed hears why.
-        if (failure)
+        if (failure) {
+          logNote(pkg, `declined a request: the session failed to open`)
           return reply(connection, {
             code,
             stdout: ``,
             stderr: ``,
             failed: sent(failure),
           })
-        if (closing) return reply(connection, { closing: true })
+        }
+        if (closing) {
+          logNote(pkg, `declined a request: the daemon is closing`)
+          return reply(connection, { closing: true })
+        }
         // A daemon whose code changed, or that a CLI of other code asks (a
         // second install), declines this check and closes after the
         // requests already queued, each of which hears `closing`; the CLI
@@ -534,18 +583,28 @@ async function serve(pkg) {
         // daemon input (maintainer decision, 2026-11-16), and a module or a
         // plugin may keep what it read, so the CLI starts a daemon in its own
         // environment, which reads them again.
-        if (
-          codeIdentity() !== code ||
-          message.code !== code ||
-          envKey(message.env) !== ownEnv ||
-          session.inputsChanged()
-        ) {
+        const decided = restartReason(
+          message,
+          code,
+          ownEnv,
+          session,
+          codeIdentity,
+        )
+        if (decided.why !== undefined) {
+          logNote(pkg, `replaced by a new daemon: ${decided.why}`)
           closing = true
           queue = queue.then(() => shutdown(connection, { restart: true }))
           return
         }
+        // The decision that kept this daemon, with what it compared: the tracked
+        // inputs' count and any gate input's stored and current hash.
+        logNote(
+          pkg,
+          `kept for a check: compared ${decided.inputs.compared} tracked inputs, none changed; gates ${JSON.stringify(decided.inputs.gates)}`,
+        )
         // The test-only hold before a check runs (`pauseAt`).
         await pauseAt(`daemon-check`)
+        const checkStarted = Date.now()
         const stderr = []
         let stdout = ``
         let failed
@@ -586,6 +645,10 @@ async function serve(pkg) {
         } catch (error) {
           failed = sent(error)
         }
+        logNote(
+          pkg,
+          `served a check${failed === undefined ? `` : ` that failed`}: ${checkStarted - arrived} ms queued (the session's open included), ${Date.now() - checkStarted} ms checking`,
+        )
         await reply(connection, {
           code,
           stdout,
