@@ -1,5 +1,5 @@
 ---
-'@tanstack/oracles': minor
+'@tanstack/oracles': patch
 ---
 
 `oracleProperty` infers a history from a literal with `const`, so a zero-argument `constructed[].build` that returns a literal compiles, and an annotated `model` without `resolve` keeps its annotated type, as on main. `constructed[].build` may return the read-only view of a history, `ReadonlyHistory`, which is a new public type export.
