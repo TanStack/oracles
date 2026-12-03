@@ -7055,10 +7055,21 @@ const ENDS_DAEMON_AFTER = new Set([
  * the CLI started a fresh daemon or ran cold; a start past the bound is one
  * such check). A start is no end: the daemon it makes serves the next check.
  */
+// The steps that remove the daemon's lock with the state directory
+// (cleanState). The daemon's lock watch runs every 2 s, so the daemon that
+// served the check before the removal, or the one after it, may leave at its
+// next watch tick and be replaced by a new daemon at the following check. The
+// protocol does this (daemon.mjs `watch`: "the lock names another daemon"),
+// and the law says the state goes while the daemon may still run; so neither
+// the step's own check nor the check after it is judged. Not judged means no
+// pid is recorded for them (the restart observation, law 9).
+export const LOCK_LOST_AT = new Set([`cleanState`])
 export const restartJudged = (step, previousStep, check, previous) =>
   previous !== undefined &&
   previous.pid !== undefined &&
   !RESTART_NOT_JUDGED.has(step) &&
+  !LOCK_LOST_AT.has(step) &&
+  !LOCK_LOST_AT.has(previousStep) &&
   step !== `midrun` &&
   !ENDS_DAEMON_AFTER.has(previousStep) &&
   check.reported &&

@@ -313,6 +313,16 @@
  *    accepted 2026-12-02 (coordinator): a mid-run edit restarts the daemon of
  *    the check it overlaps, so that check and the one after it are not judged
  *    against the rule; the mid-run family judges the edit instead.
+ *    The cleanState step removes the state directory, daemon.lock included. The
+ *    daemon's lock watch runs every 2 s, so the daemon that served the check
+ *    before the removal may leave at its next watch tick and be replaced at the
+ *    following check (daemon.mjs `watch`). The protocol does this, and the law
+ *    says the daemon's state goes while the daemon may still run. So neither the
+ *    cleanState check nor the check after it is judged (model LOCK_LOST_AT,
+ *    accepted by the coordinator, 2026-12-03). Limit: a watch tick after two or
+ *    more checks would still be a replacement the law does not judge; the
+ *    exemption is bounded by the durations of the checks between the removal
+ *    and the next tick.
  * 10. **The runner runs the package as Vitest does.** From any install path
  *    (one with a space and `#` included), for any spelling of `--source`
  *    (`./`, a redundant segment, an absolute path through a symbolic link
@@ -751,6 +761,7 @@ import {
   outsideOf,
   PLUGIN_INPUT_READS,
   RESTART_NOT_JUDGED,
+  LOCK_LOST_AT,
   restartJudged,
   restartOwed,
 } from './gap-report-model-oracle.mjs'

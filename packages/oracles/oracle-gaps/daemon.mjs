@@ -386,14 +386,27 @@ const listening = (socket) =>
  * Takes the package's lock, or returns false when a live daemon holds it.
  */
 async function takeLock(lock, socket) {
+  // Test-visible lock transitions (daemon.log): who holds the lock, never its token.
+  const note = (text) => {
+    try {
+      appendFileSync(
+        join(dirname(lock), `daemon.log`),
+        `${new Date().toISOString()} oracle-gaps: pid ${process.pid}: lock ${text}\n`,
+      )
+    } catch {}
+  }
+  const holderOf = (text) =>
+    text === undefined ? `absent` : `held by pid ${text.split(':')[0]}`
   for (;;) {
     try {
       writeFileSync(lock, token, { flag: `wx` })
+      note(`taken`)
       return true
     } catch (error) {
       if (error.code !== `EEXIST`) throw error
     }
     const seen = readText(lock)
+    note(`found ${holderOf(seen)}`)
     for (let waited = 0; waited < GRACE_MS; waited += 100) {
       if (await listening(socket)) return false
       await sleep(100)
@@ -408,6 +421,7 @@ async function takeLock(lock, socket) {
     } catch {
       continue
     }
+    note(`moved the stale lock ${holderOf(readText(claim))}`)
     if (readText(claim) !== seen)
       try {
         linkSync(claim, lock)
@@ -464,6 +478,8 @@ async function serve(pkg) {
   const lock = join(stateDirOf(pkg), `daemon.lock`)
   const socket = socketOf(pkg)
   if (!(await takeLock(lock, socket))) process.exit(0)
+  // Test-visible (daemon.log): the process's exit, after any shutdown line.
+  process.on(`exit`, (code) => logNote(pkg, `process exit ${code}`))
   // A dead daemon's socket; this daemon holds the lock.
   removeSocket(socket)
   let closing = false
@@ -492,13 +508,13 @@ async function serve(pkg) {
   })
   // Stops serving: the requests already queued run first, each hearing
   // `closing`, then the daemon shuts down.
-  const close = () => {
+  const close = (why = `closed`) => {
     closing = true
-    queue = queue.then(() => shutdown())
+    queue = queue.then(() => shutdown(undefined, { exitCode: 0 }, why))
   }
   const closeAfter = (ms) => {
     clearTimeout(idle)
-    idle = setTimeout(close, ms)
+    idle = setTimeout(() => close(`idle for ${ms} ms`), ms)
   }
   // Resolves once the reply has left this process, so a daemon that exits
   // next cannot cut it short; a reply longer than the socket's buffer is
@@ -552,7 +568,9 @@ async function serve(pkg) {
       }
       if (message.stop) {
         closing = true
-        queue = queue.then(() => shutdown(connection))
+        queue = queue.then(() =>
+          shutdown(connection, undefined, `stopped by a request`),
+        )
         return
       }
       waiting.add(connection)
@@ -593,7 +611,9 @@ async function serve(pkg) {
         if (decided.why !== undefined) {
           logNote(pkg, `replaced by a new daemon: ${decided.why}`)
           closing = true
-          queue = queue.then(() => shutdown(connection, { restart: true }))
+          queue = queue.then(() =>
+            shutdown(connection, { restart: true }, `replaced`),
+          )
           return
         }
         // The decision that kept this daemon, with what it compared: the tracked
@@ -669,9 +689,10 @@ async function serve(pkg) {
   // it unlinks the socket path, and a daemon that lost its lock may find the
   // path taken by the successor that holds the lock now, whose socket it
   // would remove.
-  async function shutdown(connection, value = { exitCode: 0 }) {
+  async function shutdown(connection, value = { exitCode: 0 }, why = `closed`) {
     closing = true
     clearInterval(watch)
+    logNote(pkg, `shutting down: ${why}`)
     await session?.close()
     // A store that cannot write its last check (a full disk) is no reason to
     // keep the lock: the next daemon starts cold.
@@ -708,15 +729,27 @@ async function serve(pkg) {
     // one rather than hearing this error again.
     failure = error
     writeFileSync(errorFileOf(pkg), JSON.stringify(sent(error)))
+    logNote(pkg, `the session failed to open: ${error?.message ?? error}`)
     opened()
-    close()
+    close(`the session failed to open`)
     return
   }
   rmSync(errorFileOf(pkg), { force: true })
   opened()
   // A daemon whose lock another daemon took serves no more.
   watch = setInterval(() => {
-    if (!closing && readText(lock) !== token) close()
+    if (closing) return
+    let now
+    let errno
+    try {
+      now = readFileSync(lock, `utf8`)
+    } catch (error) {
+      errno = error.code
+    }
+    if (now !== token)
+      close(
+        `the lock names another daemon (${now === undefined ? `read error ${errno}` : `held by pid ${now.split(`:`)[0]}`})`,
+      )
   }, 2000)
   closeAfter(idleMs)
 }
