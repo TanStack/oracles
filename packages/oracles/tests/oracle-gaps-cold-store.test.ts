@@ -98,7 +98,8 @@ afterAll(() => {
     rmSync(dir, { recursive: true, force: true })
 })
 
-describe(`cold runs through the CLI`, () => {
+// Each test runs the CLI one to three times, past Vitest's 5 s default on a CI runner.
+describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
   test(`a second unchanged cold run reuses every unit the first computed, and its stderr holds no Node line of its own (CI Node loads node:sqlite)`, () => {
     const pkg = fixturePackage()
     const first = runCliSync(pkg, [])
@@ -195,7 +196,8 @@ describe(`a check whose store fails its flush`, () => {
   })
 })
 
-describe(`a corrupt store under a cold run`, () => {
+// Each test runs the CLI one to three times, past Vitest's 5 s default on a CI runner.
+describe(`a corrupt store under a cold run`, { timeout: 60_000 }, () => {
   test(`with no daemon, the cold run starts the store again, and the next run reuses`, () => {
     const pkg = fixturePackage()
     const state = stateDirOf(pkg)
@@ -306,43 +308,48 @@ describe(`a corrupt store reset that races a daemon`, () => {
   })
 })
 
-describe(`cold runs through the CLI, with their keys and environment`, () => {
-  test(`a run under another --env-prefix with the same seed reuses no unit (R7)`, () => {
-    const pkg = fixturePackage()
-    const first = runCliSync(pkg, [`--env-prefix`, `ORACLE`, `--seed`, `7`])
-    expect(first.evidence?.computed).toBeGreaterThan(0)
-    const other = runCliSync(pkg, [`--env-prefix`, `FOO`, `--seed`, `7`])
-    expect(other.evidence?.reused).toBe(0)
-  })
+// Each test runs the CLI one to three times, past Vitest's 5 s default on a CI runner.
+describe(
+  `cold runs through the CLI, with their keys and environment`,
+  { timeout: 60_000 },
+  () => {
+    test(`a run under another --env-prefix with the same seed reuses no unit (R7)`, () => {
+      const pkg = fixturePackage()
+      const first = runCliSync(pkg, [`--env-prefix`, `ORACLE`, `--seed`, `7`])
+      expect(first.evidence?.computed).toBeGreaterThan(0)
+      const other = runCliSync(pkg, [`--env-prefix`, `FOO`, `--seed`, `7`])
+      expect(other.evidence?.reused).toBe(0)
+    })
 
-  test(`a cold run's environment is the e2e driver's: a test-only abort set in this process does not reach it (S7)`, () => {
-    const before = process.env.ORACLE_GAPS_TEST_ABORT_AT
-    process.env.ORACLE_GAPS_TEST_ABORT_AT = `check`
-    const pkg = fixturePackage()
-    try {
-      const run = runCliSync(pkg, [])
-      expect(run.exitCode, run.stderr).toBe(0)
-    } finally {
-      if (before === undefined) delete process.env.ORACLE_GAPS_TEST_ABORT_AT
-      else process.env.ORACLE_GAPS_TEST_ABORT_AT = before
-    }
-  })
+    test(`a cold run's environment is the e2e driver's: a test-only abort set in this process does not reach it (S7)`, () => {
+      const before = process.env.ORACLE_GAPS_TEST_ABORT_AT
+      process.env.ORACLE_GAPS_TEST_ABORT_AT = `check`
+      const pkg = fixturePackage()
+      try {
+        const run = runCliSync(pkg, [])
+        expect(run.exitCode, run.stderr).toBe(0)
+      } finally {
+        if (before === undefined) delete process.env.ORACLE_GAPS_TEST_ABORT_AT
+        else process.env.ORACLE_GAPS_TEST_ABORT_AT = before
+      }
+    })
 
-  test(`without node:sqlite, a cold run runs without reuse and says nothing about the store (D-A)`, () => {
-    // The flag is refused on the Nodes that lack it (20, 22.0 to 22.12).
-    if (!process.allowedNodeEnvironmentFlags.has(`--no-experimental-sqlite`))
-      return
-    const pkg = fixturePackage()
-    const env = { NODE_OPTIONS: `--no-experimental-sqlite` }
-    const first = runCliSync(pkg, [], env)
-    expect(first.exitCode, first.stderr).toBe(0)
-    expect(first.stderr).not.toMatch(/evidence store/)
-    const second = runCliSync(pkg, [], env)
-    expect(second.exitCode, second.stderr).toBe(0)
-    expect(second.stderr).not.toMatch(/evidence store/)
-    expect(second.evidence?.reused).toBe(0)
-  })
-})
+    test(`without node:sqlite, a cold run runs without reuse and says nothing about the store (D-A)`, () => {
+      // The flag is refused on the Nodes that lack it (20, 22.0 to 22.12).
+      if (!process.allowedNodeEnvironmentFlags.has(`--no-experimental-sqlite`))
+        return
+      const pkg = fixturePackage()
+      const env = { NODE_OPTIONS: `--no-experimental-sqlite` }
+      const first = runCliSync(pkg, [], env)
+      expect(first.exitCode, first.stderr).toBe(0)
+      expect(first.stderr).not.toMatch(/evidence store/)
+      const second = runCliSync(pkg, [], env)
+      expect(second.exitCode, second.stderr).toBe(0)
+      expect(second.stderr).not.toMatch(/evidence store/)
+      expect(second.evidence?.reused).toBe(0)
+    })
+  },
+)
 
 async function waitFor(ready: () => boolean) {
   for (let waited = 0; !ready(); waited += 50) {
