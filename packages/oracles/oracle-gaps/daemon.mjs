@@ -353,6 +353,29 @@ export const lockHeld = (pkg) => {
   return Number.isInteger(pid) && pid > 0 && alive(pid)
 }
 
+/**
+ * Takes the package's lock for a cold run's reset of a corrupt store (D-B,
+ * 2026-12-04): the lock a daemon takes to start, so no daemon can start while
+ * the store is removed. Returns the grant: `held` tells whether the lock is
+ * still this run's (a daemon may take a lock whose holder did not listen within
+ * its grace), and `release` gives it back. Returns undefined when a live daemon
+ * holds the lock, so the run runs without reuse.
+ */
+export async function takeResetLock(pkg) {
+  // A live process that holds the lock is a daemon, listening or not (a daemon
+  // that lost its socket still runs, `stopDaemon`), so it is never taken over.
+  if (lockHeld(pkg)) return undefined
+  mkdirSync(stateDirOf(pkg), { recursive: true })
+  const lock = join(stateDirOf(pkg), `daemon.lock`)
+  if (!(await takeLock(lock, socketOf(pkg)))) return undefined
+  return {
+    held: () => readText(lock) === token,
+    release: () => {
+      if (readText(lock) === token) rmSync(lock, { force: true })
+    },
+  }
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // How long a CLI waits for a daemon to start or to finish closing, and for a
 // daemon that holds its check to send anything. The oracle shortens it

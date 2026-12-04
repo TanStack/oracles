@@ -71,19 +71,33 @@ const withVersion = (row, variant) =>
  * reports. A cold run without --no-store uses `coldStore`.
  */
 export function memoryStore() {
-  return { get: () => undefined, put: () => {} }
+  return {
+    get: () => undefined,
+    put: () => {},
+    flush: async () => {},
+    close: async () => {},
+  }
 }
 
 // SQLite, built into Node since 22.13 and 23.4 (`node:sqlite`), loaded only
 // by the process that opens a store: a Node that still calls the module
-// experimental prints a warning on stderr when it loads, and a cold run,
-// which opens no store, must write nothing on stderr but its own lines (the
-// stream law). On a Node without it, the daemon keeps its units in files
-// instead (`fileStore`).
+// experimental prints a warning on stderr when it loads, and a run must write
+// nothing on stderr but its own lines (the stream law), so the load is
+// filtered (`quietly`). On a Node without it, a cold run runs without reuse
+// and the daemon keeps its units in files instead (`fileStore`).
 let sqliteModule
 // The one warning Node 24.8 prints when `node:sqlite` loads (the CI pin). It is
 // filtered for the load only; any other warning passes (decision D4, 2026-12-04).
 const SQLITE_WARNING = /SQLite is an experimental feature/
+// Whether a warning is that one: its type is ExperimentalWarning and its text
+// is SQLite's, given as a string with a type (`emitWarning(text, type)`) or as
+// an object whose name is its type. Its text alone is not enough.
+const isSqliteWarning = (warning, rest) => {
+  const text = typeof warning === `string` ? warning : warning?.message
+  const type = typeof warning === `string` ? rest[0] : warning?.name
+  const kind = typeof type === `object` && type !== null ? type.type : type
+  return kind === `ExperimentalWarning` && SQLITE_WARNING.test(String(text))
+}
 /**
  * Runs `load` with the SQLite experimental warning filtered out, and every
  * other warning passed on; `emitWarning` is restored after it, on success or
@@ -92,8 +106,7 @@ const SQLITE_WARNING = /SQLite is an experimental feature/
 export function quietly(load) {
   const emit = process.emitWarning
   process.emitWarning = function (warning, ...rest) {
-    const text = typeof warning === `string` ? warning : warning?.message
-    if (SQLITE_WARNING.test(String(text))) return
+    if (isSqliteWarning(warning, rest)) return
     return emit.call(this, warning, ...rest)
   }
   try {
@@ -135,9 +148,14 @@ function cachedStore({ load, save, release = () => {} }) {
   const rows = new Map()
   const dirty = new Set()
   const used = new Set()
+  // A miss is not kept: the backend may gain the unit after it was looked for
+  // (a cold run's write reaches a daemon's next lookup, R3).
   const read = (id) => {
-    if (!rows.has(id)) rows.set(id, load(id))
-    const row = rows.get(id)
+    let row = rows.get(id)
+    if (row === undefined) {
+      row = load(id)
+      if (row !== undefined) rows.set(id, row)
+    }
     if (row) used.add(id)
     return row
   }
@@ -206,11 +224,11 @@ function statementsOf(db) {
   }
 }
 
-// Test-only (ORACLE_GAPS_TEST_PAUSE_RESET, a directory): a cold run that is
-// about to reset a corrupt store writes `paused` in the directory, then holds
-// until `go` exists, so a test can start a daemon in the window (issue of
-// 2026-12-04, D-B). It fails loudly after 60 s, so a test that never releases
-// it does not hang. Unset in normal use.
+// Test-only (ORACLE_GAPS_TEST_PAUSE_RESET, a directory): a cold run that holds
+// the reset grant for a corrupt store writes `paused` in the directory, then
+// holds until `go` exists, so a test can start a daemon in the window (D-B,
+// 2026-12-04). It fails loudly after 60 s, so a test that never releases it
+// does not hang. Unset in normal use.
 function pauseForTest() {
   const gate = process.env.ORACLE_GAPS_TEST_PAUSE_RESET
   if (gate === undefined) return
@@ -224,29 +242,89 @@ function pauseForTest() {
 }
 
 /**
+ * Removes a store's database file, with its journal files, and opens a new
+ * one. It runs only under a grant that still holds: the lock a cold run took
+ * before the reset (`takeResetLock`, daemon.mjs), re-checked here after any
+ * wait, so no daemon can start in between (D-B, 2026-12-04). A daemon holds
+ * the lock for its whole life, so its reset is always granted.
+ */
+function resetStore(file, grant) {
+  if (!grant.held())
+    throw new Error(`a live daemon took the store, so it is not reset`)
+  for (const suffix of [``, `-wal`, `-shm`])
+    rmSync(`${file}${suffix}`, { force: true })
+  return openStore(file)
+}
+
+// A daemon's grant: it holds the package's lock while it lives.
+const DAEMON_GRANT = { held: () => true, release: () => {} }
+
+/**
+ * Opens a daemon's store. A file that is no database is started again, as a
+ * daemon has always started a corrupt store over.
+ */
+function openDaemonStore(file) {
+  try {
+    return openStore(file)
+  } catch (error) {
+    if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
+    return resetStore(file, DAEMON_GRANT)
+  }
+}
+
+/**
+ * Runs one flush in one transaction: `body` writes, then COMMIT. A failed
+ * body is rolled back and its error thrown. The pages the write freed go back
+ * to the file system after the commit, best effort: a vacuum that fails then
+ * does not un-write the flush, which is already on disk (R10.2).
+ */
+function transact(db, body) {
+  db.exec(`BEGIN`)
+  try {
+    body()
+    db.exec(`COMMIT`)
+  } catch (error) {
+    try {
+      db.exec(`ROLLBACK`)
+    } catch {
+      // A transaction that did not begin cannot roll back; the error says why.
+    }
+    throw error
+  }
+  try {
+    db.exec(`PRAGMA incremental_vacuum`)
+  } catch {
+    // The next flush's vacuum frees these pages.
+  }
+}
+
+/**
  * The store of a cold check (decisions D1 to D5, 2026-12-04), in the same file
  * the daemon uses. It differs from `diskStore` in three ways. It holds no unit
- * in memory: `put` keeps the unit's versions as a serialized string until the
+ * object: `put` keeps the unit's versions as a serialized string until the
  * flush, and `get` reads the row again, so no object the check gave the store
- * is reachable after its call (the retention law). It never resets a store:
- * a file that is no database, a file another process holds past the busy
- * timeout, or any other store error leaves this run without reuse. The run is
- * told once, through `note`, and its results are unaffected. A store that is
- * not written loses only reuse, never a result.
+ * is reachable after its call (the retention law). It resets a corrupt store
+ * only under `resetGrant`, which the caller grants by taking the package's
+ * lock (a live daemon refuses it). Any other store error leaves this run
+ * without reuse: the run is told once, through `note`, and its results are
+ * unaffected. A store that is not written loses only reuse, never a result.
+ * Without `node:sqlite` the run is memory-only and silent (D-A, 2026-12-04):
+ * the platform has no store, and that is not a failure.
  */
 export async function coldStore(
   dir,
   {
     keepMs = KEEP_MS,
     now = Date.now,
-    note = () => {},
-    // Whether a corrupt store (one that is no database) may be removed and
-    // started again. The caller grants it only when no live daemon holds the
-    // package's lock, so a store is never pulled out from under a daemon (D3,
-    // corrected 2026-12-04).
-    mayReset = false,
+    note = /** @type {(text: string) => void} */ (() => {}),
+    // Grants a reset: an async function that returns a grant (`held`, and
+    // `release`) or undefined when a live daemon holds the store.
+    resetGrant = /** @type {() => Promise<any>} */ (async () => undefined),
   } = {},
 ) {
+  if (!sqlite()) return memoryStore()
+  // The serialized variants of each unit written since the flush (a string,
+  // never the object).
   const pending = new Map()
   const used = new Set()
   let db = null
@@ -255,29 +333,43 @@ export async function coldStore(
   const fail = (error) => {
     if (failed) return
     failed = true
+    const handle = db
     db = null
     statements = null
     pending.clear()
     used.clear()
+    // The handle is released whatever the failure, so a failed store leaves no
+    // file open.
+    try {
+      handle?.close()
+    } catch {
+      // A handle that cannot close is released with the process.
+    }
     note(
       `the evidence store is not used by this check, and it runs without reuse: ${error?.message ?? error}`,
     )
   }
   try {
-    if (!sqlite()) throw new Error(`node:sqlite is not available on this Node`)
     mkdirSync(dir, { recursive: true })
     const file = join(dir, `evidence.sqlite`)
     try {
       db = openStore(file)
     } catch (error) {
-      if (!mayReset || !NOT_A_DATABASE.includes(error?.errcode)) throw error
-      pauseForTest()
-      // A corrupt store that no live daemon holds: it is started again, as a
-      // daemon starts a corrupt store over. Recovery is not a failure, so no
-      // note is written.
-      for (const suffix of [``, `-wal`, `-shm`])
-        rmSync(`${file}${suffix}`, { force: true })
-      db = openStore(file)
+      if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
+      // A corrupt store: it is started again only under a grant, which a live
+      // daemon refuses (D3, corrected 2026-12-04). Recovery is not a failure,
+      // so no note is written for it.
+      const grant = await resetGrant()
+      if (grant === undefined)
+        throw new Error(
+          `the file is not a database, and a live daemon holds the package's lock, so it is not reset`,
+        )
+      try {
+        pauseForTest()
+        db = resetStore(file, grant)
+      } finally {
+        grant.release()
+      }
     }
     statements = statementsOf(db)
   } catch (error) {
@@ -285,7 +377,7 @@ export async function coldStore(
   }
   const read = (id) => {
     const row = pending.get(id)
-    if (row !== undefined) return JSON.parse(row)
+    if (row !== undefined) return { id, variants: JSON.parse(row) }
     if (statements === null) return undefined
     try {
       const found = statements.select.get(id)
@@ -299,29 +391,26 @@ export async function coldStore(
   }
   const write = () => {
     const at = now()
-    db.exec(`BEGIN`)
-    try {
-      for (const [id, row] of pending)
-        statements.upsert.run(id, at, JSON.stringify(JSON.parse(row).variants))
+    transact(db, () => {
+      for (const [id, row] of pending) statements.upsert.run(id, at, row)
       for (const id of used) if (!pending.has(id)) statements.touch.run(at, id)
       statements.prune.run(at - keepMs)
-      db.exec(`COMMIT`)
-    } catch (error) {
-      try {
-        db.exec(`ROLLBACK`)
-      } catch {
-        // A transaction that did not begin cannot roll back; the error says why.
-      }
-      throw error
-    }
-    db.exec(`PRAGMA incremental_vacuum`)
+    })
   }
   return {
     get: read,
     put(id, variant) {
-      const found = read(id)
-      const variants = withVersion(found, variant)
-      pending.set(id, JSON.stringify({ id, variants }))
+      if (statements === null) return
+      // A variant that cannot be serialized (a BigInt) is the store's failure,
+      // noted at once like the others, and the check's results stand (D5).
+      let row
+      try {
+        row = JSON.stringify(withVersion(read(id), variant))
+      } catch (error) {
+        fail(error)
+        return
+      }
+      if (statements !== null) pending.set(id, row)
     },
     async flush() {
       if (statements === null) {
@@ -361,17 +450,20 @@ export async function coldStore(
  * unit keeps every capture row of its run, about 4 MB for a file of 800
  * tests. A flush is one transaction: the changed units, the use times of the
  * reused ones, the deletion of every unit no check used for `keepMs`, and a
- * vacuum of the pages they freed, so the store does not grow without bound. The store is a cache, never the
- * record: a file that is not a database, or is corrupt, is removed and
- * started again, when the store opens and when a flush finds it so, and a
- * state directory the OS cleaned while the store was open is made again at
- * the next flush (an open handle would otherwise write to an unlinked file).
- * Any other error is the environment's and is thrown.
+ * vacuum of the pages they freed, so the store does not grow without bound.
+ * The store is a cache, never the record: a file that is not a database, or
+ * is corrupt, is removed and started again, when the store opens and when a
+ * flush finds it so, and a state directory the OS cleaned while the store was
+ * open is made again at the next flush (an open handle would otherwise write
+ * to an unlinked file). Any other error is the environment's and is thrown.
  * The earlier single file, `evidence.json`, is removed when found: its units
  * were keyed by a CLI whose code this change replaced, so none would be
- * reused. Without `node:sqlite`, the store is one JSON file per unit with
- * the same retention (`fileStore`). `keepMs` and `now` are knobs for the
- * store's own test.
+ * reused. Without `node:sqlite`, the store is one JSON file per unit with the
+ * same retention (`fileStore`). A daemon's store holds its units in memory
+ * (`cachedStore`) until a flush: a lost version (a cold run's and the
+ * daemon's flushes of one unit) costs reuse only, never a result, since every
+ * lookup rechecks the inputs (D-D, 2026-12-04). `keepMs` and `now` are knobs
+ * for the store's own test.
  */
 export async function diskStore(
   dir,
@@ -381,21 +473,8 @@ export async function diskStore(
   rmSync(join(dir, `evidence.json`), { force: true })
   if (!sqlite()) return fileStore(dir, { keepMs, now })
   const file = join(dir, `evidence.sqlite`)
-  const open = () => openStore(file)
-  let db
-  let statements
-  const start = () => {
-    try {
-      db = open()
-    } catch (error) {
-      if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
-      for (const suffix of [``, `-wal`, `-shm`])
-        rmSync(`${file}${suffix}`, { force: true })
-      db = open()
-    }
-    statements = statementsOf(db)
-  }
-  start()
+  let db = openDaemonStore(file)
+  let statements = statementsOf(db)
   // The store's files are removed and the store is started again, keeping
   // the handle's statements current.
   const reset = () => {
@@ -405,14 +484,12 @@ export async function diskStore(
       // A handle over a file that is no database may not close; the file
       // goes anyway.
     }
-    for (const suffix of [``, `-wal`, `-shm`])
-      rmSync(`${file}${suffix}`, { force: true })
-    start()
+    db = resetStore(file, DAEMON_GRANT)
+    statements = statementsOf(db)
   }
   const write = (changed, reused) => {
     const at = now()
-    db.exec(`BEGIN`)
-    try {
+    transact(db, () => {
       for (const row of changed)
         statements.upsert.run(row.id, at, JSON.stringify(row.variants))
       // A reused unit whose row is gone (pruned while unused in memory, or
@@ -421,19 +498,7 @@ export async function diskStore(
         if (statements.touch.run(at, row.id).changes === 0)
           statements.upsert.run(row.id, at, JSON.stringify(row.variants))
       statements.prune.run(at - keepMs)
-      db.exec(`COMMIT`)
-    } catch (error) {
-      try {
-        db.exec(`ROLLBACK`)
-      } catch {
-        // A store that is no database cannot roll back either; the error
-        // below says what it is.
-      }
-      throw error
-    }
-    // The pages that replaced and pruned units left free go back to the
-    // file system, so the store does not grow with every check.
-    db.exec(`PRAGMA incremental_vacuum`)
+    })
   }
   return cachedStore({
     load(id) {
@@ -452,7 +517,8 @@ export async function diskStore(
         // that cannot be made again leaves a store that the next flush retries.
         const previous = db
         mkdirSync(dir, { recursive: true })
-        start()
+        db = openDaemonStore(file)
+        statements = statementsOf(db)
         previous.close()
       }
       try {

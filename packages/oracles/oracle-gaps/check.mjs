@@ -2268,6 +2268,9 @@ export default async (env) => {
           ]),
         process.version,
         options.seed ?? null,
+        // The seed variable's name is `${envPrefix}_SEED`: a test reads it, so
+        // a unit under another prefix is another unit (R7, 2026-12-04).
+        options.envPrefix,
         settings,
         // A run cut off under one limit may end under a longer one.
         options.hangLimit,

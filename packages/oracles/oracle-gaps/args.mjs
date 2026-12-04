@@ -95,12 +95,8 @@ export function parseArgs(argv, cwd = process.cwd()) {
     if (valued.has(key) && args[key] === undefined)
       problem ??= [`--${key} has no value`, `Give --${key} a value, ${help}.`]
   }
-  if (
-    problem === undefined &&
-    args.daemon === true &&
-    args[`no-store`] === true
-  )
-    problem = [
+  if (args.daemon === true && args[`no-store`] === true)
+    problem ??= [
       `--no-store with --daemon: the daemon keeps the evidence store it reads and writes`,
       `Drop --no-store, or drop --daemon.`,
     ]

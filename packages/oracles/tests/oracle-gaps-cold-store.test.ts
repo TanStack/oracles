@@ -2,10 +2,11 @@
 // daemon, in the same state directory, so a repeated cold check is
 // incremental too. These laws hold for the cold path:
 //
-// - a cold store keeps no in-memory unit: it serializes what it is given and
+// - a cold store keeps no unit object: it serializes what it is given and
 //   reads through to the disk store, so a cold run's entries are not retained;
-// - a cold run never deletes a store it finds corrupt or locked: it runs
-//   without reuse, and says so on one note line;
+// - a cold run resets a store it finds corrupt only under the package's lock,
+//   which a live daemon holds: otherwise it runs without reuse, and says so on
+//   one note line (without node:sqlite it runs without reuse, silently);
 // - a flush that waits on another process's write lock waits (busy timeout),
 //   and does not fail the store;
 // - `--no-store` makes a cold run compute every unit (the reference of
@@ -42,6 +43,21 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, `..`)
 const cli = join(root, `oracle-gaps`, `index.mjs`)
 
+// The environment a CLI run gets: the e2e driver's (gap-report-oracle's
+// cleanEnv), with no state from this Vitest worker, so a test-only variable
+// set here does not reach the run.
+function cleanEnv(): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) =>
+        !name.startsWith(`VITEST`) &&
+        !name.startsWith(`ORACLE_`) &&
+        name !== `TEST` &&
+        name !== `NODE_ENV`,
+    ),
+  ) as Record<string, string>
+}
+
 // Runs the CLI cold (or with `extra` flags) on a package, with its own output
 // directory, and reads what the run reports.
 function runCliSync(
@@ -67,7 +83,7 @@ function runCliSync(
       encoding: `utf8`,
       timeout: 120_000,
       cwd: root,
-      ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+      env: { ...cleanEnv(), ...env },
     },
   )
   const results = join(out, `results.json`)
@@ -83,6 +99,9 @@ function runCliSync(
     runId: report?.run?.id as string | undefined,
   }
 }
+
+// The grant of a cold run that holds the package's lock for a reset (D-B).
+const GRANTED = { held: () => true, release: () => {} }
 
 const variant = (hash: string, n: number) => ({
   inputs: [[`/pkg/a.ts`, hash]] as Array<[string, string]>,
@@ -161,7 +180,9 @@ describe(`cold store`, () => {
     writeFileSync(file, Buffer.alloc(4096, 0xff))
     const notes: Array<string> = []
     const store = await coldStore(dir, {
-      note: (text: string) => notes.push(text),
+      note: (text: string) => {
+        notes.push(text)
+      },
     })
     store.put(`a`, variant(`1`, 1))
     await store.flush()
@@ -176,8 +197,10 @@ describe(`cold store`, () => {
     writeFileSync(join(dir, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
     const notes: Array<string> = []
     const store = await coldStore(dir, {
-      mayReset: true,
-      note: (text: string) => notes.push(text),
+      resetGrant: () => Promise.resolve(GRANTED),
+      note: (text: string) => {
+        notes.push(text)
+      },
     })
     store.put(`a`, variant(`1`, 1))
     await store.flush()
@@ -195,7 +218,9 @@ describe(`cold store`, () => {
     mkdirSync(join(dir, `evidence.sqlite`), { recursive: true })
     const notes: Array<string> = []
     const store = await coldStore(dir, {
-      note: (text: string) => notes.push(text),
+      note: (text: string) => {
+        notes.push(text)
+      },
     })
     expect(store.get(`a`)).toBeUndefined()
     store.put(`a`, variant(`1`, 1))
@@ -211,7 +236,9 @@ describe(`cold store`, () => {
     // before its transaction (an injected failure: a write through an open
     // handle does not fail on its own). The run must only lose reuse.
     const store = await coldStore(dir, {
-      note: (text: string) => notes.push(text),
+      note: (text: string) => {
+        notes.push(text)
+      },
       now: () => {
         throw new Error(`the clock is not available`)
       },
@@ -415,7 +442,9 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
     const before = openHandles()
     const notes: Array<string> = []
     const store = await coldStore(dir, {
-      note: (text: string) => notes.push(text),
+      note: (text: string) => {
+        notes.push(text)
+      },
       // An injected failure at the clock a flush reads before its transaction.
       now: () => {
         throw new Error(`the clock is not available`)
@@ -453,7 +482,9 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
     const notes: Array<string> = []
     try {
       const store = await coldStore(dir, {
-        note: (text: string) => notes.push(text),
+        note: (text: string) => {
+          notes.push(text)
+        },
       })
       store.put(`a`, variant(`1`, 1))
       await store.flush()
@@ -462,7 +493,9 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
       DatabaseSync.prototype.exec = exec
     }
     expect(notes).toEqual([])
-    expect(storedUnits(dir).map((unit) => unit.id)).toEqual([`a`])
+    expect(storedUnits(dir).map((unit: { id: string }) => unit.id)).toEqual([
+      `a`,
+    ])
   })
 
   test(`the warning filter swallows only the SQLite experimental warning, and restores emitWarning (R8)`, () => {
@@ -512,7 +545,9 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
     second.put(`b`, variant(`2`, 2))
     await second.flush()
     await second.close()
-    expect(storedUnits(dir).map((unit) => unit.id)).toEqual([`b`])
+    expect(storedUnits(dir).map((unit: { id: string }) => unit.id)).toEqual([
+      `b`,
+    ])
   })
 })
 
@@ -579,7 +614,9 @@ describe(`a corrupt store reset that races a daemon`, () => {
       expect(daemonRun.status, daemonRun.stderr).toBe(0)
       writeFileSync(join(gate, `go`), `x`)
       expect(await coldExit).toBe(0)
-      expect(storedUnits(state).map((unit) => unit.id)).toContain(`daemon`)
+      expect(
+        storedUnits(state).map((unit: { id: string }) => unit.id),
+      ).toContain(`daemon`)
     } finally {
       cleanup(pkg)
     }
