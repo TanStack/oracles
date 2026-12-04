@@ -3035,7 +3035,18 @@ export default async (env) => {
         `mutant phase: ${results.length} mutants in ${mutantSeconds.toFixed(1)}s`,
       ),
     )
-    await store.flush?.()
+    // The store is a cache (D5, 2026-12-04): a flush that fails loses reuse,
+    // never a result, so the check reports and says so once.
+    await store
+      .flush?.()
+      .catch((error) =>
+        log(
+          streamLine(
+            `note`,
+            `the evidence store did not write this check's evidence: ${error?.message ?? error}`,
+          ),
+        ),
+      )
     writeFileSync(
       join(options.out, `results.json`),
       JSON.stringify(

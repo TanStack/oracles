@@ -767,6 +767,9 @@ function cliArgs(
     only,
     pool,
     diffBase,
+    // A cold run that computes every unit and keeps no store (--no-store,
+    // decision D2, 2026-12-04): the reference of incremental equals cold.
+    noStore = false,
   } = {},
 ) {
   const out = outMode === `default` ? undefined : join(dir, outName)
@@ -780,6 +783,7 @@ function cliArgs(
   const args = [
     join(cli, `index.mjs`),
     ...(daemon ? [`--daemon`] : []),
+    ...(noStore ? [`--no-store`] : []),
     `--package`,
     path(dir),
     `--source`,
@@ -3079,7 +3083,10 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       overlapMark !== undefined &&
       existsSync(overlapMark) &&
       Number(readFileSync(overlapMark, `utf8`)) >= 2
-    if (!cold.has(key)) cold.set(key, runCli(dir, files, how))
+    // The reference is cold in the sense of incremental equals cold: it
+    // computes every unit (--no-store), so the store cannot judge itself.
+    if (!cold.has(key))
+      cold.set(key, runCli(dir, files, { ...how, noStore: true }))
     const coldRun = cold.get(key)
     if (plan.outMode === `default`)
       states.add(`a daemon check with the default output directory`)

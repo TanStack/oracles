@@ -1,10 +1,13 @@
 // The evidence store: units of evidence by identity (check.mjs).
 //
-// A cold run keeps its units in memory and drops them. The daemon keeps them
-// in a SQLite database on disk, so a daemon that restarts reuses what an
-// earlier one ran. The store is a cache over the evidence a check reports, never the
-// record: a stored unit is used only while every input it recorded is
-// unchanged.
+// The daemon and a cold run keep their units in one SQLite database on disk
+// (decision D1, 2026-12-04: a cold run uses the store too), so a daemon that
+// restarts, and a repeated cold run, reuse what an earlier run computed. A cold
+// run holds no unit in memory (`coldStore`): it serializes what it is given. A
+// cold run with --no-store keeps nothing (`memoryStore`), which is the reference
+// of incremental equals cold. The store is a cache over the evidence a check
+// reports, never the record: a stored unit is used only while every input it
+// recorded is unchanged.
 import {
   existsSync,
   mkdirSync,
@@ -60,11 +63,11 @@ const withVersion = (row, variant) =>
   ].slice(0, VERSIONS)
 
 /**
- * The store of a cold check. It keeps no unit: a cold run serves no lookup
- * (its evidence reports `reused` 0 on every klona run measured), so a unit
- * kept for reuse would only be retained, per mutant copy, for the whole run.
- * The retention law observes this through the entries' reachability
- * (retention-hook.mjs), not through anything the store reports.
+ * The store of a cold run with --no-store (decision D2, 2026-12-04). It keeps
+ * no unit and reuses none: it is the reference of incremental equals cold,
+ * which must compute every unit. The retention law observes this through the
+ * entries' reachability (retention-hook.mjs), not through anything the store
+ * reports. A cold run without --no-store uses `coldStore`.
  */
 export function memoryStore() {
   return { get: () => undefined, put: () => {} }
@@ -77,15 +80,30 @@ export function memoryStore() {
 // stream law). On a Node without it, the daemon keeps its units in files
 // instead (`fileStore`).
 let sqliteModule
+// The one warning Node 24.8 prints when `node:sqlite` loads (the CI pin). It is
+// filtered for the load only; any other warning passes (decision D4, 2026-12-04).
+const SQLITE_WARNING = /SQLite is an experimental feature/
 const sqlite = () => {
-  if (sqliteModule === undefined)
+  if (sqliteModule === undefined) {
+    const emit = process.emitWarning
+    process.emitWarning = function (warning, ...rest) {
+      const text = typeof warning === `string` ? warning : warning?.message
+      if (SQLITE_WARNING.test(String(text))) return
+      return emit.call(this, warning, ...rest)
+    }
     try {
       sqliteModule = createRequire(import.meta.url)(`node:sqlite`)
     } catch {
       sqliteModule = null
+    } finally {
+      process.emitWarning = emit
     }
+  }
   return sqliteModule
 }
+// How long a write waits for another process's write lock, so a daemon and a
+// cold run that flush at once wait for each other instead of failing (D3).
+const BUSY_MS = 5000
 // How long an unused unit is kept before a flush prunes it: a unit no check
 // looked up for two weeks is from a CLI, config, or seed that has gone.
 const KEEP_MS = 14 * 24 * 60 * 60_000
@@ -136,6 +154,155 @@ function cachedStore({ load, save, release = () => {} }) {
   }
 }
 
+// SQLite's result codes for a file that is not a database, or is corrupt.
+const NOT_A_DATABASE = [11, 26]
+
+/**
+ * Opens the database file with the store's pragmas and schema. The busy
+ * timeout makes a write wait for another process's transaction (D3).
+ */
+function openStore(file) {
+  const db = new (sqlite().DatabaseSync)(file, { timeout: BUSY_MS })
+  try {
+    // Set first: the write-ahead log's first write fixes a new file's
+    // auto_vacuum at its value then (none), after which the vacuum step of
+    // each flush would free nothing (review of #314, F2). So the pragma
+    // comes before the journal mode and before the first table, and a
+    // replaced or pruned unit's pages are returned to the file system.
+    db.exec(`PRAGMA auto_vacuum = INCREMENTAL`)
+    db.exec(`PRAGMA journal_mode = WAL`)
+    db.exec(`PRAGMA synchronous = NORMAL`)
+    db.exec(
+      `CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY, used_at INTEGER NOT NULL, variants TEXT NOT NULL)`,
+    )
+    db.exec(`CREATE INDEX IF NOT EXISTS units_used_at ON units (used_at)`)
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  return db
+}
+
+function statementsOf(db) {
+  return {
+    select: db.prepare(`SELECT variants FROM units WHERE id = ?`),
+    upsert: db.prepare(
+      `INSERT OR REPLACE INTO units (id, used_at, variants) VALUES (?, ?, ?)`,
+    ),
+    touch: db.prepare(`UPDATE units SET used_at = ? WHERE id = ?`),
+    prune: db.prepare(`DELETE FROM units WHERE used_at < ?`),
+  }
+}
+
+/**
+ * The store of a cold check (decisions D1 to D5, 2026-12-04), in the same file
+ * the daemon uses. It differs from `diskStore` in three ways. It holds no unit
+ * in memory: `put` keeps the unit's versions as a serialized string until the
+ * flush, and `get` reads the row again, so no object the check gave the store
+ * is reachable after its call (the retention law). It never resets a store:
+ * a file that is no database, a file another process holds past the busy
+ * timeout, or any other store error leaves this run without reuse. The run is
+ * told once, through `note`, and its results are unaffected. A store that is
+ * not written loses only reuse, never a result.
+ */
+export async function coldStore(
+  dir,
+  { keepMs = KEEP_MS, now = Date.now, note = () => {} } = {},
+) {
+  const pending = new Map()
+  const used = new Set()
+  let db = null
+  let statements = null
+  let failed = false
+  const fail = (error) => {
+    if (failed) return
+    failed = true
+    db = null
+    statements = null
+    pending.clear()
+    used.clear()
+    note(
+      `the evidence store is not used by this check, and it runs without reuse: ${error?.message ?? error}`,
+    )
+  }
+  try {
+    if (!sqlite()) throw new Error(`node:sqlite is not available on this Node`)
+    mkdirSync(dir, { recursive: true })
+    db = openStore(join(dir, `evidence.sqlite`))
+    statements = statementsOf(db)
+  } catch (error) {
+    fail(error)
+  }
+  const read = (id) => {
+    const row = pending.get(id)
+    if (row !== undefined) return JSON.parse(row)
+    if (statements === null) return undefined
+    try {
+      const found = statements.select.get(id)
+      if (found === undefined) return undefined
+      used.add(id)
+      return { id, variants: JSON.parse(found.variants) }
+    } catch (error) {
+      fail(error)
+      return undefined
+    }
+  }
+  const write = () => {
+    const at = now()
+    db.exec(`BEGIN`)
+    try {
+      for (const [id, row] of pending)
+        statements.upsert.run(id, at, JSON.stringify(JSON.parse(row).variants))
+      for (const id of used) if (!pending.has(id)) statements.touch.run(at, id)
+      statements.prune.run(at - keepMs)
+      db.exec(`COMMIT`)
+    } catch (error) {
+      try {
+        db.exec(`ROLLBACK`)
+      } catch {
+        // A transaction that did not begin cannot roll back; the error says why.
+      }
+      throw error
+    }
+    db.exec(`PRAGMA incremental_vacuum`)
+  }
+  return {
+    get: read,
+    put(id, variant) {
+      const found = read(id)
+      const variants = withVersion(found, variant)
+      pending.set(id, JSON.stringify({ id, variants }))
+    },
+    async flush() {
+      if (statements === null) {
+        pending.clear()
+        used.clear()
+        return
+      }
+      try {
+        if (pending.size > 0 || used.size > 0) write()
+      } catch (error) {
+        fail(error)
+      }
+      pending.clear()
+      used.clear()
+    },
+    async close() {
+      try {
+        await this.flush()
+      } finally {
+        try {
+          db?.close()
+        } catch {
+          // A handle that cannot close is released with the process.
+        }
+        db = null
+        statements = null
+      }
+    },
+  }
+}
+
 /**
  * A store in `<dir>/evidence.sqlite`: one row per unit id, holding when a
  * check last used it and its versions as JSON. One JSON file for the whole
@@ -164,29 +331,7 @@ export async function diskStore(
   rmSync(join(dir, `evidence.json`), { force: true })
   if (!sqlite()) return fileStore(dir, { keepMs, now })
   const file = join(dir, `evidence.sqlite`)
-  // SQLite's result codes for a file that is not a database, or is corrupt.
-  const NOT_A_DATABASE = [11, 26]
-  const open = () => {
-    const db = new (sqlite().DatabaseSync)(file)
-    try {
-      // Set first: the write-ahead log's first write fixes a new file's
-      // auto_vacuum at its value then (none), after which the vacuum step of
-      // each flush would free nothing (review of #314, F2). So the pragma
-      // comes before the journal mode and before the first table, and a
-      // replaced or pruned unit's pages are returned to the file system.
-      db.exec(`PRAGMA auto_vacuum = INCREMENTAL`)
-      db.exec(`PRAGMA journal_mode = WAL`)
-      db.exec(`PRAGMA synchronous = NORMAL`)
-      db.exec(
-        `CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY, used_at INTEGER NOT NULL, variants TEXT NOT NULL)`,
-      )
-      db.exec(`CREATE INDEX IF NOT EXISTS units_used_at ON units (used_at)`)
-    } catch (error) {
-      db.close()
-      throw error
-    }
-    return db
-  }
+  const open = () => openStore(file)
   let db
   let statements
   const start = () => {
@@ -198,14 +343,7 @@ export async function diskStore(
         rmSync(`${file}${suffix}`, { force: true })
       db = open()
     }
-    statements = {
-      select: db.prepare(`SELECT variants FROM units WHERE id = ?`),
-      upsert: db.prepare(
-        `INSERT OR REPLACE INTO units (id, used_at, variants) VALUES (?, ?, ?)`,
-      ),
-      touch: db.prepare(`UPDATE units SET used_at = ? WHERE id = ?`),
-      prune: db.prepare(`DELETE FROM units WHERE used_at < ?`),
-    }
+    statements = statementsOf(db)
   }
   start()
   // The store's files are removed and the store is started again, keeping

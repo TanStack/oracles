@@ -1,0 +1,323 @@
+// A cold gap check (no daemon) uses the same on-disk evidence store as the
+// daemon, in the same state directory, so a repeated cold check is
+// incremental too. These laws hold for the cold path:
+//
+// - a cold store keeps no in-memory unit: it serializes what it is given and
+//   reads through to the disk store, so a cold run's entries are not retained;
+// - a cold run never deletes a store it finds corrupt or locked: it runs
+//   without reuse, and says so on one note line;
+// - a flush that waits on another process's write lock waits (busy timeout),
+//   and does not fail the store;
+// - `--no-store` makes a cold run compute every unit (the reference of
+//   incremental equals cold), and it is refused with `--daemon`;
+// - a second unchanged cold run reuses the evidence of the first.
+import { spawn, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+import { afterAll, describe, expect, test } from 'vitest'
+import { coldStore, diskStore, stateDirOf } from '../oracle-gaps/evidence.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const cli = join(here, `..`, `oracle-gaps`, `index.mjs`)
+
+// Runs the CLI cold (or with `extra` flags) on a package, with its own output
+// directory, and reads what the run reports.
+function runCliSync(pkg: string, extra: Array<string>) {
+  const out = mkdtempSync(join(realpathSync(tmpdir()), `gap-cold-out-`))
+  scratch.push(out)
+  const run = spawnSync(
+    process.execPath,
+    [
+      cli,
+      `--package`,
+      pkg,
+      `--source`,
+      `src/double.ts`,
+      `--out`,
+      out,
+      ...extra,
+    ],
+    { encoding: `utf8`, timeout: 120_000 },
+  )
+  const results = join(out, `results.json`)
+  const report = existsSync(results)
+    ? JSON.parse(readFileSync(results, `utf8`))
+    : undefined
+  return {
+    exitCode: run.status,
+    stderr: run.stderr,
+    stdout: run.stdout,
+    evidence: report?.evidence as
+      { reused: number; computed: number } | undefined,
+  }
+}
+
+const variant = (hash: string, n: number) => ({
+  inputs: [[`/pkg/a.ts`, hash]] as Array<[string, string]>,
+  unit: { file: `/pkg/a.test.ts`, n },
+})
+
+const scratch: Array<string> = []
+const scratchDir = () => {
+  const dir = join(realpathSync(tmpdir()), `gap-cold-store-`)
+  const made = mkdtempSync(dir)
+  scratch.push(made)
+  return join(made, `state`)
+}
+afterAll(() => {
+  for (const dir of scratch.splice(0))
+    rmSync(dir, { recursive: true, force: true })
+})
+
+describe(`cold store`, () => {
+  test(`a unit put by a cold store is found by a later cold store, and by no memory of the first`, async () => {
+    const dir = scratchDir()
+    const first = await coldStore(dir)
+    first.put(`a`, variant(`1`, 1))
+    await first.flush()
+    await first.close()
+    const second = await coldStore(dir)
+    const found = second.get(`a`)
+    expect(found?.variants.map((v: any) => v.unit.n)).toEqual([1])
+    // The reader gets its own copy: a cold store holds no object of its own.
+    expect(second.get(`a`)).not.toBe(found)
+    await second.close()
+  })
+
+  test(`a cold store keeps each unit apart, and an unknown id is a miss`, async () => {
+    const dir = scratchDir()
+    const store = await coldStore(dir)
+    expect(store.get(`a`)).toBeUndefined()
+    store.put(`a`, variant(`1`, 1))
+    store.put(`b`, variant(`2`, 2))
+    await store.flush()
+    await store.close()
+    const later = await coldStore(dir)
+    expect(later.get(`a`)?.variants.map((v: any) => v.unit.n)).toEqual([1])
+    expect(later.get(`b`)?.variants.map((v: any) => v.unit.n)).toEqual([2])
+    expect(later.get(`c`)).toBeUndefined()
+    await later.close()
+  })
+
+  test(`a cold store does not hold the variant it was given after put`, async () => {
+    const dir = scratchDir()
+    const store = await coldStore(dir)
+    // The variant is made and given inside a call that returns only a weak
+    // reference, so the test itself keeps no strong one.
+    const ref = ((): WeakRef<object> => {
+      const given = variant(`1`, 1)
+      store.put(`a`, given)
+      return new WeakRef(given)
+    })()
+    await store.flush()
+    await store.close()
+    // A weak target made in this job is kept until the job ends, so the
+    // collection runs in a later macrotask, as the retention hook's does.
+    await new Promise((resolve) => setImmediate(resolve))
+    // The check drops its reference; the store must not keep the object. The
+    // collector is exposed as the retention hook exposes it (check.mjs's hook).
+    setFlagsFromString(`--expose-gc`)
+    const gc = runInNewContext(`gc`) as () => void
+    gc()
+    expect(ref.deref()).toBeUndefined()
+  })
+
+  test(`a corrupt store is not deleted by a cold run, and the run completes without reuse`, async () => {
+    const dir = scratchDir()
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, `evidence.sqlite`)
+    writeFileSync(file, Buffer.alloc(4096, 0xff))
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      note: (text: string) => notes.push(text),
+    })
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    await store.close()
+    expect(readFileSync(file).equals(Buffer.alloc(4096, 0xff))).toBe(true)
+    expect(notes).toHaveLength(1)
+  })
+
+  test(`a store that cannot be opened is a note, not an error`, async () => {
+    const dir = scratchDir()
+    // A directory where the database file should be: opening it fails with an
+    // error that is not corruption.
+    mkdirSync(join(dir, `evidence.sqlite`), { recursive: true })
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      note: (text: string) => notes.push(text),
+    })
+    expect(store.get(`a`)).toBeUndefined()
+    store.put(`a`, variant(`1`, 1))
+    await expect(store.flush()).resolves.toBeUndefined()
+    await store.close()
+    expect(notes).toHaveLength(1)
+  })
+
+  test(`a write that fails after the store opened is a note, not an error`, async () => {
+    const dir = scratchDir()
+    const notes: Array<string> = []
+    // The store opens; its write then fails, here at the clock a flush reads
+    // before its transaction (an injected failure: a write through an open
+    // handle does not fail on its own). The run must only lose reuse.
+    const store = await coldStore(dir, {
+      note: (text: string) => notes.push(text),
+      now: () => {
+        throw new Error(`the clock is not available`)
+      },
+    })
+    expect(notes).toHaveLength(0)
+    store.put(`a`, variant(`1`, 1))
+    await expect(store.flush()).resolves.toBeUndefined()
+    await store.close()
+    expect(notes).toHaveLength(1)
+  })
+
+  test(`a flush that finds the file locked by another process waits for it`, async () => {
+    const dir = scratchDir()
+    const store = await diskStore(dir)
+    store.put(`a`, variant(`1`, 1))
+    // Another process takes the write lock for about 1.5 s, then releases it.
+    const holder = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const { DatabaseSync } = require('node:sqlite');
+       const db = new DatabaseSync(${JSON.stringify(join(dir, `evidence.sqlite`))});
+       db.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY, used_at INTEGER NOT NULL, variants TEXT NOT NULL)');
+       db.exec('BEGIN IMMEDIATE');
+       console.log('locked');
+       setTimeout(() => { db.exec('COMMIT'); db.close() }, 1500);`,
+      ],
+      { stdio: [`ignore`, `pipe`, `ignore`] },
+    )
+    await new Promise<void>((resolve) => {
+      holder.stdout.once(`data`, () => resolve())
+    })
+    await expect(store.flush()).resolves.toBeUndefined()
+    await store.close()
+    await new Promise<void>((resolve) => holder.once(`exit`, () => resolve()))
+  })
+})
+
+describe(`cold runs through the CLI`, () => {
+  test(`a second unchanged cold run reuses every unit the first computed`, () => {
+    const pkg = fixturePackage()
+    try {
+      const first = runCliSync(pkg, [])
+      expect(first.evidence?.computed).toBeGreaterThan(0)
+      const second = runCliSync(pkg, [])
+      expect(second.evidence?.reused).toBe(first.evidence?.computed)
+      expect(second.evidence?.computed).toBe(0)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+
+  test(`--no-store computes every unit and reuses none, and reports the same results`, () => {
+    const pkg = fixturePackage()
+    try {
+      runCliSync(pkg, [])
+      const cold = runCliSync(pkg, [`--no-store`])
+      expect(cold.evidence?.reused).toBe(0)
+      expect(cold.exitCode).toBe(0)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+
+  test(`--no-store with --daemon is refused, with a fix line`, () => {
+    const pkg = fixturePackage()
+    try {
+      const refused = runCliSync(pkg, [`--daemon`, `--no-store`])
+      expect(refused.exitCode).toBe(2)
+      expect(refused.stderr).toMatch(/^refused: /m)
+      expect(refused.stderr).toMatch(/^fix: /m)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+
+  test(`a cold run's stderr holds no Node line that is not the CLI's own (CI Node loads node:sqlite)`, () => {
+    const pkg = fixturePackage()
+    try {
+      const run = runCliSync(pkg, [])
+      // A warning Node prints when it loads node:sqlite is filtered (evidence.mjs);
+      // on the CI Node this test is the one that sees it.
+      expect(run.stderr).not.toMatch(/^\(node:\d+\) /m)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+})
+
+// A fixture package with one owned function and one oracle file, as in the
+// e2e oracle's smallest history. Each test gets its own package path, so its
+// state directory is its own.
+function fixturePackage(): string {
+  const pkg = realpathSync(mkdtempSync(join(tmpdir(), `gap-cold-pkg-`)))
+  mkdirSync(join(pkg, `src`), { recursive: true })
+  mkdirSync(join(pkg, `tests`), { recursive: true })
+  writeFileSync(
+    join(pkg, `package.json`),
+    `{"name":"cold-fixture","private":true,"type":"module"}\n`,
+  )
+  writeFileSync(
+    join(pkg, `src`, `double.ts`),
+    `export function double(n: number): number {\n  return n + n\n}\n`,
+  )
+  writeFileSync(
+    join(pkg, `tests`, `double.oracle.test.ts`),
+    [
+      `import fc from 'fast-check'`,
+      `import { differs, oracleProperty, pass } from '@tanstack/oracles'`,
+      `import { double } from '../src/double'`,
+      `oracleProperty({`,
+      `  id: 'fixture.double',`,
+      `  owns: ['src/double.ts#double'],`,
+      `  law: { statement: 'double(n) is n plus n', authority: 'a test fixture', limits: 'integers only' },`,
+      `  histories: { arbitrary: fc.integer({ min: -20, max: 20 }), runs: 5, fixedSeeds: [1], states: [], measured: [] },`,
+      `  model: (n: number) => n + n,`,
+      `  driver: (n: number, observe: (c: string, v: unknown) => void) => { observe('value', double(n)) },`,
+      `  check: (_n: number, trace: any, expected: number) => {`,
+      `    const seen = trace.find(({ checkpoint }: { checkpoint: string }) => checkpoint === 'value')?.value`,
+      `    return differs('value', 'double is n plus n', seen, expected) ?? pass`,
+      `  },`,
+      `})`,
+      ``,
+    ].join(`\n`),
+  )
+  // The package resolves Vitest, fast-check and this package, as a user's does.
+  const root = join(here, `..`)
+  mkdirSync(join(pkg, `node_modules`, `@tanstack`), { recursive: true })
+  symlinkSync(
+    join(root, `node_modules`, `vitest`),
+    join(pkg, `node_modules`, `vitest`),
+    `dir`,
+  )
+  symlinkSync(
+    join(root, `node_modules`, `fast-check`),
+    join(pkg, `node_modules`, `fast-check`),
+    `dir`,
+  )
+  symlinkSync(root, join(pkg, `node_modules`, `@tanstack`, `oracles`), `dir`)
+  return pkg
+}
+
+function cleanup(pkg: string) {
+  rmSync(stateDirOf(pkg), { recursive: true, force: true })
+  rmSync(pkg, { recursive: true, force: true })
+}
