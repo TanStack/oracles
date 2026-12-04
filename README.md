@@ -296,39 +296,83 @@ runs cold` and runs the check in its own process, which reports what the
   run's output directory, and serves the next check. On Windows, which has no process groups, the run is not
   supervised.
 
-  A check through the daemon reuses a run while its inputs are unchanged:
-  the modules the run loaded, and the files in the package that its tests
-  read through `fs` (`readFileSync`, `readFile`, `existsSync`, `statSync`,
-  and `fs/promises` `readFile` and `stat`), each by the content that the
-  run read. A run that an edit overlapped, because a file changed after the
-  run read it, is not reused. A directory that a test stats or tests for is
-  an input as a directory, not by its content.
+  A check through the daemon reuses a run while its inputs are unchanged.
+  Every read is an input (maintainer decision, 2026-11-16): the modules the
+  run loaded; the files its tests read through `fs` on any path, inside the
+  package or outside it, `node_modules` included (`readFileSync`,
+  `readFile`, `createReadStream`, and `fs/promises` `readFile`), each by the
+  content that the run read; the files its tests stat, by their existence
+  and kind (`existsSync`), or by their size, times, identity, and mode
+  (`statSync`, `stat` with or without a callback, and `fs/promises` `stat`),
+  where a directory's stat is an input by its kind alone, so a directory's
+  own size or times are not (a limit, CR-13); the directories its tests list
+  (`readdir`, `readdirSync`, `opendir`,
+  `opendirSync`, and `fs/promises` `readdir` and `opendir`), each by its
+  entries' names and kinds; the environment variables its tests read, by
+  value, or all of them when a test lists them; and what Vitest, Vite, and
+  the config read in the CLI's process, while Vitest loads and the contexts
+  warm, and in each hook of every plugin, Vite's own (such as the
+  `tsconfig.json` that its esbuild plugin reads) and the config's alike. A
+  file that a reader wrote earlier in the check, before it read it or tested
+  whether it exists, is its own output and no input (maintainer decision,
+  2026-11-17). For a test, that includes a file that a Node process it
+  started wrote, at any depth: each such process preloads the runner's
+  write log through `NODE_OPTIONS` (maintainer decision, 2026-11-19). A
+  child started with an environment that drops `NODE_OPTIONS`, or a writer
+  that is not Node, is not seen, so its file stays an input. A file the
+  session wrote that is edited by hand afterwards is seen. Each check hashes
+  every file input from its content, so an edit that keeps a file's size and
+  modification time (`cp -p`, `rsync -t`, `touch -r`) is seen. A run that an
+  edit overlapped, because a file changed after the run read it, is not
+  reused. A directory that a test stats or tests for is an input as a
+  directory, not by its content.
 
-  Two kinds of input are not tracked yet. A Vite plugin whose output depends
-  on anything but a module's text, such as a sidecar file that it reads, can
-  make the daemon serve a run that read the plugin's old output. And the
-  daemon's environment is fixed when it starts, so an environment variable
-  that a later check sets does not reach the daemon's runs. After such a
-  change, run the check cold (without `--daemon`), or stop the daemon with
-  `oracle-gaps --stop-daemon --package <dir>`. The maintainer decided on
-  2026-11-13 that the daemon tracks both and restarts when they change; a
-  later release does that.
+  A path that a run's own process tree wrote, created or copied before the
+  read, is no input, and a directory the run added entries to is no input;
+  mkdir and mkdtemp count as writes (accepted 2026-12-02, maintainer). A path
+  the run read present and then changed, which the tree did not write first,
+  is an input that moved. Limit, accepted 2026-12-02 (maintainer): a later run
+  that finds a leftover of an earlier run at such a path reuses the stored run,
+  so a test whose outcome depends on that leftover is not hermetic.
 
-  These reads are no input, so an edit to the file alone does not rerun the
-  tests that read it: a read outside the package or under `node_modules`; a
-  read from a worker thread or child process that the test starts; and a
-  read through any `fs` or `fs/promises` function other than the six above,
-  or through one of those six given a file descriptor. That catch-all
-  includes, for example, `readdir`, `opendir`, `glob`, `globSync`,
-  `createReadStream`, `realpath`, `lstat`, `access`, `open`, `read`,
-  `readSync`, `readv`, `fstat`, `fstatSync`, `copyFile`, `copyFileSync`, `cp`,
-  `cpSync`, `openAsBlob`, `statfs`, `readlink`, the callback `stat`,
-  `exists`, `watch`, and `watchFile`, and the `fs/promises` `readdir`,
-  `opendir`, `glob`, `lstat`, `realpath`, `readlink`, `access`, `open`,
-  `copyFile`, `cp`, `statfs`, and `watch`. Run the check cold (without
-  `--daemon`) after an edit to a file read that way. A later release records
-  all of them except `watch` and `watchFile`, which wait for future changes
-  and stay no input (maintainer decision, 2026-11-13, with `watchFile` in the
+  The CLI sends its environment with each request, so it sends it only to a
+  daemon socket that this user owns; a socket another user made in the
+  shared temporary directory is refused, and no request goes to it. On
+  Windows, a named pipe has no owner check here.
+
+  The daemon runs every check in the environment that the CLI asking for it
+  has. While a context warms, Vitest and Vite read every environment
+  variable by value, so a check from an environment that differs in any
+  variable, even one no test reads (`OLDPWD`, `SHLVL`, a terminal's session
+  id), starts a new daemon and runs every unit again, as a cold run does.
+  So does a check after a file that Vitest, the config, or a plugin read or
+  wrote has changed.
+
+  The harness gives each worker thread and each child process that a test
+  starts its preload, at any depth (a worker started by a worker included),
+  so their reads are inputs too. A `require` in a test
+  consults the `package.json` files that decide a package's `main` and
+  `type`; Node reads them itself, so the harness records them through a
+  wrapper on `Module._resolveFilename`, a private Node API (check.mjs says
+  what changes if a Node version alters it). A child process that
+  the test starts with an environment that drops `NODE_OPTIONS` is not
+  watched (#143). A file that the runner created for the run (its capture
+  rows and its `test-output.log`) is the runner's output: an append to one
+  of them reads nothing first, and a plain read of either is still an input.
+
+  These reads are no input yet, so an edit to the file alone does not rerun
+  the tests that read it: a read through a file descriptor, after `open`,
+  `openSync`, or the `fs/promises` `open` (#141); a link's target, or the
+  rest of the stat family, `lstat`, `readlink`, `realpath`, `access`, and
+  `exists` (#142); `glob`, `globSync`, `copyFile`,
+  `copyFileSync`, `cp`, `cpSync`, `openAsBlob`, `statfs`, and the
+  `fs/promises` `glob`, `copyFile`, `cp`, and `statfs` (#152); the
+  module-level reads of a test file whose tests are all skipped (#153); and
+  the earlier content of a file that a test partly writes or fails to write,
+  then reads. Run the check cold (without `--daemon`)
+  after an edit to a file read that way. A later release records all of
+  them except `watch` and `watchFile`, which wait for future changes and
+  stay no input (maintainer decision, 2026-11-13, with `watchFile` in the
   family of `watch`).
 
 ## Bind calibrations to histories

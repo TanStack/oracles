@@ -32,8 +32,10 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
+  appendFileSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -130,6 +132,22 @@ async function pauseAt(point) {
  * reaches it. The bound changes the run's path, never its outcome: the CLI
  * then checks cold (v21.2 R39, I15).
  */
+/**
+ * Whether a daemon's endpoint is one this user may send to: a Unix socket
+ * that this user owns (CR-6). Absent, it is ours to start a daemon at, so the
+ * connect reports that. A named pipe (Windows) has no owner check here, which
+ * the README lists as a limit.
+ */
+function endpointIsOurs(endpoint) {
+  if (process.platform === `win32`) return true
+  try {
+    const stat = lstatSync(endpoint)
+    return stat.isSocket() && stat.uid === process.getuid()
+  } catch {
+    return true
+  }
+}
+
 function send(pkg, message, bounded = false) {
   return new Promise((settle, reject) => {
     // Test-only (ORACLE_GAPS_TEST_WAIT_MARK, a path): the bound is a pause
@@ -141,14 +159,32 @@ function send(pkg, message, bounded = false) {
       settle(value)
     }
     const fail = reject
-    const socket = connect(socketOf(pkg))
+    // The request carries this CLI's environment, so it goes only to a socket
+    // this user made (CR-6). On a shared host another user can listen on the
+    // path first, in the shared temporary directory, so an endpoint that is
+    // not ours is refused, and no byte of the request is written to it.
+    const endpoint = socketOf(pkg)
+    if (!endpointIsOurs(endpoint)) {
+      reject(
+        new Error(
+          `the daemon's socket ${endpoint} is not a socket this user owns, so the check does not send its environment to it; remove that path and check again`,
+        ),
+      )
+      return
+    }
+    const socket = connect(endpoint)
     let reply = ``
     socket.on(`connect`, () => socket.write(`${JSON.stringify(message)}\n`))
     if (bounded) {
       socket.setTimeout(WAIT_MS)
-      socket.on(`timeout`, () =>
-        mark === undefined ? done({ silent: true }) : writeMark(mark, ``),
-      )
+      socket.on(`timeout`, () => {
+        if (mark !== undefined) return writeMark(mark, ``)
+        logNote(
+          pkg,
+          `the CLI gave up waiting: ${WAIT_MS} ms with no beat or reply from the daemon; this check runs cold`,
+        )
+        done({ silent: true })
+      })
     }
     socket.on(`data`, (chunk) => {
       reply += chunk
@@ -234,7 +270,12 @@ export async function requestDaemon(pkg, argv, code) {
     let reply
     const sent = Date.now()
     try {
-      reply = await send(pkg, { argv, cwd: process.cwd(), code }, true)
+      // The CLI's environment, which the daemon must run the check under.
+      reply = await send(
+        pkg,
+        { argv, cwd: process.cwd(), code, env: process.env },
+        true,
+      )
       held += Date.now() - sent
       // A daemon that stopped answering: the CLI checks cold (R39) and leaves
       // it; the daemon drops the check once it sees the CLI gone.
@@ -345,14 +386,27 @@ const listening = (socket) =>
  * Takes the package's lock, or returns false when a live daemon holds it.
  */
 export async function takeLock(lock, socket) {
+  // Test-visible lock transitions (daemon.log): who holds the lock, never its token.
+  const note = (text) => {
+    try {
+      appendFileSync(
+        join(dirname(lock), `daemon.log`),
+        `${new Date().toISOString()} oracle-gaps: pid ${process.pid}: lock ${text}\n`,
+      )
+    } catch {}
+  }
+  const holderOf = (text) =>
+    text === undefined ? `absent` : `held by pid ${text.split(':')[0]}`
   for (;;) {
     try {
       writeFileSync(lock, token, { flag: `wx` })
+      note(`taken`)
       return true
     } catch (error) {
       if (error.code !== `EEXIST`) throw error
     }
     const seen = readText(lock)
+    note(`found ${holderOf(seen)}`)
     for (let waited = 0; waited < GRACE_MS; waited += 100) {
       if (await listening(socket)) return false
       await sleep(100)
@@ -367,6 +421,7 @@ export async function takeLock(lock, socket) {
     } catch {
       continue
     }
+    note(`moved the stale lock ${holderOf(readText(claim))}`)
     if (readText(claim) !== seen)
       try {
         linkSync(claim, lock)
@@ -378,11 +433,53 @@ export async function takeLock(lock, socket) {
   }
 }
 
+// An environment as one value: its names and values, in name order.
+const envKey = (env) => JSON.stringify(Object.entries(env ?? {}).sort())
+
+// A line of daemon.log (the daemon's and the CLI's own notes, never a stream):
+// each names its time, so a stretch can be measured from the log.
+export const logNote = (pkg, text) => {
+  try {
+    appendFileSync(
+      join(stateDirOf(pkg), `daemon.log`),
+      `${new Date().toISOString()} oracle-gaps: pid ${process.pid}: ${text}\n`,
+    )
+  } catch {
+    // A note that cannot be written loses nothing a check reports.
+  }
+}
+
+// Why a request restarts this daemon, in the order the request handler has
+// always tested it (the first reason only), or undefined when none holds. An
+// input's changed keys are named, since a restart reason is a diagnosis.
+// It returns { why, inputs }: `inputs` is the session's input state (check.mjs
+// inputState) when the tracked inputs were compared, else undefined.
+function restartReason(message, code, ownEnv, session, codeIdentity) {
+  if (codeIdentity() !== code) return { why: `the code of this copy changed` }
+  if (message.code !== code) return { why: `the request is of other code` }
+  if (envKey(message.env) !== ownEnv)
+    return { why: `the request's environment differs from the daemon's` }
+  const inputs = session.inputState()
+  if (inputs.changed.length > 0) {
+    const shown = inputs.changed.slice(0, 8).join(`, `)
+    return {
+      why: `a tracked input changed: ${shown}${inputs.changed.length > 8 ? ` and ${inputs.changed.length - 8} more` : ``}`,
+      inputs,
+    }
+  }
+  return { why: undefined, inputs }
+}
+
 async function serve(pkg) {
+  // The environment this daemon runs its checks under, which the CLI that
+  // started it gave it, taken before the session sets anything in it.
+  const ownEnv = envKey(process.env)
   mkdirSync(stateDirOf(pkg), { recursive: true })
   const lock = join(stateDirOf(pkg), `daemon.lock`)
   const socket = socketOf(pkg)
   if (!(await takeLock(lock, socket))) process.exit(0)
+  // Test-visible (daemon.log): the process's exit, after any shutdown line.
+  process.on(`exit`, (code) => logNote(pkg, `process exit ${code}`))
   // A dead daemon's socket; this daemon holds the lock.
   removeSocket(socket)
   let closing = false
@@ -411,13 +508,13 @@ async function serve(pkg) {
   })
   // Stops serving: the requests already queued run first, each hearing
   // `closing`, then the daemon shuts down.
-  const close = () => {
+  const close = (why = `closed`) => {
     closing = true
-    queue = queue.then(() => shutdown())
+    queue = queue.then(() => shutdown(undefined, { exitCode: 0 }, why))
   }
   const closeAfter = (ms) => {
     clearTimeout(idle)
-    idle = setTimeout(close, ms)
+    idle = setTimeout(() => close(`idle for ${ms} ms`), ms)
   }
   // Resolves once the reply has left this process, so a daemon that exits
   // next cannot cut it short; a reply longer than the socket's buffer is
@@ -465,36 +562,69 @@ async function serve(pkg) {
       if (!request.includes(`\n`)) return
       const message = JSON.parse(request)
       // A closing daemon serves nothing more; the caller waits for the next.
-      if (closing) return reply(connection, { closing: true })
+      if (closing) {
+        logNote(pkg, `declined a request: the daemon is closing`)
+        return reply(connection, { closing: true })
+      }
       if (message.stop) {
         closing = true
-        queue = queue.then(() => shutdown(connection))
+        queue = queue.then(() =>
+          shutdown(connection, undefined, `stopped by a request`),
+        )
         return
       }
       waiting.add(connection)
       overlap?.accepted()
+      const arrived = Date.now()
       queue = queue.then(async () => {
         clearTimeout(idle)
         // A request queued before the session failed hears why.
-        if (failure)
+        if (failure) {
+          logNote(pkg, `declined a request: the session failed to open`)
           return reply(connection, {
             code,
             stdout: ``,
             stderr: ``,
             failed: sent(failure),
           })
-        if (closing) return reply(connection, { closing: true })
+        }
+        if (closing) {
+          logNote(pkg, `declined a request: the daemon is closing`)
+          return reply(connection, { closing: true })
+        }
         // A daemon whose code changed, or that a CLI of other code asks (a
         // second install), declines this check and closes after the
         // requests already queued, each of which hears `closing`; the CLI
-        // then starts a daemon of its own code.
-        if (codeIdentity() !== code || message.code !== code) {
+        // then starts a daemon of its own code. So does a daemon asked from
+        // another environment than its own, or whose session read a file
+        // that changed since (check.mjs, inputsChanged): every read is a
+        // daemon input (maintainer decision, 2026-11-16), and a module or a
+        // plugin may keep what it read, so the CLI starts a daemon in its own
+        // environment, which reads them again.
+        const decided = restartReason(
+          message,
+          code,
+          ownEnv,
+          session,
+          codeIdentity,
+        )
+        if (decided.why !== undefined) {
+          logNote(pkg, `replaced by a new daemon: ${decided.why}`)
           closing = true
-          queue = queue.then(() => shutdown(connection, { restart: true }))
+          queue = queue.then(() =>
+            shutdown(connection, { restart: true }, `replaced`),
+          )
           return
         }
+        // The decision that kept this daemon, with what it compared: the tracked
+        // inputs' count and any gate input's stored and current hash.
+        logNote(
+          pkg,
+          `kept for a check: compared ${decided.inputs.compared} tracked inputs, none changed; gates ${JSON.stringify(decided.inputs.gates)}`,
+        )
         // The test-only hold before a check runs (`pauseAt`).
         await pauseAt(`daemon-check`)
+        const checkStarted = Date.now()
         const stderr = []
         let stdout = ``
         let failed
@@ -518,6 +648,8 @@ async function serve(pkg) {
             (line) => stderr.push(`${line}\n`),
             beat,
             () => connection.destroyed,
+            // The daemon's log (daemon.log): a unit not stored, and why.
+            (line) => console.error(line),
           )
           // The store is a cache: a flush that fails (a full disk) loses
           // nothing the check reported, so the reply stands, and the units
@@ -533,6 +665,10 @@ async function serve(pkg) {
         } catch (error) {
           failed = sent(error)
         }
+        logNote(
+          pkg,
+          `served a check${failed === undefined ? `` : ` that failed`}: ${checkStarted - arrived} ms queued (the session's open included), ${Date.now() - checkStarted} ms checking`,
+        )
         await reply(connection, {
           code,
           stdout,
@@ -553,9 +689,10 @@ async function serve(pkg) {
   // it unlinks the socket path, and a daemon that lost its lock may find the
   // path taken by the successor that holds the lock now, whose socket it
   // would remove.
-  async function shutdown(connection, value = { exitCode: 0 }) {
+  async function shutdown(connection, value = { exitCode: 0 }, why = `closed`) {
     closing = true
     clearInterval(watch)
+    logNote(pkg, `shutting down: ${why}`)
     await session?.close()
     // A store that cannot write its last check (a full disk) is no reason to
     // keep the lock: the next daemon starts cold.
@@ -592,15 +729,27 @@ async function serve(pkg) {
     // one rather than hearing this error again.
     failure = error
     writeFileSync(errorFileOf(pkg), JSON.stringify(sent(error)))
+    logNote(pkg, `the session failed to open: ${error?.message ?? error}`)
     opened()
-    close()
+    close(`the session failed to open`)
     return
   }
   rmSync(errorFileOf(pkg), { force: true })
   opened()
   // A daemon whose lock another daemon took serves no more.
   watch = setInterval(() => {
-    if (!closing && readText(lock) !== token) close()
+    if (closing) return
+    let now
+    let errno
+    try {
+      now = readFileSync(lock, `utf8`)
+    } catch (error) {
+      errno = error.code
+    }
+    if (now !== token)
+      close(
+        `the lock names another daemon (${now === undefined ? `read error ${errno}` : `held by pid ${now.split(`:`)[0]}`})`,
+      )
   }, 2000)
   closeAfter(idleMs)
 }

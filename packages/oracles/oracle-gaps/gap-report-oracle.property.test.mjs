@@ -230,7 +230,10 @@
  *    state reports: the same exit status and refusal cause, the same run
  *    identity, results, and summary. Only how the result was produced may
  *    differ: durations, the options that name the output directory and the
- *    daemon, and the counts of reused and computed evidence. The edits change
+ *    daemon, and the counts of reused and computed evidence. A check through
+ *    the daemon whose plugin hook cannot be recorded (a frozen hook object) is
+ *    computed as a cold run computes it and stores no unit of it; its stream
+ *    note names the plugin. The edits change
  *    a test, a source statement, the source's line numbers, an owns list,
  *    the authored mutant, a helper module that one oracle file imports, a
  *    module that a test imports only where its output differs, the
@@ -284,6 +287,14 @@
  *    hold released by the daemon's count of accepted requests, so its reach
  *    names a measured overlap, not two processes' timing. A completed check
  *    through the daemon names its own report in its done line.
+ *    The daemon that serves a check is the one that served the check before
+ *    it, unless the step's edit changed the CLI's environment, the CLI's code,
+ *    or a config-time plugin input (pluginConfig, tsconfig, configListing,
+ *    pluginWrite). At such a step the next check is served by a different
+ *    daemon (the restart rule, G34: model restartOwed, one way). Nothing is
+ *    asserted at any other step: an extra restart costs warm state only, and
+ *    incremental equals cold guards correctness. Limit: a check that was
+ *    refused before its session ran is not judged, since its pid is timing.
  * 10. **The runner runs the package as Vitest does.** From any install path
  *    (one with a space and `#` included), for any spelling of `--source`
  *    (`./`, a redundant segment, an absolute path through a symbolic link
@@ -526,10 +537,26 @@
  * the check it overlaps must report, for each mutant, what a cold run of
  * the state before or after the edit reports, and the runner must store no
  * run under a text it did not read (see the limits). An edit can change a
- * file that a test reads through `fs` (`fsData`). Law 9's edits do not
- * include an environment variable other than the seed, a new file that changes how an
+ * file that a test reads through `fs` (`fsData`), and the gate input that
+ * file b's verdict reads (`inputGate`): a file in the package, outside it,
+ * or under node_modules, the variable GAP_INPUT_GATE, or a file the config's
+ * own plugin reads, since every read is a daemon input (maintainer decision,
+ * 2026-11-16). Law 9's edits do not include another environment variable
+ * than the seed and the gate's, a new file that changes how an
  * unchanged import resolves, a change to the Vite config or the installed
  * packages, or checks at once other than the two that start the daemon.
+ * Own output (law 9, round 13, 2026-12-02; accepted 2026-12-02 (maintainer)):
+ * a path the run's own process tree wrote, created or copied before the read,
+ * is not an input, and a directory the run added entries to is not an input;
+ * mkdir and mkdtemp count as writes (the constructed histories `ownOutput`: a
+ * test whose child makes the file it checks for, a copy its child reads, a
+ * listing before a write, a directory its child makes, checks, and removes). A
+ * path the run reads present and then changes, which the tree did not write
+ * first, is an input that moved, so its run is not stored (a file the test
+ * rewrites with different content each run). The limit, accepted 2026-12-02
+ * (maintainer): a later run that finds a leftover of an earlier run at such a
+ * path reuses the stored run, so a test whose outcome depends on its own
+ * leftover is not hermetic, and is not covered.
  * The harness keeps every global a copy defines configurable, by wrapping
  * `Object.defineProperty`, `Object.defineProperties`, and
  * `Reflect.defineProperty`, so that each copy in the shared realm starts
@@ -537,6 +564,7 @@
  * descriptor or the identity of those functions can behave differently
  * under the report, which law 3's capture clause does not cover
  * (maintainer decision, 2026-11-08; such a test belongs outside the
+ * owns-declaring files). The daemon count after a stop is read from the process list. Two
  * owns-declaring files). The daemon count after a stop is read from the process list. Two
  * daemon defects have no observation here: a stale lock removed without
  * the atomic claim (two daemons serve until the loser sees its lock taken,
@@ -692,12 +720,21 @@ import {
   sourceArgument,
   outsideRepository,
   ENV_PREFIX,
+  gateFiles,
+  gateTextFor,
   HEARTBEAT_MS,
   FULL_LIMIT_MS,
   backstopOf,
   NO_LATER_STEPS,
   NO_STOPS,
   NO_FAULTS,
+  NO_INPUT_STEPS,
+  inputEnv,
+  outsideOf,
+  CONFIG_GATE_READS,
+  RESTART_NOT_JUDGED,
+  restartJudged,
+  restartOwed,
 } from './gap-report-model-oracle.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -978,7 +1015,7 @@ function beforeLastLine(stderr, foreign) {
 }
 
 function runCli(dir, files, how = {}) {
-  writeFixture(dir, files)
+  writeFixture(dir, files, how.fixtureBase)
   const before = new Set(filesUnder(dir))
   // A cold run keeps no store unless the history opts in (`store`, the cold
   // repeat, D1): the other cold runs of this oracle are memory-only, as they
@@ -2218,7 +2255,7 @@ const byRole = (a, b) => {
  * starts, so a driver can watch the directory its own call writes.
  */
 async function runClisAtOnce(dir, files, hows, outs = []) {
-  writeFixture(dir, files)
+  writeFixture(dir, files, hows[0]?.fixtureBase)
   return Promise.all(
     hows.map(async (how) => {
       const { args, out: outBase } = cliArgs(dir, files, how)
@@ -2308,6 +2345,10 @@ function namedScratch(text, names) {
 // check runs cold instead (R39: a cold fallback names its cause).
 const coldFallbackNote =
   /^oracle-gaps: note the package's daemon sent nothing for \d+ s; this check runs cold/
+// The note a CLI writes for a plugin whose hook object is frozen, so that its
+// hooks cannot be recorded: the check runs cold and stores no unit (CR-2).
+const frozenPluginNote =
+  /^oracle-gaps: note plugin gap-frozen has a frozen hook object: this check runs cold and stores no unit of it$/
 
 // A run's own output directory, `out`, named `<out>` in each
 // spelling the stack may use, wherever it is a whole path: not followed by
@@ -2824,6 +2865,9 @@ function readRunIn(dir, out, status, stderr, cli, stdout, derived) {
       laws: r.laws,
       // The cut that ended a timeout (classify.mjs `outcomeOf`).
       cause: r.outcome === `timeout` ? r.detail : undefined,
+      // The error that a crash's first failing test threw (classify.mjs
+      // `outcomeOf`), so a classification violation names the crash.
+      crash: r.outcome === `crashed` ? r.detail : undefined,
       // The built-in law of a kill that a cut by count or state decided
       // (bounded work or no progress), null for a behavioral law.
       builtIn:
@@ -2907,6 +2951,16 @@ const waitGone = async (pid) => {
  * The paths that the package's daemon stored any run under, from its
  * evidence store (evidence.mjs), or none when it has stored nothing.
  */
+// Whether the package's store holds no unit. A store that cannot be read (the
+// corruptStore step overwrites it) decides no state: false, not a guess.
+function storedNoneReadable(dir) {
+  try {
+    return storedUnits(stateDirOf(realpathSync(dir))).length === 0
+  } catch {
+    return false
+  }
+}
+
 function storedInputs(dir) {
   return storedUnits(stateDirOf(realpathSync(dir))).flatMap((row) =>
     row.variants.flatMap((variant) => variant.inputs.map(([path]) => path)),
@@ -2939,8 +2993,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   if (!reportText.includes(RUN_LINE))
     throw new Error(`the cli edit no longer finds the summary's run line`)
   const cold = new Map()
+  // A state is its files, its seed, its CLI, and the variables it sets.
   const fingerprint = (files, state, other = false) =>
-    JSON.stringify([files, state.seed, state.cliEdited, other])
+    JSON.stringify([
+      files,
+      state.seed,
+      state.cliEdited,
+      other,
+      inputEnv(plan, state),
+    ])
   cold.set(fingerprint(fixtureFiles(plan), initialState(plan)), cli)
   // A cold result without the run identity, which every edit changes, so
   // that two states compare by what they report.
@@ -2988,9 +3049,50 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     markDirs.push(marks)
     return marks
   }
+  // The hold's mark is a fresh directory in every run, so a restart's recorded
+  // environment names it by the order it first appeared in this history, which
+  // is the same in each run of it (the determinism law). Its path is not an
+  // observation.
+  const holdMarks = new Map()
+  const markOrdinal = (path) => {
+    if (!holdMarks.has(path)) holdMarks.set(path, holdMarks.size + 1)
+    return holdMarks.get(path)
+  }
+  const recordedEnv = (env) =>
+    env === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(env).map(([name, value]) => [
+            name,
+            name === `ORACLE_GAPS_TEST_HOLD_OVERLAP`
+              ? `hold mark ${markOrdinal(value)}`
+              : value,
+          ]),
+        )
   // How many runs the daemon computed in a check of a state that nothing
   // changed, where it owes none (undefined elsewhere).
   let unchangedComputed
+  // The daemon check before this one, and the pid and inputs that served it
+  // (the restart observable, G34): undefined after a start or a kill. A pid
+  // is recorded as its ordinal among the daemons this history met (the first
+  // is 1), so the trace repeats between runs, where process ids do not.
+  // The files and step of the previous check (R1: writeFixture writes only what changed).
+  let lastFiles
+  let lastStep
+  let lastDaemon
+  // The gate text the last check wrote (`gateSeen`), and the text on disk after
+  // it (`gateOnDisk`): a pluginWrite warm rewrites the file as open (law 9).
+  let gateSeen = true
+  let gateOnDisk = true
+  const daemonOrdinals = new Map()
+  const ordinalOf = (pid) => {
+    if (!daemonOrdinals.has(pid))
+      daemonOrdinals.set(pid, daemonOrdinals.size + 1)
+    // DIAGNOSTIC (test-only, to revert): ordinal -> real pid, for violation text.
+    globalThis.__oracleRealPids ??= new Map()
+    globalThis.__oracleRealPids.set(daemonOrdinals.get(pid), pid)
+    return daemonOrdinals.get(pid)
+  }
   // The check through the daemon during which a mid-run edit landed, and a
   // cold run of the state before the edit (the `midrun` step).
   let midrunChecks
@@ -3027,8 +3129,19 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         : reportText,
     )
     const files = fixtureFiles(resolveHistory(state.history), state)
+    // R1 (the driver's rule, writeFixture): a daemon check writes only the files
+    // whose state text changed since the previous check. A start, a restart or
+    // crash step, and a check after one write every file (fixtureBase undefined).
+    const previousStep = lastStep
+    const fixtureBase =
+      RESTART_NOT_JUDGED.has(step) || RESTART_NOT_JUDGED.has(previousStep)
+        ? undefined
+        : lastFiles
+    lastFiles = files
+    lastStep = step
     const key = fingerprint(files, state, step === `otherInstall`)
     const how = {
+      fixtureBase,
       seed: state.seed,
       outMode: plan.outMode,
       unsupervised: plan.unsupervised,
@@ -3041,11 +3154,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       ...configArgs(plan),
       // After the `config` edit, `--config` names the second config.
       ...(state.altConfig ? { config: altConfigPath(plan) } : {}),
-      // A warm daemon's check under a 3 s bound (`shortWait`): one that works
+      // The gate variable of this state, when file b's verdicts read one, and
+      // a warm daemon's check under a 3 s bound (`shortWait`): one that works
       // longer tells its CLI so, by its beats.
-      ...(plan.shortWait && step !== `start`
-        ? { env: { ORACLE_GAPS_TEST_WAIT_MS: `3000` } }
-        : {}),
+      env: {
+        ...inputEnv(plan, state),
+        ...(plan.shortWait && step !== `start`
+          ? { ORACLE_GAPS_TEST_WAIT_MS: `3000` }
+          : {}),
+      },
     }
     // The first check may be two at once, which must reach one daemon, and
     // so are the two after a crash.
@@ -3078,6 +3195,10 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const hold = overlapMark
       ? { env: { ORACLE_GAPS_TEST_HOLD_OVERLAP: overlapMark } }
       : {}
+    // The environment each of the checks at once sends: the hold's, which
+    // replaces the plan's (`...hold` above). The daemon they start keeps it, so
+    // the next check from another environment restarts the daemon (law 9).
+    const sentEnv = twice ? (hold.env ?? how.env) : how.env
     // A cold history's check is the default cold CLI, recorded where the daemon's
     // check is recorded, so the comparison with the reference is the same.
     const [daemon, ...others] = coldMode
@@ -3102,7 +3223,10 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // The reference is cold in the sense of incremental equals cold: it
     // computes every unit (--no-store), so the store cannot judge itself.
     if (!cold.has(key))
-      cold.set(key, runCli(dir, files, { ...how, noStore: true }))
+      cold.set(
+        key,
+        runCli(dir, files, { ...how, noStore: true, fixtureBase: undefined }),
+      )
     const coldRun = cold.get(key)
     if (plan.outMode === `default`)
       states.add(`a daemon check with the default output directory`)
@@ -3115,11 +3239,104 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // after the daemon's earlier check of the same state, whose evidence is
     // stored before it replies. So one of the two computes and the other
     // reuses, whichever order the daemon took them in.
-    const reuseOwed = plan.tests.every((t) => !t.flaky)
+    // A plugin whose hook cannot be recorded stores no unit, so its rechecks
+    // reuse nothing and compute as a cold run does (law 9, CR-2).
+    const reuseOwed = plan.tests.every((t) => !t.flaky) && !plan.frozenPlugin
     unchangedComputed =
       step === `recheck` && reuseOwed ? computedRuns(daemon) : undefined
     const laterComputed =
       twice && reuseOwed ? computedRuns(others[0]) : undefined
+    // The restart observable (G34): the pid that ran this check (check.pid),
+    // against the pid of the daemon's previous check. A start or a kill has no
+    // previous daemon to compare with, since its pid changes by its own act.
+    const cliCode =
+      step === `otherInstall` ? `other` : state.cliEdited ? `edited` : `copy`
+    const priorDaemon = lastDaemon
+    // Whether the CLI's protocol ran this check cold, after its daemon held it
+    // or sent nothing (heldPhase, slowOpen, a cold fallback, R39).
+    const fellBack =
+      daemon.held === true ||
+      daemon.stream.notes.some((note) => coldFallbackNote.test(note))
+    // The gate text that this check leaves for the next one (`inputOpen`). A
+    // pluginWrite gate is a file the config's plugin writes in configResolved,
+    // as `open` (gatePlugin), at every warm of the session: a daemon that
+    // warmed in this check (a start, or a new process id) leaves the file open,
+    // whatever the hand edit made, so the next check compares with `open`, not
+    // with the hand edit's state (law 9; the restart rule's pluginWrite limit).
+    // Any other check leaves the text the hand edit made.
+    const warmedHere =
+      daemon.checkPid !== undefined &&
+      (priorDaemon === undefined ||
+        ordinalOf(daemon.checkPid) !== priorDaemon.pid)
+    // The text the check starts on: a step that edits the gate (its state
+    // differs from the state the last check wrote) starts on the edit's state;
+    // any other step starts on the text the previous check left on disk, which
+    // a warm of the plugin rewrote as `open` (the restart law compares it).
+    const writesGate = state.inputOpen !== gateSeen
+    const startOpen =
+      plan.inputRead === `pluginWrite` && !writesGate
+        ? gateOnDisk
+        : state.inputOpen
+    const leftOpen =
+      plan.inputRead === `pluginWrite`
+        ? warmedHere
+          ? true
+          : startOpen
+        : state.inputOpen
+    gateSeen = state.inputOpen
+    gateOnDisk = leftOpen
+    lastDaemon =
+      daemon.checkPid === undefined
+        ? undefined
+        : {
+            pid: ordinalOf(daemon.checkPid),
+            env: sentEnv,
+            cliCode,
+            inputOpen: leftOpen,
+            reported: daemon.reported === true,
+            fellBack,
+            step,
+          }
+    const restart =
+      daemon.checkPid === undefined
+        ? undefined
+        : {
+            step,
+            previousStep,
+            pid: ordinalOf(daemon.checkPid),
+            previousPid: priorDaemon?.pid,
+            env: recordedEnv(sentEnv),
+            previousEnv: recordedEnv(priorDaemon?.env),
+            cliCode,
+            previousCode: priorDaemon?.cliCode,
+            inputOpen: startOpen,
+            previousInputOpen: priorDaemon?.inputOpen,
+            reported: daemon.reported === true,
+            previousReported: priorDaemon?.reported,
+            fellBack,
+            previousFellBack: priorDaemon?.fellBack,
+          }
+    // The restart observation is recorded only where the restart law judges
+    // it (model: restartJudged): a refused check's daemon pid depends on when
+    // the previous daemon exits, and a held check's on the CLI's fallback, so
+    // recording either would make the trace nondeterministic (law 9; S-3(a)).
+    const judged =
+      restart !== undefined &&
+      priorDaemon !== undefined &&
+      restartJudged({ reported: restart.reported, fellBack }, priorDaemon) &&
+      restartOwed(
+        plan,
+        {
+          env: restart.env,
+          cliCode: restart.cliCode,
+          inputOpen: restart.inputOpen,
+        },
+        {
+          env: restart.previousEnv,
+          cliCode: restart.previousCode,
+          inputOpen: restart.previousInputOpen,
+        },
+      )
     // A cold history's check reused stored evidence: the state the constructed
     // history of repeated cold runs enters (D1, 2026-12-04).
     if (coldMode && (daemon.evidence?.reused ?? 0) > 0)
@@ -3151,6 +3368,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         step: i === 0 ? step : `${step} (a second check at once)`,
         markerStored,
         unchangedComputed: i === 0 ? unchangedComputed : laterComputed,
+        restart: i === 0 && judged ? restart : undefined,
         midrun:
           i === 0 && step === `midrun` && midrunChecks
             ? {
@@ -3253,6 +3471,25 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       [daemon, ...others].every((run) => run.refusal !== undefined)
     )
       states.add(`two checks at once on a session that cannot open`)
+    // A frozen plugin object (CR-2): the check named the plugin, and the store
+    // holds no unit of it (stored units are the session's, storedUnits).
+    if (
+      plan.frozenPlugin &&
+      daemon.stream.notes.some((note) => frozenPluginNote.test(note)) &&
+      storedNoneReadable(dir)
+    )
+      states.add(
+        `a check through the daemon with a frozen plugin object named it and stored no unit`,
+      )
+    // A daemon restart on a changed plugin input (G34): the check whose plugin
+    // gate file changed was served by a new daemon.
+    if (
+      judged &&
+      restart.pid !== restart.previousPid &&
+      CONFIG_GATE_READS.has(plan.inputRead) &&
+      restart.inputOpen !== restart.previousInputOpen
+    )
+      states.add(`a daemon restart on a changed plugin input`)
     if (plan.fault === `brokenVitest` && daemon.refusal !== undefined)
       states.add(`a session failure larger than a socket buffer`)
     const after = {
@@ -3297,6 +3534,27 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         states.add(
           `an unchanged check through the daemon computed nothing while a test read a source through fs`,
         )
+      // File b read a file that its test's child process tree wrote, in a
+      // new temporary directory each run: the file is the tree's own output,
+      // so the unchanged recheck reused b's runs (`childWrite`).
+      if (plan.childWrite)
+        states.add(
+          `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+        )
+      // File b made the files it reads during its run (`ownOutput`): the
+      // unchanged recheck reused b's runs, although each read was of the run's
+      // own output (check.mjs, settleIn; the own-output rule of law 9).
+      if (plan.ownOutput !== `none`)
+        states.add(
+          `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+        )
+      // File a's test wrote to the process's streams, so its copy appended to
+      // the run's own test-output.log, which the run creates (capture-setup.mjs,
+      // isRunnerOwnAppend): the unchanged recheck reused a's runs.
+      if (plan.consoleOutput)
+        states.add(
+          `an unchanged check through the daemon computed nothing while a test wrote to the console`,
+        )
     }
     // A daemon check after an edit that computed fewer runs cut off by their
     // call budget than the cold run of the same state reused such a run, so
@@ -3337,6 +3595,17 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // The other install's summary reads otherwise by construction, so its
     // check is no edit, and the next edit is compared with the state before.
     if (step === `otherInstall`) return
+    // A hand edit of a file the config's plugin writes leaves the cold result
+    // as it was (the cold run's plugin writes the file again); the check
+    // through the daemon is judged against it all the same.
+    if (
+      step === `inputGate` &&
+      plan.inputRead === `pluginWrite` &&
+      daemon.reported
+    )
+      states.add(
+        `a hand edit of a file the config's plugin writes was checked through the daemon`,
+      )
     // An edit that changes the cold result is one a stale cache could miss.
     if (step !== `start` && result(previous) !== result(coldRun)) {
       states.add(`edit ${step} changed the cold result`)
@@ -3345,6 +3614,30 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         states.add(
           `an edit to data read through ${plan.fsRead} changed the cold result`,
         )
+      // An edit of only the gate input that file b's verdicts read, by each
+      // kind, and one that kept the gate file's size and modification time.
+      if (step === `inputGate`) {
+        states.add(
+          `an edit to the ${plan.inputRead} gate input changed the cold result`,
+        )
+        // Only a gate file keeps its stamp; a listing's edit renames a file.
+        if (
+          plan.keepStamp &&
+          ![
+            `env`,
+            `listing`,
+            `opendir`,
+            `tsconfig`,
+            `configListing`,
+            `stat`,
+            `statAsync`,
+            `statCallback`,
+          ].includes(plan.inputRead)
+        )
+          states.add(
+            `an edit that kept a file's size and modification time changed the cold result`,
+          )
+      }
       // The daemon's previous check stored runs of file b's copies that read
       // the data and spun (`spinData`), a file that b's unmutated run never
       // reads: the runner must store each such run under the inputs it read
@@ -3587,22 +3880,34 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       // root, the tests' files live where `tests` links to).
       const target = fixturePathOf(
         plan,
-        plan.midrunTarget === `data` ? `tests/data.json` : `tests/strict.ts`,
+        plan.midrunTarget === `data`
+          ? `tests/data.json`
+          : plan.midrunTarget === `gate`
+            ? gateFiles[plan.inputRead]
+            : `tests/strict.ts`,
       )
       const after = files[target]
-      const value = after.includes(`true`)
-      // The marker goes in the running daemon's session directory, where
-      // the test finds it beside the runner's harness. With no daemon
-      // running (a step before killed it), no edit lands.
-      const [daemonPid] = daemonsOf(dir)
-      const marker =
-        daemonPid && join(dir, `.oracle-gaps-${daemonPid}`, `midrun.txt`)
-      if (marker && existsSync(dirname(marker)))
-        writeFileSync(marker, `pending:${value}\n`)
+      const value =
+        plan.midrunTarget === `gate`
+          ? after === gateTextFor(plan.inputRead, true)
+          : after.includes(`true`)
       const before = {
         ...files,
-        [target]: after.replace(String(value), String(!value)),
+        [target]:
+          plan.midrunTarget === `gate`
+            ? gateTextFor(plan.inputRead, !value)
+            : after.replace(String(value), String(!value)),
       }
+      // The marker sits in the package, not in the daemon's session directory:
+      // the check that the edit overlaps restarts the daemon (file b's text
+      // counts its mid-run edits, which the session reads), and a restart
+      // removes the session directory. The name is one for the package, since
+      // the restarted daemon has another process id. It is runner-owned
+      // (inputs.mjs isRunnerFile), so no run takes it as an input. With no
+      // daemon running (a step before killed it), no edit lands.
+      const [daemonPid] = daemonsOf(dir)
+      const marker = daemonPid && join(dir, `.oracle-gaps-midrun.txt`)
+      if (marker) writeFileSync(marker, `pending:${value}\n`)
       const during = runCli(dir, before, { ...how, daemon: true })
       const landed =
         marker &&
@@ -3624,14 +3929,22 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             `a run edited the text an earlier edit had made, during a check through the daemon`,
           )
       }
-      const next = runCli(dir, files, { ...how, daemon: true })
+      const next = runCli(dir, files, {
+        ...how,
+        daemon: true,
+        fixtureBase: before,
+      })
       // The marker is out of a run's inputs by design; a runner that stored
       // a run under it would let the marker's edit, and not the helper's or
       // the data's, decide whether a run is stored.
       markerStored ||= storedInputs(dir).some((path) =>
-        path.endsWith(`/midrun.txt`),
+        path.endsWith(`/.oracle-gaps-midrun.txt`),
       )
-      midrunChecks = { during, before: runCli(dir, before, how), landed }
+      midrunChecks = {
+        during,
+        before: runCli(dir, before, { ...how, fixtureBase: undefined }),
+        landed,
+      }
       // The check the edit overlapped, through the daemon, and the cold run of
       // the state before the edit: each call's lines are judged as any call's.
       for (const run of [during, midrunChecks.before])
@@ -3710,7 +4023,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     let warm
     if (!mid) {
       const [warmRun] = await runClisAtOnce(dir, files, [
-        { ...how, daemon: true, outName: `out-warm`, env },
+        {
+          ...how,
+          daemon: true,
+          outName: `out-warm`,
+          env: { ...how.env, ...env },
+        },
       ])
       observe(
         `retention:warm`,
@@ -3720,6 +4038,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           cold: false,
         }),
       )
+      // The daemon writes its served mark after its reply, and the reply
+      // resolves once the CLI's socket closes, so the CLI may exit before the
+      // mark exists: the mark is awaited, not sampled (diag, 2026-12-03).
+      for (
+        let waited = 0;
+        pidOf(servedMark) === undefined && waited < 10_000;
+        waited += 20
+      )
+        await new Promise((r) => setTimeout(r, 20))
       warm = pidOf(servedMark)
       // The warm daemon is stopped before the pause is armed: an armed daemon
       // holds the stop's own connection unread, so the stop would never end.
@@ -3727,7 +4054,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       writeFileSync(armMark, ``)
     }
     let finished = false
-    const running = runClisAtOnce(dir, files, [{ ...how, daemon: true, env }])
+    const running = runClisAtOnce(dir, files, [
+      { ...how, daemon: true, env: { ...how.env, ...env } },
+    ])
     running.then(() => {
       finished = true
     })
@@ -3946,6 +4275,7 @@ async function driver(plan, observe) {
       cli: plan.cliPath === `spaced` ? copy : here,
       ...configArgs(plan),
       env: {
+        ...inputEnv(plan, initialState(plan)),
         ...(plan.rejectBatch > 0
           ? { ORACLE_GAPS_TEST_REJECT_BATCH: String(plan.rejectBatch) }
           : {}),
@@ -4472,6 +4802,9 @@ async function driver(plan, observe) {
           key: m.key,
           kind: m.class ?? m.outcome,
         })),
+        // An internal error's error.log (readRun reads it for a run that
+        // exits 3), for the violation's message. Only then, as for `cold`.
+        stderr: partial.exit === 3 ? partial.stderr : undefined,
       })
       if (partial.exit === 0) states.add(`a partial run of one function`)
       if (partial.exit === 0 && plan.fault === `brokenOwner`)
@@ -5692,13 +6025,19 @@ async function driver(plan, observe) {
         observe,
         states,
       )
-    for (const state of states) observe(`reach`, state)
+    // Reach is a set (the glossary's `reach`; the framework reads it as one),
+    // so its order carries no law. The insertion order of two states followed
+    // the daemon's timing: the two runs of one history recorded the same
+    // states in another order (CI 46958617422, observation 59, "reused
+    // evidence" and "edit helper changed the cold result"). Record them sorted.
+    for (const state of [...states].sort()) observe(`reach`, state)
   } finally {
     if (copy) rmSync(copy, { recursive: true, force: true })
     rmSync(`${dir}.samples`, { recursive: true, force: true })
     rmSync(`${dir}.runner-writes`, { recursive: true, force: true })
     rmSync(`${dir}.runner-timers`, { recursive: true, force: true })
     removePath(`${dir}.link`)
+    rmSync(outsideOf(dir), { recursive: true, force: true })
     written.delete(dir)
     dropHook(dir)
     try {
@@ -5790,6 +6129,47 @@ function incrementalCheck(observations, expected, plan) {
             },
           )
     }
+    // The restart observable (G34, law 9, one way): where the restart rule owes
+    // a new daemon (model: restartOwed), the check's daemon must differ from the
+    // one that served the check before it. Nothing is asserted at any other
+    // step. A recorded pid that no pair judges is a timing value: the driver
+    // records it only where judged, so the trace must not carry it.
+    if (
+      value.restart !== undefined &&
+      !restartJudged(
+        { reported: value.restart.reported, fellBack: value.restart.fellBack },
+        value.restart.previousPid === undefined
+          ? undefined
+          : {
+              pid: value.restart.previousPid,
+              reported: value.restart.previousReported,
+              fellBack: value.restart.previousFellBack,
+            },
+      )
+    )
+      return violation(
+        `incremental`,
+        `the check through the daemon at ${step} recorded its daemon's pid, though no pair judges it (a fault, a held or cold-fallback check, or a check that did not report): the pid depends on timing`,
+        `a tracked change restarts the daemon`,
+      )
+    if (value.restart !== undefined) {
+      const { restart: r } = value
+      const owed = restartOwed(
+        plan,
+        { env: r.env, cliCode: r.cliCode, inputOpen: r.inputOpen },
+        {
+          env: r.previousEnv,
+          cliCode: r.previousCode,
+          inputOpen: r.previousInputOpen,
+        },
+      )
+      if (owed && r.pid === r.previousPid)
+        return violation(
+          `incremental`,
+          `the check through the daemon at ${step} kept the daemon that served its previous check (pid ${r.pid}, real ${globalThis.__oracleRealPids?.get(r.pid)}), though the environment, the CLI's code, or a config-time plugin input changed`,
+          `a tracked change restarts the daemon`,
+        )
+    }
     if (value.unchangedComputed > 0)
       return violation(
         `incremental`,
@@ -5832,7 +6212,7 @@ function incrementalCheck(observations, expected, plan) {
     if (daemon.held && daemon.exit !== cold.exit)
       return violation(
         `incremental`,
-        `after ${step}, the daemon held the check and the CLI did not fall back to a cold check: it exited ${daemon.exit}${daemon.exit > 128 ? ` when the driver's backstop stopped it` : ``}, and the cold run exited ${cold.exit}`,
+        `after ${step}, the daemon held the check and the CLI did not fall back to a cold check: it exited ${daemon.exit}${daemon.exit > 128 ? ` when the driver's backstop stopped it` : ``} (${daemon.refusal ?? daemon.stderr ?? `no refusal`}), and the cold run exited ${cold.exit}`,
         `cold fallback`,
       )
     if (daemon.rewritten.length > 0)
@@ -6263,7 +6643,7 @@ function check(plan, observations, expected) {
     if (kind !== owed.kind)
       return violation(
         `cli`,
-        `${site(got)}: ${kind}, owed ${owed.kind}`,
+        `${site(got)}: ${kind}, owed ${owed.kind}${got.crash === undefined ? `` : `; the crash threw ${JSON.stringify(got.crash)}`}`,
         owed.kind === `unowned` || kind === `unowned`
           ? `ownership`
           : `classification`,
@@ -7087,7 +7467,7 @@ function leadBreach(plan, cli, observations, expected) {
     if (partial.exit !== 0)
       return violation(
         `partial`,
-        `the partial run exited ${partial.exit}`,
+        `the partial run exited ${partial.exit}${partial.stderr ? `; its error log: ${partial.stderr.split(`\n`).slice(0, 8).join(`\n`)}` : ``}`,
         `completion`,
       )
     const owners = ownersOf(plan)
@@ -7275,6 +7655,19 @@ const calibrations = [
       (m) => !m.probe && m.outcome === `crashed`,
       (m) => {
         m.outcome = `killed`
+      },
+    ),
+  },
+  {
+    // The violation names the error of the crash it reports (its `crash`).
+    name: `a kill is reported as a crash, and names the error`,
+    law: `classification`,
+    difference: `the crash threw "calibration error"`,
+    corrupt: firstWhere(
+      (m) => !m.probe && m.outcome === `killed`,
+      (m) => {
+        m.outcome = `crashed`
+        m.crash = `calibration error`
       },
     ),
   },
@@ -7573,6 +7966,55 @@ calibrations.push(
 // holds only when the edit landed (fourth review of #55, F-C1): with no
 // edit, that check reads one state, so a mutant of file b that it reports
 // as neither cold run does, killed for survived, is a violation.
+// The restart observable (G34, law 9's restart rule, one way): a check that
+// a changed config-time plugin input or environment owes a new daemon, and
+// that kept its daemon, is named.
+calibrations.push({
+  name: `the check that a changed plugin input reached kept the daemon of the check before it`,
+  law: `a tracked change restarts the daemon`,
+  history: {
+    constructed: `an edit to a file the config's plugin reads when the config resolves`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) =>
+        o.checkpoint === `incremental` &&
+        o.value.restart?.previousPid !== undefined &&
+        o.value.restart.reported &&
+        o.value.restart.previousReported &&
+        o.value.restart.pid !== o.value.restart.previousPid,
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    value.restart.pid = value.restart.previousPid
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
+calibrations.push({
+  name: `the check that an environment change reached kept the daemon of the check before it`,
+  law: `a tracked change restarts the daemon`,
+  history: {
+    constructed: `an edit to an environment variable that a test reads`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) =>
+        o.checkpoint === `incremental` &&
+        o.value.restart?.previousPid !== undefined &&
+        o.value.restart.reported &&
+        o.value.restart.previousReported &&
+        o.value.restart.pid !== o.value.restart.previousPid &&
+        JSON.stringify(o.value.restart.env) !==
+          JSON.stringify(o.value.restart.previousEnv),
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    value.restart.pid = value.restart.previousPid
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
 calibrations.push({
   name: `the check a mid-run edit did not reach reports a mutant of the editing file as neither cold run did`,
   law: `incremental equals cold`,
@@ -8241,6 +8683,36 @@ const incrementalStates = [
   `the daemon ran from a path with a space and #`,
   `of two checks held in the daemon at once, one computed and the other reused`,
 ]
+// The kinds of gate input that file b's verdicts may read (`inputRead`).
+const inputKinds = [
+  `inside`,
+  `outside`,
+  `module`,
+  `env`,
+  `pluginConfig`,
+  `pluginTransform`,
+  `listing`,
+  `opendir`,
+  `stream`,
+  `tsconfig`,
+  `configListing`,
+  `stat`,
+  `statAsync`,
+  `statCallback`,
+  `append`,
+  `flagAppend`,
+  `required`,
+  `childRead`,
+  `threadRead`,
+  `requireMain`,
+  `requireType`,
+  `wxExisting`,
+  `rplus`,
+  `threadNested`,
+  `childLost`,
+  `linkDotDot`,
+  `threadStrict`,
+]
 // Law 9's states that a constructed history of their own reaches, not the
 // edit sequence: the mid-run edit, and an edit to data a test reads through
 // fs, by each read.
@@ -8254,11 +8726,22 @@ const ownedIncrementalStates = [
   `an unchanged check through the daemon computed nothing while a test read a source through fs`,
   `a capture row read while the worker wrote it`,
   `a run edited the data it had read, during a check through the daemon`,
+  `a run edited the gate it had read, during a check through the daemon`,
   `edit fsData changed the cold result`,
   `an edit to data read through sync changed the cold result`,
   `an edit to data read through promise changed the cold result`,
   `an edit to data read through callback changed the cold result`,
   `an edit to data read through statDir changed the cold result`,
+  // Every read is a daemon input (maintainer decision, 2026-11-16): an edit
+  // of only the gate input that file b's verdicts read, by each kind, and an
+  // edit that kept the gate file's size and modification time (D10).
+  ...inputKinds.map(
+    (kind) => `an edit to the ${kind} gate input changed the cold result`,
+  ),
+  `a hand edit of a file the config's plugin writes was checked through the daemon`,
+  `edit inputGate changed the cold result`,
+  `an edit that kept a file's size and modification time changed the cold result`,
+  `a daemon restart on a changed plugin input`,
 ]
 // The static states (probe structure and ownership through the reference
 // tree) are gap-report-static-oracle's: it reaches each in every campaign,
@@ -8611,8 +9094,12 @@ const required = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+  `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+  `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+  `an unchanged check through the daemon computed nothing while a test wrote to the console`,
 ]
 // The faults the CLI analyzes anyway: a package's TypeScript is no input.
 const analyzedFaults = [`noTypescript`, `apiLessTypescript`]
@@ -8788,8 +9275,15 @@ const separate = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+  // Each has its own constructed history (#179; own writes of the test's
+  // process tree).
+  `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+  `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+  // Its own constructed history (a test that writes to the console).
+  `an unchanged check through the daemon computed nothing while a test wrote to the console`,
 ]
 // A stop by SIGTERM exists only where Node can deliver it: on win32 kill is
 // TerminateProcess, so there the stop law is judged by SIGINT (the test stop
@@ -8936,6 +9430,21 @@ const oneOwnerHistory = (generated, fields) => ({
 // its `owns` is written alternates between a wrapper's call and
 // `oracleProperty` across the list, so both forms reach the states they name;
 // a build that names a declaration (`neither`, `both`) keeps it.
+// The input fields this branch draws last (inputRead to frozenPlugin) at their
+// neutral values. A construction that does not name one of them runs without
+// it, and the history it returns is then taken back as drawn. A literal that
+// names one keeps its value.
+const BRANCH_NEUTRAL = {
+  inputRead: `none`,
+  keepStamp: false,
+  inputSteps: NO_INPUT_STEPS,
+  childWrite: false,
+  childEnvironment: `node`,
+  midrunGate: false,
+  scratchPlugin: false,
+  frozenPlugin: false,
+  ownOutput: `none`,
+}
 const withDeclaration = (constructed) =>
   constructed.map((item, index) => ({
     ...item,
@@ -8943,8 +9452,15 @@ const withDeclaration = (constructed) =>
       // A literal construction that does not name the pair witness's field
       // (`pair`, drawn last) runs without it; one that names it keeps it.
       pair: false,
+      ...BRANCH_NEUTRAL,
+      // A construction's build spreads the record it receives, so the neutral
+      // values must be in that record too: the drawn values of the branch's
+      // fields would otherwise come back over the defaults above (the CI
+      // failure of main's "a copy waiting on a pipe it opened" on 551472f5,
+      // which ran with the drawn childWrite, scratchPlugin and inputRead).
       ...item.build({
         ...generated,
+        ...BRANCH_NEUTRAL,
         // The end-to-end dimensions a generated base may draw: a construction
         // that does not name them runs without them (review of #57, apiLess).
         logBlocked: false,
@@ -8959,6 +9475,11 @@ const withDeclaration = (constructed) =>
         failingLawCalls: `none`,
         failingLawHook: `none`,
         failingLawSpins: false,
+        // A frozen plugin stores no unit (CR-2), so a construction that does
+        // not name it cannot reach a state of reuse: it runs with a plugin
+        // that can be wrapped. The CR-2 history names it itself.
+        frozenPlugin: false,
+        ownOutput: `none`,
         declaration: index % 2 === 0 ? `wrapper` : `oracleProperty`,
         ownerless: false,
         owners: [`a`, ...generated.owners.slice(1)],
@@ -9027,6 +9548,74 @@ const witnessEditSequence = (witness) => (generated) => ({
   contexts: 4,
   sourceSpelling: `plain`,
   steps: witnessSteps,
+})
+
+// `reuses` is false for a kind whose run the copy must not store (a child whose
+// log lost lines, CR-19): its check after the edit is no unchanged reuse, so the
+// history stops after the edit, and enters no unchanged-reuse state.
+const gateKindHistory = ([name, inputRead, keepStamp, reuses = true]) => ({
+  name,
+  enters: [
+    ...(inputRead === `pluginWrite`
+      ? [
+          `a hand edit of a file the config's plugin writes was checked through the daemon`,
+        ]
+      : [
+          `edit inputGate changed the cold result`,
+          `an edit to the ${inputRead} gate input changed the cold result`,
+        ]),
+    ...(reuses
+      ? [`an unchanged check through the daemon computed nothing`]
+      : []),
+    ...(keepStamp
+      ? [
+          `an edit that kept a file's size and modification time changed the cold result`,
+        ]
+      : []),
+    // A plugin input that the session holds restarts the daemon: the check
+    // after its edit is served by a new daemon (G34, the restart observable).
+    ...(CONFIG_GATE_READS.has(inputRead)
+      ? [`a daemon restart on a changed plugin input`]
+      : []),
+  ],
+  build: (generated) => ({
+    ...generated,
+    functions: [[{ kind: `push`, quote: `'` }]],
+    containers: [],
+    overloads: [],
+    owners: [`b`],
+    library: [],
+    libraryOwners: [],
+    runes: [],
+    derived: null,
+    dotGen: false,
+    dataOwners: [],
+    exportOwners: [],
+    importer: `none`,
+    wholeFile: `none`,
+    template: false,
+    tests: [{ ...judging(`b`, `fixed seed`, 1), fn: 0 }],
+    witness: false,
+    authored: null,
+    secondAuthored: false,
+    fault: `none`,
+    stability: `none`,
+    ordinary: false,
+    native: `none`,
+    boot: false,
+    cliPath: `plain`,
+    concurrentStart: false,
+    lazyGate: false,
+    fsRead: `none`,
+    prePlugin: false,
+    // A config the plugin can sit in, which Vitest discovers.
+    configPlace: `discovered`,
+    inputRead,
+    keepStamp,
+    laterSteps: NO_LATER_STEPS,
+    inputSteps: NO_INPUT_STEPS,
+    steps: reuses ? [`inputGate`, `recheck`] : [`inputGate`],
+  }),
 })
 
 // A constructed history whose only owned function is a kill, owned by file a
@@ -9294,6 +9883,9 @@ oracleProperty({
             configRequire: false,
             contexts: 4,
             steps: null,
+            scratchPlugin: false,
+            frozenPlugin: false,
+            ownOutput: `none`,
             dataOwners: ['b', 'a'],
             exportOwners: ['b', 'b', 'b', 'b', 'a', 'none'],
             importer: 'a',
@@ -9336,6 +9928,15 @@ oracleProperty({
           heavy: 0,
           // The pair witness's field (`pair`, drawn last), at its neutral value.
           pair: false,
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          scratchPlugin: false,
+          frozenPlugin: false,
+          ownOutput: `none`,
           failingLaw: `none`,
           failingLawAt: `end`,
           failingLawCalls: `none`,
@@ -9572,6 +10173,15 @@ oracleProperty({
           failingLawSpins: false,
           diffBase: `none`,
           authoredSpan: false,
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          scratchPlugin: false,
+          frozenPlugin: false,
+          ownOutput: `none`,
         },
       },
       {
@@ -9752,6 +10362,15 @@ oracleProperty({
           failingLawSpins: false,
           diffBase: `none`,
           authoredSpan: false,
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          scratchPlugin: false,
+          frozenPlugin: false,
+          ownOutput: `none`,
         },
       },
       {
@@ -9964,6 +10583,15 @@ oracleProperty({
           failingLawSpins: false,
           diffBase: `none`,
           authoredSpan: false,
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          scratchPlugin: false,
+          frozenPlugin: false,
+          ownOutput: `none`,
         },
       },
       {
@@ -10207,6 +10835,12 @@ oracleProperty({
           spinData: false,
           wholeFile: `none`,
           fault: `none`,
+          // No gate input: its states are the daemon-input histories', and the
+          // witness module's own runs are the costliest of the campaign (the
+          // Windows job of this one history; review of #133, F6).
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
           authored: { stmt: 0, kind: `apply` },
           stability: `insertGuard`,
           steps: null,
@@ -11049,6 +11683,7 @@ oracleProperty({
           steps: [`midrun`],
           midrunBy: `b`,
           midrunTarget: `helper`,
+          midrunGate: false,
           fsRead: `none`,
           lazyGate: false,
         }),
@@ -11104,6 +11739,7 @@ oracleProperty({
           steps: [`midrun`],
           midrunBy: `b`,
           midrunTarget: `data`,
+          midrunGate: false,
           fsRead: `sync`,
           lazyGate: false,
         }),
@@ -15812,6 +16448,511 @@ oracleProperty({
           loadPlugin: false,
         }),
       },
+      // Every read is a daemon input (maintainer decision, 2026-11-16, "All
+      // of them"). File b's verdict also waits on one gate input, and the
+      // one edit flips only that input from `open` to `shut`: the cold run
+      // then reports b's mutant as a survivor, and the daemon must not
+      // reuse a kill that read the open gate (law 9). A second check with
+      // nothing changed then computes nothing (the `unchanged reuse` law), so
+      // a daemon that never reuses, which equals a cold run trivially, fails
+      // too. One history per kind of input, appended last, so the histories
+      // before them keep their seeds' samples.
+      ...[
+        // A file in the package that the test reads, written back with its
+        // size and modification time, as `cp -p` leaves it: the daemon must
+        // see the new text all the same (D10).
+        [
+          `an edit to a file in the package that keeps its size and modification time`,
+          `inside`,
+          true,
+        ],
+        [
+          `an edit to a file outside the package that a test reads`,
+          `outside`,
+          false,
+        ],
+        [
+          `an edit to a file under node_modules that a test reads`,
+          `module`,
+          false,
+        ],
+        [`an edit to an environment variable that a test reads`, `env`, false],
+        [
+          `an edit to a file the config's plugin reads when the config resolves`,
+          `pluginConfig`,
+          false,
+        ],
+        // Written back with its size and modification time, too.
+        [
+          `an edit to a file the config's plugin reads when it transforms a test`,
+          `pluginTransform`,
+          true,
+        ],
+        // A directory's listing, by readdirSync and by opendirSync: the edit
+        // renames the one file in it.
+        [`an edit to a directory listing that a test reads`, `listing`, false],
+        [
+          `an edit to a directory a test reads through opendir`,
+          `opendir`,
+          false,
+        ],
+        // The package's gate file read through a stream, written back with
+        // its size and modification time.
+        [`an edit to a file a test reads through a stream`, `stream`, true],
+        // An input of Vite's own esbuild plugin (review of #133, F1).
+        [
+          `an edit to the tsconfig that Vite's own plugin reads`,
+          `tsconfig`,
+          false,
+        ],
+        // A listing that the config makes when it loads (review of #133, F2).
+        [
+          `an edit to a directory the config lists when it loads`,
+          `configListing`,
+          false,
+        ],
+        // A hand edit of a file that the config's plugin writes (review of
+        // #133, F3): the cold run's plugin writes it again, so the cold
+        // result does not change.
+        [
+          `a hand edit of a file the config's plugin writes`,
+          `pluginWrite`,
+          false,
+        ],
+      ].map(gateKindHistory),
+      {
+        // A file that the test's own child process tree wrote earlier in the
+        // check is no input of the test (maintainer decisions "Own writes
+        // aren't inputs", 2026-11-17, and "Optimize #133 before merging",
+        // 2026-11-19): file b reads, as it loads, a file that a node
+        // grandchild of its test wrote in a new temporary directory, so the
+        // unchanged recheck through the daemon must reuse b's runs although
+        // the file's path differs in every run (`unchanged reuse`).
+        name: `a test that reads a file its child process wrote, rechecked through the daemon`,
+        enters: [
+          `an unchanged check through the daemon computed nothing`,
+          `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [{ ...judging(`b`, `fixed seed`, 1), fn: 0 }],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          cliPath: `plain`,
+          concurrentStart: false,
+          lazyGate: false,
+          fsRead: `none`,
+          prePlugin: false,
+          inputRead: `none`,
+          keepStamp: false,
+          laterSteps: NO_LATER_STEPS,
+          inputSteps: NO_INPUT_STEPS,
+          steps: [`recheck`],
+          childWrite: true,
+          // In an environment that transforms file b for the client, as a
+          // jsdom environment does (`childEnvironment`).
+          childEnvironment: `client`,
+          midrunGate: false,
+        }),
+      },
+      ...[
+        [
+          `an edit to a file the test stats for its size, by statSync`,
+          `stat`,
+          false,
+        ],
+        [
+          `an edit to a file the test stats for its size, by fs/promises stat`,
+          `statAsync`,
+          false,
+        ],
+        [
+          `an edit to a file the test stats for its size, by the callback stat`,
+          `statCallback`,
+          false,
+        ],
+        [`an edit to a file a test appends to, then reads`, `append`, false],
+        [
+          `an edit to a file a test appends to with flag a, then reads`,
+          `flagAppend`,
+          false,
+        ],
+        [`an edit to a file a test requires as JSON`, `required`, false],
+        [
+          `an edit to a file that a test child process reads`,
+          `childRead`,
+          false,
+        ],
+      ].map(gateKindHistory),
+      {
+        // File a's test writes to the process's streams (`consoleOutput`), so
+        // its copy appends to the run's own test-output.log, which the run
+        // creates. That append is no input (capture-setup.mjs, isRunnerOwnAppend),
+        // so the unchanged recheck through the daemon reuses both files' runs.
+        // With the exemption removed, the log grows while the run settles,
+        // the runs are never stored, and the recheck computes them again.
+        name: `a test that writes to the console, rechecked through the daemon`,
+        enters: [
+          `an unchanged check through the daemon computed nothing`,
+          `an unchanged check through the daemon computed nothing while a test wrote to the console`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 0 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          cliPath: `plain`,
+          concurrentStart: false,
+          lazyGate: false,
+          fsRead: `none`,
+          prePlugin: false,
+          inputRead: `none`,
+          keepStamp: false,
+          laterSteps: NO_LATER_STEPS,
+          inputSteps: NO_INPUT_STEPS,
+          steps: [`recheck`],
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          consoleOutput: true,
+        }),
+      },
+      // File b reads the gate in a worker thread (worker_threads, #143): the
+      // harness gives each worker its preload (capture-setup.mjs), so the
+      // worker's read is an input and the edit changes the cold result.
+      gateKindHistory([
+        `an edit to a file a test reads inside a worker thread`,
+        `threadRead`,
+        false,
+      ]),
+      // File b requires a package: its main picks the file it loads, and the
+      // edit changes only that package.json. Node reads the main itself, so
+      // only the resolver wrapper (capture-setup.mjs) records the edit.
+      gateKindHistory([
+        `an edit to the package.json main that a test requires`,
+        `requireMain`,
+        false,
+      ]),
+      // The same package's type: a CommonJS file loads as a module after the
+      // edit, and the test's require then fails to see its export.
+      gateKindHistory([
+        `an edit to the package.json type that a test requires`,
+        `requireType`,
+        false,
+      ]),
+      {
+        // File b's test edits the gate that its own verdict reads, during a
+        // check through the daemon (`midrunGate`, I12 for the gate kinds). A run
+        // that read the old text and settled after the edit is not stored, so
+        // the check that follows equals a cold run of the state after the edit.
+        name: `an edit to a gate that a test reads, during a check through the daemon`,
+        enters: [
+          `an edit landed during a check through the daemon`,
+          `edit midrun changed the cold result`,
+          `a run edited the gate it had read, during a check through the daemon`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 0 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          cliPath: `plain`,
+          concurrentStart: false,
+          lazyGate: false,
+          fsRead: `none`,
+          prePlugin: false,
+          inputRead: `stat`,
+          keepStamp: false,
+          laterSteps: NO_LATER_STEPS,
+          inputSteps: NO_INPUT_STEPS,
+          steps: [`midrun`],
+          midrunBy: `b`,
+          midrunGate: true,
+          contexts: 1,
+          budget: `two`,
+          // The driver finds the daemon's session directory beside the package, so
+          // the package is not a sibling of the check's directory here.
+          siblingDir: false,
+          childWrite: false,
+          childEnvironment: `node`,
+        }),
+      },
+      // Appended after the last recorded constructed history (the order
+      // canary): the four gate kinds of the CodeRabbit repairs (CR-12, CR-19,
+      // CR-21, CR-25).
+      // A worker that a worker starts reads the file: the nested worker has
+      // the preload too (CR-25).
+      gateKindHistory([
+        `an edit to a file a test reads inside a worker started by a worker`,
+        `threadNested`,
+        false,
+      ]),
+      // A failed exclusive create of the file, and then its read: the failed
+      // write makes nothing the tree's own (CR-12).
+      gateKindHistory([
+        `an edit to a file a test tries to create exclusively, then reads`,
+        `wxExisting`,
+        false,
+      ]),
+      // A write with flag r+ and no bytes, then the read: the write keeps the
+      // file's text, so the text is an input (CR-21).
+      gateKindHistory([
+        `an edit to a file a test opens for update, then reads`,
+        `rplus`,
+        false,
+      ]),
+      // A child process whose write log cannot be opened: it keeps its
+      // result, and the verdict follows the file it read (CR-19).
+      gateKindHistory([
+        `an edit to a file that a child process reads when its own log fails`,
+        `childLost`,
+        false,
+        false,
+      ]),
+      // A path through a symbolic link and `..` (CR-22).
+      gateKindHistory([
+        `an edit to a file a test reads through a link and dot-dot`,
+        `linkDotDot`,
+        false,
+      ]),
+      // A worker whose 'use strict' directive must stay first (CR-24).
+      gateKindHistory([
+        `an edit to a file a test reads in a worker with strict mode`,
+        `threadStrict`,
+        false,
+      ]),
+      {
+        // A config plugin that writes a scratch file beside the config, tests
+        // whether it exists, and removes it at each resolve: the stat of the
+        // session's own write is no input, so the unchanged check reuses every
+        // run and does not restart the daemon (check.mjs, ownWrite; CR-3).
+        name: `an unchanged check through the daemon while a config's plugin writes, stats and removes a scratch file`,
+        enters: [`an unchanged check through the daemon computed nothing`],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          laterSteps: NO_LATER_STEPS,
+          steps: [`recheck`],
+          scratchPlugin: true,
+          configPlace: `discovered`,
+          configFile: `vite.config.mjs`,
+          config: `object`,
+        }),
+      },
+      {
+        // A config whose plugin object is frozen: its hooks cannot take the runner's
+        // wrapper, so the check names the plugin and stores no unit of it, and
+        // computes each unit as a cold run does (CR-2).
+        name: `a check through the daemon of a config whose plugin object is frozen`,
+        enters: [
+          `a check through the daemon with a frozen plugin object named it and stored no unit`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          laterSteps: NO_LATER_STEPS,
+          steps: [`recheck`],
+          frozenPlugin: true,
+          ownOutput: `none`,
+          configPlace: `discovered`,
+          configFile: `vite.config.mjs`,
+          config: `object`,
+        }),
+      },
+      ...[
+        // The three shapes of a test's own output (ownOutput, the model): the
+        // test reads a file its child process makes, a copy its child reads, or
+        // a directory it writes into. Each unchanged recheck must reuse every run
+        // (law 9, own outputs are not inputs; check.mjs settleIn).
+        [
+          `created`,
+          `a file its child process makes after the test checks for it`,
+        ],
+        [`copied`, `a copy its child process reads, in a directory it removes`],
+        [`listed`, `a directory it lists before it writes a file into it`],
+        [
+          `childStat`,
+          `a directory its child process makes, checks for, and removes`,
+        ],
+      ].map(([ownOutput, shape]) => ({
+        name: `an unchanged check through the daemon while a test made the files it reads: ${shape}`,
+        enters: [
+          `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          laterSteps: NO_LATER_STEPS,
+          steps: [`recheck`],
+          childWrite: false,
+          ownOutput,
+          configPlace: `discovered`,
+          configFile: `vite.config.mjs`,
+          config: `object`,
+        }),
+      })),
       {
         // Repeated cold runs through an edit sequence (D1, 2026-12-04): each
         // state is checked by the default cold CLI, with the store a cold run
