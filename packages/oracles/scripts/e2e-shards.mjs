@@ -786,6 +786,9 @@ export const shards = {
     `fixed seed 20261105: an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes`,
     `random seed: an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes`,
     `determinism: constructed history: an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes`,
+    `determinism: constructed history: repeated cold runs through an edit sequence`,
+    `fixed seed 20261105: repeated cold runs through an edit sequence`,
+    `random seed: repeated cold runs through an edit sequence`,
   ],
 }
 
