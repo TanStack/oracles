@@ -3144,7 +3144,10 @@ function identityOf(options, authored, testFiles, oracleCount) {
     if (existsSync(file))
       hash.update(`${name(file)}\0${readFileSync(file, `utf8`)}\0`)
   hash.update(JSON.stringify(authored))
-  const { out, daemon, pkg, mutants, ...decisive } = options
+  // The store's choice (`noStore`, D2) changes how a result is produced, never
+  // the result, so it is not part of the identity (law 9: a run's identity is
+  // the same for a cold run and its reference).
+  const { out, daemon, noStore, pkg, mutants, ...decisive } = options
   hash.update(JSON.stringify({ ...decisive, only: [...(options.only ?? [])] }))
   return {
     id: hash.digest(`hex`).slice(0, 12),

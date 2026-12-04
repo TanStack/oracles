@@ -207,7 +207,16 @@ function statementsOf(db) {
  */
 export async function coldStore(
   dir,
-  { keepMs = KEEP_MS, now = Date.now, note = () => {} } = {},
+  {
+    keepMs = KEEP_MS,
+    now = Date.now,
+    note = () => {},
+    // Whether a corrupt store (one that is no database) may be removed and
+    // started again. The caller grants it only when no live daemon holds the
+    // package's lock, so a store is never pulled out from under a daemon (D3,
+    // corrected 2026-12-04).
+    mayReset = false,
+  } = {},
 ) {
   const pending = new Map()
   const used = new Set()
@@ -228,7 +237,18 @@ export async function coldStore(
   try {
     if (!sqlite()) throw new Error(`node:sqlite is not available on this Node`)
     mkdirSync(dir, { recursive: true })
-    db = openStore(join(dir, `evidence.sqlite`))
+    const file = join(dir, `evidence.sqlite`)
+    try {
+      db = openStore(file)
+    } catch (error) {
+      if (!mayReset || !NOT_A_DATABASE.includes(error?.errcode)) throw error
+      // A corrupt store that no live daemon holds: it is started again, as a
+      // daemon starts a corrupt store over. Recovery is not a failure, so no
+      // note is written.
+      for (const suffix of [``, `-wal`, `-shm`])
+        rmSync(`${file}${suffix}`, { force: true })
+      db = openStore(file)
+    }
     statements = statementsOf(db)
   } catch (error) {
     fail(error)

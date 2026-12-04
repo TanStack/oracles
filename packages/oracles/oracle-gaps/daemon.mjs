@@ -305,7 +305,7 @@ export async function stopDaemon(pkg) {
 }
 
 /** Whether a live process holds the package's lock. */
-const lockHeld = (pkg) => {
+export const lockHeld = (pkg) => {
   const pid = Number(
     readText(join(stateDirOf(pkg), `daemon.lock`))?.split(`:`)[0],
   )

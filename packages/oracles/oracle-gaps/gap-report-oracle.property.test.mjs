@@ -980,7 +980,14 @@ function beforeLastLine(stderr, foreign) {
 function runCli(dir, files, how = {}) {
   writeFixture(dir, files)
   const before = new Set(filesUnder(dir))
-  const { args, out: outBase } = cliArgs(dir, files, how)
+  // A cold run keeps no store unless the history opts in (`store`, the cold
+  // repeat, D1): the other cold runs of this oracle are memory-only, as they
+  // were, so the daemon's store is the only store they judge (a cold run that
+  // stored units would make the daemon's reuse, and the states it names, differ).
+  const { args, out: outBase } = cliArgs(dir, files, {
+    ...how,
+    noStore: how.noStore ?? !(how.daemon === true || how.store === true),
+  })
   // Each call has its own output directory: its retention lines are then its own, even when a
   // daemon serves several checks of one test. A run with the default output directory names
   // no --out (the CLI picks a fresh one). `outBreak` puts a line break in its name, where the
@@ -3003,6 +3010,11 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     }
     return other
   }
+  // A cold repeat (`coldRepeat`, a constant of the grammar that only a
+  // constructed history sets): its checks run the default cold CLI, with the
+  // store a cold run uses (D1), against the --no-store reference, through the
+  // same edits. It starts no daemon.
+  const coldMode = plan.coldRepeat === true
   const checkAt = async (step) => {
     const state = trail.at(-1)
     writeFileSync(
@@ -3066,18 +3078,22 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const hold = overlapMark
       ? { env: { ORACLE_GAPS_TEST_HOLD_OVERLAP: overlapMark } }
       : {}
-    const [daemon, ...others] = twice
-      ? (
-          await runClisAtOnce(dir, files, [
-            { ...how, daemon: true, ...hold },
-            { ...how, daemon: true, outName: `out-daemon-2`, ...hold },
-          ])
-        ).sort(byRole)
-      : await daemonChecks(step, files, how, () => {
-          // The files of the state before this step's edit.
-          const before = trail.at(-2)
-          return fixtureFiles(resolveHistory(before.history), before)
-        })
+    // A cold history's check is the default cold CLI, recorded where the daemon's
+    // check is recorded, so the comparison with the reference is the same.
+    const [daemon, ...others] = coldMode
+      ? [runCli(dir, files, { ...how, store: true })]
+      : twice
+        ? (
+            await runClisAtOnce(dir, files, [
+              { ...how, daemon: true, ...hold },
+              { ...how, daemon: true, outName: `out-daemon-2`, ...hold },
+            ])
+          ).sort(byRole)
+        : await daemonChecks(step, files, how, () => {
+            // The files of the state before this step's edit.
+            const before = trail.at(-2)
+            return fixtureFiles(resolveHistory(before.history), before)
+          })
     // Whether the daemon held its first check until it had accepted both.
     const heldTogether =
       overlapMark !== undefined &&
@@ -3104,6 +3120,10 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       step === `recheck` && reuseOwed ? computedRuns(daemon) : undefined
     const laterComputed =
       twice && reuseOwed ? computedRuns(others[0]) : undefined
+    // A cold history's check reused stored evidence: the state the constructed
+    // history of repeated cold runs enters (D1, 2026-12-04).
+    if (coldMode && (daemon.evidence?.reused ?? 0) > 0)
+      states.add(`a cold run reused stored evidence`)
     for (const [i, run] of [daemon, ...others].entries()) {
       // A daemon's call: the daemon the driver killed during it, if any, or
       // the one that held its check until the CLI fell back, wrote the lines
@@ -3114,7 +3134,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           checkPid: run.checkPid,
           killed: run.killed ?? run.heldBy,
           complete: run.reported,
-          cold: false,
+          // A cold history's run keeps no unit in memory (D1, D6): its
+          // retention is judged as a cold call's.
+          cold: coldMode,
         }),
       )
       observe(
@@ -9074,6 +9096,7 @@ oracleProperty({
       ...required,
       ...posixStops,
       ...everyStops,
+      `a cold run reused stored evidence`,
       `a property test's later run spins into bounded work`,
       `a soft verdict before a property test's later spin kills`,
       `a property test's count cut lands in its first part after a run with no positive n`,
@@ -15787,6 +15810,65 @@ oracleProperty({
           authoredSpan: false,
           prePlugin: false,
           loadPlugin: false,
+        }),
+      },
+      {
+        // Repeated cold runs through an edit sequence (D1, 2026-12-04): each
+        // state is checked by the default cold CLI, with the store a cold run
+        // uses, against the --no-store reference. The steps walk a test, a
+        // source, the owns list, a helper, the OS cleaning the store's state,
+        // and a corrupt store that no daemon holds (so a cold run starts it
+        // again, D3). No daemon is started.
+        name: `repeated cold runs through an edit sequence`,
+        enters: [`a cold run reused stored evidence`],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 5), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: { stmt: 0, kind: `apply` },
+          fault: `none`,
+          stability: `none`,
+          // Pinned: a cold history starts no daemon, so the daemon's fields
+          // are at their neutral values.
+          concurrentStart: false,
+          holdOverlap: false,
+          shortWait: false,
+          cliPath: `plain`,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          ordinary: false,
+          outMode: `explicit`,
+          diffBase: `none`,
+          hangMs: null,
+          heavy: 0,
+          warmReplaced: false,
+          laterSteps: NO_LATER_STEPS,
+          faults: NO_FAULTS,
+          stopRuns: NO_STOPS,
+          coldRepeat: true,
+          steps: [
+            `test`,
+            `source`,
+            `owns`,
+            `helper`,
+            `cleanState`,
+            `corruptStore`,
+          ],
         }),
       },
     ]),

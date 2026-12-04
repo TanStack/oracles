@@ -93,6 +93,7 @@
     ["heavy", "3024c4a7c552e283"],
     ["pair", "8580a5ff7bdc698d"],
     ["failingLawHangs", "ed6866229ecc4969"],
+    ["coldRepeat", "ed6866229ecc4969"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ],
   "histories": [
@@ -189,6 +190,7 @@
     ["heavy", "3024c4a7c552e283"],
     ["pair", "8580a5ff7bdc698d"],
     ["failingLawHangs", "ed6866229ecc4969"],
+    ["coldRepeat", "ed6866229ecc4969"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ]
 }

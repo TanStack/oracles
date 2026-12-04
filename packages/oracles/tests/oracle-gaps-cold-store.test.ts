@@ -31,7 +31,8 @@ import { afterAll, describe, expect, test } from 'vitest'
 import { coldStore, diskStore, stateDirOf } from '../oracle-gaps/evidence.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const cli = join(here, `..`, `oracle-gaps`, `index.mjs`)
+const root = join(here, `..`)
+const cli = join(root, `oracle-gaps`, `index.mjs`)
 
 // Runs the CLI cold (or with `extra` flags) on a package, with its own output
 // directory, and reads what the run reports.
@@ -50,7 +51,7 @@ function runCliSync(pkg: string, extra: Array<string>) {
       out,
       ...extra,
     ],
-    { encoding: `utf8`, timeout: 120_000 },
+    { encoding: `utf8`, timeout: 120_000, cwd: root },
   )
   const results = join(out, `results.json`)
   const report = existsSync(results)
@@ -62,6 +63,7 @@ function runCliSync(pkg: string, extra: Array<string>) {
     stdout: run.stdout,
     evidence: report?.evidence as
       { reused: number; computed: number } | undefined,
+    runId: report?.run?.id as string | undefined,
   }
 }
 
@@ -135,7 +137,7 @@ describe(`cold store`, () => {
     expect(ref.deref()).toBeUndefined()
   })
 
-  test(`a corrupt store is not deleted by a cold run, and the run completes without reuse`, async () => {
+  test(`a corrupt store is not deleted when no reset is granted (a live daemon may hold it), and the run completes without reuse`, async () => {
     const dir = scratchDir()
     mkdirSync(dir, { recursive: true })
     const file = join(dir, `evidence.sqlite`)
@@ -149,6 +151,24 @@ describe(`cold store`, () => {
     await store.close()
     expect(readFileSync(file).equals(Buffer.alloc(4096, 0xff))).toBe(true)
     expect(notes).toHaveLength(1)
+  })
+
+  test(`a corrupt store is started again when a reset is granted (no live daemon holds it), with no note`, async () => {
+    const dir = scratchDir()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      mayReset: true,
+      note: (text: string) => notes.push(text),
+    })
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    await store.close()
+    expect(notes).toHaveLength(0)
+    const later = await coldStore(dir)
+    expect(later.get(`a`)?.variants.map((v: any) => v.unit.n)).toEqual([1])
+    await later.close()
   })
 
   test(`a store that cannot be opened is a note, not an error`, async () => {
@@ -230,10 +250,14 @@ describe(`cold runs through the CLI`, () => {
   test(`--no-store computes every unit and reuses none, and reports the same results`, () => {
     const pkg = fixturePackage()
     try {
-      runCliSync(pkg, [])
+      const stored = runCliSync(pkg, [])
       const cold = runCliSync(pkg, [`--no-store`])
       expect(cold.evidence?.reused).toBe(0)
       expect(cold.exitCode).toBe(0)
+      // The store's choice is not part of the run's identity: a cold run and
+      // its reference name the same run (law 9).
+      expect(cold.runId).toBeDefined()
+      expect(cold.runId).toBe(stored.runId)
     } finally {
       cleanup(pkg)
     }
@@ -259,6 +283,105 @@ describe(`cold runs through the CLI`, () => {
       // on the CI Node this test is the one that sees it.
       expect(run.stderr).not.toMatch(/^\(node:\d+\) /m)
     } finally {
+      cleanup(pkg)
+    }
+  })
+})
+
+// The daemon's session runs this same check() with its own store, so a store
+// whose flush fails is tested in process: the failure is one note line, and
+// the results stand (D5, both paths).
+describe(`a check whose store fails its flush`, () => {
+  test(`reports the failure as one note, and the run's results stand`, async () => {
+    const pkg = fixturePackage()
+    const out = mkdtempSync(join(realpathSync(tmpdir()), `gap-flush-out-`))
+    scratch.push(out)
+    try {
+      const { parseArgs } = await import(`../oracle-gaps/args.mjs`)
+      const { openSession } = await import(`../oracle-gaps/check.mjs`)
+      const options = parseArgs([
+        `--package`,
+        pkg,
+        `--source`,
+        `src/double.ts`,
+        `--out`,
+        out,
+      ])
+      const store = {
+        get: () => undefined,
+        put: () => {},
+        flush: () => Promise.reject(new Error(`the disk is full`)),
+        close: async () => {},
+      }
+      const lines: Array<string> = []
+      const session = await openSession(pkg)
+      let summary: string
+      try {
+        summary = await session.check(options, store, (line: string) =>
+          lines.push(line),
+        )
+      } finally {
+        await session.close()
+      }
+      expect(summary.split(`\n`).at(-1)).toMatch(/done completed, 0 gaps/)
+      expect(
+        lines.filter((line) =>
+          line.includes(
+            `the evidence store did not write this check's evidence: the disk is full`,
+          ),
+        ),
+      ).toHaveLength(1)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+})
+
+describe(`a corrupt store under a cold run`, () => {
+  test(`with no daemon, the cold run starts the store again, and the next run reuses`, () => {
+    const pkg = fixturePackage()
+    try {
+      const state = stateDirOf(pkg)
+      mkdirSync(state, { recursive: true })
+      writeFileSync(join(state, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
+      const first = runCliSync(pkg, [])
+      expect(first.exitCode, first.stderr).toBe(0)
+      expect(first.evidence?.computed).toBeGreaterThan(0)
+      const second = runCliSync(pkg, [])
+      expect(second.evidence?.reused).toBe(first.evidence?.computed)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+
+  test(`while a live daemon holds the lock, the cold run keeps the store and says so once`, () => {
+    const pkg = fixturePackage()
+    // A live process stands for the daemon: the lock names its pid, and
+    // lockHeld counts a live pid as a daemon.
+    const holder = spawn(
+      process.execPath,
+      [`-e`, `setInterval(() => {}, 1000)`],
+      {
+        stdio: `ignore`,
+        cwd: root,
+      },
+    )
+    try {
+      const state = stateDirOf(pkg)
+      mkdirSync(state, { recursive: true })
+      const store = Buffer.alloc(4096, 0xff)
+      writeFileSync(join(state, `evidence.sqlite`), store)
+      writeFileSync(join(state, `daemon.lock`), `${holder.pid}:held-by-test`)
+      const run = runCliSync(pkg, [])
+      expect(run.exitCode, run.stderr).toBe(0)
+      expect(readFileSync(join(state, `evidence.sqlite`)).equals(store)).toBe(
+        true,
+      )
+      expect(
+        run.stderr.match(/the evidence store is not used by this check/g),
+      ).toHaveLength(1)
+    } finally {
+      holder.kill()
       cleanup(pkg)
     }
   })
@@ -301,15 +424,15 @@ function fixturePackage(): string {
     ].join(`\n`),
   )
   // The package resolves Vitest, fast-check and this package, as a user's does.
-  const root = join(here, `..`)
+  const packageRoot = join(here, `..`)
   mkdirSync(join(pkg, `node_modules`, `@tanstack`), { recursive: true })
   symlinkSync(
-    join(root, `node_modules`, `vitest`),
+    join(packageRoot, `node_modules`, `vitest`),
     join(pkg, `node_modules`, `vitest`),
     `dir`,
   )
   symlinkSync(
-    join(root, `node_modules`, `fast-check`),
+    join(packageRoot, `node_modules`, `fast-check`),
     join(pkg, `node_modules`, `fast-check`),
     `dir`,
   )

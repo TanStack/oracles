@@ -1401,6 +1401,12 @@ const drawn = fc.record({
   // law, never a kill (C 2026-11-24, "Every built-in cut by an excluded test
   // ends the copy as a gap": blocked by a failing law that caused it).
   failingLawHangs: fc.constant(false),
+  // A cold repeat (decision D1, 2026-12-04): the history's checks run the
+  // default cold CLI with its store, against the --no-store reference, through
+  // its edits, and no daemon is started. A constant, so no draw moves: only a
+  // constructed history sets it, and its take-back reads it as false
+  // (constructedNeutral).
+  coldRepeat: fc.constant(false),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1491,6 +1497,7 @@ const takenBack = (t) => ({
 // The neutral value of each constructed-only field: a drawn record holds it,
 // and the take-back maps a constructed history back to it.
 const constructedNeutral = {
+  coldRepeat: false,
   overlap: false,
   spawnStop: false,
   spawnOnStart: false,
@@ -3923,6 +3930,7 @@ function resolveHistory(history) {
         ? false
         : (history.claimScenario ?? false),
     logLost: history.logLost ?? false,
+    coldRepeat: history.coldRepeat === true,
     supervisorDeath: history.supervisorDeath ?? false,
     unsupervised: history.unsupervised === true,
     spawnOnStart: history.spawnOnStart === true,

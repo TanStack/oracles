@@ -675,9 +675,13 @@ async function checkCold(options) {
   // A cold run uses the store the daemon uses, in the package's state
   // directory (D1, 2026-12-04), unless --no-store names a run that computes
   // every unit (the reference of incremental equals cold, D2).
+  // A corrupt store is started again only when no live daemon holds the
+  // package's lock: a daemon's store is never pulled out from under it (D3).
+  const { lockHeld } = await import(`./daemon.mjs`)
   const store = options.noStore
     ? memoryStore()
     : await coldStore(stateDirOf(options.pkg), {
+        mayReset: !lockHeld(options.pkg),
         note: (text) => writeStream(`${streamLine(`note`, text)}\n`),
       })
   try {
