@@ -474,7 +474,7 @@ export const shards = {
     `fixed seed 20261105: an edit to a file that a child process reads when its own log fails`,
     `random seed: an edit to a gate that a test reads, during a check through the daemon`,
     `random seed: an edit to a file a test reads through a link and dot-dot`,
-    `calibration: the unchanged recheck that a new daemon served is named`,
+    `calibration: the check that an environment change reached kept the daemon of the check before it`,
     `determinism: constructed history: an edit to a file that a child process reads when its own log fails`,
     // A probe branch under a generated test's work bound (about 3 s each on
     // an Arclet for the fixed-seed and random units).

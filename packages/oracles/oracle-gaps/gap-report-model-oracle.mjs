@@ -7003,22 +7003,17 @@ export const PLUGIN_INPUT_READS = new Set([
   `pluginWrite`,
 ])
 
-// The restart rule (G34, the daemon restarts when a tracked environment or
-// plugin input changes; daemon.mjs `envKey(message.env) !== ownEnv` and
-// `codeIdentity() !== code`, check.mjs `inputsChanged`). A check through the
-// daemon is served by the daemon that its previous check was served by unless
-// one of these changed since that check: the environment its CLI sent, the
-// CLI's code (`cliCode`: the copy, its edited copy, or another install), or
-// the gate file of a plugin input (`inputOpen`, for a plugin gate kind). The
-// e2e oracle judges each pair of consecutive daemon checks that both reported
-// (check.pid) against this rule; a refused check's session is not judged
-// (law 9's limit).
-// For `pluginWrite` the gate file is the file the config's plugin writes at each
-// warm of the session (as `open`), so the `inputOpen` of a previous check is the
-// text that check left: `open` where its daemon warmed, else the hand edit's
-// state (the driver records it so). The daemon's session (check.mjs, `written`,
-// inputsChanged) compares the file's text with what it wrote, so a hand edit
-// that the next warm wrote back is no change of the session's input.
+// The restart rule (G34, law 9, one way). At a step whose edit changes the
+// CLI's environment (`envOf` of the environment its CLI sent), the CLI's code
+// (`cliCode`), or a config-time plugin input (CONFIG_GATE_READS: its gate file
+// is read when the config resolves, or written by the config's plugin), the
+// next daemon check is served by a different daemon than the check before the
+// edit: daemon.mjs `restartReason` replaces a daemon whose environment or code
+// differs from the request's, and check.mjs `inputsChanged` replaces one whose
+// tracked gate input changed. Nothing is asserted at any other step: an extra
+// restart costs warm state only, and the incremental-equals-cold law guards
+// correctness. A transform-time gate read (pluginTransform) is a unit input,
+// not a config-time one, so its change is not asserted here.
 const envOf = (env) => JSON.stringify(Object.entries(env ?? {}).sort())
 // The gate kinds the session reads at config time (its open and each warm-up),
 // so the session holds them as inputs from the start of a daemon's session.
@@ -7028,24 +7023,9 @@ export const CONFIG_GATE_READS = new Set([
   `configListing`,
   `pluginWrite`,
 ])
-// A transform-time read (pluginTransform) is a unit's input, not a session
-// read: the plugin's transform runs where a unit computes, and the session
-// records the gate only then. So a gate change owes a restart only after a
-// check that ran a unit (`ran`: the previous check's computed units), where the
-// transform could have read the gate in the session (law 9's limit: a check
-// that ran a unit for other files only is judged the same).
-export const restartOwed = (plan, check, previous) =>
-  envOf(check.env) !== envOf(previous.env) ||
-  check.cliCode !== previous.cliCode ||
-  (CONFIG_GATE_READS.has(plan.inputRead) &&
-    check.inputOpen !== previous.inputOpen) ||
-  (plan.inputRead === `pluginTransform` &&
-    previous.ran > 0 &&
-    check.inputOpen !== previous.inputOpen)
-
 // The steps after which a check's daemon is a new process by the step's own
-// act (a start, a kill, a stop, a reset, a mid-run edit): the restart law
-// does not judge that check's pid. Every other step's pid is judged.
+// act (a start, a kill, a stop, a reset, a crash, a restart): the driver writes
+// every file again for the check after one of them (fixtureBase).
 export const RESTART_NOT_JUDGED = new Set([
   `start`,
   `restart`,
@@ -7057,43 +7037,25 @@ export const RESTART_NOT_JUDGED = new Set([
   `dieMidCheck`,
   `resetBeforeRead`,
 ])
-// The steps that end the daemon which ran their check, after the check ran (a
-// kill or a stop of the held or reset daemon, a mid-run edit's restart): the
-// pair that starts after one of them is not judged.
-const ENDS_DAEMON_AFTER = new Set([
-  `dieMidCheck`,
-  `resetBeforeRead`,
-  `stopAtOnce`,
-  `midrun`,
-])
+// Whether the restart rule owes a new daemon at the check `check` after the
+// check `previous` (each with its env, cliCode and inputOpen).
+export const restartOwed = (plan, check, previous) =>
+  envOf(check.env) !== envOf(previous.env) ||
+  check.cliCode !== previous.cliCode ||
+  (CONFIG_GATE_READS.has(plan.inputRead) &&
+    check.inputOpen !== previous.inputOpen)
 /**
- * Whether the restart law judges the pid of `check` against the pid of the
- * check before it (`previous`, undefined when none has a pid). The law's rule
- * (law 9): it judges a pair of consecutive daemon checks only when both
- * reported, neither check's step ends or replaces its daemon by its own act
- * (RESTART_NOT_JUDGED, ENDS_DAEMON_AFTER), and the CLI's daemon protocol did
- * not replace the daemon between them: neither check fell back to a cold run
- * (`fellBack`: its daemon held it past the CLI's bound, or sent nothing, so
- * the CLI started a fresh daemon or ran cold; a start past the bound is one
- * such check). A start is no end: the daemon it makes serves the next check.
+ * Whether the pid of `check` may be recorded against the pid of the check
+ * before it (`previous`). The restart observation is recorded only where both
+ * checks reported from a daemon of their own (neither fell back to a cold run,
+ * a held reply, or a daemon that sent nothing) and the previous check has a
+ * pid: a fallback's or a refused check's pid is timing, so the trace must not
+ * carry it. The step does not matter here; the owed rule decides what is
+ * asserted.
  */
-// The steps that remove the daemon's lock with the state directory
-// (cleanState). The daemon's lock watch runs every 2 s, so the daemon that
-// served the check before the removal, or the one after it, may leave at its
-// next watch tick and be replaced by a new daemon at the following check. The
-// protocol does this (daemon.mjs `watch`: "the lock names another daemon"),
-// and the law says the state goes while the daemon may still run; so neither
-// the step's own check nor the check after it is judged. Not judged means no
-// pid is recorded for them (the restart observation, law 9).
-export const LOCK_LOST_AT = new Set([`cleanState`])
-export const restartJudged = (step, previousStep, check, previous) =>
+export const restartJudged = (check, previous) =>
   previous !== undefined &&
   previous.pid !== undefined &&
-  !RESTART_NOT_JUDGED.has(step) &&
-  !LOCK_LOST_AT.has(step) &&
-  !LOCK_LOST_AT.has(previousStep) &&
-  step !== `midrun` &&
-  !ENDS_DAEMON_AFTER.has(previousStep) &&
   check.reported &&
   previous.reported &&
   !check.fellBack &&

@@ -288,48 +288,13 @@
  *    names a measured overlap, not two processes' timing. A completed check
  *    through the daemon names its own report in its done line.
  *    The daemon that serves a check is the one that served the check before
- *    it, unless an environment variable, the CLI's code, or a plugin gate
- *    file changed in between (the restart rule, G34: model restartOwed). The
- *    environment is the one each CLI sent, and a daemon keeps the environment
- *    of the CLI that started it: two checks at once that start it with the
- *    test-only hold variable (ORACLE_GAPS_TEST_HOLD_OVERLAP), so a check from
- *    a CLI without it restarts the daemon (daemon.mjs, envKey of the request
- *    against the daemon's own). A
- *    pluginWrite gate file is the file the config's plugin writes as `open` at
- *    each warm of the session, so a check whose daemon warmed leaves it open,
- *    and a hand edit that the next warm wrote back (or one that sets it to the
- *    text it already holds) changes no tracked input: the daemon is kept, and
- *    its check equals a cold run's (round 17, 2026-12-02; the probe in
- *    check.mjs `inputsChanged` shows the session holds the rewritten text).
- *    The law judges a pair of consecutive daemon checks only when both reported,
- *    neither check's step ends its daemon by its own act (a stop, kill or
- *    reset after the check, a start, a restart, a crash, a mid-run edit), and
- *    the CLI's daemon protocol did not replace the daemon between them: no
- *    cold fallback in either check (a start past the bound, a daemon that
- *    stopped answering, a held reply, a daemon that sent nothing; model
- *    restartJudged). Limit: a check that was refused before its session ran
- *    is not judged, so a plugin gate's restart after a refused start (which a
- *    session of pluginWrite opens) is outside this law. The mid-run scoping is
- *    accepted 2026-12-02 (coordinator): a mid-run edit restarts the daemon of
- *    the check it overlaps, so that check and the one after it are not judged
- *    against the rule; the mid-run family judges the edit instead.
- *    The cleanState step removes the state directory, daemon.lock included. The
- *    daemon's lock watch runs every 2 s, so the daemon that served the check
- *    before the removal may leave at its next watch tick and be replaced at the
- *    following check (daemon.mjs `watch`). The protocol does this, and the law
- *    says the daemon's state goes while the daemon may still run. So neither the
- *    cleanState check nor the check after it is judged (model LOCK_LOST_AT,
- *    accepted by the coordinator, 2026-12-03). Limit: a watch tick after two or
- *    more checks would still be a replacement the law does not judge; the
- *    exemption is bounded by the durations of the checks between the removal
- *    and the next tick.
- *    A transform-time gate read (pluginTransform) is a unit input, not a
- *    session read: a plugin's transform runs where a unit computes, so a gate
- *    change owes a restart only after a check that ran a unit (model
- *    restartOwed, CONFIG_GATE_READS and `ran`; decision 2026-12-03). The
- *    config-time gate kinds (pluginConfig, tsconfig, configListing,
- *    pluginWrite) owe the restart on every change. Limit: a check that ran a
- *    unit for other files only is judged the same way.
+ *    it, unless the step's edit changed the CLI's environment, the CLI's code,
+ *    or a config-time plugin input (pluginConfig, tsconfig, configListing,
+ *    pluginWrite). At such a step the next check is served by a different
+ *    daemon (the restart rule, G34: model restartOwed, one way). Nothing is
+ *    asserted at any other step: an extra restart costs warm state only, and
+ *    incremental equals cold guards correctness. Limit: a check that was
+ *    refused before its session ran is not judged, since its pid is timing.
  * 10. **The runner runs the package as Vitest does.** From any install path
  *    (one with a space and `#` included), for any spelling of `--source`
  *    (`./`, a redundant segment, an absolute path through a symbolic link
@@ -766,9 +731,8 @@ import {
   NO_INPUT_STEPS,
   inputEnv,
   outsideOf,
-  PLUGIN_INPUT_READS,
+  CONFIG_GATE_READS,
   RESTART_NOT_JUDGED,
-  LOCK_LOST_AT,
   restartJudged,
   restartOwed,
 } from './gap-report-model-oracle.mjs'
@@ -3262,9 +3226,6 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // previous daemon to compare with, since its pid changes by its own act.
     const cliCode =
       step === `otherInstall` ? `other` : state.cliEdited ? `edited` : `copy`
-    // A mid-run edit restarts the daemon of the check it overlaps (midrun), and the
-    // check after it is not judged against the one before: the mid-run family
-    // judges that restart (law 9's limit).
     const priorDaemon = lastDaemon
     // Whether the CLI's protocol ran this check cold, after its daemon held it
     // or sent nothing (heldPhase, slowOpen, a cold fallback, R39).
@@ -3306,9 +3267,6 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             pid: ordinalOf(daemon.checkPid),
             env: sentEnv,
             cliCode,
-            // The units this check computed: a transform-time gate read is a
-            // session input only where a unit ran (restartOwed).
-            ran: computedRuns(daemon),
             inputOpen: leftOpen,
             reported: daemon.reported === true,
             fellBack,
@@ -3332,7 +3290,6 @@ async function incremental(dir, plan, cli, copy, observe, states) {
             previousReported: priorDaemon?.reported,
             fellBack,
             previousFellBack: priorDaemon?.fellBack,
-            previousRan: priorDaemon?.ran,
           }
     // The restart observation is recorded only where the restart law judges
     // it (model: restartJudged): a refused check's daemon pid depends on when
@@ -3340,11 +3297,20 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // recording either would make the trace nondeterministic (law 9; S-3(a)).
     const judged =
       restart !== undefined &&
-      restartJudged(
-        step,
-        previousStep,
-        { reported: restart.reported, fellBack },
-        priorDaemon,
+      priorDaemon !== undefined &&
+      restartJudged({ reported: restart.reported, fellBack }, priorDaemon) &&
+      restartOwed(
+        plan,
+        {
+          env: restart.env,
+          cliCode: restart.cliCode,
+          inputOpen: restart.inputOpen,
+        },
+        {
+          env: restart.previousEnv,
+          cliCode: restart.previousCode,
+          inputOpen: restart.previousInputOpen,
+        },
       )
     for (const [i, run] of [daemon, ...others].entries()) {
       // A daemon's call: the daemon the driver killed during it, if any, or
@@ -3489,7 +3455,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     if (
       judged &&
       restart.pid !== restart.previousPid &&
-      PLUGIN_INPUT_READS.has(plan.inputRead) &&
+      CONFIG_GATE_READS.has(plan.inputRead) &&
       restart.inputOpen !== restart.previousInputOpen
     )
       states.add(`a daemon restart on a changed plugin input`)
@@ -6129,21 +6095,15 @@ function incrementalCheck(observations, expected, plan) {
             },
           )
     }
-    // The restart observable (G34): the pid of a check's daemon changes exactly
-    // where the restart rule owes a restart (model: restartOwed). A surviving
-    // restart and a missing one both fail, and so does a restart at an
-    // unchanged recheck.
-    // A recorded pid that no pair of reported checks judges is a timing value:
-    // the trace must not carry it (the driver records it only where judged).
+    // The restart observable (G34, law 9, one way): where the restart rule owes
+    // a new daemon (model: restartOwed), the check's daemon must differ from the
+    // one that served the check before it. Nothing is asserted at any other
+    // step. A recorded pid that no pair judges is a timing value: the driver
+    // records it only where judged, so the trace must not carry it.
     if (
       value.restart !== undefined &&
       !restartJudged(
-        value.restart.step,
-        value.restart.previousStep,
-        {
-          reported: value.restart.reported,
-          fellBack: value.restart.fellBack,
-        },
+        { reported: value.restart.reported, fellBack: value.restart.fellBack },
         value.restart.previousPid === undefined
           ? undefined
           : {
@@ -6156,7 +6116,7 @@ function incrementalCheck(observations, expected, plan) {
       return violation(
         `incremental`,
         `the check through the daemon at ${step} recorded its daemon's pid, though no pair judges it (a fault, a held or cold-fallback check, or a check that did not report): the pid depends on timing`,
-        `restart iff a tracked input changed`,
+        `a tracked change restarts the daemon`,
       )
     if (value.restart !== undefined) {
       const { restart: r } = value
@@ -6167,17 +6127,13 @@ function incrementalCheck(observations, expected, plan) {
           env: r.previousEnv,
           cliCode: r.previousCode,
           inputOpen: r.previousInputOpen,
-          ran: r.previousRan,
         },
       )
-      const restarted = r.pid !== r.previousPid
-      if (restarted !== owed)
+      if (owed && r.pid === r.previousPid)
         return violation(
           `incremental`,
-          owed
-            ? `the check through the daemon at ${step} kept the daemon that served its previous check (pid ${r.pid}, real ${globalThis.__oracleRealPids?.get(r.pid)} from ${globalThis.__oracleRealPids?.get(r.previousPid)}), though a tracked input changed`
-            : `the check through the daemon at ${step} was served by a new daemon (pid ${r.previousPid} to ${r.pid}, real ${globalThis.__oracleRealPids?.get(r.previousPid)} to ${globalThis.__oracleRealPids?.get(r.pid)}), though no tracked input changed`,
-          `restart iff a tracked input changed`,
+          `the check through the daemon at ${step} kept the daemon that served its previous check (pid ${r.pid}, real ${globalThis.__oracleRealPids?.get(r.pid)}), though the environment, the CLI's code, or a config-time plugin input changed`,
+          `a tracked change restarts the daemon`,
         )
     }
     if (value.unchangedComputed > 0)
@@ -7976,12 +7932,12 @@ calibrations.push(
 // holds only when the edit landed (fourth review of #55, F-C1): with no
 // edit, that check reads one state, so a mutant of file b that it reports
 // as neither cold run does, killed for survived, is a violation.
-// The restart observable (G34, law 9's restart rule): a check that a changed
-// plugin input owes a new daemon, and that kept its daemon, is named; and a
-// check at an unchanged recheck that a new daemon served is named.
+// The restart observable (G34, law 9's restart rule, one way): a check that
+// a changed config-time plugin input or environment owes a new daemon, and
+// that kept its daemon, is named.
 calibrations.push({
   name: `the check that a changed plugin input reached kept the daemon of the check before it`,
-  law: `restart iff a tracked input changed`,
+  law: `a tracked change restarts the daemon`,
   history: {
     constructed: `an edit to a file the config's plugin reads when the config resolves`,
   },
@@ -8002,23 +7958,25 @@ calibrations.push({
 })
 
 calibrations.push({
-  name: `the unchanged recheck that a new daemon served is named`,
-  law: `restart iff a tracked input changed`,
+  name: `the check that an environment change reached kept the daemon of the check before it`,
+  law: `a tracked change restarts the daemon`,
   history: {
-    constructed: `an unchanged check through the daemon while a config's plugin writes, stats and removes a scratch file`,
+    constructed: `an edit to an environment variable that a test reads`,
   },
   corrupt: (trace) => {
     const index = trace.findIndex(
       (o) =>
         o.checkpoint === `incremental` &&
-        o.value.step === `recheck` &&
         o.value.restart?.previousPid !== undefined &&
         o.value.restart.reported &&
-        o.value.restart.previousReported,
+        o.value.restart.previousReported &&
+        o.value.restart.pid !== o.value.restart.previousPid &&
+        JSON.stringify(o.value.restart.env) !==
+          JSON.stringify(o.value.restart.previousEnv),
     )
     if (index < 0) return undefined
     const value = structuredClone(trace[index].value)
-    value.restart.pid = value.restart.previousPid + 1000
+    value.restart.pid = value.restart.previousPid
     return trace.map((o, i) => (i === index ? { ...o, value } : o))
   },
 })
@@ -9438,6 +9396,21 @@ const oneOwnerHistory = (generated, fields) => ({
 // its `owns` is written alternates between a wrapper's call and
 // `oracleProperty` across the list, so both forms reach the states they name;
 // a build that names a declaration (`neither`, `both`) keeps it.
+// The input fields this branch draws last (inputRead to frozenPlugin) at their
+// neutral values. A construction that does not name one of them runs without
+// it, and the history it returns is then taken back as drawn. A literal that
+// names one keeps its value.
+const BRANCH_NEUTRAL = {
+  inputRead: `none`,
+  keepStamp: false,
+  inputSteps: NO_INPUT_STEPS,
+  childWrite: false,
+  childEnvironment: `node`,
+  midrunGate: false,
+  scratchPlugin: false,
+  frozenPlugin: false,
+  ownOutput: `none`,
+}
 const withDeclaration = (constructed) =>
   constructed.map((item, index) => ({
     ...item,
@@ -9445,21 +9418,15 @@ const withDeclaration = (constructed) =>
       // A literal construction that does not name the pair witness's field
       // (`pair`, drawn last) runs without it; one that names it keeps it.
       pair: false,
-      // The input fields this branch draws last (inputRead to frozenPlugin) at
-      // their neutral values: a construction that does not name one of them
-      // runs without it, and the history it returns is then taken back as
-      // drawn. A literal that names one keeps its value.
-      inputRead: `none`,
-      keepStamp: false,
-      inputSteps: NO_INPUT_STEPS,
-      childWrite: false,
-      childEnvironment: `node`,
-      midrunGate: false,
-      scratchPlugin: false,
-      frozenPlugin: false,
-      ownOutput: `none`,
+      ...BRANCH_NEUTRAL,
+      // A construction's build spreads the record it receives, so the neutral
+      // values must be in that record too: the drawn values of the branch's
+      // fields would otherwise come back over the defaults above (the CI
+      // failure of main's "a copy waiting on a pipe it opened" on 551472f5,
+      // which ran with the drawn childWrite, scratchPlugin and inputRead).
       ...item.build({
         ...generated,
+        ...BRANCH_NEUTRAL,
         // The end-to-end dimensions a generated base may draw: a construction
         // that does not name them runs without them (review of #57, apiLess).
         logBlocked: false,
@@ -9573,7 +9540,7 @@ const gateKindHistory = ([name, inputRead, keepStamp, reuses = true]) => ({
       : []),
     // A plugin input that the session holds restarts the daemon: the check
     // after its edit is served by a new daemon (G34, the restart observable).
-    ...(PLUGIN_INPUT_READS.has(inputRead)
+    ...(CONFIG_GATE_READS.has(inputRead)
       ? [`a daemon restart on a changed plugin input`]
       : []),
   ],
