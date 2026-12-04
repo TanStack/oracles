@@ -11,12 +11,14 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix as posixPath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import fc from 'fast-check'
 
@@ -695,6 +697,11 @@ const earlierEdits = edits.filter((edit) => !laterEdits.includes(edit))
 const faults = [`corruptStore`]
 // A history's no faults, one value, as `NO_LATER_STEPS`.
 const NO_FAULTS = Object.freeze([])
+// The edit of the gate input that file b's verdict reads (`inputRead`),
+// which flips it between `open` and `shut`. It is drawn in its own field
+// (`inputSteps`), after `laterSteps`, so the fields before it draw as they
+// did (the generator rule: new draws go last).
+const inputEdits = [`inputGate`]
 // A history's no later edits, one value, so `histories` can take it back
 // (fc.constant takes back only its own reference).
 const NO_LATER_STEPS = Object.freeze([])
@@ -706,6 +713,12 @@ const NO_STOPS = Object.freeze([])
 const laterStepsOf = (history) =>
   history.witness === false && history.steps != null
     ? [...(history.laterSteps ?? []), ...(history.faults ?? [])]
+    : []
+// The input edits a history takes after its later edits, by the same rule.
+const NO_INPUT_STEPS = Object.freeze([])
+const inputStepsOf = (history) =>
+  history.witness === false && history.steps != null
+    ? (history.inputSteps ?? [])
     : []
 // The steps that act on the daemon and change no file.
 const daemonEvents = new Set([
@@ -1355,7 +1368,7 @@ const drawn = fc.record({
   // a push, which occurs more than once in the source, and the push's own
   // line. Law 16 judges such a mutant on a changed line when any of its
   // lines changed. Where no such push exists, the find stays one line.
-  // Drawn last (the generator rule).
+  // Drawn after `diffBase` (the generator rule); the gate fields follow it.
   authoredSpan: fc.boolean(),
   // The history's backstop (`--hang-limit`), drawn (M, 2026-11-16, "Randomness
   // wins"): null is the full limit, and a longer one moves no copy into the
@@ -1401,6 +1414,145 @@ const drawn = fc.record({
   // law, never a kill (C 2026-11-24, "Every built-in cut by an excluded test
   // ends the copy as a gap": blocked by a failing law that caused it).
   failingLawHangs: fc.constant(false),
+  // Every read is a daemon input (maintainer decision, 2026-11-16, "All of
+  // them"): a file a test reads through fs on any path, node_modules
+  // included; an environment variable a test reads; and what the config's
+  // own plugin reads. File b's verdicts also wait on one such gate input,
+  // which the `inputGate` edit flips between `open` and `shut` (law 9). The
+  // gate is a JSON file that the test reads with a sync read: in the
+  // package's tests (`inside`), beside the package and outside it
+  // (`outside`), or in a package under its node_modules (`module`); or the
+  // variable GAP_INPUT_GATE (`env`); or a file the config's own plugin
+  // reads, once when the config resolves (`pluginConfig`) or each time it
+  // transforms a test file (`pluginTransform`), and writes into the test's
+  // text; or the listing of a directory of the package's tests, which holds
+  // one empty file named `open` or `shut`, read by `readdirSync`
+  // (`listing`) or by `opendirSync` (`opendir`): the edit renames that file,
+  // so no file's text changes; or the package's gate file read through a
+  // stream (`stream`, createReadStream); or an input of Vite's own plugins,
+  // the package's tsconfig.json, whose useDefineForClassFields decides
+  // whether a declared class field is an own property (`tsconfig`); or a
+  // listing that the config makes when it loads and gives to the tests
+  // through `define` (`configListing`); or a file that the config's plugin
+  // writes when the config resolves, which the edit then changes by hand
+  // (`pluginWrite`: a cold run's plugin writes it again, so the cold result
+  // does not change, and the daemon must not read the hand edit). These fields change what a history runs, so
+  // they are drawn (maintainer decision, 2026-11-16, "Randomness wins"), and
+  // last.
+  inputRead: fc.constantFrom(
+    `none`,
+    `none`,
+    `none`,
+    `inside`,
+    `outside`,
+    `module`,
+    `env`,
+    `pluginConfig`,
+    `pluginTransform`,
+    `listing`,
+    `opendir`,
+    `stream`,
+    `tsconfig`,
+    `configListing`,
+    `pluginWrite`,
+    `stat`,
+    `statAsync`,
+    `statCallback`,
+    `append`,
+    `flagAppend`,
+    `required`,
+    `childRead`,
+    `threadRead`,
+    `requireMain`,
+    `requireType`,
+    `wxExisting`,
+    `rplus`,
+    `threadNested`,
+    `childLost`,
+    `linkDotDot`,
+    `threadStrict`,
+  ),
+  // Each write of a gate file keeps its size (`open` and `shut` have one
+  // length) and gets back one fixed modification time, as `cp -p`, `rsync
+  // -t`, or `touch -r` leave a file: a cache keyed by size and time cannot
+  // tell the two texts apart (D10; the TLA model's weakened-stamp run).
+  keepStamp: fc.constantFrom(false, false, false, true),
+  // The input edits, which follow a history's steps and later edits.
+  inputSteps: fc.oneof(
+    { weight: 3, arbitrary: fc.constant(NO_INPUT_STEPS) },
+    {
+      weight: 1,
+      arbitrary: fc.array(fc.constantFrom(...inputEdits), {
+        minLength: 1,
+        maxLength: 2,
+      }),
+    },
+  ),
+  // Whether file b, as it loads, reads a file that its test's own child
+  // process wrote: a node child starts a node grandchild, which writes the
+  // file in a new temporary directory and prints the directory, and file b
+  // reads the file and removes the directory. A file that the test's own
+  // process tree wrote earlier in the check is its own output, no input
+  // (maintainer decisions "Own writes aren't inputs", 2026-11-17, and
+  // "Optimize #133 before merging", 2026-11-19), so an unchanged recheck
+  // through the daemon reuses file b's runs although the directory differs
+  // in every run. It changes what a history runs, so it is drawn (randomness
+  // wins, 2026-11-16), and last.
+  childWrite: fc.constantFrom(
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ),
+  // The Vite environment that file b runs in when it reads what its child
+  // process wrote (`childWrite`): the config's (`node`), or one that
+  // transforms its modules for the client (`client`), as a jsdom
+  // environment does. The client transform rewrites `new URL(<literal>,
+  // import.meta.url)` to a URL of the dev server, in the harness that runs in
+  // the file's environment too, so the harness's own path to the child
+  // preload must not take that form (TanStack DB's jsdom suite). Only file b
+  // takes it, and only where it reads no gate input or data, whose paths
+  // take that form in the file's own text.
+  childEnvironment: fc.constantFrom(`node`, `node`, `node`, `client`),
+  // Whether a mid-run edit (`midrun`, by file a's test) lands on the gate file
+  // that file b's verdict reads, not on the helper (`midrunTarget`, drawn
+  // earlier). Drawn last, so every field above draws as before.
+  midrunGate: fc.constantFrom(
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ),
+  // Drawn last (CR-3): a config plugin that writes a scratch file beside the
+  // config, tests it, and removes it at each resolve (`scratchPlugin`).
+  scratchPlugin: fc.constantFrom(false, false, false, false, true),
+  // Drawn last (CR-2): the config's plugin object is frozen, so the runner cannot wrap its hooks (`frozenPlugin`).
+  frozenPlugin: fc.constantFrom(false, false, false, false, true),
+  // File b's own output (OWN_OUTPUT_READS): drawn last, so the draws above keep
+  // their values for every seed. Most histories run without it. The arbitrary
+  // takes every shape, so a constructed history of one can shrink.
+  ownOutput: fc.constantFrom(
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `none`,
+    `created`,
+    `copied`,
+    `listed`,
+    `childStat`,
+  ),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1541,6 +1693,22 @@ const plainStops = (stopRuns) =>
     : stopRuns.length === 0
       ? NO_STOPS
       : stopRuns
+// The neutral value of each drawn field that a history may leave out: a
+// history filed before the field was drawn (fixed histories of main, such as
+// #165) does not set it. A drawn record holds the constant, so the take-back
+// reads an absent field as it, as `faults` does, and the arbitrary takes the
+// history back.
+const drawnNeutral = {
+  inputRead: `none`,
+  keepStamp: false,
+  inputSteps: NO_INPUT_STEPS,
+  childWrite: false,
+  childEnvironment: `node`,
+  midrunGate: false,
+  scratchPlugin: false,
+  frozenPlugin: false,
+  ownOutput: `none`,
+}
 const histories = drawn.map(
   (history) => {
     const kept = keepsSteps(history) ? history : { ...history, steps: null }
@@ -1558,8 +1726,9 @@ const histories = drawn.map(
     if (!keepsSteps(history))
       throw new Error(`a history with the witness module takes no steps`)
     // A constructed backstop outside the drawn set (`hangMs`) comes back as null.
-    const { slowTwin, hangMs, ...drawnValue } =
+    const { slowTwin, hangMs, ...given } =
       /** @type {Record<string, unknown>} */ (value)
+    const drawnValue = { ...drawnNeutral, ...given }
     const tests = /** @type {Record<string, unknown>[]} */ (drawnValue.tests)
     const plain =
       /** @type {{ steps: unknown[] | null, stopRuns: Array<{ when: string }> } & Record<string, unknown>} */ ({
@@ -1609,14 +1778,21 @@ const histories = drawn.map(
           ? { ...taken, faults: NO_FAULTS }
           : taken
     const later = (steps ?? []).filter((step) => laterEdits.includes(step))
+    // An input edit in `steps` moves to `inputSteps` in the same way.
+    const inputs = (steps ?? []).filter((step) => inputEdits.includes(step))
     const remaining = (steps ?? []).filter(
-      (step) => !laterEdits.includes(step) && !faults.includes(step),
+      (step) =>
+        !laterEdits.includes(step) &&
+        !faults.includes(step) &&
+        !inputEdits.includes(step),
     )
-    if (later.length === 0 && struck.length === 0) return faulted
+    if (later.length === 0 && struck.length === 0 && inputs.length === 0)
+      return faulted
     return {
       ...faulted,
       steps: remaining.length > 0 ? remaining : null,
       ...(later.length > 0 ? { laterSteps: later } : {}),
+      ...(inputs.length > 0 ? { inputSteps: inputs } : {}),
     }
   },
 )
@@ -3836,7 +4012,11 @@ function resolveHistory(history) {
     template: history.template,
     fault: history.fault,
     stability: history.stability,
-    steps: [...(history.steps ?? []), ...laterStepsOf(history)],
+    steps: [
+      ...(history.steps ?? []),
+      ...laterStepsOf(history),
+      ...inputStepsOf(history),
+    ],
     pauseEngages: history.pauseEngages !== false,
     warmReplaced: history.warmReplaced === true,
     replyHeld: history.replyHeld === true,
@@ -3848,6 +4028,28 @@ function resolveHistory(history) {
     spinThrows: history.spinThrows === true,
     slowStart: history.slowStart ?? false,
     shortWait: history.shortWait === true,
+    childWrite: history.childWrite === true,
+    ownOutput: history.ownOutput ?? `none`,
+    // A client environment rewrites `new URL(..., import.meta.url)` to the dev
+    // server's URL, so file b's raw-import check (rawImport) cannot read the
+    // module there: such a history runs its file b in node (CR-8).
+    childEnvironment:
+      history.childWrite === true &&
+      (history.inputRead ?? `none`) === `none` &&
+      (history.fsRead ?? `none`) === `none` &&
+      !(history.tests ?? []).some((t) => t.file === `b` && t.rawImport)
+        ? (history.childEnvironment ?? `node`)
+        : `node`,
+    // The gate input that file b's verdicts also wait on (`inputRead`), and
+    // whether each write of a gate file keeps its size and modification time
+    // (`keepStamp`).
+    // A plugin's gate needs a config to hold the plugin: with none, file b
+    // reads no gate.
+    inputRead:
+      configGated(history) && configOf(history).configPath === undefined
+        ? `none`
+        : (history.inputRead ?? `none`),
+    keepStamp: history.keepStamp === true,
     // Whether a step edits file b's helper during a check (`midrun`): then
     // file a loads the helper and holds the test that edits it.
     midrun: [...(history.steps ?? []), ...laterStepsOf(history)].includes(
@@ -3880,6 +4082,8 @@ function resolveHistory(history) {
     matcherOwns: history.matcherOwns ?? `none`,
     config: history.config ?? `object`,
     prePlugin: history.prePlugin === true,
+    scratchPlugin: history.scratchPlugin === true,
+    frozenPlugin: history.frozenPlugin === true,
     tornRows: history.tornRows === true,
     ...configOf(history),
     configEnv: history.configEnv === true,
@@ -6486,6 +6690,377 @@ const dataReads = {
   ],
 }
 
+// The code of the worker that a worker starts for `threadNested` (CR-25).
+const NESTED_INNER = `const fs = require('node:fs'); const { parentPort, workerData } = require('node:worker_threads'); parentPort.postMessage(JSON.parse(fs.readFileSync(workerData, 'utf8')).gate === 'open')`
+const NESTED_OUTER = `const { Worker } = require('node:worker_threads'); const { parentPort, workerData } = require('node:worker_threads'); const inner = new Worker(${JSON.stringify(NESTED_INNER)}, { eval: true, workerData }); inner.once('message', (open) => parentPort.postMessage(open === true)); inner.once('error', (error) => { throw error })`
+// The code of the worker for `threadStrict`.
+const STRICT_WORKER = `'use strict'; const fs = require('node:fs'); const { parentPort, workerData } = require('node:worker_threads'); const plain = function () { return this }; parentPort.postMessage(plain() === undefined && JSON.parse(fs.readFileSync(workerData, 'utf8')).gate === 'open')`
+// The gate input of file b's verdicts (`inputRead`): the variable that
+// `env` reads, and the file each other kind reads. A gate file holds
+// `open` or `shut`, two words of one length, so an edit keeps its size.
+const INPUT_GATE_VAR = `GAP_INPUT_GATE`
+const gateText = (open) =>
+  `${JSON.stringify({ gate: open ? `open` : `shut` })}\n`
+// The modification time, in seconds, that every write of a gate file gets
+// back under `keepStamp`.
+const GATE_STAMP = 1_700_000_000
+// The kinds that read the gate file's size and not its text (`stat`, the
+// promise and callback forms of `stat`): their `shut` text is longer than
+// `open`, so the size tells the two apart, and an edit changes the size. The
+// size of `open` is the reader's constant.
+const SIZE_GATES = [`stat`, `statAsync`, `statCallback`]
+const OPEN_SIZE = gateText(true).length
+const gateTextFor = (kind, open) =>
+  kind === `requireMain`
+    ? `${JSON.stringify({ main: open ? `open.js` : `shut.js` })}\n`
+    : kind === `requireType`
+      ? `${JSON.stringify({ type: open ? `commonjs` : `module` })}\n`
+      : SIZE_GATES.includes(kind) && !open
+        ? `${JSON.stringify({ gate: `shut`, pad: `....` })}\n`
+        : gateText(open)
+// A fixture path under the directory beside the package (`outsideOf`),
+// which is outside it; writeFixture places it there.
+const BESIDE = `<beside>/`
+/** The directory beside the package `dir` that holds its outside files. */
+const outsideOf = (dir) => `${dir}.outside`
+const gateFiles = {
+  inside: `tests/gate.json`,
+  stream: `tests/gate.json`,
+  outside: `${BESIDE}gate.json`,
+  module: `node_modules/gap-gate/gate.json`,
+  pluginConfig: `tests/plugin-gate.json`,
+  pluginTransform: `tests/plugin-gate.json`,
+  stat: `tests/gate.json`,
+  statAsync: `tests/gate.json`,
+  statCallback: `tests/gate.json`,
+  append: `tests/gate.json`,
+  flagAppend: `tests/gate.json`,
+  required: `tests/gate.json`,
+  childRead: `tests/gate.json`,
+  threadRead: `tests/gate.json`,
+  requireMain: `tests/sub/package.json`,
+  requireType: `tests/sub/package.json`,
+  wxExisting: `tests/gate.json`,
+  rplus: `tests/gate.json`,
+  threadNested: `tests/gate.json`,
+  childLost: `tests/gate.json`,
+  // The file the read of `link/../gate.json` opens. A kernel resolves `..` after
+  // a symbolic link (POSIX: a/gate.json, CR-22). win32 resolves `..` lexically
+  // before the link is followed, so the same spelling opens tests/gate.json
+  // (CI's Windows ENOENT on tests\gate.json, 5db6b8ed fixed seed 20261105).
+  linkDotDot:
+    process.platform === `win32` ? `tests/gate.json` : `tests/a/gate.json`,
+  threadStrict: `tests/gate.json`,
+}
+/** Whether the gate input is one that the config's own plugin reads. */
+const pluginGated = (history) =>
+  history.inputRead === `pluginConfig` ||
+  history.inputRead === `pluginTransform`
+/** Whether the gate lives in the config (a plugin, or the config's own listing). */
+const configGated = (history) =>
+  pluginGated(history) ||
+  history.inputRead === `configListing` ||
+  history.inputRead === `pluginWrite`
+// Whether a test's verdict waits on the gate input.
+const inputGated = (plan, file, t) =>
+  plan.inputRead !== `none` &&
+  file === `b` &&
+  t.judges &&
+  t.judgeBy === `verdict`
+// How file b reads its gate input, by each kind (`inputRead`). The outside
+// file lies in the directory beside the package, named by the package's
+// own directory with `.outside` after it. The plugin kinds read the text
+// that the config's plugin wrote in place of `__GAP_INPUT_GATE__`.
+const readGateFile = (path) =>
+  `const readInput = async () => ({ open: JSON.parse(readGate(${path}, 'utf8')).gate === 'open' })`
+const inputReads = {
+  inside: [
+    `import { readFileSync as readGate } from 'node:fs'`,
+    readGateFile(`new URL('./gate.json', import.meta.url)`),
+  ],
+  outside: [
+    `import { readFileSync as readGate } from 'node:fs'`,
+    `import { fileURLToPath as gatePackage } from 'node:url'`,
+    readGateFile(
+      `gatePackage(new URL('..', import.meta.url)).replace(/[\\\\/]+$/, '') + '.outside/gate.json'`,
+    ),
+  ],
+  module: [
+    `import { readFileSync as readGate } from 'node:fs'`,
+    readGateFile(
+      `new URL('../node_modules/gap-gate/gate.json', import.meta.url)`,
+    ),
+  ],
+  env: [
+    `const readInput = async () => ({ open: process.env.${INPUT_GATE_VAR} !== 'shut' })`,
+  ],
+  pluginConfig: [
+    `const readInput = async () => ({ open: __GAP_INPUT_GATE__ === 'open' })`,
+  ],
+  pluginTransform: [
+    `const readInput = async () => ({ open: __GAP_INPUT_GATE__ === 'open' })`,
+  ],
+  tsconfig: [
+    `class GateBase {}`,
+    `class GateField extends GateBase { field!: number }`,
+    `const readInput = async () => ({ open: Object.hasOwn(new GateField(), 'field') })`,
+  ],
+  configListing: [
+    `const readInput = async () => ({ open: __GAP_INPUT_GATE__ === 'open' })`,
+  ],
+  pluginWrite: [
+    `import { readFileSync as readGate } from 'node:fs'`,
+    readGateFile(`new URL('./gen.json', import.meta.url)`),
+  ],
+  stream: [
+    `import { createReadStream as streamGate } from 'node:fs'`,
+    `const readInput = async () => { const chunks: Array<Buffer> = []; for await (const chunk of streamGate(new URL('./gate.json', import.meta.url))) chunks.push(chunk as Buffer); return { open: JSON.parse(Buffer.concat(chunks).toString('utf8')).gate === 'open' } }`,
+  ],
+  listing: [
+    `import { readdirSync as listGate } from 'node:fs'`,
+    `const readInput = async () => ({ open: listGate(new URL('./gate-dir/', import.meta.url)).includes('open') })`,
+  ],
+  opendir: [
+    `import { opendirSync as openGate } from 'node:fs'`,
+    `const readInput = async () => { const dir = openGate(new URL('./gate-dir/', import.meta.url)); const names: Array<string> = []; for (let entry = dir.readSync(); entry; entry = dir.readSync()) names.push(entry.name); dir.closeSync(); return { open: names.includes('open') } }`,
+  ],
+  stat: [
+    `import { statSync as statGate } from 'node:fs'`,
+    `const readInput = async () => ({ open: statGate(new URL('./gate.json', import.meta.url)).size === ${OPEN_SIZE} })`,
+  ],
+  statAsync: [
+    `import { stat as statGateAsync } from 'node:fs/promises'`,
+    `const readInput = async () => ({ open: (await statGateAsync(new URL('./gate.json', import.meta.url))).size === ${OPEN_SIZE} })`,
+  ],
+  statCallback: [
+    `import { stat as statGateCallback } from 'node:fs'`,
+    `const readInput = () => new Promise((resolve, reject) => statGateCallback(new URL('./gate.json', import.meta.url), (error, stats) => (error ? reject(error) : resolve({ open: stats.size === ${OPEN_SIZE} }))))`,
+  ],
+  append: [
+    `import { appendFileSync as appendGate, readFileSync as readGate } from 'node:fs'`,
+    `const readInput = async () => { const url = new URL('./gate.json', import.meta.url); appendGate(url, ''); return { open: JSON.parse(readGate(url, 'utf8')).gate === 'open' } }`,
+  ],
+  flagAppend: [
+    `import { writeFileSync as writeGate, readFileSync as readGate } from 'node:fs'`,
+    `const readInput = async () => { const url = new URL('./gate.json', import.meta.url); writeGate(url, '', { flag: 'a' }); return { open: JSON.parse(readGate(url, 'utf8')).gate === 'open' } }`,
+  ],
+  required: [
+    `import { createRequire as requireFrom } from 'node:module'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = async () => { const path = gatePath(new URL('./gate.json', import.meta.url)); const req = requireFrom(import.meta.url); delete req.cache[path]; return { open: req(path).gate === 'open' } }`,
+  ],
+  childRead: [
+    `import { execFileSync as runGateChild } from 'node:child_process'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = async () => ({ open: JSON.parse(runGateChild(process.execPath, ['-e', "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))", gatePath(new URL('./gate.json', import.meta.url))], { encoding: 'utf8' })).gate === 'open' })`,
+  ],
+  // File b reads the gate in a worker thread, which runs the same code and
+  // reports back through a message (worker_threads, #143).
+  requireMain: [
+    `import { createRequire as requireFrom } from 'node:module'`,
+    `const readInput = async () => { const req = requireFrom(import.meta.url); const path = req.resolve('./sub'); delete req.cache[path]; return { open: req(path).open === true } }`,
+  ],
+  requireType: [
+    `import { createRequire as requireFrom } from 'node:module'`,
+    `const readInput = async () => { const req = requireFrom(import.meta.url); const path = req.resolve('./sub'); delete req.cache[path]; return { open: req(path).open === true } }`,
+  ],
+  // A failed exclusive create of the existing gate file (CR-12): the write
+  // throws EEXIST, the test catches it, and then reads the file.
+  wxExisting: [
+    `import { writeFileSync as writeGate, readFileSync as readGate } from 'node:fs'`,
+    `const readInput = async () => { const url = new URL('./gate.json', import.meta.url); try { writeGate(url, '', { flag: 'wx' }) } catch { /* the file exists */ } return { open: JSON.parse(readGate(url, 'utf8')).gate === 'open' } }`,
+  ],
+  // An open for update without truncation writes no bytes here, and keeps
+  // the file's text, which the test then reads (CR-21).
+  rplus: [
+    `import { writeFileSync as writeGate, readFileSync as readGate } from 'node:fs'`,
+    `const readInput = async () => { const url = new URL('./gate.json', import.meta.url); writeGate(url, '', { flag: 'r+' }); return { open: JSON.parse(readGate(url, 'utf8')).gate === 'open' } }`,
+  ],
+  // A worker that starts a worker, which reads the gate (CR-25).
+  threadNested: [
+    `import { Worker as GateWorker } from 'node:worker_threads'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = () => new Promise((resolve, reject) => { const outer = new GateWorker(${JSON.stringify(NESTED_OUTER)}, { eval: true, workerData: gatePath(new URL('./gate.json', import.meta.url)) }); outer.once('message', (open) => resolve({ open: open === true })); outer.once('error', reject) })`,
+  ],
+  // A child whose own write-log cannot be opened (a directory at its path):
+  // the child keeps its result, and the gate it read decides the verdict (CR-19).
+  childLost: [
+    `import { execFileSync as runGateChild } from 'node:child_process'`,
+    `import { mkdirSync as makeLogDir, rmSync as removeLog } from 'node:fs'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = async () => { const log = process.env.ORACLE_GAPS_CHILD_WRITES; if (log) { removeLog(log, { force: true }); makeLogDir(log) } return { open: JSON.parse(runGateChild(process.execPath, ['-e', "process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))", gatePath(new URL('./gate.json', import.meta.url))], { encoding: 'utf8' })).gate === 'open' } }`,
+  ],
+  // A path spelled through a symbolic link and `..` (CR-22): the kernel opens
+  // a/gate.json, while a lexical reading of the same spelling names gate.json.
+  // The path is a string, because a URL's `..` is resolved before the call.
+  linkDotDot: [
+    `import { readFileSync as readGate } from 'node:fs'`,
+    `import { fileURLToPath as linkPath } from 'node:url'`,
+    `const readInput = async () => ({ open: JSON.parse(readGate(linkPath(new URL('.', import.meta.url)) + 'link/../gate.json', 'utf8')).gate === 'open' })`,
+  ],
+  // A worker whose code opens with 'use strict': its open is the gate only
+  // when its plain call sees no `this`, which holds in strict mode alone
+  // (CR-24: a capture prefix ahead of the directive makes the worker sloppy).
+  threadStrict: [
+    `import { Worker as GateWorker } from 'node:worker_threads'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = () => new Promise((resolve, reject) => { const worker = new GateWorker(${JSON.stringify(STRICT_WORKER)}, { eval: true, workerData: gatePath(new URL('./gate.json', import.meta.url)) }); worker.once('message', (open) => resolve({ open: open === true })); worker.once('error', reject) })`,
+  ],
+  threadRead: [
+    `import { Worker as GateWorker } from 'node:worker_threads'`,
+    `import { fileURLToPath as gatePath } from 'node:url'`,
+    `const readInput = () => new Promise((resolve, reject) => { const worker = new GateWorker("const fs = require('node:fs'); const { parentPort, workerData } = require('node:worker_threads'); parentPort.postMessage(JSON.parse(fs.readFileSync(workerData, 'utf8')).gate === 'open')", { eval: true, workerData: gatePath(new URL('./gate.json', import.meta.url)) }); worker.once('message', (open) => resolve({ open: open === true })); worker.once('error', reject) })`,
+  ],
+}
+// File b's read of a file that its test's child process tree wrote
+// (`childWrite`): the grandchild writes `child.txt` in a new directory under
+// the OS temporary directory and prints the directory, which the child
+// passes on; file b tests that the file exists, which is a read of it by
+// existence and kind (G42's stat family), checks its text, and removes the
+// directory.
+const CHILD_WRITE = `const fs = require('node:fs'), os = require('node:os'), path = require('node:path'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gap-child-')); fs.writeFileSync(path.join(dir, 'child.txt'), 'written'); process.stdout.write(dir)`
+const CHILD_START = `process.stdout.write(require('node:child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(CHILD_WRITE)}], { encoding: 'utf8' }))`
+const childWriteRead = [
+  `import { execFileSync as runChild } from 'node:child_process'`,
+  `import { existsSync as childExists, readFileSync as readChild, rmSync as removeChild } from 'node:fs'`,
+  `import { join as joinChild } from 'node:path'`,
+  `const childDir = runChild(process.execPath, ['-e', ${JSON.stringify(CHILD_START)}], { encoding: 'utf8' })`,
+  `if (!childExists(joinChild(childDir, 'child.txt'))) throw new Error('the child process wrote no file')`,
+  `const childText = readChild(joinChild(childDir, 'child.txt'), 'utf8')`,
+  `removeChild(childDir, { recursive: true, force: true })`,
+  `if (childText !== 'written') throw new Error('the child process wrote another text')`,
+]
+// File b's own output (`ownOutput`), made in the run and read by it, which
+// the run must not record as an input: `created` (the test checks for a file,
+// its child process makes it, and the test reads and removes it), `copied`
+// (the test copies a file into a new directory, its child process reads the
+// copy, and the test removes the directory), and `listed` (the test lists a
+// new directory, writes a file into it, and lists it again). Each is a
+// read of a path that the run itself changes before the check ends.
+const CHILD_OWN_STAT = `const fs = require('node:fs'), os = require('node:os'), path = require('node:path'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gap-own-stat-')); if (!fs.existsSync(dir)) throw new Error('the child saw no directory it made'); process.stdout.write(dir)`
+const OWN_OUTPUT_READS = {
+  created: [
+    `import { execFileSync as ownRun } from 'node:child_process'`,
+    `import { mkdtempSync as ownMake, readFileSync as ownRead, rmSync as ownRemove, writeFileSync as ownWrite } from 'node:fs'`,
+    `import { tmpdir as ownTmp } from 'node:os'`,
+    `import { join as ownJoin } from 'node:path'`,
+    `const ownDirectory = ownMake(ownJoin(ownTmp(), 'gap-own-'))`,
+    `const ownFile = ownJoin(ownDirectory, 'made.txt')`,
+    `ownRun(process.execPath, ['-e', ${JSON.stringify(`const fs = require('node:fs'); let found = true; try { fs.readFileSync(process.argv[1]) } catch { found = false } if (!found) fs.writeFileSync(process.argv[1], 'made')`)}, ownFile])`,
+    `if (ownRead(ownFile, 'utf8') !== 'made') throw new Error('the child made another text')`,
+  ],
+  copied: [
+    `import { execFileSync as ownRun } from 'node:child_process'`,
+    `import { copyFileSync as ownCopy, mkdtempSync as ownMake, rmSync as ownRemove } from 'node:fs'`,
+    `import { tmpdir as ownTmp } from 'node:os'`,
+    `import { fileURLToPath as ownPath } from 'node:url'`,
+    `import { join as ownJoin } from 'node:path'`,
+    `const ownCopyDirectory = ownMake(ownJoin(ownTmp(), 'gap-copy-'))`,
+    `const ownCopied = ownJoin(ownCopyDirectory, 'strict.ts')`,
+    `ownCopy(ownPath(new URL('./strict.ts', import.meta.url)), ownCopied)`,
+    `const ownText = ownRun(process.execPath, ['-e', ${JSON.stringify(`process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8').slice(0, 12))`)}, ownCopied], { encoding: 'utf8' })`,
+    `if (ownText.length === 0) throw new Error('the child read no copy')`,
+    `ownRemove(ownCopyDirectory, { recursive: true, force: true })`,
+  ],
+  listed: [
+    `import { existsSync as ownExists, mkdtempSync as ownMake, readdirSync as ownList, rmSync as ownRemove, writeFileSync as ownWrite } from 'node:fs'`,
+    `import { tmpdir as ownTmp } from 'node:os'`,
+    `import { join as ownJoin } from 'node:path'`,
+    `const ownListDirectory = ownMake(ownJoin(ownTmp(), 'gap-list-'))`,
+    `if (ownList(ownListDirectory).length !== 0) throw new Error('the new directory held entries')`,
+    `ownWrite(ownJoin(ownListDirectory, 'report.json'), '{}')`,
+    `if (ownList(ownListDirectory).length !== 1) throw new Error('the directory did not hold the report')`,
+    `if (!ownExists(ownListDirectory)) throw new Error('the directory the test made was gone')`,
+    `ownRemove(ownListDirectory, { recursive: true, force: true })`,
+  ],
+  // The child process makes the directory and checks it (existsSync, a stat in
+  // the child) and passes its name back; the test then checks it too (present,
+  // made by its tree before the check) and removes it. Both reads are of the
+  // tree's own output, which the run must not record (check.mjs, foldChildren
+  // and ownOutput): recorded, the directory's removal would move an input.
+  childStat: [
+    `import { execFileSync as ownRun } from 'node:child_process'`,
+    `import { existsSync as ownExists, rmSync as ownRemove } from 'node:fs'`,
+    `const ownStatDirectory = ownRun(process.execPath, ['-e', ${JSON.stringify(CHILD_OWN_STAT)}], { encoding: 'utf8' })`,
+    `if (!ownExists(ownStatDirectory)) throw new Error('the test saw no directory its child made')`,
+    `ownRemove(ownStatDirectory, { recursive: true, force: true })`,
+  ],
+}
+/** The variables a check of `state` runs with: the gate's, under `env`. */
+const inputEnv = (plan, state) =>
+  plan.inputRead === `env`
+    ? { [INPUT_GATE_VAR]: state.inputOpen ? `open` : `shut` }
+    : {}
+
+// The gate kinds whose file the config's plugins, Vite, or the config read in
+// the CLI process, so the session holds them as its inputs (check.mjs,
+// `reading`; pluginWrite is the session's own write, which a hand edit changes).
+export const PLUGIN_INPUT_READS = new Set([
+  `pluginConfig`,
+  `pluginTransform`,
+  `tsconfig`,
+  `configListing`,
+  `pluginWrite`,
+])
+
+// The restart rule (G34, law 9, one way). At a step whose edit changes the
+// CLI's environment (`envOf` of the environment its CLI sent), the CLI's code
+// (`cliCode`), or a config-time plugin input (CONFIG_GATE_READS: its gate file
+// is read when the config resolves, or written by the config's plugin), the
+// next daemon check is served by a different daemon than the check before the
+// edit: daemon.mjs `restartReason` replaces a daemon whose environment or code
+// differs from the request's, and check.mjs `inputsChanged` replaces one whose
+// tracked gate input changed. Nothing is asserted at any other step: an extra
+// restart costs warm state only, and the incremental-equals-cold law guards
+// correctness. A transform-time gate read (pluginTransform) is a unit input,
+// not a config-time one, so its change is not asserted here.
+const envOf = (env) => JSON.stringify(Object.entries(env ?? {}).sort())
+// The gate kinds the session reads at config time (its open and each warm-up),
+// so the session holds them as inputs from the start of a daemon's session.
+export const CONFIG_GATE_READS = new Set([
+  `pluginConfig`,
+  `tsconfig`,
+  `configListing`,
+  `pluginWrite`,
+])
+// The steps after which a check's daemon is a new process by the step's own
+// act (a start, a kill, a stop, a reset, a crash, a restart): the driver writes
+// every file again for the check after one of them (fixtureBase).
+export const RESTART_NOT_JUDGED = new Set([
+  `start`,
+  `restart`,
+  `crash`,
+  `crashAtOnce`,
+  `reboot`,
+  `reusedPid`,
+  `stopAtOnce`,
+  `dieMidCheck`,
+  `resetBeforeRead`,
+])
+// Whether the restart rule owes a new daemon at the check `check` after the
+// check `previous` (each with its env, cliCode and inputOpen).
+export const restartOwed = (plan, check, previous) =>
+  envOf(check.env) !== envOf(previous.env) ||
+  check.cliCode !== previous.cliCode ||
+  (CONFIG_GATE_READS.has(plan.inputRead) &&
+    check.inputOpen !== previous.inputOpen)
+/**
+ * Whether the pid of `check` may be recorded against the pid of the check
+ * before it (`previous`). The restart observation is recorded only where both
+ * checks reported from a daemon of their own (neither fell back to a cold run,
+ * a held reply, or a daemon that sent nothing) and the previous check has a
+ * pid: a fallback's or a refused check's pid is timing, so the trace must not
+ * carry it. The step does not matter here; the owed rule decides what is
+ * asserted.
+ */
+export const restartJudged = (check, previous) =>
+  previous !== undefined &&
+  previous.pid !== undefined &&
+  check.reported &&
+  previous.reported &&
+  !check.fellBack &&
+  !previous.fellBack
+
 function oracleTestFile(plan, file, state = undefined) {
   const sites = sitesOf(plan)
   const entries = [
@@ -6535,6 +7110,9 @@ function oracleTestFile(plan, file, state = undefined) {
   const out = [
     // A per-file environment, which Vitest reads from the file's text.
     ...(plan.pragma && file === `a` ? [`// @vitest-environment marked`] : []),
+    ...(plan.childEnvironment === `client` && file === `b`
+      ? [`// @vitest-environment client-marked`]
+      : []),
     `import { ${holdsFailingLaw(plan, file) && plan.failingLawHook !== `none` ? `${plan.failingLawHook}, ` : ``}${plan.tests.some((t) => t.file === file && t.cleanupThrows) ? `afterEach, ` : ``}describe, expect, test${plan.tests.some((t) => t.file === file && (t.spies || t.timed === `spiedclock`)) ? `, vi` : ``} } from 'vitest'`,
     ...(plan.tests.some((t) => t.file === file && t.shrinks)
       ? [`import fc from 'fast-check'`]
@@ -6605,6 +7183,13 @@ function oracleTestFile(plan, file, state = undefined) {
     `import * as sut from '../src/sut'`,
     ...(file === `b` ? [`import { strict } from './strict'`] : []),
     ...(file === `b` && plan.fsRead !== `none` ? dataReads[plan.fsRead] : []),
+    ...(file === `b` && plan.inputRead !== `none`
+      ? inputReads[plan.inputRead]
+      : []),
+    ...(file === `b` && plan.childWrite ? childWriteRead : []),
+    ...(file === `b` && plan.ownOutput !== `none`
+      ? OWN_OUTPUT_READS[plan.ownOutput]
+      : []),
     ...stubs,
     // State that tests of this file share (the `w_shared` witness).
     `const shared = { value: 0 }`,
@@ -6881,7 +7466,7 @@ function oracleTestFile(plan, file, state = undefined) {
                 // A lazy gate is imported only where the output differs, so
                 // the unmutated run never loads it. It is open before any
                 // edit, so the model need not read it.
-                `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}${lazyGated(plan, file, t) ? ` && (await import('./lazy')).open` : ``}${fsGated(plan, file, t) ? ` && (await readData()).open` : ``}) {`,
+                `    if (${when} && JSON.stringify(${out}) !== ${JSON.stringify(expected)}${lazyGated(plan, file, t) ? ` && (await import('./lazy')).open` : ``}${fsGated(plan, file, t) ? ` && (await readData()).open` : ``}${inputGated(plan, file, t) ? ` && (await readInput()).open` : ``}) {`,
                 `      g.__oracleVerdict?.({ property: 'fixture-${file}', law: '${t.law}', checkpoint: 'trace' })`,
                 `      throw new Error('violation')`,
                 `    }`,
@@ -6899,7 +7484,7 @@ function oracleTestFile(plan, file, state = undefined) {
         : []),
       t.asProp
         ? `  fcTest.prop([fcv.integer({ min: ${PROPERTY.min}, max: ${PROPERTY.max} })], { numRuns: ${PROPERTY.numRuns}, seed: ${PROPERTY.seed} })('${testName(t, index)}', async (n) => {`
-        : `  test('${testName(t, index)}', ${hangsIn(t) || t.slow || t.ioWait || t.timerWait || t.pendingIo || t.timed || lazyGated(plan, file, t) || fsGated(plan, file, t) ? `async ` : ``}() => {`,
+        : `  test('${testName(t, index)}', ${hangsIn(t) || t.slow || t.ioWait || t.timerWait || t.pendingIo || t.timed || lazyGated(plan, file, t) || fsGated(plan, file, t) || inputGated(plan, file, t) ? `async ` : ``}() => {`,
       ...partsOf(t).flatMap(campaign),
       `  })`,
       `})`,
@@ -6921,7 +7506,7 @@ function oracleTestFile(plan, file, state = undefined) {
       `test('fixed seed 999', () => {})`,
     )
   // The mid-run edit: the first run of this test after the driver marks an
-  // edit pending (`midrun.txt`, `pending:<value>`) rewrites file b's
+  // edit pending (`.oracle-gaps-midrun.txt`, `pending:<value>`) rewrites file b's
   // helper, or the data file, with that value and marks the edit done, so
   // every later run of it, in this check or another, changes nothing. It
   // calls nothing of the source under test, so no mutant reaches it. In
@@ -6934,7 +7519,11 @@ function oracleTestFile(plan, file, state = undefined) {
   // after the helper edit, starts from an edited text, which a guard of the
   // first state would fail on, so its edit would never land (#165).
   const midrunRead =
-    plan.midrunTarget === `data` ? `(await readData()).open` : `strict`
+    plan.midrunTarget === `data`
+      ? `(await readData()).open`
+      : plan.midrunTarget === `gate`
+        ? `(await readInput()).open`
+        : `strict`
   if (plan.midrun && file === plan.midrunBy)
     out.push(
       `test('${MIDRUN_EDITORS[plan.midrunTarget].test}', async () => {`,
@@ -6943,21 +7532,24 @@ function oracleTestFile(plan, file, state = undefined) {
         : [
             `  if (${(state?.midrunFrom ?? true) ? `!(${midrunRead})` : midrunRead}) throw new Error('${MIDRUN_EDITORS[plan.midrunTarget].message}')`,
           ]),
-      // The marker sits in the run's own session directory, beside the
-      // runner's harness (the worker's first setup file), which is no input
-      // of a run by design (check.mjs, ownHarness). So the marker's own edit
-      // does not decide whether the run is stored: only the helper's or the
-      // data's text does. A run with no harness, or no marker, edits nothing.
+      // The marker sits in the package, beside the daemon's session directory
+      // (the worker's first setup file is there), and it is runner-owned
+      // (inputs.mjs isRunnerFile), so the marker's own edit does not decide
+      // whether the run is stored: only the helper's or the data's text does.
+      // A run with no harness, or no marker, edits nothing.
       `  const harness = (globalThis as { __vitest_worker__?: { config?: { setupFiles?: Array<string> } } }).__vitest_worker__?.config?.setupFiles?.[0]`,
       `  if (!harness) return`,
-      `  const marker = markerPath(markerDir(harness), 'midrun.txt')`,
+      `  const marker = markerPath(markerDir(markerDir(harness)), '.oracle-gaps-midrun.txt')`,
       `  let text = ''`,
       `  try { text = readMarker(marker, 'utf8') } catch { return }`,
       `  if (!text.startsWith('pending:')) return`,
       `  const value = text.slice('pending:'.length).trim()`,
       plan.midrunTarget === `data`
         ? `  writeEdit(new URL('./data.json', import.meta.url), \`{"open":\${value}}\\n\`)`
-        : `  writeEdit(new URL('./strict.ts', import.meta.url), \`export const strict = \${value}\\n\`)`,
+        : plan.midrunTarget === `gate`
+          ? // The gate file, as the gate kind writes it, open or shut.
+            `  writeEdit(new URL('./gate.json', import.meta.url), value === 'true' ? ${JSON.stringify(gateTextFor(plan.inputRead, true))} : ${JSON.stringify(gateTextFor(plan.inputRead, false))})`
+          : `  writeEdit(new URL('./strict.ts', import.meta.url), \`export const strict = \${value}\\n\`)`,
       `  writeEdit(marker, 'done\\n')`,
       `})`,
     )
@@ -7161,13 +7753,21 @@ const MIDRUN_EDITORS = {
     test: `edits the data during the check`,
     message: `the data this run read is closed`,
   },
+  gate: {
+    test: `edits the gate during the check`,
+    message: `the gate this run read is shut`,
+  },
 }
 
 /** What a mid-run edit changes: the data file only when file b reads one. */
 const midrunTargetOf = (history) =>
-  history.midrunTarget === `data` && (history.fsRead ?? `none`) !== `none`
-    ? `data`
-    : `helper`
+  // A gate file that the history's gate kind reads (`midrunGate`, a build-only
+  // flag: the drawn `midrunTarget` keeps its values, so main's draws stay).
+  history.midrunGate === true && gateFiles[history.inputRead] !== undefined
+    ? `gate`
+    : history.midrunTarget === `data` && (history.fsRead ?? `none`) !== `none`
+      ? `data`
+      : `helper`
 
 // Law 9's fixture state: the history, and what the edits outside it set.
 const initialState = (plan) => ({
@@ -7178,6 +7778,8 @@ const initialState = (plan) => ({
   lazyOpen: true,
   // What `tests/data.json` holds: whether file b's data gate is open.
   dataOpen: true,
+  // Whether file b's gate input reads `open` (`inputRead`).
+  inputOpen: true,
   // How many mid-run edits have landed (`midrun`).
   midruns: 0,
   // What the mid-run edit's target held before the latest one landed, which
@@ -7212,17 +7814,63 @@ const PRE_PLUGIN = `{ name: 'gap-pre-rewrite', enforce: 'pre', transform(code, i
 // memory, so only the runner's own \`load\` can answer for it (review of #103).
 const LOAD_PLUGIN = `{ name: 'gap-own-load', load(id) { const path = id.split('?')[0]; return path.endsWith('.test.ts') ? readFileSync(path, 'utf8') : undefined } }`
 
+// The config's own plugin that writes a scratch file beside the config, tests
+// whether it exists, and removes it, at each resolve (`scratchPlugin`). The
+// stat of the session's own write is no input (check.mjs, ownWrite; CR-3).
+// The config's own plugin, frozen (`frozenPlugin`): a runner's wrapper cannot be assigned to its hooks (CR-2).
+const FROZEN_PLUGIN = `{ name: 'gap-frozen', transform(code) { return undefined } }`
+const SCRATCH_PLUGIN = `{ name: 'gap-scratch', configResolved() { const path = new URL('./gap-scratch.txt', import.meta.url); writeScratch(path, 'scratch\\n'); if (scratchExists(path)) removeScratch(path) } }`
+// The same plugin in a CommonJS config, which has no `import.meta`: its file is
+// named by `__dirname`, as the CommonJS gate path is (a config that wrote the
+// ESM form threw at resolve and refused, the run naming no config).
+const SCRATCH_PLUGIN_CJS = `{ name: 'gap-scratch', configResolved() { const path = require('node:url').pathToFileURL(require('node:path').join(__dirname, 'gap-scratch.txt')); writeScratch(path, 'scratch\\n'); if (scratchExists(path)) removeScratch(path) } }`
+// The config's own plugin that reads the gate file (`inputRead`
+// `pluginConfig` or `pluginTransform`) and writes its word in place of
+// `__GAP_INPUT_GATE__` in each test file it transforms. It finds the file
+// from the config's own location (`gatePath`), not from a root, which a
+// config's test root moves. `pluginConfig` reads it once, when the config
+// resolves; `pluginTransform` reads it in each transform.
+const GATE_READ = `JSON.parse(readGate(gatePath, 'utf8')).gate`
+const gatePlugin = (plan) =>
+  plan.inputRead === `pluginWrite`
+    ? `{ name: 'gap-input-gate', configResolved() { writeGate(gatePath, '{"gate":"open"}\\n') } }`
+    : `(() => { let gate; return { name: 'gap-input-gate', configResolved() { ${plan.inputRead === `pluginConfig` ? `gate = ${GATE_READ}` : ``} }, transform(code, id) { return id.split('?')[0].endsWith('.test.ts') ? code.replaceAll('__GAP_INPUT_GATE__', JSON.stringify(${plan.inputRead === `pluginConfig` ? `gate` : GATE_READ})) : undefined } } })()`
+// The gate file's path from a config at `configPath` (in the package, or in
+// its parent, where the package is the directory `pkg`).
+const gateFromConfig = (configPath, target = `tests/plugin-gate.json`) =>
+  posixPath.relative(
+    posixPath.dirname(posixPath.join(`/pkg`, configPath)),
+    `/pkg/${target}`,
+  )
+// The file or directory the config reads or writes, by gate kind.
+const configTargets = {
+  configListing: `tests/gate-dir`,
+  pluginWrite: `tests/gen.json`,
+}
+
 /**
  * The text of the package's config, in its syntax (`configOf`), with the
  * fault, the top-level await, or the `require` calls the plan holds. `test`
  * is the config's `test` object.
  */
-function configText(plan, test) {
+function configText(plan, test, configPath = plan.configPath) {
   const commonjs = plan.configSyntax === `cjs`
   const plugins = [
     ...(plan.prePlugin ? [PRE_PLUGIN] : []),
+    ...(plan.scratchPlugin
+      ? [commonjs ? SCRATCH_PLUGIN_CJS : SCRATCH_PLUGIN]
+      : []),
+    ...(plan.frozenPlugin ? [`Object.freeze(${FROZEN_PLUGIN})`] : []),
     ...(plan.loadPlugin ? [LOAD_PLUGIN] : []),
+    ...(pluginGated(plan) || plan.inputRead === `pluginWrite`
+      ? [gatePlugin(plan)]
+      : []),
   ]
+  // The config's listing of the gate directory, given to the tests.
+  const define =
+    plan.inputRead === `configListing`
+      ? `, define: { __GAP_INPUT_GATE__: JSON.stringify(listGate(gatePath).includes('open') ? 'open' : 'shut') }`
+      : ``
   const config = `defineConfig(${
     { object: ``, function: `() => (`, async: `async () => (`, promise: `` }[
       plan.config
@@ -7231,7 +7879,7 @@ function configText(plan, test) {
     plan.fault === `projects`
       ? `{ projects: [{ test: { name: 'unit', ...${test} } }] }`
       : test
-  }${plugins.length > 0 ? `, plugins: [${plugins.join(`, `)}]` : ``} }${plan.config === `object` || plan.config === `promise` ? `` : `)`})`
+  }${plugins.length > 0 ? `, plugins: [${plugins.join(`, `)}]` : ``}${define} }${plan.config === `object` || plan.config === `promise` ? `` : `)`})`
   // A promise of the config, a null default, or a config cut off mid-object.
   const body =
     plan.fault === `configNull`
@@ -7250,6 +7898,26 @@ function configText(plan, test) {
       : [`import { fileURLToPath } from 'node:url'`]),
     // Only a config in ES module syntax has the load plugin (`loadPluginOf`).
     ...(plan.loadPlugin ? [`import { readFileSync } from 'node:fs'`] : []),
+    ...(plan.scratchPlugin
+      ? commonjs
+        ? [
+            `const { writeFileSync: writeScratch, existsSync: scratchExists, unlinkSync: removeScratch } = require('node:fs')`,
+          ]
+        : [
+            `import { writeFileSync as writeScratch, existsSync as scratchExists, unlinkSync as removeScratch } from 'node:fs'`,
+          ]
+      : []),
+    ...(configGated(plan)
+      ? commonjs
+        ? [
+            `const { readFileSync: readGate, readdirSync: listGate, writeFileSync: writeGate } = require('node:fs')`,
+            `const gatePath = require('node:path').join(__dirname, '${gateFromConfig(configPath, configTargets[plan.inputRead])}')`,
+          ]
+        : [
+            `import { readFileSync as readGate, readdirSync as listGate, writeFileSync as writeGate } from 'node:fs'`,
+            `const gatePath = new URL('${gateFromConfig(configPath, configTargets[plan.inputRead])}', import.meta.url)`,
+          ]
+      : []),
     ...(plan.fault === `configThrows`
       ? [`throw new Error('the fixture config broke')`]
       : []),
@@ -7476,6 +8144,7 @@ function fixtureFiles(plan, state = initialState(plan)) {
           [altConfigPath(plan)]: configText(
             plan,
             test.replace(`'tests/**/*.test.ts'`, `'tests/a.test.ts'`),
+            altConfigPath(plan),
           ),
         }
       : {}),
@@ -7499,6 +8168,49 @@ function fixtureFiles(plan, state = initialState(plan)) {
     ...(plan.fsRead !== `none`
       ? { 'tests/data.json': `${JSON.stringify({ open: state.dataOpen })}\n` }
       : {}),
+    // The gate file, which under `keepStamp` gets back one modification
+    // time each time it is written.
+    // The gate directory of a listing, which holds one empty file, named
+    // by the gate's word.
+    ...([`listing`, `opendir`, `configListing`].includes(plan.inputRead)
+      ? { [`tests/gate-dir/${state.inputOpen ? `open` : `shut`}`]: `` }
+      : {}),
+    // The package's tsconfig.json, read by Vite's own esbuild plugin.
+    ...(plan.inputRead === `tsconfig`
+      ? {
+          'tsconfig.json': `${JSON.stringify({ compilerOptions: { target: `ES2022`, useDefineForClassFields: state.inputOpen } })}\n`,
+        }
+      : {}),
+    // The file the config's plugin writes, as a hand edit leaves it.
+    ...(plan.inputRead === `pluginWrite`
+      ? { 'tests/gen.json': gateText(state.inputOpen) }
+      : {}),
+    // A package that the test requires: its main picks one of two files
+    // (requireMain), or its type decides how a CommonJS file loads (requireType).
+    ...(plan.inputRead === `requireMain`
+      ? {
+          'tests/sub/open.js': `module.exports = { open: true }\n`,
+          'tests/sub/shut.js': `module.exports = { open: false }\n`,
+        }
+      : {}),
+    ...(plan.inputRead === `requireType`
+      ? { 'tests/sub/index.js': `module.exports = { open: true }\n` }
+      : {}),
+    // The link, and the directory it names, are fixture state, so the run
+    // only reads through them (CR-22).
+    ...(plan.inputRead === `linkDotDot`
+      ? { 'tests/a/b/keep.txt': `kept\n`, 'tests/link': { link: 'a/b' } }
+      : {}),
+    ...(gateFiles[plan.inputRead] === undefined
+      ? {}
+      : {
+          [gateFiles[plan.inputRead]]: plan.keepStamp
+            ? {
+                text: gateTextFor(plan.inputRead, state.inputOpen),
+                mtime: GATE_STAMP,
+              }
+            : gateTextFor(plan.inputRead, state.inputOpen),
+        }),
     // A workspace dependency with module state, linked through node_modules.
     'deps/state-dep/package.json': manifest({
       name: `state-dep`,
@@ -7606,6 +8318,24 @@ function fixtureFiles(plan, state = initialState(plan)) {
             ].join(`\n`),
         }
       : {}),
+    // The client-transform environment that file b names when it reads what
+    // its child process wrote (`childEnvironment`).
+    ...(plan.childEnvironment === `client`
+      ? {
+          [`${testRoot.environments ?? `node_modules`}/vitest-environment-client-marked/package.json`]: `${JSON.stringify({ name: `vitest-environment-client-marked`, type: `module`, exports: `./index.js` })}\n`,
+          [`${testRoot.environments ?? `node_modules`}/vitest-environment-client-marked/index.js`]:
+            [
+              `export default {`,
+              `  name: 'client-marked',`,
+              `  viteEnvironment: 'client',`,
+              `  setup() {`,
+              `    return { teardown() {} }`,
+              `  },`,
+              `}`,
+              ``,
+            ].join(`\n`),
+        }
+      : {}),
     // A copy that a check which died left behind (the runner names its
     // copies `.oracle-gaps-<pid>-<n>-<file>`). It is no test file: a check
     // that took it for one would refuse the run.
@@ -7621,10 +8351,18 @@ function fixtureFiles(plan, state = initialState(plan)) {
   }
   for (const file of oracleFilesOf(plan))
     files[`tests/${file}.test.ts`] = oracleTestFile(plan, file, state)
+  // The hand edit of the file the plugin writes also changes file b's own
+  // text, so the daemon runs b again and reads the edited file.
+  if (
+    plan.inputRead === `pluginWrite` &&
+    files[`tests/b.test.ts`] !== undefined
+  )
+    files[`tests/b.test.ts`] +=
+      `// the plugin's file was edited to ${state.inputOpen ? `open` : `shut`}\n`
   // Each mid-run edit changes file a's own text too (a count of them), so
   // the daemon runs file a's tests again in the check the edit lands in,
-  // instead of reusing their evidence: the marker sits in the daemon's
-  // session directory, which is no input of a run.
+  // instead of reusing their evidence. The marker is runner-owned, so no run
+  // takes it as an input.
   if (plan.midrun)
     files[`tests/${plan.midrunBy}.test.ts`] +=
       `// mid-run edits: ${state.midruns}\n`
@@ -7691,7 +8429,20 @@ function removePath(path) {
 // The paths each fixture directory holds, so a state that lacks a file of
 // the state before it removes that file.
 const written = new Map()
-function writeFixture(dir, files) {
+// Where a fixture path lies: in the package, or beside it (`BESIDE`).
+const placeOf = (dir, path) =>
+  path.startsWith(BESIDE)
+    ? join(outsideOf(dir), path.slice(BESIDE.length))
+    : join(dir, path)
+// The state text a file had at the previous daemon check (`base`, a files map),
+// or undefined where every file is written (a start, a restart or crash step,
+// a cold run). A daemon check writes only the files whose state text changed
+// since that check (R1): a file that a plugin wrote since then keeps the
+// plugin's output, and the harness does not re-apply the hand edit over it as
+// if the history had edited the file again. Nothing else changes: the removal
+// of a file the state lacks, and the stamp of a file that is written.
+const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+function writeFixture(dir, files, base) {
   for (const sub of [
     `src`,
     `tests`,
@@ -7704,14 +8455,25 @@ function writeFixture(dir, files) {
   if (!existsSync(join(dir, `node_modules/state-dep`)))
     symlinkSync(`../deps/state-dep`, join(dir, `node_modules/state-dep`), `dir`)
   for (const path of written.get(dir) ?? [])
-    if (!(path in files)) removePath(join(dir, path))
-  for (const [path, text] of Object.entries(files)) {
-    const at = join(dir, path)
+    if (!(path in files)) removePath(placeOf(dir, path))
+  for (const [path, value] of Object.entries(files)) {
+    if (base !== undefined && sameState(base[path], value)) continue
+    const at = placeOf(dir, path)
     mkdirSync(dirname(at), { recursive: true })
+    // A file may name the modification time it gets back (`keepStamp`).
+    const text = typeof value?.text === `string` ? value.text : value
     // An unchanged file keeps its modification time, as in a real package.
     if (typeof text === `string`) {
-      if (!existsSync(at) || readFileSync(at, `utf8`) !== text)
-        writeFileSync(at, text)
+      const changed = !existsSync(at) || readFileSync(at, `utf8`) !== text
+      if (changed) writeFileSync(at, text)
+      // The stamp is set after a content write, or where the time differs: a
+      // utimes call always advances the ctime, which a stat input reads, so an
+      // unchanged recheck must not make one (CR-20).
+      if (
+        value.mtime !== undefined &&
+        (changed || Math.floor(statSync(at).mtimeMs / 1000) !== value.mtime)
+      )
+        utimesSync(at, value.mtime, value.mtime)
     } else if (linkTarget(at) !== text.link) {
       // A link that a later state points elsewhere is replaced.
       removePath(at)
@@ -7783,21 +8545,29 @@ function applyEdit(state, edit) {
   // A mid-run edit leaves file b's helper as the helper edit does.
   if (edit === `helper`) return { ...state, strict: !state.strict }
   if (edit === `midrun`)
-    return midrunTargetOf(state.history) === `data`
+    return midrunTargetOf(state.history) === `gate`
       ? {
           ...state,
-          dataOpen: !state.dataOpen,
+          inputOpen: !state.inputOpen,
           midruns: state.midruns + 1,
-          midrunFrom: state.dataOpen,
+          midrunFrom: state.inputOpen,
         }
-      : {
-          ...state,
-          strict: !state.strict,
-          midruns: state.midruns + 1,
-          midrunFrom: state.strict,
-        }
+      : midrunTargetOf(state.history) === `data`
+        ? {
+            ...state,
+            dataOpen: !state.dataOpen,
+            midruns: state.midruns + 1,
+            midrunFrom: state.dataOpen,
+          }
+        : {
+            ...state,
+            strict: !state.strict,
+            midruns: state.midruns + 1,
+            midrunFrom: state.strict,
+          }
   if (edit === `lazy`) return { ...state, lazyOpen: !state.lazyOpen }
   if (edit === `fsData`) return { ...state, dataOpen: !state.dataOpen }
+  if (edit === `inputGate`) return { ...state, inputOpen: !state.inputOpen }
   if (edit === `seed`) return { ...state, seed: state.seed === 1 ? 2 : 1 }
   if (edit === `config`) return { ...state, altConfig: !state.altConfig }
   // A seed no other step uses, so the check has fresh work to be killed in.
@@ -8052,10 +8822,16 @@ function readSummary(summary) {
 
 export {
   drawn,
+  gateFiles,
+  gateTextFor,
   NO_STOPS,
   NO_LATER_STEPS,
   NO_FAULTS,
   faults,
+  NO_INPUT_STEPS,
+  inputEdits,
+  inputEnv,
+  outsideOf,
   MIDRUN_EDITORS,
   captureWitness,
   outsideRepository,

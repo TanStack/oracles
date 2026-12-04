@@ -28,18 +28,103 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { packedShards } from './ci-packed-shards.mjs'
 
+// The constructed histories of the edits of each kind of daemon input
+// (gap-report-oracle.property.test.mjs).
+const daemonInputUnits = [
+  'an edit to a file in the package that keeps its size and modification time',
+  'an edit to a file outside the package that a test reads',
+  'an edit to a file under node_modules that a test reads',
+  'an edit to an environment variable that a test reads',
+  "an edit to a file the config's plugin reads when the config resolves",
+  "an edit to a file the config's plugin reads when it transforms a test",
+  'an edit to a directory listing that a test reads',
+  'an edit to a directory a test reads through opendir',
+  'an edit to a file a test reads through a stream',
+  "an edit to the tsconfig that Vite's own plugin reads",
+  'an edit to a directory the config lists when it loads',
+  "a hand edit of a file the config's plugin writes",
+  // A file the test's child process wrote (own writes of the process tree).
+  'a test that reads a file its child process wrote, rechecked through the daemon',
+  'an edit to a file the test stats for its size, by statSync',
+  'an edit to a file the test stats for its size, by fs/promises stat',
+  'an edit to a file the test stats for its size, by the callback stat',
+  'an edit to a file a test appends to, then reads',
+  'an edit to a file a test appends to with flag a, then reads',
+  'an edit to a file a test requires as JSON',
+  'an edit to a file that a test child process reads',
+  'a test that writes to the console, rechecked through the daemon',
+  'an edit to a file a test reads inside a worker thread',
+  'an edit to the package.json main that a test requires',
+  'an edit to the package.json type that a test requires',
+]
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
 const anyOf = (names) => `(?:${names.map(escape).join(`|`)})`
 const rest = Symbol(`rest`)
 // A partition's shards as packed from CI's measured durations
 // (scripts/pack-shards-from-ci.mjs writes ci-packed-shards.mjs).
-const packed = (partition) =>
-  Object.fromEntries(
-    Object.entries(packedShards[partition]).map(([shard, names]) => [
+// The constructed histories that this branch adds, which no CI run has
+// measured yet. `pack` (scripts/pack-shards-from-ci.mjs) places a test only
+// once `fetch` has its duration, so until the next measured run these are
+// dealt out over each packed partition's shards in turn, each under the
+// partition's prefix. Once a run measures them, `pack` places them, and this
+// list is emptied.
+const unmeasuredHistories = [
+  'an edit to a file in the package that keeps its size and modification time',
+  'an edit to a file outside the package that a test reads',
+  'an edit to a file under node_modules that a test reads',
+  'an edit to an environment variable that a test reads',
+  "an edit to a file the config's plugin reads when the config resolves",
+  "an edit to a file the config's plugin reads when it transforms a test",
+  'an edit to a directory listing that a test reads',
+  'an edit to a directory a test reads through opendir',
+  'an edit to a file a test reads through a stream',
+  "an edit to the tsconfig that Vite's own plugin reads",
+  'an edit to a directory the config lists when it loads',
+  "a hand edit of a file the config's plugin writes",
+  'a test that reads a file its child process wrote, rechecked through the daemon',
+  'an edit to a file the test stats for its size, by statSync',
+  'an edit to a file the test stats for its size, by fs/promises stat',
+  'an edit to a file the test stats for its size, by the callback stat',
+  'an edit to a file a test appends to, then reads',
+  'an edit to a file a test appends to with flag a, then reads',
+  'an edit to a file a test requires as JSON',
+  'an edit to a file that a test child process reads',
+  'a test that writes to the console, rechecked through the daemon',
+  'an edit to a file a test reads inside a worker thread',
+  'an edit to the package.json main that a test requires',
+  'an edit to the package.json type that a test requires',
+  'an edit to a gate that a test reads, during a check through the daemon',
+  'an edit to a file a test reads inside a worker started by a worker',
+  'an edit to a file a test tries to create exclusively, then reads',
+  'an edit to a file a test opens for update, then reads',
+  'an edit to a file that a child process reads when its own log fails',
+  'an edit to a file a test reads through a link and dot-dot',
+  'an edit to a file a test reads in a worker with strict mode',
+  "an unchanged check through the daemon while a config's plugin writes, stats and removes a scratch file",
+  'a check through the daemon of a config whose plugin object is frozen',
+  'an unchanged check through the daemon while a test made the files it reads: a file its child process makes after the test checks for it',
+  'an unchanged check through the daemon while a test made the files it reads: a copy its child process reads, in a directory it removes',
+  'an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it',
+  'an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes',
+]
+const unmeasuredPrefix = {
+  'oracle-gaps-determinism': 'constructed history: ',
+}
+const packed = (partition) => {
+  const entries = Object.entries(packedShards[partition])
+  const dealt = entries.map(() => [])
+  unmeasuredHistories.forEach((name, index) =>
+    dealt[index % entries.length].push(
+      (unmeasuredPrefix[partition] ?? '') + name,
+    ),
+  )
+  return Object.fromEntries(
+    entries.map(([shard, names], index) => [
       shard,
-      anyOf(names),
+      anyOf([...names, ...dealt[index]]),
     ]),
   )
+}
 
 // The self-oracle's test names, split by the start of the name after its
 // kind (`determinism: fixed history: `, `fixed history: `, `calibration: `):

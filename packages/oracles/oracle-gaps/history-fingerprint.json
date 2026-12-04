@@ -93,6 +93,15 @@
     ["heavy", "3024c4a7c552e283"],
     ["pair", "8580a5ff7bdc698d"],
     ["failingLawHangs", "ed6866229ecc4969"],
+    ["inputRead", "b6322811a618059f"],
+    ["keepStamp", "15bcc8db377de55b"],
+    ["inputSteps", "4ac7b86b4893a9f1"],
+    ["childWrite", "870df294c727d368"],
+    ["childEnvironment", "2f1588837d534eff"],
+    ["midrunGate", "713ce34a4c29b9ea"],
+    ["scratchPlugin", "8ef451bcd3642b7a"],
+    ["frozenPlugin", "3c89007373c202b5"],
+    ["ownOutput", "7fec7ca2c6124a4a"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ],
   "histories": [
@@ -189,6 +198,15 @@
     ["heavy", "3024c4a7c552e283"],
     ["pair", "8580a5ff7bdc698d"],
     ["failingLawHangs", "ed6866229ecc4969"],
+    ["inputRead", "b6322811a618059f"],
+    ["keepStamp", "15bcc8db377de55b"],
+    ["inputSteps", "4ac7b86b4893a9f1"],
+    ["childWrite", "870df294c727d368"],
+    ["childEnvironment", "2f1588837d534eff"],
+    ["midrunGate", "713ce34a4c29b9ea"],
+    ["scratchPlugin", "8ef451bcd3642b7a"],
+    ["frozenPlugin", "3c89007373c202b5"],
+    ["ownOutput", "7fec7ca2c6124a4a"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ]
 }
