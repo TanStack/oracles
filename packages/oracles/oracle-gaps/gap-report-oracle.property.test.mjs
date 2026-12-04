@@ -4771,6 +4771,9 @@ async function driver(plan, observe) {
           key: m.key,
           kind: m.class ?? m.outcome,
         })),
+        // An internal error's error.log (readRun reads it for a run that
+        // exits 3), for the violation's message. Only then, as for `cold`.
+        stderr: partial.exit === 3 ? partial.stderr : undefined,
       })
       if (partial.exit === 0) states.add(`a partial run of one function`)
       if (partial.exit === 0 && plan.fault === `brokenOwner`)
@@ -7433,7 +7436,7 @@ function leadBreach(plan, cli, observations, expected) {
     if (partial.exit !== 0)
       return violation(
         `partial`,
-        `the partial run exited ${partial.exit}`,
+        `the partial run exited ${partial.exit}${partial.stderr ? `; its error log: ${partial.stderr.split(`\n`).slice(0, 8).join(`\n`)}` : ``}`,
         `completion`,
       )
     const owners = ownersOf(plan)
