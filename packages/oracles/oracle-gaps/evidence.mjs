@@ -16,6 +16,7 @@ import {
   rmSync,
   statSync,
   utimesSync,
+  writeFileSync,
 } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -83,22 +84,33 @@ let sqliteModule
 // The one warning Node 24.8 prints when `node:sqlite` loads (the CI pin). It is
 // filtered for the load only; any other warning passes (decision D4, 2026-12-04).
 const SQLITE_WARNING = /SQLite is an experimental feature/
-const sqlite = () => {
-  if (sqliteModule === undefined) {
-    const emit = process.emitWarning
-    process.emitWarning = function (warning, ...rest) {
-      const text = typeof warning === `string` ? warning : warning?.message
-      if (SQLITE_WARNING.test(String(text))) return
-      return emit.call(this, warning, ...rest)
-    }
-    try {
-      sqliteModule = createRequire(import.meta.url)(`node:sqlite`)
-    } catch {
-      sqliteModule = null
-    } finally {
-      process.emitWarning = emit
-    }
+/**
+ * Runs `load` with the SQLite experimental warning filtered out, and every
+ * other warning passed on; `emitWarning` is restored after it, on success or
+ * a throw. Exported for the store's own test.
+ */
+export function quietly(load) {
+  const emit = process.emitWarning
+  process.emitWarning = function (warning, ...rest) {
+    const text = typeof warning === `string` ? warning : warning?.message
+    if (SQLITE_WARNING.test(String(text))) return
+    return emit.call(this, warning, ...rest)
   }
+  try {
+    return load()
+  } finally {
+    process.emitWarning = emit
+  }
+}
+const sqlite = () => {
+  if (sqliteModule === undefined)
+    sqliteModule = quietly(() => {
+      try {
+        return createRequire(import.meta.url)(`node:sqlite`)
+      } catch {
+        return null
+      }
+    })
   return sqliteModule
 }
 // How long a write waits for another process's write lock, so a daemon and a
@@ -194,6 +206,23 @@ function statementsOf(db) {
   }
 }
 
+// Test-only (ORACLE_GAPS_TEST_PAUSE_RESET, a directory): a cold run that is
+// about to reset a corrupt store writes `paused` in the directory, then holds
+// until `go` exists, so a test can start a daemon in the window (issue of
+// 2026-12-04, D-B). It fails loudly after 60 s, so a test that never releases
+// it does not hang. Unset in normal use.
+function pauseForTest() {
+  const gate = process.env.ORACLE_GAPS_TEST_PAUSE_RESET
+  if (gate === undefined) return
+  writeFileSync(join(gate, `paused`), `x`)
+  const wait = new Int32Array(new SharedArrayBuffer(4))
+  for (let waited = 0; !existsSync(join(gate, `go`)); waited += 20) {
+    if (waited >= 60_000)
+      throw new Error(`ORACLE_GAPS_TEST_PAUSE_RESET was not released in 60 s`)
+    Atomics.wait(wait, 0, 0, 20)
+  }
+}
+
 /**
  * The store of a cold check (decisions D1 to D5, 2026-12-04), in the same file
  * the daemon uses. It differs from `diskStore` in three ways. It holds no unit
@@ -242,6 +271,7 @@ export async function coldStore(
       db = openStore(file)
     } catch (error) {
       if (!mayReset || !NOT_A_DATABASE.includes(error?.errcode)) throw error
+      pauseForTest()
       // A corrupt store that no live daemon holds: it is started again, as a
       // daemon starts a corrupt store over. Recovery is not a failure, so no
       // note is written.

@@ -17,18 +17,26 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { afterAll, describe, expect, test } from 'vitest'
-import { coldStore, diskStore, stateDirOf } from '../oracle-gaps/evidence.mjs'
+import {
+  coldStore,
+  diskStore,
+  quietly,
+  stateDirOf,
+  storedUnits,
+} from '../oracle-gaps/evidence.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, `..`)
@@ -36,7 +44,11 @@ const cli = join(root, `oracle-gaps`, `index.mjs`)
 
 // Runs the CLI cold (or with `extra` flags) on a package, with its own output
 // directory, and reads what the run reports.
-function runCliSync(pkg: string, extra: Array<string>) {
+function runCliSync(
+  pkg: string,
+  extra: Array<string>,
+  env?: Record<string, string>,
+) {
   const out = mkdtempSync(join(realpathSync(tmpdir()), `gap-cold-out-`))
   scratch.push(out)
   const run = spawnSync(
@@ -51,7 +63,12 @@ function runCliSync(pkg: string, extra: Array<string>) {
       out,
       ...extra,
     ],
-    { encoding: `utf8`, timeout: 120_000, cwd: root },
+    {
+      encoding: `utf8`,
+      timeout: 120_000,
+      cwd: root,
+      ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+    },
   )
   const results = join(out, `results.json`)
   const report = existsSync(results)
@@ -386,6 +403,242 @@ describe(`a corrupt store under a cold run`, () => {
     }
   })
 })
+
+// The witnesses of the review of 2026-12-04 (ledger R1 to R10, S2, S7, D-A).
+// Each one is shown RED on the code it names before its fix.
+describe(`a cold store's failure, and its reads and warnings`, () => {
+  test(`a failed store releases its database handle at close (R1)`, async () => {
+    // Open handles are counted through the process's descriptors (POSIX).
+    if (process.platform === `win32`) return
+    const dir = scratchDir()
+    const openHandles = () => readdirSync(`/dev/fd`).length
+    const before = openHandles()
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      note: (text: string) => notes.push(text),
+      // An injected failure at the clock a flush reads before its transaction.
+      now: () => {
+        throw new Error(`the clock is not available`)
+      },
+    })
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    await store.close()
+    expect(notes).toHaveLength(1)
+    expect(openHandles()).toBe(before)
+  })
+
+  test(`a daemon's store finds a unit that a cold run wrote after the daemon looked for it (R3)`, async () => {
+    const dir = scratchDir()
+    const daemon = await diskStore(dir)
+    expect(daemon.get(`a`)).toBeUndefined()
+    const cold = await coldStore(dir)
+    cold.put(`a`, variant(`1`, 1))
+    await cold.flush()
+    await cold.close()
+    expect(daemon.get(`a`)?.variants.map((v: any) => v.unit.n)).toEqual([1])
+    await daemon.close()
+  })
+
+  test(`a flush whose commit landed is not reported as unwritten when the vacuum after it fails (R10.2)`, async () => {
+    const { DatabaseSync } = createRequire(import.meta.url)(`node:sqlite`)
+    const exec = DatabaseSync.prototype.exec
+    // Only the vacuum fails, as a busy database would fail it after the commit.
+    DatabaseSync.prototype.exec = function (sql: string, ...rest: Array<any>) {
+      if (sql === `PRAGMA incremental_vacuum`)
+        throw Object.assign(new Error(`database is locked`), { errcode: 5 })
+      return exec.call(this, sql, ...rest)
+    }
+    const dir = scratchDir()
+    const notes: Array<string> = []
+    try {
+      const store = await coldStore(dir, {
+        note: (text: string) => notes.push(text),
+      })
+      store.put(`a`, variant(`1`, 1))
+      await store.flush()
+      await store.close()
+    } finally {
+      DatabaseSync.prototype.exec = exec
+    }
+    expect(notes).toEqual([])
+    expect(storedUnits(dir).map((unit) => unit.id)).toEqual([`a`])
+  })
+
+  test(`the warning filter swallows only the SQLite experimental warning, and restores emitWarning (R8)`, () => {
+    const seen: Array<unknown> = []
+    const base = (warning: unknown) => {
+      seen.push(warning)
+    }
+    const before = process.emitWarning
+    process.emitWarning = base
+    try {
+      const typed = Object.assign(
+        new Error(`SQLite is an experimental feature`),
+        {
+          name: `Warning`,
+        },
+      )
+      quietly(() => {
+        process.emitWarning(
+          `SQLite is an experimental feature and might change at any time`,
+          `ExperimentalWarning`,
+        )
+        process.emitWarning(`some other warning`, `ExperimentalWarning`)
+        process.emitWarning(typed)
+      })
+      expect(process.emitWarning).toBe(base)
+      expect(seen).toEqual([`some other warning`, typed])
+      expect(() =>
+        quietly(() => {
+          throw new Error(`the load failed`)
+        }),
+      ).toThrow(`the load failed`)
+      expect(process.emitWarning).toBe(base)
+    } finally {
+      process.emitWarning = before
+    }
+  })
+
+  test(`a unit no check used for keepMs is pruned by the cold store (S2, L7)`, async () => {
+    let at = 0
+    const dir = scratchDir()
+    const first = await coldStore(dir, { keepMs: 100, now: () => at })
+    first.put(`a`, variant(`1`, 1))
+    await first.flush()
+    await first.close()
+    at = 1000
+    const second = await coldStore(dir, { keepMs: 100, now: () => at })
+    second.put(`b`, variant(`2`, 2))
+    await second.flush()
+    await second.close()
+    expect(storedUnits(dir).map((unit) => unit.id)).toEqual([`b`])
+  })
+})
+
+describe(`a corrupt store reset that races a daemon`, () => {
+  test(`a cold run's reset does not delete a store that a daemon takes and writes meanwhile (R6, D-B)`, async () => {
+    const pkg = fixturePackage()
+    const gate = mkdtempSync(join(realpathSync(tmpdir()), `gap-cold-gate-`))
+    scratch.push(gate)
+    const state = stateDirOf(pkg)
+    try {
+      mkdirSync(state, { recursive: true })
+      writeFileSync(join(state, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
+      // The cold run stops at the point of its reset (the test-only pause).
+      const cold = spawn(
+        process.execPath,
+        [
+          cli,
+          `--package`,
+          pkg,
+          `--source`,
+          `src/double.ts`,
+          `--out`,
+          join(gate, `out`),
+        ],
+        {
+          cwd: root,
+          env: { ...process.env, ORACLE_GAPS_TEST_PAUSE_RESET: gate },
+          stdio: `pipe`,
+        },
+      )
+      const coldExit = new Promise<number | null>((resolve) =>
+        cold.once(`exit`, (code) => resolve(code)),
+      )
+      await waitFor(() => existsSync(join(gate, `paused`)))
+      // A daemon takes the lock as the daemon does, opens its store (which
+      // starts a corrupt store again), and writes one unit.
+      const daemon = join(gate, `daemon.mjs`)
+      writeFileSync(
+        daemon,
+        [
+          `import { takeLock } from ${JSON.stringify(pathToFileURL(join(root, `oracle-gaps`, `daemon.mjs`)).href)}`,
+          `import { diskStore, socketOf } from ${JSON.stringify(pathToFileURL(join(root, `oracle-gaps`, `evidence.mjs`)).href)}`,
+          `import { rmSync, writeFileSync } from 'node:fs'`,
+          `import { join } from 'node:path'`,
+          `const [pkg, state, gate] = process.argv.slice(2)`,
+          `const lock = join(state, 'daemon.lock')`,
+          `if (!(await takeLock(lock, socketOf(pkg)))) process.exit(4)`,
+          `const store = await diskStore(state)`,
+          `store.put('daemon', { inputs: [['/daemon', '1']], unit: { n: 'daemon' } })`,
+          `await store.flush()`,
+          `await store.close()`,
+          `rmSync(lock, { force: true })`,
+          `writeFileSync(join(gate, 'daemon-done'), 'x')`,
+        ].join(`\n`),
+      )
+      const daemonRun = spawnSync(
+        process.execPath,
+        [daemon, pkg, state, gate],
+        {
+          encoding: `utf8`,
+          timeout: 60_000,
+        },
+      )
+      expect(daemonRun.status, daemonRun.stderr).toBe(0)
+      writeFileSync(join(gate, `go`), `x`)
+      expect(await coldExit).toBe(0)
+      expect(storedUnits(state).map((unit) => unit.id)).toContain(`daemon`)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+})
+
+describe(`cold runs through the CLI, with their keys and environment`, () => {
+  test(`a run under another --env-prefix with the same seed reuses no unit (R7)`, () => {
+    const pkg = fixturePackage()
+    try {
+      const first = runCliSync(pkg, [`--env-prefix`, `ORACLE`, `--seed`, `7`])
+      expect(first.evidence?.computed).toBeGreaterThan(0)
+      const other = runCliSync(pkg, [`--env-prefix`, `FOO`, `--seed`, `7`])
+      expect(other.evidence?.reused).toBe(0)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+
+  test(`a cold run's environment is the e2e driver's: a test-only abort set in this process does not reach it (S7)`, () => {
+    const before = process.env.ORACLE_GAPS_TEST_ABORT_AT
+    process.env.ORACLE_GAPS_TEST_ABORT_AT = `check`
+    const pkg = fixturePackage()
+    try {
+      const run = runCliSync(pkg, [])
+      expect(run.exitCode, run.stderr).toBe(0)
+    } finally {
+      if (before === undefined) delete process.env.ORACLE_GAPS_TEST_ABORT_AT
+      else process.env.ORACLE_GAPS_TEST_ABORT_AT = before
+      cleanup(pkg)
+    }
+  })
+
+  test(`without node:sqlite, a cold run runs without reuse and says nothing about the store (D-A)`, () => {
+    // The flag is refused on the Nodes that lack it (20, 22.0 to 22.12).
+    if (!process.allowedNodeEnvironmentFlags.has(`--no-experimental-sqlite`))
+      return
+    const pkg = fixturePackage()
+    const env = { NODE_OPTIONS: `--no-experimental-sqlite` }
+    try {
+      const first = runCliSync(pkg, [], env)
+      expect(first.exitCode, first.stderr).toBe(0)
+      expect(first.stderr).not.toMatch(/evidence store/)
+      const second = runCliSync(pkg, [], env)
+      expect(second.exitCode, second.stderr).toBe(0)
+      expect(second.stderr).not.toMatch(/evidence store/)
+      expect(second.evidence?.reused).toBe(0)
+    } finally {
+      cleanup(pkg)
+    }
+  })
+})
+
+async function waitFor(ready: () => boolean) {
+  for (let waited = 0; !ready(); waited += 50) {
+    if (waited >= 60_000) throw new Error(`the test's wait ended`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
 
 // A fixture package with one owned function and one oracle file, as in the
 // e2e oracle's smallest history. Each test gets its own package path, so its

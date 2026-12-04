@@ -344,7 +344,7 @@ const listening = (socket) =>
 /**
  * Takes the package's lock, or returns false when a live daemon holds it.
  */
-async function takeLock(lock, socket) {
+export async function takeLock(lock, socket) {
   for (;;) {
     try {
       writeFileSync(lock, token, { flag: `wx` })
