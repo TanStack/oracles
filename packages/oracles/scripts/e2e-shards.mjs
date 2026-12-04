@@ -105,6 +105,7 @@ export const shards = {
     `determinism: constructed history: a test edits the data it read, during a check through the daemon`,
     `calibration: the check a mid-run edit did not reach reports a mutant of the editing file as neither cold run did`,
     `calibration: the check a mid-run edit reached reports another file's mutant as neither cold run did`,
+    `calibration: the store-backed cold run reports another outcome than the --no-store run`,
     // #165: two mid-run edits, the second from the text the first made, and
     // the filed history whose mid-run edit follows a reset check (not yet
     // measured).
@@ -789,6 +790,9 @@ export const shards = {
     `determinism: constructed history: repeated cold runs through an edit sequence`,
     `fixed seed 20261105: repeated cold runs through an edit sequence`,
     `random seed: repeated cold runs through an edit sequence`,
+    `determinism: constructed history: daemon and store-backed cold checks interleave on one store`,
+    `fixed seed 20261105: daemon and store-backed cold checks interleave on one store`,
+    `random seed: daemon and store-backed cold checks interleave on one store`,
   ],
 }
 

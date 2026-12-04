@@ -1054,8 +1054,12 @@ function runCli(dir, files, how = {}) {
       // The slow kill's hold reads this run's stream log (beatHold in the
       // model): a cold run with an --out of its own. A daemon keeps the
       // environment of the call that started it, so a check through the
-      // daemon names no log, and its slow kill waits as before.
-      ...(out !== undefined && how.daemon !== true
+      // daemon names no log, and its slow kill waits as before. A store-backed
+      // cold run names no log either: the global key of a unit reads every
+      // variable the warm reads by its value (globalKey), so a per-run log
+      // path would make each run's units unequal to the daemon's and to one
+      // another's, and no run could reuse the store (the cold repeat's reach).
+      ...(out !== undefined && how.daemon !== true && how.store !== true
         ? { GAP_BEAT_LOG: join(out, `stream.log`) }
         : {}),
       ...pathEnv(how),
@@ -3112,11 +3116,11 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     }
     return other
   }
-  // A cold repeat (`coldRepeat`, a constant of the grammar that only a
-  // constructed history sets): its checks run the default cold CLI, with the
-  // store a cold run uses (D1), against the --no-store reference, through the
-  // same edits. It starts no daemon.
-  const coldMode = plan.coldRepeat === true
+  // A history with no daemon (`coldOnly`, constructed only): its checks run
+  // the default cold CLI, with the store a cold run uses (D1), against the
+  // --no-store reference, through the same edits, and it starts no daemon. Its
+  // check runs that cold CLI twice, the second run reusing the first's units.
+  const coldOnly = plan.coldOnly === true
   const checkAt = async (step) => {
     const state = trail.at(-1)
     writeFileSync(
@@ -3199,9 +3203,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // replaces the plan's (`...hold` above). The daemon they start keeps it, so
     // the next check from another environment restarts the daemon (law 9).
     const sentEnv = twice ? (hold.env ?? how.env) : how.env
-    // A cold history's check is the default cold CLI, recorded where the daemon's
-    // check is recorded, so the comparison with the reference is the same.
-    const [daemon, ...others] = coldMode
+    // A cold-only history's check is the default cold CLI, recorded where the
+    // daemon's check is recorded, so the comparison with the reference is the same.
+    const [daemon, ...others] = coldOnly
       ? [runCli(dir, files, { ...how, store: true })]
       : twice
         ? (
@@ -3230,6 +3234,14 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const coldRun = cold.get(key)
     if (plan.outMode === `default`)
       states.add(`a daemon check with the default output directory`)
+    // The store-backed cold run of a cold repeat (`coldRepeat`, D1): after the
+    // daemon's checks of this state, on the store the daemon shares; in a
+    // history with no daemon, the second of its two runs. It writes every file,
+    // as the reference does (fixtureBase undefined), so the two see one state.
+    const storeRun =
+      plan.coldRepeat === true
+        ? runCli(dir, files, { ...how, store: true, fixtureBase: undefined })
+        : undefined
     // A check through the daemon of a state that nothing changed reuses
     // every run that the store keeps (the README's reuse contract: a run is
     // reused while its inputs are unchanged), so where no test reads the
@@ -3339,8 +3351,16 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       )
     // A cold history's check reused stored evidence: the state the constructed
     // history of repeated cold runs enters (D1, 2026-12-04).
-    if (coldMode && (daemon.evidence?.reused ?? 0) > 0)
+    if (coldOnly && (daemon.evidence?.reused ?? 0) > 0)
       states.add(`a cold run reused stored evidence`)
+    if (
+      storeRun !== undefined &&
+      !coldOnly &&
+      (storeRun.evidence?.reused ?? 0) > 0
+    )
+      states.add(
+        `a store-backed cold run reused stored evidence after a daemon check`,
+      )
     for (const [i, run] of [daemon, ...others].entries()) {
       // A daemon's call: the daemon the driver killed during it, if any, or
       // the one that held its check until the CLI fell back, wrote the lines
@@ -3353,7 +3373,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           complete: run.reported,
           // A cold history's run keeps no unit in memory (D1, D6): its
           // retention is judged as a cold call's.
-          cold: coldMode,
+          cold: coldOnly,
         }),
       )
       observe(
@@ -3420,6 +3440,31 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           // Whether the daemon that held the check had ended by the time
           // its CLI had (`afterFallback`).
           daemonEnded: run.daemonEnded === true,
+        },
+      })
+    }
+    // The store-backed run is judged as a cold call's retention (cold), as a
+    // cold-only history's run is, and compared with the reference (law 9).
+    if (storeRun !== undefined) {
+      observe(
+        `retention:daemon`,
+        retentionBreaches(storeRun.retention, {
+          checkPid: storeRun.checkPid,
+          complete: storeRun.reported,
+          cold: true,
+        }),
+      )
+      observe(`incremental-store`, {
+        step,
+        cold: {
+          exit: coldRun.exit,
+          refusal: coldRun.refusal,
+          report: coldRun.report,
+        },
+        store: {
+          exit: storeRun.exit,
+          refusal: storeRun.refusal,
+          report: storeRun.report,
         },
       })
     }
@@ -6269,6 +6314,48 @@ function incrementalCheck(observations, expected, plan) {
 }
 
 /**
+ * Law 9 for a store-backed cold run of a cold repeat (`coldRepeat`): it reports
+ * what the --no-store reference of its state reports, by the comparison a
+ * check through the daemon makes (its exit, its refusal, and its report). The
+ * daemon's own checks are judged by incrementalCheck, unchanged.
+ */
+function storeCheck(observations) {
+  for (const { value } of observations.filter(
+    (o) => o.checkpoint === `incremental-store`,
+  )) {
+    const { step, cold, store } = value
+    if (
+      store.exit !== cold.exit ||
+      store.refusal !== cold.refusal ||
+      (cold.report !== undefined) !== (store.report !== undefined)
+    )
+      return violation(
+        `incremental`,
+        `after ${step}, the store-backed cold run exited ${store.exit} (${store.refusal ?? `no refusal`}), and the --no-store cold run exited ${cold.exit} (${cold.refusal ?? `no refusal`})`,
+        `incremental equals cold`,
+        { actual: store, expected: cold },
+      )
+    if (cold.report === undefined) continue
+    if (JSON.stringify(store.report) === JSON.stringify(cold.report)) continue
+    const at = cold.report.results.findIndex(
+      (r, i) => JSON.stringify(r) !== JSON.stringify(store.report.results[i]),
+    )
+    return violation(
+      `incremental`,
+      `after ${step}, the store-backed cold run's report differs from the --no-store cold run's${at >= 0 ? ` at ${cold.report.results[at].key}` : ``}`,
+      `incremental equals cold`,
+      at >= 0
+        ? {
+            actual: store.report.results[at],
+            expected: cold.report.results[at],
+          }
+        : { actual: store.report, expected: cold.report },
+    )
+  }
+  return undefined
+}
+
+/**
  * Law 9's daemon is one per package: checks started at once reach it, and
  * once it is stopped no daemon serves the package.
  */
@@ -6591,6 +6678,7 @@ function check(plan, observations, expected) {
       )
     return (
       incrementalCheck(observations, expected, plan) ??
+      storeCheck(observations) ??
       daemonCheck(observations) ??
       pass
     )
@@ -7001,6 +7089,7 @@ function check(plan, observations, expected) {
   }
   return (
     incrementalCheck(observations, expected, plan) ??
+    storeCheck(observations) ??
     daemonCheck(observations) ??
     pass
   )
@@ -7741,6 +7830,25 @@ calibrations.push({
     if (index < 0) return undefined
     const value = structuredClone(trace[index].value)
     const changed = value.daemon.report.results[0]
+    if (!changed) return undefined
+    changed.outcome = changed.outcome === `killed` ? `unreached` : `killed`
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
+calibrations.push({
+  name: `the store-backed cold run reports another outcome than the --no-store run`,
+  law: `incremental equals cold`,
+  history: {
+    constructed: `daemon and store-backed cold checks interleave on one store`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) => o.checkpoint === `incremental-store` && o.value.store.report,
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    const changed = value.store.report.results[0]
     if (!changed) return undefined
     changed.outcome = changed.outcome === `killed` ? `unreached` : `killed`
     return trace.map((o, i) => (i === index ? { ...o, value } : o))
@@ -9435,6 +9543,9 @@ const oneOwnerHistory = (generated, fields) => ({
 // it, and the history it returns is then taken back as drawn. A literal that
 // names one keeps its value.
 const BRANCH_NEUTRAL = {
+  // A construction that does not name the store-backed cold run (`coldRepeat`,
+  // drawn) runs without it: its checks are the daemon's alone.
+  coldRepeat: false,
   inputRead: `none`,
   keepStamp: false,
   inputSteps: NO_INPUT_STEPS,
@@ -9686,6 +9797,7 @@ oracleProperty({
       ...posixStops,
       ...everyStops,
       `a cold run reused stored evidence`,
+      `a store-backed cold run reused stored evidence after a daemon check`,
       `a property test's later run spins into bounded work`,
       `a soft verdict before a property test's later spin kills`,
       `a property test's count cut lands in its first part after a run with no positive n`,
@@ -17002,6 +17114,7 @@ oracleProperty({
           faults: NO_FAULTS,
           stopRuns: NO_STOPS,
           coldRepeat: true,
+          coldOnly: true,
           steps: [
             `test`,
             `source`,
@@ -17009,6 +17122,88 @@ oracleProperty({
             `helper`,
             `cleanState`,
             `corruptStore`,
+          ],
+        }),
+      },
+      {
+        // Daemon checks and store-backed cold runs on one store (D1, D3): after
+        // each daemon check, the default cold CLI runs on the store that the
+        // daemon holds, and its report must be the --no-store reference's. The
+        // steps reuse the state (`recheck`, so a cold run reuses what the daemon
+        // stored), remove the state directory while the daemon holds its store
+        // (`cleanState`), and overwrite the store (`corruptStore`) while the
+        // daemon holds it open, so a cold run must not reset a store a daemon
+        // holds. The check's daemon is the one the oracle starts (not coldOnly).
+        name: `daemon and store-backed cold checks interleave on one store`,
+        enters: [
+          `a store-backed cold run reused stored evidence after a daemon check`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          // The config and plugin fields that a generated base may draw, at the
+          // values of the constructed histories that reuse evidence (a drawn
+          // plugin or lazy gate leaves units unstored, so no run reuses them).
+          configFile: `vite.config.mjs`,
+          configPlace: `discovered`,
+          config: `object`,
+          configEnv: false,
+          setupGlobal: false,
+          loadPlugin: false,
+          prePlugin: false,
+          lazyGate: false,
+          fsRead: `none`,
+          testRoot: `none`,
+          packageType: `module`,
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          functions: [
+            [{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 5), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: { stmt: 0, kind: `apply` },
+          fault: `none`,
+          stability: `none`,
+          concurrentStart: false,
+          holdOverlap: false,
+          shortWait: false,
+          cliPath: `plain`,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          ordinary: false,
+          outMode: `explicit`,
+          diffBase: `none`,
+          hangMs: null,
+          heavy: 0,
+          warmReplaced: false,
+          laterSteps: NO_LATER_STEPS,
+          faults: NO_FAULTS,
+          stopRuns: NO_STOPS,
+          coldRepeat: true,
+          coldOnly: false,
+          steps: [
+            `test`,
+            `recheck`,
+            `helper`,
+            `cleanState`,
+            `corruptStore`,
+            `revert`,
           ],
         }),
       },

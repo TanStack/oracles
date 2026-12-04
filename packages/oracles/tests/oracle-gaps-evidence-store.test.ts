@@ -9,16 +9,25 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { afterEach, describe, expect, test } from 'vitest'
-import { diskStore, fileStore, storedUnits } from '../oracle-gaps/evidence.mjs'
+import {
+  coldStore,
+  diskStore,
+  fileStore,
+  quietly,
+  storedUnits,
+} from '../oracle-gaps/evidence.mjs'
+import { collectGarbage } from '../oracle-gaps/retention-hook.mjs'
 
 const hasSqlite = (() => {
   try {
@@ -43,6 +52,8 @@ afterEach(() => {
   for (const dir of dirs.splice(0))
     rmSync(join(dir, `..`), { recursive: true, force: true })
 })
+// The grant of a cold run that holds the package's lock for a reset (D-B).
+const GRANTED = { held: () => true, release: () => {} }
 
 const backends: Array<
   [
@@ -274,5 +285,278 @@ describe.each(backends)(`evidence store (%s) pruning`, (name, open) => {
         .map((row: { id: string }) => row.id)
         .sort(),
     ).toEqual([`a`, `b`])
+  })
+})
+
+describe(`cold store`, () => {
+  test(`a unit put by a cold store is found by a later cold store, and by no memory of the first`, async () => {
+    const dir = scratch()
+    const first = await coldStore(dir)
+    first.put(`a`, variant(`1`, 1))
+    await first.flush()
+    await first.close()
+    const second = await coldStore(dir)
+    const found = second.get(`a`)
+    expect(found?.variants.map((v: any) => v.unit.n)).toEqual([1])
+    // The reader gets its own copy: a cold store holds no object of its own.
+    expect(second.get(`a`)).not.toBe(found)
+    await second.close()
+  })
+
+  test(`a cold store keeps each unit apart, and an unknown id is a miss`, async () => {
+    const dir = scratch()
+    const store = await coldStore(dir)
+    expect(store.get(`a`)).toBeUndefined()
+    store.put(`a`, variant(`1`, 1))
+    store.put(`b`, variant(`2`, 2))
+    await store.flush()
+    await store.close()
+    const later = await coldStore(dir)
+    expect(later.get(`a`)?.variants.map((v: any) => v.unit.n)).toEqual([1])
+    expect(later.get(`b`)?.variants.map((v: any) => v.unit.n)).toEqual([2])
+    expect(later.get(`c`)).toBeUndefined()
+    await later.close()
+  })
+
+  test(`a cold store does not hold the variant it was given after put`, async () => {
+    const dir = scratch()
+    const store = await coldStore(dir)
+    // The variant is made and given inside a call that returns only a weak
+    // reference, so the test itself keeps no strong one.
+    const ref = ((): WeakRef<object> => {
+      const given = variant(`1`, 1)
+      store.put(`a`, given)
+      return new WeakRef(given)
+    })()
+    await store.flush()
+    await store.close()
+    // A weak target made in this job is kept until the job ends, so the
+    // collection runs in a later macrotask, as the retention hook's does.
+    await new Promise((resolve) => setImmediate(resolve))
+    // The check drops its reference; the store must not keep the object. The
+    // collector is exposed as the retention hook exposes it (check.mjs's hook).
+    collectGarbage()
+    expect(ref.deref()).toBeUndefined()
+  })
+
+  test(`a corrupt store is not deleted when no reset is granted (a live daemon may hold it), and the run completes without reuse`, async () => {
+    const dir = scratch()
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, `evidence.sqlite`)
+    writeFileSync(file, Buffer.alloc(4096, 0xff))
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      note: (text: string) => {
+        notes.push(text)
+      },
+    })
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    await store.close()
+    expect(readFileSync(file).equals(Buffer.alloc(4096, 0xff))).toBe(true)
+    expect(notes).toHaveLength(1)
+  })
+
+  test(`a corrupt store is started again when a reset is granted (no live daemon holds it), with no note`, async () => {
+    const dir = scratch()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      resetGrant: () => Promise.resolve(GRANTED),
+      note: (text: string) => {
+        notes.push(text)
+      },
+    })
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    await store.close()
+    expect(notes).toHaveLength(0)
+    const later = await coldStore(dir)
+    expect(later.get(`a`)?.variants.map((v: any) => v.unit.n)).toEqual([1])
+    await later.close()
+  })
+
+  test(`a store that cannot be opened is a note, not an error`, async () => {
+    const dir = scratch()
+    // A directory where the database file should be: opening it fails with an
+    // error that is not corruption.
+    mkdirSync(join(dir, `evidence.sqlite`), { recursive: true })
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      note: (text: string) => {
+        notes.push(text)
+      },
+    })
+    expect(store.get(`a`)).toBeUndefined()
+    store.put(`a`, variant(`1`, 1))
+    await expect(store.flush()).resolves.toBeUndefined()
+    await store.close()
+    expect(notes).toHaveLength(1)
+  })
+
+  test(`a write that fails after the store opened is a note, not an error`, async () => {
+    const dir = scratch()
+    const notes: Array<string> = []
+    // The store opens; its write then fails, here at the clock a flush reads
+    // before its transaction (an injected failure: a write through an open
+    // handle does not fail on its own). The run must only lose reuse.
+    const store = await coldStore(dir, {
+      note: (text: string) => {
+        notes.push(text)
+      },
+      now: () => {
+        throw new Error(`the clock is not available`)
+      },
+    })
+    expect(notes).toHaveLength(0)
+    store.put(`a`, variant(`1`, 1))
+    await expect(store.flush()).resolves.toBeUndefined()
+    await store.close()
+    expect(notes).toHaveLength(1)
+  })
+
+  test(`a flush that finds the file locked by another process waits for it`, async () => {
+    const dir = scratch()
+    const store = await diskStore(dir)
+    store.put(`a`, variant(`1`, 1))
+    // Another process takes the write lock for about 1.5 s, then releases it.
+    const holder = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const { DatabaseSync } = require('node:sqlite');
+       const db = new DatabaseSync(${JSON.stringify(join(dir, `evidence.sqlite`))});
+       db.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY, used_at INTEGER NOT NULL, variants TEXT NOT NULL)');
+       db.exec('BEGIN IMMEDIATE');
+       console.log('locked');
+       setTimeout(() => { db.exec('COMMIT'); db.close() }, 1500);`,
+      ],
+      { stdio: [`ignore`, `pipe`, `ignore`] },
+    )
+    await new Promise<void>((resolve) => {
+      holder.stdout.once(`data`, () => resolve())
+    })
+    await expect(store.flush()).resolves.toBeUndefined()
+    await store.close()
+    await new Promise<void>((resolve) => holder.once(`exit`, () => resolve()))
+  })
+})
+
+describe(`a cold store's failure, and its reads and warnings`, () => {
+  test(`a failed store releases its database handle at close (R1)`, async () => {
+    // Open handles are counted through the process's descriptors (POSIX).
+    if (process.platform === `win32`) return
+    const dir = scratch()
+    const openHandles = () => readdirSync(`/dev/fd`).length
+    const before = openHandles()
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      note: (text: string) => {
+        notes.push(text)
+      },
+      // An injected failure at the clock a flush reads before its transaction.
+      now: () => {
+        throw new Error(`the clock is not available`)
+      },
+    })
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    await store.close()
+    expect(notes).toHaveLength(1)
+    expect(openHandles()).toBe(before)
+  })
+
+  test(`a daemon's store finds a unit that a cold run wrote after the daemon looked for it (R3)`, async () => {
+    const dir = scratch()
+    const daemon = await diskStore(dir)
+    expect(daemon.get(`a`)).toBeUndefined()
+    const cold = await coldStore(dir)
+    cold.put(`a`, variant(`1`, 1))
+    await cold.flush()
+    await cold.close()
+    expect(daemon.get(`a`)?.variants.map((v: any) => v.unit.n)).toEqual([1])
+    await daemon.close()
+  })
+
+  test(`a flush whose commit landed is not reported as unwritten when the vacuum after it fails (R10.2)`, async () => {
+    const { DatabaseSync } = createRequire(import.meta.url)(`node:sqlite`)
+    const exec = DatabaseSync.prototype.exec
+    // Only the vacuum fails, as a busy database would fail it after the commit.
+    DatabaseSync.prototype.exec = function (sql: string, ...rest: Array<any>) {
+      if (sql === `PRAGMA incremental_vacuum`)
+        throw Object.assign(new Error(`database is locked`), { errcode: 5 })
+      return exec.call(this, sql, ...rest)
+    }
+    const dir = scratch()
+    const notes: Array<string> = []
+    try {
+      const store = await coldStore(dir, {
+        note: (text: string) => {
+          notes.push(text)
+        },
+      })
+      store.put(`a`, variant(`1`, 1))
+      await store.flush()
+      await store.close()
+    } finally {
+      DatabaseSync.prototype.exec = exec
+    }
+    expect(notes).toEqual([])
+    expect(storedUnits(dir).map((unit: { id: string }) => unit.id)).toEqual([
+      `a`,
+    ])
+  })
+
+  test(`the warning filter swallows only the SQLite experimental warning, and restores emitWarning (R8)`, () => {
+    const seen: Array<unknown> = []
+    const base = (warning: unknown) => {
+      seen.push(warning)
+    }
+    const before = process.emitWarning
+    process.emitWarning = base
+    try {
+      const typed = Object.assign(
+        new Error(`SQLite is an experimental feature`),
+        {
+          name: `Warning`,
+        },
+      )
+      quietly(() => {
+        process.emitWarning(
+          `SQLite is an experimental feature and might change at any time`,
+          `ExperimentalWarning`,
+        )
+        process.emitWarning(`some other warning`, `ExperimentalWarning`)
+        process.emitWarning(typed)
+      })
+      expect(process.emitWarning).toBe(base)
+      expect(seen).toEqual([`some other warning`, typed])
+      expect(() =>
+        quietly(() => {
+          throw new Error(`the load failed`)
+        }),
+      ).toThrow(`the load failed`)
+      expect(process.emitWarning).toBe(base)
+    } finally {
+      process.emitWarning = before
+    }
+  })
+
+  test(`a unit no check used for keepMs is pruned by the cold store (S2, L7)`, async () => {
+    let at = 0
+    const dir = scratch()
+    const first = await coldStore(dir, { keepMs: 100, now: () => at })
+    first.put(`a`, variant(`1`, 1))
+    await first.flush()
+    await first.close()
+    at = 1000
+    const second = await coldStore(dir, { keepMs: 100, now: () => at })
+    second.put(`b`, variant(`2`, 2))
+    await second.flush()
+    await second.close()
+    expect(storedUnits(dir).map((unit: { id: string }) => unit.id)).toEqual([
+      `b`,
+    ])
   })
 })

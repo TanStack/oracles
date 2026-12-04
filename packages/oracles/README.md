@@ -52,6 +52,8 @@ A check reuses the evidence of an earlier run whose inputs are unchanged. A daem
 
 Reuse needs `node:sqlite`, which Node has from 22.13 and 23.4. On Node 20 and on 22.0 to 22.12, a daemon keeps its evidence in one file per unit, and a cold run runs without reuse and prints nothing about the store. So a repeated cold run reuses evidence only on Node 22.13 or later (or 23.4 or later).
 
+An environment variable that the package's config or a test reads is an input, keyed by its value. A variable that changes on every run, such as a CI build number or a per-run log path, therefore stops reuse between runs: leave it unset for the gap CLI, or read it only where the result does not depend on it.
+
 A corrupt store (a file that is no database) is started again by a daemon, which holds the package's lock. A cold run starts it again only when it takes that lock itself, and it runs without reuse when a live daemon holds the lock: a daemon's store is never removed under it. A store that cannot be written loses reuse for that run, and the run says so once on a note line; its results stand.
 
 Two writers of one unit (a cold run and a daemon) can lose one version of it, so a later run computes that unit again. Results are unaffected: every lookup rechecks the inputs. Only reuse is lost.

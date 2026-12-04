@@ -1553,12 +1553,13 @@ const drawn = fc.record({
     `listed`,
     `childStat`,
   ),
-  // A cold repeat (decision D1, 2026-12-04): the history's checks run the
-  // default cold CLI with its store, against the --no-store reference, through
-  // its edits, and no daemon is started. A constant, so no draw moves: only a
-  // constructed history sets it, and its take-back reads it as false
-  // (constructedNeutral).
-  coldRepeat: fc.constant(false),
+  // Whether each check also runs the default cold CLI with its store (decision
+  // D1, 2026-12-04), after the daemon's checks of that state, sharing the
+  // package's store with the daemon, against the --no-store reference (law 9).
+  // A history with no daemon (`coldOnly`, constructed only) runs that cold CLI
+  // twice per check instead. Drawn last (randomness wins, 2026-11-16), so every
+  // earlier field keeps its draws; one history in four draws it true.
+  coldRepeat: fc.constantFrom(false, false, false, true),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1649,7 +1650,6 @@ const takenBack = (t) => ({
 // The neutral value of each constructed-only field: a drawn record holds it,
 // and the take-back maps a constructed history back to it.
 const constructedNeutral = {
-  coldRepeat: false,
   overlap: false,
   spawnStop: false,
   spawnOnStart: false,
@@ -1706,6 +1706,7 @@ const plainStops = (stopRuns) =>
 // reads an absent field as it, as `faults` does, and the arbitrary takes the
 // history back.
 const drawnNeutral = {
+  coldRepeat: false,
   inputRead: `none`,
   keepStamp: false,
   inputSteps: NO_INPUT_STEPS,
@@ -1733,7 +1734,10 @@ const histories = drawn.map(
     if (!keepsSteps(history))
       throw new Error(`a history with the witness module takes no steps`)
     // A constructed backstop outside the drawn set (`hangMs`) comes back as null.
-    const { slowTwin, hangMs, ...given } =
+    // A constructed history with no daemon (`coldOnly`) is not drawn: it comes
+    // back as a history with the daemon, and its cold repeat (`coldRepeat`) is
+    // kept.
+    const { slowTwin, hangMs, coldOnly, ...given } =
       /** @type {Record<string, unknown>} */ (value)
     const drawnValue = { ...drawnNeutral, ...given }
     const tests = /** @type {Record<string, unknown>[]} */ (drawnValue.tests)
@@ -4135,6 +4139,7 @@ function resolveHistory(history) {
         : (history.claimScenario ?? false),
     logLost: history.logLost ?? false,
     coldRepeat: history.coldRepeat === true,
+    coldOnly: history.coldOnly === true,
     supervisorDeath: history.supervisorDeath ?? false,
     unsupervised: history.unsupervised === true,
     spawnOnStart: history.spawnOnStart === true,

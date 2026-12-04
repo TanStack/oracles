@@ -18,6 +18,16 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 
 /**
+ * A full garbage collection, without --expose-gc on the command line: the flag
+ * is set on this process, and `gc` is read from a fresh context, which exposes
+ * it. The hook and the cold store's tests share it.
+ */
+export function collectGarbage() {
+  setFlagsFromString(`--expose-gc`)
+  runInNewContext(`gc`)()
+}
+
+/**
  * The hook for one session (check.mjs). `session.live()` returns the live
  * contexts array, `session.indexOf` and `session.contextSpecs` are the
  * registry.
@@ -26,10 +36,6 @@ export function retentionHook(session) {
   const file = process.env.ORACLE_GAPS_TEST_RETENTION
   // The 1-based batch whose run rejects (unset: none).
   const rejected = Number(process.env.ORACLE_GAPS_TEST_REJECT_BATCH ?? 0)
-  // A full collection, without --expose-gc on the command line: the flag is
-  // set, and `gc` is read from a fresh context, which then exposes it.
-  setFlagsFromString(`--expose-gc`)
-  const gc = runInNewContext(`gc`)
   // The output directory of the check being run, and the next batch's index
   // within that check. A daemon runs one check at a time (its queue).
   let run
@@ -131,7 +137,7 @@ export function retentionHook(session) {
   // target alive until the turn that created or read it ends.
   async function held() {
     await new Promise((resolvePromise) => setImmediate(resolvePromise))
-    gc()
+    collectGarbage()
     stored = stored.filter((ref) => ref.deref() !== undefined)
     return stored.length
   }
