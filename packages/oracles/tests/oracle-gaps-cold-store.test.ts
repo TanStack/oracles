@@ -97,6 +97,10 @@ function runCliSync(
 // A fresh output directory, named through a link to its real directory: the
 // run's own files are then spelled by the real path, and the output
 // directory by the link (as win32's short names spell it).
+/** The stream's note lines of a run, the store's own included. */
+const notesOf = (stderr: string) =>
+  stderr.split(`\n`).filter((line) => line.startsWith(`oracle-gaps: note`))
+
 function linkedOutDir(): string {
   const real = mkdtempSync(join(realPathOf(tmpdir()), `gap-cold-real-`))
   const link = `${real}-link`
@@ -130,8 +134,18 @@ describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
     const first = runCliSync(pkg, [], undefined, linkedOutDir())
     expect(first.evidence?.computed).toBeGreaterThan(0)
     const second = runCliSync(pkg, [], undefined, linkedOutDir())
-    expect(second.evidence?.reused).toBe(first.evidence?.computed)
-    expect(second.evidence?.computed).toBe(0)
+    // On a failure, say what each run did and wrote, so a CI-only miss names
+    // its cause (it failed under Vitest 5 on Linux only).
+    const story = JSON.stringify(
+      {
+        first: { evidence: first.evidence, notes: notesOf(first.stderr) },
+        second: { evidence: second.evidence, notes: notesOf(second.stderr) },
+      },
+      null,
+      1,
+    )
+    expect(second.evidence?.reused, story).toBe(first.evidence?.computed)
+    expect(second.evidence?.computed, story).toBe(0)
   })
 
   test(`--no-store computes every unit and reuses none, and reports the same results`, () => {
