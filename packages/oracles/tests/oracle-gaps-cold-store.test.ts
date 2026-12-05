@@ -103,16 +103,29 @@ function runCliSync(
     evidence: report?.evidence as
       { reused: number; computed: number } | undefined,
     runId: report?.run?.id as string | undefined,
+    out,
+  }
+}
+
+// What a run did, for a failure's message (#366): its counts, its stream, and
+// the head of its summary and of its tests' output.
+const storyOf = (run: ReturnType<typeof runCliSync>) => {
+  const head = (name: string) => {
+    const path = join(run.out, name)
+    return existsSync(path) ? readFileSync(path, `utf8`).slice(0, 2000) : null
+  }
+  return {
+    exitCode: run.exitCode,
+    evidence: run.evidence,
+    stderr: run.stderr.slice(0, 4000),
+    summary: head(`summary.md`),
+    testOutput: head(`test-output.log`),
   }
 }
 
 // A fresh output directory, named through a link to its real directory: the
 // run's own files are then spelled by the real path, and the output
 // directory by the link (as win32's short names spell it).
-/** The stream's note lines of a run, the store's own included. */
-const notesOf = (stderr: string) =>
-  stderr.split(`\n`).filter((line) => line.startsWith(`oracle-gaps: note`))
-
 function linkedOutDir(): string {
   const real = mkdtempSync(join(realPathOf(tmpdir()), `gap-cold-real-`))
   const link = `${real}-link`
@@ -153,19 +166,16 @@ describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
     // package run, a fresh fixture's first run computed one unit and its
     // second all three, so the two did not do the same work (#366). The law
     // here is reuse through a linked --out, between two runs of one state.
-    runCliSync(pkg, [], undefined, linkedOutDir())
+    const warm = runCliSync(pkg, [], undefined, linkedOutDir())
     const first = runCliSync(pkg, [], undefined, linkedOutDir())
     const second = runCliSync(pkg, [], undefined, linkedOutDir())
     expect(
       (first.evidence?.reused ?? 0) + (first.evidence?.computed ?? 0),
     ).toBeGreaterThan(0)
     // On a failure, say what each run did and wrote, so a CI-only miss names
-    // its cause.
+    // its cause (#366: a run of one unchanged state that does less work).
     const story = JSON.stringify(
-      {
-        first: { evidence: first.evidence, notes: notesOf(first.stderr) },
-        second: { evidence: second.evidence, notes: notesOf(second.stderr) },
-      },
+      { warm: storyOf(warm), first: storyOf(first), second: storyOf(second) },
       null,
       1,
     )
