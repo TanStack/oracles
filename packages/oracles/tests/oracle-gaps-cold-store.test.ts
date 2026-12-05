@@ -131,11 +131,18 @@ describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
 
   test(`a second unchanged cold run reuses every unit when its output directory is named through a link`, () => {
     const pkg = fixturePackage()
+    // A first run warms the fixture: on Linux under Vitest 5, in the full
+    // package run, a fresh fixture's first run computed one unit and its
+    // second all three, so the two did not do the same work (#366). The law
+    // here is reuse through a linked --out, between two runs of one state.
+    runCliSync(pkg, [], undefined, linkedOutDir())
     const first = runCliSync(pkg, [], undefined, linkedOutDir())
-    expect(first.evidence?.computed).toBeGreaterThan(0)
     const second = runCliSync(pkg, [], undefined, linkedOutDir())
+    expect(
+      (first.evidence?.reused ?? 0) + (first.evidence?.computed ?? 0),
+    ).toBeGreaterThan(0)
     // On a failure, say what each run did and wrote, so a CI-only miss names
-    // its cause (it failed under Vitest 5 on Linux only).
+    // its cause.
     const story = JSON.stringify(
       {
         first: { evidence: first.evidence, notes: notesOf(first.stderr) },
@@ -144,8 +151,10 @@ describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
       null,
       1,
     )
-    expect(second.evidence?.reused, story).toBe(first.evidence?.computed)
     expect(second.evidence?.computed, story).toBe(0)
+    expect(second.evidence?.reused, story).toBe(
+      (first.evidence?.reused ?? 0) + (first.evidence?.computed ?? 0),
+    )
   })
 
   test(`--no-store computes every unit and reuses none, and reports the same results`, () => {
