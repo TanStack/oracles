@@ -2474,13 +2474,35 @@ function streamLogOf(out, stderr, stdout, name) {
   } catch {
     // No log: the run wrote none.
   }
+  const equal =
+    log !== undefined &&
+    JSON.stringify(lines(log)) === JSON.stringify(lines(stderr))
+  // Where the log and the stderr first differ, with scratch paths named, so a
+  // failure names the line; absent when they are equal, so a passing run's
+  // trace does not change.
+  const at = equal
+    ? -1
+    : (() => {
+        const a = lines(log)
+        const b = lines(stderr)
+        let i = 0
+        while (i < a.length && i < b.length && a[i] === b[i]) i += 1
+        return i
+      })()
   return {
     stderrFirst: name(lines(stderr)[0] ?? ``),
     stdoutFirst: name(lines(stdout)[0] ?? ``),
     exists: log !== undefined,
-    equal:
-      log !== undefined &&
-      JSON.stringify(lines(log)) === JSON.stringify(lines(stderr)),
+    equal,
+    ...(equal || log === undefined
+      ? {}
+      : {
+          firstDifference: {
+            line: at + 1,
+            log: name(lines(log)[at] ?? `(none)`),
+            stderr: name(lines(stderr)[at] ?? `(none)`),
+          },
+        }),
   }
 }
 
@@ -7358,7 +7380,7 @@ function endsBreach(run, { checked = true } = {}) {
     return { difference: `the run wrote no stream.log` }
   if (checked && !run.log.equal)
     return {
-      difference: `the run's stream.log is not its stderr, line for line`,
+      difference: `the run's stream.log is not its stderr, line for line${run.log.firstDifference ? `: line ${run.log.firstDifference.line} is ${JSON.stringify(run.log.firstDifference.log)} in the log and ${JSON.stringify(run.log.firstDifference.stderr)} on stderr` : ``}`,
     }
   // A completed run's results.json sits beside its stream log, in the
   // directory the log names (law 15's stream log, the maintainer's decision
