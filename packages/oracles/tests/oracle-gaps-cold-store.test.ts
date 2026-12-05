@@ -14,6 +14,7 @@
 // - a second unchanged cold run reuses the evidence of the first.
 import { spawn, spawnSync } from 'node:child_process'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -523,6 +524,50 @@ function fixturePackage(): string {
     join(pkg, `node_modules`, `fast-check`),
     `dir`,
   )
-  symlinkSync(root, join(pkg, `node_modules`, `@tanstack`, `oracles`), `dir`)
+  symlinkSync(
+    packageSnapshot(),
+    join(pkg, `node_modules`, `@tanstack`, `oracles`),
+    `dir`,
+  )
   return pkg
+}
+
+// This package as a fixture loads it: its package.json and a copy of its
+// build, with its own node_modules. A copy, because tests/package.test.ts
+// builds the package again while this file runs, and the build empties dist
+// first: a fixture that loaded dist then failed its baseline, so two runs of
+// one unchanged state did different work (#366). The copy is kept only once
+// its entry imports, so a copy made during a build is made again.
+let snapshot: string | undefined
+function packageSnapshot(): string {
+  if (snapshot !== undefined) return snapshot
+  const made = mkdtempSync(join(realPathOf(tmpdir()), `gap-cold-oracles-`))
+  scratch.push(made)
+  writeFileSync(
+    join(made, `package.json`),
+    readFileSync(join(root, `package.json`)),
+  )
+  symlinkSync(join(root, `node_modules`), join(made, `node_modules`), `dir`)
+  const wait = new Int32Array(new SharedArrayBuffer(4))
+  for (let waited = 0; ; waited += 500) {
+    rmSync(join(made, `dist`), { recursive: true, force: true })
+    try {
+      cpSync(join(root, `dist`), join(made, `dist`), { recursive: true })
+      const loaded = spawnSync(
+        process.execPath,
+        [
+          `--input-type=module`,
+          `-e`,
+          `await import(${JSON.stringify(pathToFileURL(join(made, `dist`, `esm`, `index.js`)).href)})`,
+        ],
+        { encoding: `utf8`, timeout: 30_000 },
+      )
+      if (loaded.status === 0) return (snapshot = made)
+    } catch {
+      // dist is being built: copy it again.
+    }
+    if (waited >= 60_000)
+      throw new Error(`the package's build did not load within 60 s`)
+    Atomics.wait(wait, 0, 0, 500)
+  }
 }
