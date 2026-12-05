@@ -837,6 +837,10 @@ export default async (env) => {
   // The test file that each copy stands for, by the copy's path (issue #312).
   globalThis.__oracleGapsOrigins = new Map()
   serveCopies()
+  // The session gives the caller's directory back on close: a process that
+  // stays in the package holds it, and win32 cannot remove a directory that a
+  // process has as its working directory.
+  const callerCwd = process.cwd()
   // Vitest resolves test-file filters and parts of its project setup against
   // the working directory, so the runner works from the package directory.
   process.chdir(pkg)
@@ -3556,6 +3560,11 @@ export default async (env) => {
     await closeContexts()
     process.off(`exit`, removeHome)
     removeHome()
+    try {
+      process.chdir(callerCwd)
+    } catch {
+      // The caller's directory was removed meanwhile: there is none to return to.
+    }
   }
 
   /**

@@ -38,7 +38,13 @@ import { once } from 'node:events'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  resolve as resolvePath,
+} from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { threadId } from 'node:worker_threads'
 import { afterAll, beforeEach, chai, expect, inject, vi } from 'vitest'
@@ -48,7 +54,7 @@ import {
   patchWorkerThreads,
   watchReads,
 } from './inputs.mjs'
-import { writeWhole } from './paths.mjs'
+import { realPathOf, writeWhole } from './paths.mjs'
 
 const run =
   inject(`oracleGaps`) ??
@@ -342,8 +348,20 @@ function isRunnerOwnAppend(key, write) {
   if (write !== `append` || !state.capture || key.startsWith(`env:`))
     return false
   const own = [state.capture, join(dirname(state.capture), `test-output.log`)]
-  const path = key.slice(key.indexOf(`:`) + 1)
-  return own.some((file) => path === posixOf(file))
+  const path = canonicalOf(key.slice(key.indexOf(`:`) + 1))
+  return own.some((file) => path === canonicalOf(file))
+}
+// A file's path with its directory's real path, so one file has one spelling
+// whatever name it was given: win32's 8.3 short name of the temporary
+// directory (`RUNNER~1`) is expanded, as the keys' paths are. The directory
+// of a missing file's path is kept as it is named.
+function canonicalOf(file) {
+  const path = posixOf(file)
+  try {
+    return `${realPathOf(dirname(path))}/${basename(path)}`
+  } catch {
+    return path
+  }
 }
 watchReads((key, write) => {
   // The child reads that came before this event fold first, so each is
