@@ -837,6 +837,10 @@ export default async (env) => {
   // The test file that each copy stands for, by the copy's path (issue #312).
   globalThis.__oracleGapsOrigins = new Map()
   serveCopies()
+  // The session gives the caller's directory back on close: a process that
+  // stays in the package holds it, and win32 cannot remove a directory that a
+  // process has as its working directory.
+  const callerCwd = process.cwd()
   // Vitest resolves test-file filters and parts of its project setup against
   // the working directory, so the runner works from the package directory.
   process.chdir(pkg)
@@ -2268,6 +2272,9 @@ export default async (env) => {
           ]),
         process.version,
         options.seed ?? null,
+        // The seed variable's name is `${envPrefix}_SEED`: a test reads it, so
+        // a unit under another prefix is another unit (R7, 2026-12-04).
+        options.envPrefix,
         settings,
         // A run cut off under one limit may end under a longer one.
         options.hangLimit,
@@ -3474,7 +3481,22 @@ export default async (env) => {
         `mutant phase: ${results.length} mutants in ${mutantSeconds.toFixed(1)}s`,
       ),
     )
-    await store.flush?.()
+    // The store is a cache (D5, 2026-12-04): a flush that fails loses reuse,
+    // never a result, so the check reports and says so once. Only a daemon's
+    // store throws here, and it keeps the units for its next write, which the
+    // daemon makes before it replies, so the note says the first write failed,
+    // not that the evidence is lost (review CR-1 of #364). The error's text is
+    // escaped to keep the note one line (CR-8).
+    try {
+      await store.flush?.()
+    } catch (error) {
+      log(
+        streamLine(
+          `note`,
+          `the evidence store's first write of this check's evidence failed, and the store keeps it for its next write: ${escapeControls(String(error?.message ?? error))}`,
+        ),
+      )
+    }
     writeFileSync(
       join(options.out, `results.json`),
       JSON.stringify(
@@ -3542,6 +3564,11 @@ export default async (env) => {
     await closeContexts()
     process.off(`exit`, removeHome)
     removeHome()
+    try {
+      process.chdir(callerCwd)
+    } catch {
+      // The caller's directory was removed meanwhile: there is none to return to.
+    }
   }
 
   /**
@@ -3596,7 +3623,10 @@ function identityOf(options, authored, testFiles, oracleCount) {
     if (existsSync(file))
       hash.update(`${name(file)}\0${readFileSync(file, `utf8`)}\0`)
   hash.update(JSON.stringify(authored))
-  const { out, daemon, pkg, mutants, ...decisive } = options
+  // The store's choice (`noStore`, D2) changes how a result is produced, never
+  // the result, so it is not part of the identity (law 9: a run's identity is
+  // the same for a cold run and its reference).
+  const { out, daemon, noStore, pkg, mutants, ...decisive } = options
   hash.update(JSON.stringify({ ...decisive, only: [...(options.only ?? [])] }))
   return {
     id: hash.digest(`hex`).slice(0, 12),
