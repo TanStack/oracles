@@ -204,7 +204,9 @@ const variedOf = (plan: any, index: number, fields: object) => {
   }
 }
 
-describe(`gap oracle spin order`, () => {
+// Each test reads the e2e oracle's source, which this check scans line by
+// line: on a loaded win32 runner one took past Vitest's 5 s default.
+describe(`gap oracle spin order`, { timeout: 60_000 }, () => {
   test(`no event after a spin has a kind its test had not shown before the spin`, () => {
     let spins = 0
     fc.assert(
