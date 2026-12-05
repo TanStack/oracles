@@ -464,7 +464,9 @@ describe(`cold store`, () => {
     holder.stdout.on(`data`, (chunk) => (stdout += chunk))
     holder.stderr.on(`data`, (chunk) => (stderr += chunk))
     const exited = new Promise<number | null>((resolve) =>
-      holder.once(`exit`, (code) => resolve(code)),
+      // `close`, not `exit`: the holder's last line may still be in its pipe
+      // when it exits (seen on win32).
+      holder.once(`close`, (code) => resolve(code)),
     )
     try {
       // A holder that fails before it holds the lock ends the wait with its
