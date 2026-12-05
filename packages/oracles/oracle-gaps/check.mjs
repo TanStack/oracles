@@ -3482,14 +3482,18 @@ export default async (env) => {
       ),
     )
     // The store is a cache (D5, 2026-12-04): a flush that fails loses reuse,
-    // never a result, so the check reports and says so once.
+    // never a result, so the check reports and says so once. Only a daemon's
+    // store throws here, and it keeps the units for its next write, which the
+    // daemon makes before it replies, so the note says the first write failed,
+    // not that the evidence is lost (review CR-1 of #364). The error's text is
+    // escaped to keep the note one line (CR-8).
     try {
       await store.flush?.()
     } catch (error) {
       log(
         streamLine(
           `note`,
-          `the evidence store did not write this check's evidence: ${error?.message ?? error}`,
+          `the evidence store's first write of this check's evidence failed, and the store keeps it for its next write: ${escapeControls(String(error?.message ?? error))}`,
         ),
       )
     }

@@ -23,6 +23,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -33,6 +34,17 @@ import { realPathOf as cliPathOf } from '../oracle-gaps/paths.mjs'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, `..`)
 const cli = join(root, `oracle-gaps`, `index.mjs`)
+// Whether this Node has node:sqlite. Without it a cold run is memory-only by
+// design (D-A), so a law of reuse or of a corrupt store is not tested there
+// (review CR-9); the fallback test runs instead.
+const hasSqlite = (() => {
+  try {
+    createRequire(import.meta.url)(`node:sqlite`)
+    return true
+  } catch {
+    return false
+  }
+})()
 // The real path of the temporary directory: macOS links it under /var.
 const realPathOf = (path: string) => realpathSync(path)
 
@@ -118,6 +130,9 @@ afterAll(() => {
 // Each test runs the CLI one to three times, past Vitest's 5 s default on a CI runner.
 describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
   test(`a second unchanged cold run reuses every unit the first computed, and its stderr holds no Node line of its own (CI Node loads node:sqlite)`, () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const pkg = fixturePackage()
     const first = runCliSync(pkg, [])
     expect(first.evidence?.computed).toBeGreaterThan(0)
@@ -130,6 +145,9 @@ describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
   })
 
   test(`a second unchanged cold run reuses every unit when its output directory is named through a link`, () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const pkg = fixturePackage()
     // A first run warms the fixture: on Linux under Vitest 5, in the full
     // package run, a fresh fixture's first run computed one unit and its
@@ -242,7 +260,7 @@ describe(`a check whose store fails its flush`, () => {
     expect(
       lines.filter((line) =>
         line.includes(
-          `the evidence store did not write this check's evidence: the disk is full`,
+          `the evidence store's first write of this check's evidence failed, and the store keeps it for its next write: the disk is full`,
         ),
       ),
     ).toHaveLength(1)
@@ -252,6 +270,9 @@ describe(`a check whose store fails its flush`, () => {
 // Each test runs the CLI one to three times, past Vitest's 5 s default on a CI runner.
 describe(`a corrupt store under a cold run`, { timeout: 60_000 }, () => {
   test(`with no daemon, the cold run starts the store again, and the next run reuses`, () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const pkg = fixturePackage()
     const state = stateDirOf(pkg)
     mkdirSync(state, { recursive: true })
@@ -264,6 +285,9 @@ describe(`a corrupt store under a cold run`, { timeout: 60_000 }, () => {
   })
 
   test(`while a live daemon holds the lock, the cold run keeps the store and says so once`, () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const pkg = fixturePackage()
     // A live process stands for the daemon: the lock names its pid, and
     // lockHeld counts a live pid as a daemon.
@@ -303,6 +327,9 @@ describe(
   { timeout: 60_000 },
   () => {
     test(`a cold run's reset does not delete a store that a daemon takes and writes meanwhile (R6, D-B)`, async () => {
+      // Without node:sqlite a cold store is memory-only by design (D-A), so
+      // this law has no store to hold there (review CR-9, CR-12 of #364).
+      if (!hasSqlite) return
       const pkg = fixturePackage()
       const gate = mkdtempSync(join(realPathOf(tmpdir()), `gap-cold-gate-`))
       scratch.push(gate)
@@ -405,11 +432,17 @@ describe(
     })
 
     test(`without node:sqlite, a cold run runs without reuse and says nothing about the store (D-A)`, () => {
-      // The flag is refused on the Nodes that lack it (20, 22.0 to 22.12).
-      if (!process.allowedNodeEnvironmentFlags.has(`--no-experimental-sqlite`))
+      // A Node with node:sqlite runs the CLI with it turned off; a Node
+      // without it (20, 22.0 to 22.12) runs the CLI as it is (review CR-9).
+      if (
+        hasSqlite &&
+        !process.allowedNodeEnvironmentFlags.has(`--no-experimental-sqlite`)
+      )
         return
       const pkg = fixturePackage()
-      const env = { NODE_OPTIONS: `--no-experimental-sqlite` }
+      const env: Record<string, string> = hasSqlite
+        ? { NODE_OPTIONS: `--no-experimental-sqlite` }
+        : {}
       const first = runCliSync(pkg, [], env)
       expect(first.exitCode, first.stderr).toBe(0)
       expect(first.stderr).not.toMatch(/evidence store/)

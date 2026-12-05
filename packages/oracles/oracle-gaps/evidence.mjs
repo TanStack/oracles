@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { realPathOf, writeWhole } from './paths.mjs'
+import { escapeControls } from './stream.mjs'
 import { join } from 'node:path'
 
 // A package's key: its real path, which names the repository checkout too.
@@ -129,6 +130,9 @@ const sqlite = () => {
 // How long a write waits for another process's write lock, so a daemon and a
 // cold run that flush at once wait for each other instead of failing (D3).
 const BUSY_MS = 5000
+// How many characters of serialized units a cold run holds before it writes
+// them (about 64 MB): a unit of a large oracle file is about 4 MB.
+const PENDING_LIMIT = 32 * 1024 * 1024
 // How long an unused unit is kept before a flush prunes it: a unit no check
 // looked up for two weeks is from a CLI, config, or seed that has gone.
 const KEEP_MS = 14 * 24 * 60 * 60_000
@@ -184,16 +188,42 @@ function cachedStore({ load, save, release = () => {} }) {
   }
 }
 
+/**
+ * A stored row's versions, or undefined when the row is not a list of
+ * versions that each name their inputs: a row this store did not write. It is
+ * a miss, so the unit is computed again and its row replaced, and a check is
+ * never given a unit it cannot read (review CR-5 of #364).
+ */
+const decodeVariants = (text) => {
+  let variants
+  try {
+    variants = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  return Array.isArray(variants) &&
+    variants.every(
+      (variant) =>
+        Array.isArray(variant?.inputs) && variant.inputs.every(Array.isArray),
+    )
+    ? variants
+    : undefined
+}
+
 // SQLite's result codes for a file that is not a database, or is corrupt.
 const NOT_A_DATABASE = [11, 26]
 
 /**
  * Opens the database file with the store's pragmas and schema. The busy
- * timeout makes a write wait for another process's transaction (D3).
+ * timeout makes a write wait for another process's transaction (D3). It is
+ * set by pragma, first: the constructor's `timeout` option came in Node 22.16
+ * and 24.0, and an earlier Node with node:sqlite (22.13) ignores it (review
+ * CR-3 of #364).
  */
 function openStore(file) {
-  const db = new (sqlite().DatabaseSync)(file, { timeout: BUSY_MS })
+  const db = new (sqlite().DatabaseSync)(file)
   try {
+    db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`)
     // Set first: the write-ahead log's first write fixes a new file's
     // auto_vacuum at its value then (none), after which the vacuum step of
     // each flush would free nothing (review of #314, F2). So the pragma
@@ -302,7 +332,8 @@ function transact(db, body) {
  * The store of a cold check (decisions D1 to D5, 2026-12-04), in the same file
  * the daemon uses. It differs from `diskStore` in three ways. It holds no unit
  * object: `put` keeps the unit's versions as a serialized string until the
- * flush, and `get` reads the row again, so no object the check gave the store
+ * flush, or until what it keeps passes `pendingLimit` characters, when it
+ * writes them at once, and `get` reads the row again, so no object the check gave the store
  * is reachable after its call (the retention law). It resets a corrupt store
  * only under `resetGrant`, which the caller grants by taking the package's
  * lock (a live daemon refuses it). Any other store error leaves this run
@@ -316,6 +347,7 @@ export async function coldStore(
   {
     keepMs = KEEP_MS,
     now = Date.now,
+    pendingLimit = PENDING_LIMIT,
     note = /** @type {(text: string) => void} */ (() => {}),
     // Grants a reset: an async function that returns a grant (`held`, and
     // `release`) or undefined when a live daemon holds the store.
@@ -324,8 +356,9 @@ export async function coldStore(
 ) {
   if (!sqlite()) return memoryStore()
   // The serialized variants of each unit written since the flush (a string,
-  // never the object).
+  // never the object), and their length in all.
   const pending = new Map()
+  let pendingLength = 0
   const used = new Set()
   let db = null
   let statements = null
@@ -337,6 +370,7 @@ export async function coldStore(
     db = null
     statements = null
     pending.clear()
+    pendingLength = 0
     used.clear()
     // The handle is released whatever the failure, so a failed store leaves no
     // file open.
@@ -345,8 +379,9 @@ export async function coldStore(
     } catch {
       // A handle that cannot close is released with the process.
     }
+    // One stream line, whatever the error's text holds (review CR-8 of #364).
     note(
-      `the evidence store is not used by this check, and it runs without reuse: ${error?.message ?? error}`,
+      `the evidence store is not used by this check, and it runs without reuse: ${escapeControls(String(error?.message ?? error))}`,
     )
   }
   try {
@@ -366,7 +401,15 @@ export async function coldStore(
         )
       try {
         pauseForTest()
-        db = resetStore(file, grant)
+        // Another run may have started the store again before this grant (a
+        // cold run's reset, or a daemon's): a file that opens now is kept, and
+        // only a file still corrupt is removed (review CR-4 of #364).
+        try {
+          db = openStore(file)
+        } catch (error) {
+          if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
+          db = resetStore(file, grant)
+        }
       } finally {
         grant.release()
       }
@@ -381,21 +424,35 @@ export async function coldStore(
     if (statements === null) return undefined
     try {
       const found = statements.select.get(id)
-      if (found === undefined) return undefined
+      const variants =
+        found === undefined ? undefined : decodeVariants(found.variants)
+      if (variants === undefined) return undefined
       used.add(id)
-      return { id, variants: JSON.parse(found.variants) }
+      return { id, variants }
     } catch (error) {
       fail(error)
       return undefined
     }
   }
+  // Writes what is pending in one transaction and forgets it, or fails the
+  // store (a note), so no write error reaches the check.
   const write = () => {
-    const at = now()
-    transact(db, () => {
-      for (const [id, row] of pending) statements.upsert.run(id, at, row)
-      for (const id of used) if (!pending.has(id)) statements.touch.run(at, id)
-      statements.prune.run(at - keepMs)
-    })
+    try {
+      if (statements !== null && (pending.size > 0 || used.size > 0)) {
+        const at = now()
+        transact(db, () => {
+          for (const [id, row] of pending) statements.upsert.run(id, at, row)
+          for (const id of used)
+            if (!pending.has(id)) statements.touch.run(at, id)
+          statements.prune.run(at - keepMs)
+        })
+      }
+    } catch (error) {
+      fail(error)
+    }
+    pending.clear()
+    pendingLength = 0
+    used.clear()
   }
   return {
     get: read,
@@ -410,21 +467,16 @@ export async function coldStore(
         fail(error)
         return
       }
-      if (statements !== null) pending.set(id, row)
+      if (statements === null) return
+      pendingLength += row.length - (pending.get(id)?.length ?? 0)
+      pending.set(id, row)
+      // What a cold run holds before its flush is bounded, not the suite's
+      // whole evidence: past the limit it is written at once (review CR-6 of
+      // #364).
+      if (pendingLength > pendingLimit) write()
     },
     async flush() {
-      if (statements === null) {
-        pending.clear()
-        used.clear()
-        return
-      }
-      try {
-        if (pending.size > 0 || used.size > 0) write()
-      } catch (error) {
-        fail(error)
-      }
-      pending.clear()
-      used.clear()
+      write()
     },
     async close() {
       try {
@@ -504,9 +556,9 @@ export async function diskStore(
     load(id) {
       try {
         const found = statements.select.get(id)
-        return found === undefined
-          ? undefined
-          : { id, variants: JSON.parse(found.variants) }
+        const variants =
+          found === undefined ? undefined : decodeVariants(found.variants)
+        return variants === undefined ? undefined : { id, variants }
       } catch {
         return undefined
       }

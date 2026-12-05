@@ -634,7 +634,24 @@ import {
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fc from 'fast-check'
 import { socketOf, stateDirOf } from './daemon.mjs'
-import { storedUnits } from './evidence.mjs'
+import { quietly, storedUnits } from './evidence.mjs'
+import { createRequire } from 'node:module'
+
+// The states of a store-backed cold run that reuses: a Node without
+// node:sqlite runs a cold check memory-only by design (D-A, 2026-12-04), so
+// there they are counted, not required (review CR-7 of #364).
+const coldReuseStates = [
+  `a cold run reused stored evidence`,
+  `a store-backed cold run reused stored evidence after a daemon check`,
+]
+const hasSqlite = quietly(() => {
+  try {
+    createRequire(import.meta.url)(`node:sqlite`)
+    return true
+  } catch {
+    return false
+  }
+})
 
 /**
  * Overwrites every file of the daemon's evidence store under `stateDir` with
@@ -9818,13 +9835,13 @@ oracleProperty({
       ...required,
       ...posixStops,
       ...everyStops,
-      `a cold run reused stored evidence`,
-      `a store-backed cold run reused stored evidence after a daemon check`,
+      ...(hasSqlite ? coldReuseStates : []),
       `a property test's later run spins into bounded work`,
       `a soft verdict before a property test's later spin kills`,
       `a property test's count cut lands in its first part after a run with no positive n`,
     ],
     measured: [
+      ...(hasSqlite ? [] : coldReuseStates),
       // Reached by a fixed replay of seed -880625410 only where its take-back holds (#185).
       `a flaky test's later part spins past the call budget`,
       ...staticStates,
@@ -17095,7 +17112,7 @@ oracleProperty({
         // and a corrupt store that no daemon holds (so a cold run starts it
         // again, D3). No daemon is started.
         name: `repeated cold runs through an edit sequence`,
-        enters: [`a cold run reused stored evidence`],
+        enters: hasSqlite ? [coldReuseStates[0]] : [],
         build: (generated) => ({
           ...generated,
           functions: [
@@ -17157,9 +17174,7 @@ oracleProperty({
         // daemon holds it open, so a cold run must not reset a store a daemon
         // holds. The check's daemon is the one the oracle starts (not coldOnly).
         name: `daemon and store-backed cold checks interleave on one store`,
-        enters: [
-          `a store-backed cold run reused stored evidence after a daemon check`,
-        ],
+        enters: hasSqlite ? [coldReuseStates[1]] : [],
         build: (generated) => ({
           ...generated,
           // The config and plugin fields that a generated base may draw, at the

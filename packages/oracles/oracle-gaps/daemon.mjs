@@ -345,13 +345,15 @@ export async function stopDaemon(pkg) {
   )
 }
 
-/** Whether a live process holds the package's lock. */
-export const lockHeld = (pkg) => {
-  const pid = Number(
-    readText(join(stateDirOf(pkg), `daemon.lock`))?.split(`:`)[0],
-  )
+// Whether a lock's text names a live process.
+const liveHolder = (text) => {
+  const pid = Number(text?.split(`:`)[0])
   return Number.isInteger(pid) && pid > 0 && alive(pid)
 }
+
+/** Whether a live process holds the package's lock. */
+export const lockHeld = (pkg) =>
+  liveHolder(readText(join(stateDirOf(pkg), `daemon.lock`)))
 
 /**
  * Takes the package's lock for a cold run's reset of a corrupt store (D-B,
@@ -367,11 +369,32 @@ export async function takeResetLock(pkg) {
   if (lockHeld(pkg)) return undefined
   mkdirSync(stateDirOf(pkg), { recursive: true })
   const lock = join(stateDirOf(pkg), `daemon.lock`)
-  if (!(await takeLock(lock, socketOf(pkg)))) return undefined
+  // A daemon may take the lock after the check above and listen later than
+  // the grace: a live holder is refused here too, never taken over (review
+  // CR-2 of #364).
+  if (!(await takeLock(lock, socketOf(pkg), { refuseLive: true })))
+    return undefined
   return {
     held: () => readText(lock) === token,
+    // The lock is removed only while it holds this run's token: it is moved
+    // aside first, as `takeLock` moves a stale lock, and a daemon's lock that
+    // took its place meanwhile is put back (review of #364, the release race).
     release: () => {
-      if (readText(lock) === token) rmSync(lock, { force: true })
+      if (readText(lock) !== token) return
+      const claim = `${lock}.${process.pid}`
+      try {
+        renameSync(lock, claim)
+      } catch {
+        return
+      }
+      if (readText(claim) !== token)
+        try {
+          linkSync(claim, lock)
+        } catch {
+          // A third holder took the lock; the daemon whose lock this was
+          // stops serving when it sees that (`serve`).
+        }
+      rmSync(claim, { force: true })
     },
   }
 }
@@ -407,8 +430,10 @@ const listening = (socket) =>
 
 /**
  * Takes the package's lock, or returns false when a live daemon holds it.
+ * With `refuseLive` (a cold run's reset), a lock whose holder is a live
+ * process is refused as well, whether it listens or not.
  */
-export async function takeLock(lock, socket) {
+export async function takeLock(lock, socket, { refuseLive = false } = {}) {
   // Test-visible lock transitions (daemon.log): who holds the lock, never its token.
   const note = (text) => {
     try {
@@ -430,6 +455,7 @@ export async function takeLock(lock, socket) {
     }
     const seen = readText(lock)
     note(`found ${holderOf(seen)}`)
+    if (refuseLive && liveHolder(seen)) return false
     for (let waited = 0; waited < GRACE_MS; waited += 100) {
       if (await listening(socket)) return false
       await sleep(100)

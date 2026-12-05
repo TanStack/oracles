@@ -25,6 +25,7 @@ import {
   diskStore,
   fileStore,
   quietly,
+  socketOf,
   storedUnits,
 } from '../oracle-gaps/evidence.mjs'
 import { collectGarbage } from '../oracle-gaps/retention-hook.mjs'
@@ -290,6 +291,9 @@ describe.each(backends)(`evidence store (%s) pruning`, (name, open) => {
 
 describe(`cold store`, () => {
   test(`a unit put by a cold store is found by a later cold store, and by no memory of the first`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const dir = scratch()
     const first = await coldStore(dir)
     first.put(`a`, variant(`1`, 1))
@@ -304,6 +308,9 @@ describe(`cold store`, () => {
   })
 
   test(`a cold store keeps each unit apart, and an unknown id is a miss`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const dir = scratch()
     const store = await coldStore(dir)
     expect(store.get(`a`)).toBeUndefined()
@@ -340,6 +347,9 @@ describe(`cold store`, () => {
   })
 
   test(`a corrupt store is not deleted when no reset is granted (a live daemon may hold it), and the run completes without reuse`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const dir = scratch()
     mkdirSync(dir, { recursive: true })
     const file = join(dir, `evidence.sqlite`)
@@ -358,6 +368,9 @@ describe(`cold store`, () => {
   })
 
   test(`a corrupt store is started again when a reset is granted (no live daemon holds it), with no note`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const dir = scratch()
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
@@ -378,6 +391,9 @@ describe(`cold store`, () => {
   })
 
   test(`a store that cannot be opened is a note, not an error`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const dir = scratch()
     // A directory where the database file should be: opening it fails with an
     // error that is not corruption.
@@ -396,6 +412,9 @@ describe(`cold store`, () => {
   })
 
   test(`a write that fails after the store opened is a note, not an error`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const dir = scratch()
     const notes: Array<string> = []
     // The store opens; its write then fails, here at the clock a flush reads
@@ -417,10 +436,16 @@ describe(`cold store`, () => {
   })
 
   test(`a flush that finds the file locked by another process waits for it`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const dir = scratch()
     const store = await diskStore(dir)
     store.put(`a`, variant(`1`, 1))
-    // Another process takes the write lock for about 1.5 s, then releases it.
+    // Another process takes the write lock, holds it for about 1.5 s, then
+    // releases it and prints when. The flush must begin before that time, so
+    // the test sees a contended write, not one that came after the release
+    // (review CR-13).
     const holder = spawn(
       process.execPath,
       [
@@ -430,21 +455,48 @@ describe(`cold store`, () => {
        db.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS units (id TEXT PRIMARY KEY, used_at INTEGER NOT NULL, variants TEXT NOT NULL)');
        db.exec('BEGIN IMMEDIATE');
        console.log('locked');
-       setTimeout(() => { db.exec('COMMIT'); db.close() }, 1500);`,
+       setTimeout(() => { db.exec('COMMIT'); db.close(); console.log('released ' + Date.now()) }, 1500);`,
       ],
-      { stdio: [`ignore`, `pipe`, `ignore`] },
+      { stdio: [`ignore`, `pipe`, `pipe`] },
     )
-    await new Promise<void>((resolve) => {
-      holder.stdout.once(`data`, () => resolve())
-    })
-    await expect(store.flush()).resolves.toBeUndefined()
-    await store.close()
-    await new Promise<void>((resolve) => holder.once(`exit`, () => resolve()))
+    let stdout = ``
+    let stderr = ``
+    holder.stdout.on(`data`, (chunk) => (stdout += chunk))
+    holder.stderr.on(`data`, (chunk) => (stderr += chunk))
+    const exited = new Promise<number | null>((resolve) =>
+      holder.once(`exit`, (code) => resolve(code)),
+    )
+    try {
+      // A holder that fails before it holds the lock ends the wait with its
+      // error, not with the test's timeout (review CR-14).
+      await Promise.race([
+        new Promise<void>((resolve) =>
+          holder.stdout.on(`data`, () => {
+            if (stdout.includes(`locked`)) resolve()
+          }),
+        ),
+        exited.then((code) => {
+          throw new Error(`the lock holder exited ${code}: ${stderr}`)
+        }),
+      ])
+      const began = Date.now()
+      await expect(store.flush()).resolves.toBeUndefined()
+      expect(await exited, stderr).toBe(0)
+      const released = Number(/released (\d+)/.exec(stdout)?.[1])
+      expect(began).toBeLessThan(released)
+    } finally {
+      await store.close()
+      if (holder.exitCode === null && holder.signalCode === null) holder.kill()
+      await exited
+    }
   })
 })
 
 describe(`a cold store's failure, and its reads and warnings`, () => {
   test(`a failed store releases its database handle at close (R1)`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     // Open handles are counted through the process's descriptors (POSIX).
     if (process.platform === `win32`) return
     const dir = scratch()
@@ -468,6 +520,9 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
   })
 
   test(`a daemon's store finds a unit that a cold run wrote after the daemon looked for it (R3)`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const dir = scratch()
     const daemon = await diskStore(dir)
     expect(daemon.get(`a`)).toBeUndefined()
@@ -480,6 +535,9 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
   })
 
   test(`a flush whose commit landed is not reported as unwritten when the vacuum after it fails (R10.2)`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     const { DatabaseSync } = createRequire(import.meta.url)(`node:sqlite`)
     const exec = DatabaseSync.prototype.exec
     // Only the vacuum fails, as a busy database would fail it after the commit.
@@ -544,6 +602,9 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
   })
 
   test(`a unit no check used for keepMs is pruned by the cold store (S2, L7)`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
     let at = 0
     const dir = scratch()
     const first = await coldStore(dir, { keepMs: 100, now: () => at })
@@ -558,5 +619,118 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
     expect(storedUnits(dir).map((unit: { id: string }) => unit.id)).toEqual([
       `b`,
     ])
+  })
+})
+
+// The witnesses of CodeRabbit's review 1 of #364 (CR-2 to CR-8). Each one was
+// run RED on the code before its fix.
+describe(`a cold store's reset, rows, memory and notes`, () => {
+  test(`a reset whose store another run made again before the grant keeps that store (CR-4)`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
+    const dir = scratch()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
+    const store = await coldStore(dir, {
+      // Another cold run starts the store again and writes a unit while this
+      // one waits for its grant.
+      resetGrant: async () => {
+        for (const suffix of [``, `-wal`, `-shm`])
+          rmSync(join(dir, `evidence.sqlite${suffix}`), { force: true })
+        const other = await coldStore(dir)
+        other.put(`other`, variant(`1`, 1))
+        await other.close()
+        return GRANTED
+      },
+    })
+    expect(store.get(`other`)).toBeDefined()
+    await store.close()
+  })
+
+  test(`a stored row that is not a list of versions is a miss, and the unit is written again (CR-5)`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
+    const dir = scratch()
+    let store = await coldStore(dir)
+    store.put(`a`, variant(`1`, 1))
+    await store.close()
+    const { DatabaseSync } = createRequire(import.meta.url)(`node:sqlite`)
+    const db = new DatabaseSync(join(dir, `evidence.sqlite`))
+    db.prepare(`UPDATE units SET variants = 'null' WHERE id = 'a'`).run()
+    db.close()
+    const daemon = await diskStore(dir)
+    expect(daemon.get(`a`)).toBeUndefined()
+    await daemon.close()
+    const notes: Array<string> = []
+    store = await coldStore(dir, {
+      note: (text: string) => {
+        notes.push(text)
+      },
+    })
+    expect(store.get(`a`)).toBeUndefined()
+    store.put(`a`, variant(`2`, 1))
+    await store.close()
+    expect(notes).toEqual([])
+    expect(
+      storedUnits(dir).find((unit: { id: string }) => unit.id === `a`)
+        ?.variants[0].inputs,
+    ).toEqual([[`/pkg/a.ts`, `2`]])
+  })
+
+  test(`a cold store writes its units once they pass its pending limit, before the flush (CR-6)`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
+    const dir = scratch()
+    const store = await coldStore(dir, { pendingLimit: 1 })
+    store.put(`a`, variant(`1`, 1))
+    expect(storedUnits(dir).map((unit: { id: string }) => unit.id)).toEqual([
+      `a`,
+    ])
+    store.put(`b`, variant(`1`, 2))
+    expect(
+      storedUnits(dir)
+        .map((unit: { id: string }) => unit.id)
+        .sort(),
+    ).toEqual([`a`, `b`])
+    await store.close()
+  })
+
+  test(`a store error's text is one line in its note (CR-8)`, async () => {
+    // Without node:sqlite a cold store is memory-only by design (D-A), so
+    // this law has no store to hold there (review CR-9, CR-12 of #364).
+    if (!hasSqlite) return
+    const dir = scratch()
+    const notes: Array<string> = []
+    const store = await coldStore(dir, {
+      note: (text: string) => {
+        notes.push(text)
+      },
+      now: () => {
+        throw new Error(`the clock\nis gone`)
+      },
+    })
+    store.put(`a`, variant(`1`, 1))
+    await store.flush()
+    await store.close()
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).not.toMatch(/[\n\r]/)
+    expect(notes[0]).toContain(`the clock\\u000ais gone`)
+  })
+
+  test(`a reset's lock is refused while a live process holds the lock, listening or not (CR-2)`, async () => {
+    const dir = scratch()
+    mkdirSync(dir, { recursive: true })
+    const lock = join(dir, `daemon.lock`)
+    // This process is alive and listens on no socket: a daemon that took the
+    // lock and has not listened yet.
+    writeFileSync(lock, `${process.pid}:held-by-test`)
+    const { takeLock } = await import(`../oracle-gaps/daemon.mjs`)
+    expect(
+      await takeLock(lock, socketOf(join(dir, `pkg`)), { refuseLive: true }),
+    ).toBe(false)
+    expect(readFileSync(lock, `utf8`)).toBe(`${process.pid}:held-by-test`)
   })
 })
