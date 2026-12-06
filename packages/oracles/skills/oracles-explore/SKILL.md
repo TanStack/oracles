@@ -316,11 +316,11 @@ line. The authority is what makes a finding credible, and it becomes the
 documentation in the oracle file. When nothing decides a behavior, it is a
 design question, not a bug.
 
-The developer's answer to a design question is an authority too. Once they
-decide it, it becomes a potential law, and the oracle can find where the
-code breaks it, just as with a law from the docs. In a repository with few
-docs, this is the usual way to a bug: ask the question, and let the oracle
-check the answer. The oracle file records the decision with the
+The developer can also decide what a caller may rely on. Treat “try this”
+as a direction for a probe. Before proposing its result as a potential law,
+identify the caller who needs it and how another plausible choice affects
+them. If the developer leaves the choice to the implementation, keep it free.
+The oracle file records an adopted decision with the
 developer's name, their GitHub login, and the date, so that their team knows
 whom to ask.
 Find the login with `gh api user --jq .login`. If that fails, ask for it
@@ -427,9 +427,11 @@ own instead, and recommend one.
   separate group; for each one that does not apply, one line on why:
   - **No throw on valid input.** When the contract says a call returns a
     value, it promises not to throw for valid input.
-  - **The laws of the kind of function.** An equality check is reflexive and
-    symmetric. A parser and a serializer round-trip. A setter is idempotent
-    when set to the same value.
+  - **Laws suggested by the kind of function.** Look for reflexivity and
+    symmetry in an equality check, a round trip for a parser and serializer,
+    or idempotence in a setter. Trace each proposed law to this API's
+    contract. For example, a lossy serializer can promise a round trip only
+    for the information it preserves.
 - The open design questions, each with its two readings, and what the probe
   showed. Say that these can wait: the oracle's results will help decide
   them. List them apart from the potential laws, and do not number them as

@@ -45,9 +45,14 @@ written with its law block and its code together.
 - **A new law, or missing or contradictory authority,** needs the developer's
   approval of that potential law. An analogy to another documented rule is
   not authority.
-- **The developer's answer to an open question is its review.** Rewrite the law
-  block in the same step, and continue. A change the developer did not ask for
-  (you found that a law is wrong) needs the delta and a stop.
+- **Read the scope of the developer's answer.** A decision about what callers
+  can rely on approves that promise. Update the law block and continue.
+  “Try batching” gives you an experiment. “I'd use a queue” gives you a
+  preference. Either can guide the current implementation without binding its
+  successors. Exercise delegated choices yourself. If the work depends on an
+  unsettled guarantee, show the caller's experience under each choice. Say
+  which promise you recommend and why, then ask for the decision. Continue
+  independent work.
 - **The task already approved these laws?** Do not ask again. An approved
   potential law is an adopted law.
 
@@ -195,6 +200,12 @@ Write these down. They stay fixed while you build the oracle.
 - The freedoms the contract leaves open, such as the order of independent
   events, scheduling, or representation. The oracle must accept every
   allowed choice.
+
+When a proposed check rules out an alternative, ask what goes wrong for a
+caller using it. Suppose subscribers must see whole transactions. A check
+that counts exactly one notification per transaction also rejects coalescing
+two completed transactions. Check the snapshots for partial writes. Require
+a separate notification only if callers were promised that delivery.
 
 Do not weaken a check, history, or law in the same step that clears a
 failure. Make each weakening its own decision, with its own reason.
@@ -589,11 +600,10 @@ comes with one instruction. Do what it says, within the rules below.
   work.
 - **A stated limit does not close a gap.** If a survivor differs from the
   original only on inputs that the law's limits leave out (a null-prototype
-  object, say), the gap is open. Report it with that reason, and recommend
-  widening the grammar and the law to say what the code promises there. If
-  that behavior is truly not part of the contract, the code that the mutant
-  changes is a production question for the owner. Either way, the developer
-  decides.
+  object, say), the gap is open. Report the witness and who would observe the
+  difference. Recommend widening the law and grammar when a caller's need or
+  contract source warrants it. Otherwise bring the owner the open production
+  question. A surviving mutant does not authorize a new guarantee.
 - **A gap that existed before your change still counts** when it is in a
   function you changed. Report it with its law question. Do not take an exit.
 - **Never propose an exit.** If a gap can be neither killed nor removed, it is
