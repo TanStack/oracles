@@ -32,7 +32,7 @@ export const isRunnerCopy = (path) => basename(path).startsWith(`.oracle-gaps-`)
 // ownership closes over, and the ownership read from it, with the key of
 // what it was read from: the `owns` declarations, the text of every file in
 // the program, and the package's manifest and lockfile. Resolving the reference trees through the
-// type checker is the analysis's cost (27 s on TanStack DB's `db` package,
+// type checker is the analysis's cost (3.3 s on TanStack DB's `db` package,
 // where the program itself builds in 0.3 s), and an edit to a test file
 // changes none of those inputs. The ownership closes over its program, so
 // one program stays in memory: the last package's, never two, and a process

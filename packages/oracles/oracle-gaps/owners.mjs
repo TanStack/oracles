@@ -463,6 +463,17 @@ export function ownership(ts, program, pkg, oracles) {
     if (text) visit(text)
     return found
   }
+  // What each function refers to, resolved once: a function's references
+  // depend on its text alone, not on the entry whose tree reaches it, and
+  // the trees of a package's entries overlap. Resolving them again for each
+  // entry was the analysis's cost: 110 s on TanStack DB's `db` package (122
+  // oracle files, 1,985 entries), 3.3 s with each resolved once, with every
+  // owner the same (issue #173).
+  const references = new Map()
+  const referencesFrom = (fn) => {
+    if (!references.has(fn)) references.set(fn, referencesOf(fn.node))
+    return references.get(fn)
+  }
   // Owners by function, and a whole file's owners by its source.
   const owners = new Map()
   const add = (key, oracle) =>
@@ -494,7 +505,7 @@ export function ownership(ts, program, pkg, oracles) {
           at += 1
         )
           walk(functions[at])
-        for (const next of referencesOf(fn.node)) walk(next)
+        for (const next of referencesFrom(fn)) walk(next)
       }
       for (const fn of functionsOf(source))
         if (fn.name === entryFunction) walk(fn)

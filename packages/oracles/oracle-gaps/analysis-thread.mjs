@@ -1,7 +1,8 @@
 // The static analysis (analysis.mjs) in a worker thread of its own, one per
 // session (check.mjs, openSession). The analysis is synchronous: on a large
-// package its type checking holds the thread it runs on for a minute or
-// more (110 s on TanStack DB's `db` package, issue #173). On the session's
+// package its type checking holds the thread it runs on for as long as it
+// takes (110 s on TanStack DB's `db` package before each function's
+// references were resolved once, 3.3 s since; issue #173). On the session's
 // thread that stopped the daemon's beat, so the CLI that waited on it gave
 // up and checked cold (v21.2 R39) although the daemon was working. On its
 // own thread, the session's thread stays free, and the check beats while
