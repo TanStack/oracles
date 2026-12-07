@@ -103,6 +103,7 @@
     ["frozenPlugin", "3c89007373c202b5"],
     ["ownOutput", "7fec7ca2c6124a4a"],
     ["coldRepeat", "b9da09305c15d3ca"],
+    ["slowAnalysis", "ed6866229ecc4969"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ],
   "histories": [
@@ -209,6 +210,7 @@
     ["frozenPlugin", "3c89007373c202b5"],
     ["ownOutput", "7fec7ca2c6124a4a"],
     ["coldRepeat", "b9da09305c15d3ca"],
+    ["slowAnalysis", "ed6866229ecc4969"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ]
 }

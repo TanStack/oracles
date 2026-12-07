@@ -500,6 +500,62 @@ export function ownership(ts, program, pkg, oracles) {
         if (fn.name === entryFunction) walk(fn)
     }
   return {
+    ...queries(functionsOf, owners),
+    /**
+     * The ownership's answers for `sources` and the oracle files `files`, as
+     * plain data that crosses a thread (analysis-thread.mjs): each source's
+     * units, by name and span, with their owners, the whole source's owners,
+     * and the files of `files` that own a function. `ownershipView` answers
+     * from it as this ownership does, for those sources and files.
+     */
+    snapshot: (sources, files) => ({
+      sources: sources.map((source) => [
+        source,
+        functionsOf(source).map((fn) => ({
+          name: fn.name,
+          start: fn.start,
+          end: fn.end,
+          owners: [...(owners.get(fn) ?? [])],
+        })),
+        [...(owners.get(source) ?? [])],
+      ]),
+      owning: files.filter((file) =>
+        queries(functionsOf, owners).ownsFunction(file),
+      ),
+    }),
+  }
+}
+
+/**
+ * An ownership's answers rebuilt from its `snapshot`: the same queries, for
+ * the sources and oracle files the snapshot holds.
+ */
+export function ownershipView(snapshot) {
+  const functions = new Map()
+  const owners = new Map()
+  for (const [source, units, sourceOwners] of snapshot.sources) {
+    functions.set(
+      source,
+      units.map(({ owners: unitOwners, ...fn }) => {
+        if (unitOwners.length > 0) owners.set(fn, new Set(unitOwners))
+        return fn
+      }),
+    )
+    if (sourceOwners.length > 0) owners.set(source, new Set(sourceOwners))
+  }
+  const owning = new Set(snapshot.owning)
+  return {
+    ...queries((source) => functions.get(source) ?? [], owners),
+    ownsFunction: (file) => owning.has(file),
+  }
+}
+
+/**
+ * The ownership's queries over `functionsOf` (a source's units, in document
+ * order) and `owners` (by unit, and a whole file's by its source).
+ */
+function queries(functionsOf, owners) {
+  return {
     has: (source, name) => functionsOf(source).some((fn) => fn.name === name),
     /** Whether a function of the source, or the whole source, has an owner. */
     ownsAny: (source) =>

@@ -1560,6 +1560,13 @@ const drawn = fc.record({
   // twice per check instead. Drawn last (randomness wins, 2026-11-16), so every
   // earlier field keeps its draws; one history in four draws it true.
   coldRepeat: fc.constantFrom(false, false, false, true),
+  // Whether every check's analysis first holds its thread for 6 s
+  // (ORACLE_GAPS_TEST_ANALYSIS_MS), as a large package's type checking does
+  // (issue #173): under `shortWait`, the witness that a slow analysis keeps
+  // the daemon's beats. It switches a test-only knob, so only the
+  // constructed history "a check through the daemon whose analysis outlasts
+  // the bound" sets it. A constant, appended after every drawn field.
+  slowAnalysis: fc.constant(false),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1664,6 +1671,7 @@ const constructedNeutral = {
   slowStart: false,
   holdOverlap: false,
   shortWait: false,
+  slowAnalysis: false,
   // A failing law that hangs where its output differs (constructed only).
   failingLawHangs: false,
 }
@@ -4039,6 +4047,7 @@ function resolveHistory(history) {
     spinThrows: history.spinThrows === true,
     slowStart: history.slowStart ?? false,
     shortWait: history.shortWait === true,
+    slowAnalysis: history.slowAnalysis === true,
     childWrite: history.childWrite === true,
     ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev

@@ -3205,6 +3205,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         ...(plan.shortWait && step !== `start`
           ? { ORACLE_GAPS_TEST_WAIT_MS: `3000` }
           : {}),
+        // Every check's analysis holds its thread for 6 s (`slowAnalysis`),
+        // twice the short bound.
+        ...(plan.slowAnalysis ? { ORACLE_GAPS_TEST_ANALYSIS_MS: `6000` } : {}),
       },
     }
     // The first check may be two at once, which must reach one daemon, and
@@ -3523,6 +3526,19 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       plan.tests.some((t) => t.slow)
     )
       states.add(`a check through the daemon worked past its CLI's bound`)
+    // A warm daemon's check under the short bound whose analysis held its
+    // thread for twice the bound (`slowAnalysis`), and did not fall back: the
+    // daemon beats while its analysis runs (issue #173).
+    if (
+      plan.slowAnalysis &&
+      plan.shortWait &&
+      step !== `start` &&
+      daemon.reported &&
+      !daemon.stream.notes.some((note) => coldFallbackNote.test(note))
+    )
+      states.add(
+        `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+      )
     // Two checks held in the daemon at once, the earlier of which computed
     // runs and the later reused them: the state in which the order of the
     // two matters, and in which a daemon that served an overlapping request
@@ -9241,6 +9257,7 @@ const required = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon whose analysis outlasted its CLI's bound was served`,
   `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
@@ -9422,6 +9439,7 @@ const separate = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon whose analysis outlasted its CLI's bound was served`,
   `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
@@ -17243,6 +17261,24 @@ oracleProperty({
             `revert`,
           ],
         }),
+      },
+      {
+        // A check through a warm daemon whose analysis holds its thread for
+        // 6 s (`slowAnalysis`), twice its CLI's bound (3 s, `shortWait`), as a
+        // large package's type checking does (issue #173). The daemon's beats
+        // while the analysis runs keep the CLI waiting: it must not fall back.
+        name: `a check through the daemon whose analysis outlasts the bound`,
+        enters: [
+          `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+        ],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            steps: [`test`],
+            laterSteps: NO_LATER_STEPS,
+            outMode: `explicit`,
+            shortWait: true,
+            slowAnalysis: true,
+          }),
       },
     ]),
   },

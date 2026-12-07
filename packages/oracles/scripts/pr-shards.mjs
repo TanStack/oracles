@@ -108,6 +108,7 @@ const unmeasuredHistories = [
   'an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes',
   'repeated cold runs through an edit sequence',
   'daemon and store-backed cold checks interleave on one store',
+  'a check through the daemon whose analysis outlasts the bound',
 ]
 const unmeasuredPrefix = {
   'oracle-gaps-determinism': 'constructed history: ',

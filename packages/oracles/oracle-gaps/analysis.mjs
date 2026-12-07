@@ -197,6 +197,13 @@ function analysisOf(ts, pkg, roots, declarations) {
  * has an owner through the call trees, throws too.
  */
 export function analyze(ts, pkg, sources, testFiles) {
+  // Test-only (ORACLE_GAPS_TEST_ANALYSIS_MS, README "Test hooks"): the
+  // analysis first holds its thread for that long, synchronously, as a large
+  // package's type checking does (issue #173), so the CLI's oracle can show
+  // that a slow analysis keeps the daemon's beat.
+  const held = Number(process.env.ORACLE_GAPS_TEST_ANALYSIS_MS ?? 0)
+  if (held > 0)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, held)
   const relative = (file) => relativeWithin(pkg, file) ?? posix(file)
   // An oracle file is a test file that calls `oracleProperty`, or passes a
   // literal `owns` list to any call, such as a wrapper's (owners.mjs).
