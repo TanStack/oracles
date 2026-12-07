@@ -23,6 +23,7 @@
 // ownershipView). An error crosses as its class (a refusal or not), its
 // message, its stack and its own plain fields (a refusal's fix, an error's
 // code).
+import { writeSync } from 'node:fs'
 import { getHeapStatistics } from 'node:v8'
 import { parentPort, Worker, workerData } from 'node:worker_threads'
 import { analyze, cliTypeScript } from './analysis.mjs'
@@ -47,7 +48,7 @@ if (workerData?.role === role) {
     const progress = () => {
       if (Date.now() - told < BEAT_MS) return
       told = Date.now()
-      parentPort.postMessage({ id, progress: true })
+      parentPort.postMessage({ id, progress: true, at: told })
     }
     try {
       const { instrumented, mutants, declarations, owned } = analyze(
@@ -92,7 +93,9 @@ if (workerData?.role === role) {
  * analysis ran on the session's thread.
  */
 function abortOutOfMemory(error) {
-  process.stderr.write(
+  // Written at once, before the abort, which would drop a buffered write.
+  writeSync(
+    2,
     `FATAL ERROR: the static analysis thread reached its heap limit - JavaScript heap out of memory (${error.message})\n`,
   )
   process.abort()
@@ -102,9 +105,11 @@ function abortOutOfMemory(error) {
  * The session's analysis thread. `analyze` resolves with what analysis.mjs
  * returns, the ownership answering for `sources` and `asked` (the sources
  * of the check's authored mutants), and calls `beat` as the analysis moves
- * on. The worker holds the process open only while an analysis runs. Its
- * heap may grow as far as this process's own (`heapMb`), since a large
- * package's program is most of the analysis's memory. A worker that runs
+ * on, at most every BEAT_MS, with the worker's time of the move. The worker
+ * holds the process open only while an analysis runs. It has a heap of its
+ * own, which may grow to the same limit as this process's main heap
+ * (`heapMb`), on top of it, since a large package's program is most of the
+ * analysis's memory. A worker that runs
  * out of memory ends the process (`outOfMemory`); one that dies otherwise
  * fails its check, and the next check starts another. `close` fails an
  * analysis still running and ends the worker. Only a `holdable` thread, the
@@ -128,13 +133,13 @@ export function analysisThread({
       workerData: { role, holdable },
       resourceLimits: { maxOldGenerationSizeMb: heapMb },
     })
-    started.on(`message`, ({ id, progress, result, error }) => {
+    started.on(`message`, ({ id, progress, at, result, error }) => {
       const waiter = pending.get(id)
       // A message for an analysis that close failed, from a worker that is
       // ending, has no waiter.
       if (!waiter) return
       if (progress) {
-        waiter.beat()
+        waiter.beat(at)
         return
       }
       pending.delete(id)

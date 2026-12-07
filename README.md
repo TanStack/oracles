@@ -270,9 +270,10 @@ For npm releases, see [the release instructions](RELEASING.md).
   SIGABRT), the CLI writes `oracle-gaps: done error, the run's process
 exited with <signal or code>` and exits 3; after an out-of-memory crash
   the line says to give Node more memory (`NODE_OPTIONS=--max-old-space-size=<MB>`)
-  or to run fewer `--contexts`. The static analysis runs on a thread of its own, whose heap
-  may grow as large as the process's own limit; when it runs out of memory,
-  the run ends the same way. An internal error prints one
+  or to run fewer `--contexts`. The static analysis runs on a thread of its
+  own, with a heap of its own that may grow to the same limit as the
+  process's main heap, on top of it; when it runs out of memory, the run
+  ends the same way. An internal error prints one
   `oracle-gaps: error` line with its message, its line breaks escaped,
   and its stack goes to `error.log`. A config's syntax error
   is refused with its first error; a syntax error in a module the config
@@ -290,7 +291,8 @@ exited with <signal or code>` and exits 3; after an out-of-memory crash
   A check through the daemon (`--daemon`) runs in the daemon's process; stop
   it with `oracle-gaps --stop-daemon --package <dir>`. While a check waits or
   runs there, the daemon tells the CLI whenever a running copy is polled, and
-  whenever the check's static analysis, on a thread of its own, moves on. A
+  whenever the check's static analysis, on a thread of its own, moves on, at
+  most once every 200 ms. A
   daemon that sends nothing for 60 s has stopped answering: the CLI prints
   `oracle-gaps: note the package's daemon sent nothing for 60 s; this check
 runs cold` and runs the check in its own process, which reports what the

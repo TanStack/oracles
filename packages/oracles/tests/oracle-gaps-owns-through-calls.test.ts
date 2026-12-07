@@ -292,6 +292,17 @@ describe(`gap report ownership through the call trees`, () => {
       const testFile = join(pkg, `tests`, `n.test.ts`)
       const at = (snippet: string) =>
         ownersAt(pkg, [`src/n.ts`], testFile, `src/n.ts`, snippet)
+      // Each nested function is a unit of its own, so its owners are its
+      // own, not only the entry's around it.
+      const { owned } = analyze(ts, pkg, [`src/n.ts`], [testFile])
+      const text = readFileSync(join(pkg, `src/n.ts`), `utf8`)
+      const nameAt = (snippet: string) =>
+        owned.at(`src/n.ts`, text.indexOf(snippet)).name
+      expect([`return 11`, `=> 12`, `=> 15`].map(nameAt)).toEqual([
+        `unused`,
+        `arrow`,
+        `handler`,
+      ])
       const owner = new Set([testFile])
       expect(at(`return 11`)).toEqual(owner)
       expect(at(`=> 12`)).toEqual(owner)

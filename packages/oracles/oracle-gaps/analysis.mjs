@@ -21,11 +21,6 @@ import { ownership, readOwns, splitEntry } from './owners.mjs'
 import { instrument } from './schemata.mjs'
 
 /**
- * Whether a path is a runner copy of a test file (check.mjs, runBatch), this
- * process's or one that a check which died left behind. Discovery skips
- * copies: a copy is never a test file.
- */
-/**
  * The TypeScript the analysis reads with: this CLI's own dependency, never
  * the package's (check.mjs, openSession, refuses a copy with no compiler
  * API).
@@ -33,6 +28,11 @@ import { instrument } from './schemata.mjs'
 export const cliTypeScript = () =>
   createRequire(import.meta.url)(`typescript-for-tanstack-oracles`)
 
+/**
+ * Whether a path is a runner copy of a test file (check.mjs, runBatch), this
+ * process's or one that a check which died left behind. Discovery skips
+ * copies: a copy is never a test file.
+ */
 export const isRunnerCopy = (path) => basename(path).startsWith(`.oracle-gaps-`)
 
 // One compiler host per TypeScript copy, and the last analysis of each
@@ -219,7 +219,11 @@ function analysisOf(ts, pkg, roots, declarations, progress) {
  * until the release file (ORACLE_GAPS_TEST_PAUSE_RELEASE) exists: released
  * by the test, never by time. While it holds it moves on, as a long healthy
  * analysis does (`progress`); at `daemon-analysis-stuck` it does not, as an
- * analysis stuck in one step would. The mark keeps it from holding again.
+ * analysis stuck in one step would. At `daemon-analysis-exit` the thread
+ * exits with code 7 once it has written the mark, as a thread that dies of
+ * something other than memory would. The mark keeps it from holding again.
+ * A hold that no test releases within 120 s throws, so a test that forgets
+ * fails rather than hangs.
  */
 function holdAnalysis(progress) {
   const {
@@ -229,7 +233,11 @@ function holdAnalysis(progress) {
     ORACLE_GAPS_TEST_PAUSE_ARM: arm,
   } = process.env
   if (
-    (at !== `daemon-analysis` && at !== `daemon-analysis-stuck`) ||
+    ![
+      `daemon-analysis`,
+      `daemon-analysis-stuck`,
+      `daemon-analysis-exit`,
+    ].includes(at) ||
     mark === undefined ||
     release === undefined ||
     (arm !== undefined && !existsSync(arm)) ||
@@ -238,8 +246,11 @@ function holdAnalysis(progress) {
     return
   writeFileSync(`${mark}.tmp`, `${process.pid}`)
   renameSync(`${mark}.tmp`, mark)
+  if (at === `daemon-analysis-exit`) process.exit(7)
   const wait = new Int32Array(new SharedArrayBuffer(4))
-  while (!existsSync(release)) {
+  for (const began = Date.now(); !existsSync(release);) {
+    if (Date.now() - began > 120_000)
+      throw new Error(`the analysis's test-only hold was never released`)
     Atomics.wait(wait, 0, 0, 50)
     if (at === `daemon-analysis`) progress()
   }

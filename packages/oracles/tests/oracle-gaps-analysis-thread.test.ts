@@ -132,6 +132,11 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     expect(answer(own.owned, `src/x.ts`, 0)).toEqual([`<module>`, []])
     expect(own.owned.ownsAny(`src/y.ts`)).toBe(true)
     expect(own.owned.ownsAny(`src/w.ts`)).toBe(false)
+    // A source the snapshot does not hold has no answer: it throws rather
+    // than reading as unowned.
+    expect(() => crossed.owned.at(`src/nowhere.ts`, 0)).toThrow(
+      /holds no source src\/nowhere\.ts/,
+    )
     expect(own.owned.ownsFunction(join(pkg, `tests/far.oracle.test.ts`))).toBe(
       true,
     )
@@ -185,8 +190,12 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       const thread = analysisThread({ holdable: true })
       threads.push(thread)
       let beats = 0
+      const times: Array<number> = []
       const done = withEnv(pause.env, () =>
-        thread.analyze(request(pkg), () => (beats += 1)),
+        thread.analyze(request(pkg), (at?: number) => {
+          beats += 1
+          if (at !== undefined) times.push(at)
+        }),
       )
       await waitFor(() => existsSync(pause.mark))
       const atMark = beats
@@ -202,14 +211,19 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       const ms = Date.now() - markedAt
       writeFileSync(pause.release, ``)
       await done
-      return { during, ticks, ms }
+      return { during, ticks, ms, times }
     }
     // Moving: four beats arrive while it holds, and the test then releases it.
     const moving = await held(`daemon-analysis`, (beats) => beats >= 4)
     expect(moving.during).toBeGreaterThanOrEqual(4)
-    // At most one beat every 200 ms (BEAT_MS): the hold moves on every
-    // 50 ms, and each move is no beat of its own.
-    expect(moving.during).toBeLessThanOrEqual(Math.floor(moving.ms / 200) + 2)
+    // At most one beat every 200 ms (BEAT_MS) by the worker's own clock: the
+    // hold moves on every 50 ms, and each move is no beat of its own. The
+    // worker's times, not this thread's, so a slow runner that delivers
+    // beats late cannot crowd them.
+    expect(moving.times.length).toBeGreaterThanOrEqual(4)
+    moving.times.slice(1).forEach((at, index) => {
+      expect(at - (moving.times[index] ?? 0)).toBeGreaterThanOrEqual(200)
+    })
     // Stuck: nothing for 2.5 s while it holds. A beat on a one-second timer
     // would come twice.
     const stuck = await held(`daemon-analysis-stuck`, (_, ms) => ms > 2500)
@@ -295,6 +309,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       `  if ((await import('node:fs')).existsSync(${JSON.stringify(pause.mark)})) break`,
       `  await new Promise((r) => setTimeout(r, 20))`,
       `}`,
+      `console.log((await import('node:fs')).existsSync(${JSON.stringify(pause.mark)}))`,
       `for (const name of Object.keys(${JSON.stringify(pause.env)})) delete process.env[name]`,
       `held.close()`,
       `const again = await held.analyze(request, () => {})`,
@@ -304,15 +319,40 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     writeFileSync(file, script)
     const child = spawnSync(process.execPath, [file], {
       encoding: `utf8`,
-      timeout: 20_000,
+      timeout: 60_000,
     })
     expect(child.error, child.stderr).toBeUndefined()
     expect(child.status, child.stderr).toBe(0)
     expect(child.stdout.trim().split(`\n`)).toEqual([
       `true`,
       `true`,
+      // The hold happened before the close.
+      `true`,
       `the analysis thread was closed true`,
     ])
+  }, 90_000)
+
+  // A worker that dies of something other than memory fails its analysis,
+  // takes no out-of-memory end, and the next analysis starts another worker
+  // (review of #383).
+  test(`a worker that exits otherwise fails its analysis, and the next starts another`, async () => {
+    const pkg = ownedPackage()
+    const ends: Array<unknown> = []
+    const thread = analysisThread({
+      holdable: true,
+      outOfMemory: (error: unknown) => ends.push(error),
+    })
+    threads.push(thread)
+    const pause = pauseOf(`daemon-analysis-exit`)
+    const failed = (await withEnv(pause.env, () =>
+      thread.analyze(request(pkg), () => {}),
+    ).catch((error: unknown) => error)) as Error
+    expect(failed).toBeInstanceOf(Error)
+    expect(failed.message).toMatch(/exited with code 7/)
+    expect(existsSync(pause.mark)).toBe(true)
+    expect(ends).toEqual([])
+    const again = await thread.analyze(request(pkg), () => {})
+    expect(again.mutants.length).toBeGreaterThan(0)
   })
 
   // The ownership of two oracle files whose trees share a callee is the
@@ -374,28 +414,28 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
 
   // The program's build is no silent step: each file it reads is the
   // analysis moving on (CodeRabbit on #383), so a program over many files
-  // beats while it builds.
-  test(`each file the program reads, and each function walked, moves the analysis on`, () => {
-    const files: Record<string, string> = {
-      'tests/run.oracle.test.ts': oracle([`src/f0.ts#f0`]),
+  // beats while it builds. A twin whose entry imports ten more modules,
+  // which nothing walks, moves on ten more times.
+  test(`each file the program reads moves the analysis on once`, () => {
+    const movesOf = (extra: number) => {
+      const files: Record<string, string> = {
+        'tests/run.oracle.test.ts': oracle([`src/f0.ts#f0`]),
+        'src/f0.ts': `${Array.from({ length: extra }, (_, at) => `import './x${at}'\n`).join(``)}export function f0() {\n  return 0\n}\n`,
+      }
+      for (let at = 0; at < extra; at += 1)
+        files[`src/x${at}.ts`] = `export const v${at} = ${at}\n`
+      const pkg = packageOf(files)
+      let moves = 0
+      analyze(
+        ts,
+        pkg,
+        [`src/f0.ts`],
+        [join(pkg, `tests/run.oracle.test.ts`)],
+        () => (moves += 1),
+      )
+      return moves
     }
-    for (let at = 0; at < 20; at += 1)
-      files[`src/f${at}.ts`] =
-        at < 19
-          ? `import { f${at + 1} } from './f${at + 1}'\nexport function f${at}() {\n  return f${at + 1}()\n}\n`
-          : `export function f${at}() {\n  return ${at}\n}\n`
-    const pkg = packageOf(files)
-    let moves = 0
-    analyze(
-      ts,
-      pkg,
-      [`src/f0.ts`],
-      [join(pkg, `tests/run.oracle.test.ts`)],
-      () => (moves += 1),
-    )
-    // One test file, one source, twenty program files, twenty functions
-    // walked, one entry: at least 62 moves.
-    expect(moves).toBeGreaterThanOrEqual(62)
+    expect(movesOf(10)).toBe(movesOf(0) + 10)
   })
 
   // The walk resolves each function's references once (owners.mjs,

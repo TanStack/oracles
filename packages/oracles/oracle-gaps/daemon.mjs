@@ -22,7 +22,8 @@
 // error that ended the check, which the CLI ends the run with as a cold run
 // does (ending.mjs). Until then, the daemon sends the CLI a beat (an empty
 // line) each time it polls a running copy and each time the check's static
-// analysis, on its own thread, moves on; a CLI that hears nothing for 60 s
+// analysis, on its own thread, moves on (at most every 200 ms); a CLI that
+// hears nothing for 60 s
 // runs its check cold (R39), and the daemon drops that check once it sees
 // the CLI gone. One check runs at a time. The daemon
 // exits when asked, or after 30 idle minutes.
@@ -128,7 +129,8 @@ async function pauseAt(point) {
  * (`bounded`) settles as `{ silent: true }` once its daemon has sent nothing
  * for WAIT_MS of wall-clock time (the socket's own idle timeout). A daemon
  * sends a beat (a newline) each time it polls a running copy and each time
- * the static analysis moves on (analysis-thread.mjs), so only a daemon that
+ * the static analysis moves on (at most every 200 ms, analysis-thread.mjs),
+ * so only a daemon that
  * has stopped answering, an analysis stuck in one step, or a phase with no
  * running copy (a session's start, a warm-up) that runs longer than the
  * bound, reaches it. The bound changes the run's path, never its outcome: the CLI

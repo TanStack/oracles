@@ -563,7 +563,13 @@ export function ownershipView(snapshot) {
   }
   const owning = new Set(snapshot.owning)
   return {
-    ...queries((source) => functions.get(source) ?? [], owners),
+    ...queries((source) => {
+      // A query of a source the snapshot does not hold has no answer here:
+      // it would read as unowned, so it throws (oracles-review of #383).
+      if (!functions.has(source))
+        throw new Error(`the ownership snapshot holds no source ${source}`)
+      return functions.get(source)
+    }, owners),
     // The snapshot holds the units of its sources only, and an oracle file
     // may own a function elsewhere, so it answers from the files it was
     // given.
