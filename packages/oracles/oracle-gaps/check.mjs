@@ -92,7 +92,7 @@ import {
   verdictLine,
   testNamesOf,
 } from './stream.mjs'
-import { isRunnerCopy } from './analysis.mjs'
+import { cliTypeScript, isRunnerCopy } from './analysis.mjs'
 import { analysisThread } from './analysis-thread.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
@@ -575,7 +575,7 @@ export async function openSession(pkg, pause = async () => {}) {
   // dependency is TypeScript 5, so a copy without the API is a broken install,
   // refused before any work. The dependency is an npm alias, so installing
   // this package puts no `typescript` where an adopter's tools resolve it.
-  const ts = createRequire(import.meta.url)(`typescript-for-tanstack-oracles`)
+  const ts = cliTypeScript()
   if (typeof ts.createSourceFile !== `function`)
     throw new Refusal(
       `the TypeScript this CLI depends on (${ts.version}) has no compiler API`,
@@ -2231,11 +2231,11 @@ export default async (env) => {
 
     // 1. The static half (analysis.mjs): instrumented sources, mutants,
     // declarations, and ownership. A broken declaration refuses the run. It
-    // runs on the session's analysis thread, and the check beats each second
-    // while it runs, as while a copy runs: a daemon whose analysis takes
-    // longer than its CLI's bound is working, so its CLI keeps waiting
-    // (issue #173). The ownership answers for the selected sources and those
-    // of the authored mutants.
+    // runs on the session's analysis thread, and the check beats each time the
+    // analysis moves on, as each time it polls a running copy: a daemon whose
+    // analysis takes longer than its CLI's bound is working, so its CLI keeps
+    // waiting (issue #173). The ownership answers for the selected sources and
+    // those of the authored mutants.
     const { instrumented, mutants, declarations, owned } =
       await analysis.analyze(
         {
@@ -2245,7 +2245,6 @@ export default async (env) => {
           asked: authored.map((mutant) => mutant.source),
         },
         progress,
-        1000,
       )
     probeSites = mutants.filter((m) => m.probeGuard).map((m) => m.number)
     const previous = [...globalThis.__oracleGapsSchemata.keys()]

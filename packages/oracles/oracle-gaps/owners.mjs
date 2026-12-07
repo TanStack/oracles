@@ -303,9 +303,10 @@ export function functionsIn(ts, file) {
 /**
  * Owners by source and function. `oracles` maps each oracle file to its
  * `owns` entries; `program` is a TypeScript program over the package's
- * sources and `pkg` the package's directory.
+ * sources and `pkg` the package's directory. `progress` is called after each
+ * entry is walked.
  */
-export function ownership(ts, program, pkg, oracles) {
+export function ownership(ts, program, pkg, oracles, progress = () => {}) {
   const checker = program.getTypeChecker()
   const inPackage = (fileName) => {
     const path = relative(pkg, fileName)
@@ -509,7 +510,10 @@ export function ownership(ts, program, pkg, oracles) {
       }
       for (const fn of functionsOf(source))
         if (fn.name === entryFunction) walk(fn)
+      progress()
     }
+  // The references serve the walk only; the ownership keeps its owners.
+  references.clear()
   return {
     ...queries(functionsOf, owners),
     /**
@@ -530,9 +534,7 @@ export function ownership(ts, program, pkg, oracles) {
         })),
         [...(owners.get(source) ?? [])],
       ]),
-      owning: files.filter((file) =>
-        queries(functionsOf, owners).ownsFunction(file),
-      ),
+      owning: owningFiles(functionsOf, owners, files),
     }),
   }
 }
@@ -557,8 +559,23 @@ export function ownershipView(snapshot) {
   const owning = new Set(snapshot.owning)
   return {
     ...queries((source) => functions.get(source) ?? [], owners),
+    // The snapshot holds the units of its sources only, and an oracle file
+    // may own a function elsewhere, so it answers from the files it was
+    // given.
     ownsFunction: (file) => owning.has(file),
   }
+}
+
+/**
+ * The files of `files` that own a function, in one pass over the owners: a
+ * function, or a whole source that has functions (queries, ownsFunction).
+ */
+function owningFiles(functionsOf, owners, files) {
+  const owning = new Set()
+  for (const [unit, unitOwners] of owners)
+    if (typeof unit !== `string` || functionsOf(unit).length > 0)
+      for (const file of unitOwners) owning.add(file)
+  return files.filter((file) => owning.has(file))
 }
 
 /**

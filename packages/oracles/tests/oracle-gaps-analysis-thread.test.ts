@@ -82,7 +82,6 @@ describe(`gap report analysis thread`, () => {
     const crossed = await thread.analyze(
       { pkg, sources, testFiles, asked },
       () => {},
-      1000,
     )
     expect(crossed.mutants).toEqual(own.mutants)
     expect([...crossed.instrumented]).toEqual([...own.instrumented])
@@ -132,11 +131,129 @@ describe(`gap report analysis thread`, () => {
           testFiles: [join(pkg, `tests/plain.test.ts`)],
         },
         () => {},
-        1000,
       )
       .catch((error: unknown) => error)
     expect(refused).toBeInstanceOf(Refusal)
     expect((refused as Refusal).message).toMatch(/^no oracle file:/)
     expect((refused as Refusal & { fix: string }).fix).toMatch(/Declare owns:/)
   })
+
+  // The beat says the analysis moves on (analysis-thread.mjs): a slow
+  // analysis that moves on beats, and one stuck in one step does not, so its
+  // CLI's bound ends the wait as it did when the analysis held the session's
+  // thread (#173, review of the worker).
+  test(`an analysis that moves on beats, and one stuck in one step does not`, async () => {
+    const pkg = ownedPackage()
+    const timesOf = async (held: string) => {
+      const beats: Array<number> = []
+      const started = Date.now()
+      const thread = analysisThread()
+      threads.push(thread)
+      const done = withHold(held, () =>
+        thread.analyze(request(pkg), () => beats.push(Date.now() - started)),
+      )
+      await done
+      return beats
+    }
+    const moving = await timesOf(`1500`)
+    expect(moving.filter((at) => at < 1500).length).toBeGreaterThanOrEqual(4)
+    // Stuck for 2.5 s: nothing until the hold ends. A beat on a timer would
+    // come within the first second.
+    const stuck = await timesOf(`2500:stuck`)
+    expect(stuck.length).toBeGreaterThan(0)
+    expect(Math.min(...stuck)).toBeGreaterThanOrEqual(2400)
+  })
+
+  test(`close fails an analysis still running, and the next analysis starts a fresh thread`, async () => {
+    const pkg = ownedPackage()
+    const thread = analysisThread()
+    threads.push(thread)
+    const started = Date.now()
+    const running = withHold(`10000:stuck`, () =>
+      thread.analyze(request(pkg), () => {}),
+    ).catch((error: unknown) => error)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await thread.close()
+    const ended = (await running) as Error
+    expect(ended).toBeInstanceOf(Error)
+    expect(ended.message).toMatch(/closed/)
+    expect(Date.now() - started).toBeLessThan(5000)
+    const again = await thread.analyze(request(pkg), () => {})
+    expect(again.mutants.length).toBeGreaterThan(0)
+  })
+
+  // A worker that runs out of memory ends the process as V8 ends one, so the
+  // supervisor gives the documented remedy (README: "after an out-of-memory
+  // crash the line says to give Node more memory"); the test takes the end.
+  test(`a thread that runs out of memory takes the out-of-memory end`, async () => {
+    const pkg = ownedPackage()
+    const ends: Array<{ code?: string }> = []
+    const thread = analysisThread({
+      heapMb: 8,
+      outOfMemory: (error: { code?: string }) => ends.push(error),
+    })
+    threads.push(thread)
+    const failed = await thread
+      .analyze(request(pkg), () => {})
+      .catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(Error)
+    expect(ends.map((error) => error.code)).toEqual([
+      `ERR_WORKER_OUT_OF_MEMORY`,
+    ])
+  })
+
+  test(`an error crosses the thread with its class, name and code`, async () => {
+    const pkg = ownedPackage()
+    const missing = { ...request(pkg), sources: [`src/gone.ts`] }
+    const own = (() => {
+      try {
+        analyze(ts, pkg, missing.sources, missing.testFiles)
+      } catch (error) {
+        return error as Error & { code?: string }
+      }
+      return undefined
+    })()
+    expect(own?.code).toBe(`ENOENT`)
+    const thread = analysisThread()
+    threads.push(thread)
+    const crossed = (await thread
+      .analyze(missing, () => {})
+      .catch((error: unknown) => error)) as Error & { code?: string }
+    expect(crossed).toBeInstanceOf(Error)
+    expect(crossed).not.toBeInstanceOf(Refusal)
+    expect([crossed.name, crossed.code, crossed.message]).toEqual([
+      own?.name,
+      own?.code,
+      own?.message,
+    ])
+  })
 })
+
+/** A package whose oracle owns `run`. */
+function ownedPackage() {
+  return packageOf({
+    'src/x.ts': `export function run(n: number) {\n  return n > 0 ? n : -n\n}\n`,
+    'tests/run.oracle.test.ts': oracle([`src/x.ts#run`]),
+  })
+}
+
+const request = (pkg: string) => ({
+  pkg,
+  sources: [`src/x.ts`],
+  testFiles: [join(pkg, `tests/run.oracle.test.ts`)],
+})
+
+/**
+ * Runs `start` with the analysis's test-only hold set: a thread's worker
+ * copies the environment when it starts, which `analyze` does at once.
+ */
+function withHold<T>(held: string, start: () => T): T {
+  const before = process.env.ORACLE_GAPS_TEST_ANALYSIS_MS
+  process.env.ORACLE_GAPS_TEST_ANALYSIS_MS = held
+  try {
+    return start()
+  } finally {
+    if (before === undefined) delete process.env.ORACLE_GAPS_TEST_ANALYSIS_MS
+    else process.env.ORACLE_GAPS_TEST_ANALYSIS_MS = before
+  }
+}

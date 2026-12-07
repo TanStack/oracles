@@ -5,33 +5,56 @@
 // references were resolved once, 3.3 s since; issue #173). On the session's
 // thread that stopped the daemon's beat, so the CLI that waited on it gave
 // up and checked cold (v21.2 R39) although the daemon was working. On its
-// own thread, the session's thread stays free, and the check beats while
-// the analysis runs, as it does while a copy runs. The worker keeps the
+// own thread, the session's thread stays free to beat. The worker keeps the
 // analysis's memory (its compiler host and last ownership) between the
 // session's checks, as the session's thread did.
+//
+// The check beats each time the analysis tells it that it moved on (a test
+// file read, a source instrumented, the program built, an `owns` entry
+// walked), at most every BEAT_MS, as it beats each time it polls a running
+// copy: a beat says that the work goes on, not only that the thread is free.
+// An analysis stuck in one step sends nothing, and its CLI's bound ends the
+// wait as it did on the session's thread.
 //
 // The result crosses the thread as plain data: the instrumented sources,
 // the mutants and the declarations as they are, and the ownership as its
 // snapshot for the sources the check asks about (owners.mjs,
-// ownershipView). A refusal crosses as its cause and its fix.
-import { createRequire } from 'node:module'
+// ownershipView). An error crosses as its class (a refusal or not), its
+// message, its stack and its own plain fields (a refusal's fix, an error's
+// code).
 import { getHeapStatistics } from 'node:v8'
 import { parentPort, Worker, workerData } from 'node:worker_threads'
-import { analyze } from './analysis.mjs'
+import { analyze, cliTypeScript } from './analysis.mjs'
 import { Refusal } from './ending.mjs'
 import { ownershipView } from './owners.mjs'
 
 const role = `oracle-gaps-analysis`
+const BEAT_MS = 200
+
+// An error's own fields that cross the thread: those with a plain value.
+const plainFields = (error) =>
+  Object.fromEntries(
+    Object.entries(error ?? {}).filter(([, value]) =>
+      [`string`, `number`, `boolean`].includes(typeof value),
+    ),
+  )
 
 if (workerData?.role === role) {
-  const ts = createRequire(import.meta.url)(`typescript-for-tanstack-oracles`)
+  const ts = cliTypeScript()
   parentPort.on(`message`, ({ id, pkg, sources, testFiles, asked }) => {
+    let told = 0
+    const progress = () => {
+      if (Date.now() - told < BEAT_MS) return
+      told = Date.now()
+      parentPort.postMessage({ id, progress: true })
+    }
     try {
       const { instrumented, mutants, declarations, owned } = analyze(
         ts,
         pkg,
         sources,
         testFiles,
+        progress,
       )
       parentPort.postMessage({
         id,
@@ -49,9 +72,10 @@ if (workerData?.role === role) {
       parentPort.postMessage({
         id,
         error: {
+          ...plainFields(error),
           refusal: error instanceof Refusal,
+          name: error?.name,
           message: String(error?.message ?? error),
-          fix: error?.fix,
           stack: error?.stack,
         },
       })
@@ -60,14 +84,33 @@ if (workerData?.role === role) {
 }
 
 /**
+ * Ends the process as V8 ends one that runs out of memory: its fatal line,
+ * which names the heap, then an abort. The supervisor reads the line and
+ * tells the user to give Node more memory (index.mjs), as it did when the
+ * analysis ran on the session's thread.
+ */
+function abortOutOfMemory(error) {
+  process.stderr.write(
+    `FATAL ERROR: the static analysis thread reached its heap limit (${error.message})\n`,
+  )
+  process.abort()
+}
+
+/**
  * The session's analysis thread. `analyze` resolves with what analysis.mjs
  * returns, the ownership answering for `sources` and `asked` (the sources
- * of the check's authored mutants), and calls `beat` each `beatMs` while
- * the analysis runs. The worker holds the process open only while an
- * analysis runs; one that dies (out of memory) fails that check, and the
- * next check starts another. `close` ends it.
+ * of the check's authored mutants), and calls `beat` as the analysis moves
+ * on. The worker holds the process open only while an analysis runs. Its
+ * heap may grow as far as this process's own (`heapMb`), since a large
+ * package's program is most of the analysis's memory. A worker that runs
+ * out of memory ends the process (`outOfMemory`); one that dies otherwise
+ * fails its check, and the next check starts another. `close` fails an
+ * analysis still running and ends the worker.
  */
-export function analysisThread() {
+export function analysisThread({
+  heapMb = Math.ceil(getHeapStatistics().heap_size_limit / 2 ** 20),
+  outOfMemory = abortOutOfMemory,
+} = {}) {
   let worker
   let next = 0
   const pending = new Map()
@@ -77,54 +120,56 @@ export function analysisThread() {
     worker = undefined
   }
   const start = () => {
-    // The worker may grow its heap as far as this process's: a large
-    // package's program is most of the analysis's memory.
-    const heapMb = Math.ceil(getHeapStatistics().heap_size_limit / 2 ** 20)
     const started = new Worker(new URL(import.meta.url), {
       workerData: { role },
       resourceLimits: { maxOldGenerationSizeMb: heapMb },
     })
-    started.unref()
-    started.on(`message`, ({ id, result, error }) => {
+    started.on(`message`, ({ id, progress, result, error }) => {
       const waiter = pending.get(id)
       if (!waiter) return
+      if (progress) return waiter.beat()
       pending.delete(id)
       if (pending.size === 0) started.unref()
       if (error === undefined) return waiter.resolve(result)
-      const failure = error.refusal
-        ? new Refusal(error.message, error.fix)
-        : new Error(error.message)
-      if (error.stack) failure.stack = error.stack
+      const { refusal, name, message, stack, ...fields } = error
+      const failure = Object.assign(
+        refusal ? new Refusal(message, fields.fix) : new Error(message),
+        fields,
+      )
+      if (name !== undefined && name !== failure.name) failure.name = name
+      if (stack) failure.stack = stack
       waiter.reject(failure)
     })
-    started.on(`error`, (error) => {
-      if (worker === started) failAll(error)
-    })
-    started.on(`exit`, (code) => {
-      if (worker === started)
-        failAll(new Error(`the analysis thread exited with code ${code}`))
-    })
+    // The first of `error` and `exit` fails what is pending; the other finds
+    // the worker already gone.
+    const lost = (error) => {
+      if (worker !== started) return
+      if (error.code === `ERR_WORKER_OUT_OF_MEMORY`) outOfMemory(error)
+      failAll(error)
+    }
+    started.on(`error`, lost)
+    started.on(`exit`, (code) =>
+      lost(new Error(`the analysis thread exited with code ${code}`)),
+    )
     return started
   }
   return {
-    async analyze({ pkg, sources, testFiles, asked = [] }, beat, beatMs) {
+    async analyze(
+      { pkg, sources, testFiles, asked = /** @type {string[]} */ ([]) },
+      beat,
+    ) {
       worker ??= start()
       const id = (next += 1)
       worker.ref()
-      const timer = setInterval(beat, beatMs)
-      try {
-        const result = await new Promise((resolve, reject) => {
-          pending.set(id, { resolve, reject })
-          worker.postMessage({ id, pkg, sources, testFiles, asked })
-        })
-        return { ...result, owned: ownershipView(result.owned) }
-      } finally {
-        clearInterval(timer)
-      }
+      const result = await new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject, beat })
+        worker.postMessage({ id, pkg, sources, testFiles, asked })
+      })
+      return { ...result, owned: ownershipView(result.owned) }
     },
     async close() {
       const closing = worker
-      worker = undefined
+      failAll(new Error(`the analysis thread was closed`))
       await closing?.terminate()
     },
   }
