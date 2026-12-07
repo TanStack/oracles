@@ -4003,6 +4003,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // daemon beats every waiting request, so the held check's CLI could wait
     // past its bound on another check's hold (the mutation pass of #383).
     const heldBeforeArm = existsSync(pauseMark)
+    // So is a hold by a warm check whose CLI fell back cold: the daemon may
+    // start that check's analysis after the arm (CodeRabbit on #383). The
+    // warm check must have been served by the daemon.
+    const warmServed =
+      warmRun.reported &&
+      !warmRun.stream.notes.some((note) => coldFallbackNote.test(note))
     writeFileSync(armMark, ``)
     let ended = false
     const running = runClisAtOnce(dir, files, [
@@ -4021,7 +4027,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const crossed = existsSync(boundMark)
     writeFileSync(release, ``)
     const [run] = await running
-    run.analysisHeldBy = heldBeforeArm ? undefined : heldBy
+    run.analysisHeldBy = heldBeforeArm || !warmServed ? undefined : heldBy
     run.boundCrossed = crossed
     run.daemonPid = daemonsOf(dir)[0]
     return run
