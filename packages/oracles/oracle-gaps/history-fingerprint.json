@@ -102,6 +102,7 @@
     ["scratchPlugin", "8ef451bcd3642b7a"],
     ["frozenPlugin", "3c89007373c202b5"],
     ["ownOutput", "7fec7ca2c6124a4a"],
+    ["coldRepeat", "b9da09305c15d3ca"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ],
   "histories": [
@@ -207,6 +208,7 @@
     ["scratchPlugin", "8ef451bcd3642b7a"],
     ["frozenPlugin", "3c89007373c202b5"],
     ["ownOutput", "7fec7ca2c6124a4a"],
+    ["coldRepeat", "b9da09305c15d3ca"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ]
 }
