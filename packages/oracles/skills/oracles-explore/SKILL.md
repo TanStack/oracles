@@ -303,11 +303,8 @@ item, and report what each probe showed.
 
 **A probe** is a small script that calls the real public API with chosen
 inputs and prints what happens. Import the code the way the repository's own
-tests do, and run the probe from a scratch directory against the unchanged
-code: with `node`, or for TypeScript code, as an `.mts` file with `npx tsx`.
-A `.ts` probe in a scratch directory with no `package.json` is compiled as
-CommonJS, and CommonJS rejects top-level `await`. If the import, Node, or the
-TypeScript compiler gets in the way, open
+tests do, and run the probe with `node` from a scratch directory against
+the unchanged code. If the import or Node gets in the way, open
 [Problems you may hit](references/problems.md). Keep each probe and its
 output.
 
