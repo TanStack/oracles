@@ -562,6 +562,9 @@ function isModuleConfig(pkg, config) {
   )
 }
 
+// A cold run's session holds nowhere (openSession).
+const noPause = async () => {}
+
 /**
  * A session over one package: the Vitest that the package resolves, and warm
  * Vitest contexts that later checks reuse. A cold run opens a session for one
@@ -569,7 +572,7 @@ function isModuleConfig(pkg, config) {
  * a named point (daemon.mjs `pauseAt`); a cold run has none, so its check
  * never holds (v21.2 G43).
  */
-export async function openSession(pkg, pause = async () => {}) {
+export async function openSession(pkg, pause = noPause) {
   // The analysis reads with this CLI's own TypeScript, never the package's: a
   // TypeScript 7 package exposes its version and no compiler API. The CLI's
   // dependency is TypeScript 5, so a copy without the API is a broken install,
@@ -583,7 +586,7 @@ export async function openSession(pkg, pause = async () => {}) {
     )
   // The analysis runs on a thread of its own (analysis-thread.mjs), so this
   // thread stays free to beat while it runs (issue #173).
-  const analysis = analysisThread()
+  const analysis = analysisThread({ holdable: pause !== noPause })
   // What Vitest, the config, and the config's own plugins read in this
   // process (`reading`): every plugin input is a daemon input (maintainer
   // decision, 2026-11-16, "All of them"). What Vitest and Vite read while

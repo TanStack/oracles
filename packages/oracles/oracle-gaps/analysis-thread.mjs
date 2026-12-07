@@ -56,6 +56,7 @@ if (workerData?.role === role) {
         sources,
         testFiles,
         progress,
+        { holdable: workerData.holdable === true },
       )
       parentPort.postMessage({
         id,
@@ -92,7 +93,7 @@ if (workerData?.role === role) {
  */
 function abortOutOfMemory(error) {
   process.stderr.write(
-    `FATAL ERROR: the static analysis thread reached its heap limit (${error.message})\n`,
+    `FATAL ERROR: the static analysis thread reached its heap limit - JavaScript heap out of memory (${error.message})\n`,
   )
   process.abort()
 }
@@ -106,11 +107,13 @@ function abortOutOfMemory(error) {
  * package's program is most of the analysis's memory. A worker that runs
  * out of memory ends the process (`outOfMemory`); one that dies otherwise
  * fails its check, and the next check starts another. `close` fails an
- * analysis still running and ends the worker.
+ * analysis still running and ends the worker. Only a `holdable` thread, the
+ * daemon's, holds at the analysis's test-only pause point (analysis.mjs).
  */
 export function analysisThread({
   heapMb = Math.ceil(getHeapStatistics().heap_size_limit / 2 ** 20),
   outOfMemory = abortOutOfMemory,
+  holdable = false,
 } = {}) {
   let worker
   let next = 0
@@ -122,7 +125,7 @@ export function analysisThread({
   }
   const start = () => {
     const started = new Worker(new URL(import.meta.url), {
-      workerData: { role },
+      workerData: { role, holdable },
       resourceLimits: { maxOldGenerationSizeMb: heapMb },
     })
     started.on(`message`, ({ id, progress, result, error }) => {

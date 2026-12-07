@@ -3528,7 +3528,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // twice its bound, and that did not fall back: the daemon beats while its
     // analysis moves on (issue #173).
     if (
-      plan.slowAnalysis &&
+      plan.slowAnalysis === `moving` &&
       step !== `start` &&
       daemon.analysisHeldBy !== undefined &&
       daemon.analysisHeldBy === daemon.daemonPid &&
@@ -4125,7 +4125,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     }
     if (step === `start` && plan.slowStart === `open`)
       return slowOpen(files, how)
-    if (step !== `start` && plan.slowAnalysis)
+    if (step !== `start` && plan.slowAnalysis === `moving`)
       return [await heldAnalysis(files, how)]
     // A check held past its CLI's bound at one of the daemon's points
     // (`heldPhase`): its point, the warm check's files, and the state the
@@ -4139,15 +4139,25 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           ]
         : step === `start`
           ? undefined
-          : plan.slowStart === `warm`
-            ? [`daemon-warm`, files, `a slow warm-up was served by the daemon`]
-            : plan.slowStart === `replace`
+          : plan.slowAnalysis === `stuck`
+            ? [
+                `daemon-analysis-stuck`,
+                files,
+                `a check whose daemon's analysis was stuck ran cold`,
+              ]
+            : plan.slowStart === `warm`
               ? [
-                  `daemon-replace`,
-                  previousFiles(),
-                  `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+                  `daemon-warm`,
+                  files,
+                  `a slow warm-up was served by the daemon`,
                 ]
-              : undefined
+              : plan.slowStart === `replace`
+                ? [
+                    `daemon-replace`,
+                    previousFiles(),
+                    `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+                  ]
+                : undefined
     if (holding !== undefined) {
       const [point, warmFiles, state] = holding
       const [run, left] = await heldPhase(files, warmFiles, how, point)
@@ -9325,6 +9335,7 @@ const required = [
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
   `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+  `a check whose daemon's analysis was stuck ran cold`,
   `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
@@ -9507,6 +9518,7 @@ const separate = [
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
   `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+  `a check whose daemon's analysis was stuck ran cold`,
   `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
@@ -17345,7 +17357,26 @@ oracleProperty({
             laterSteps: NO_LATER_STEPS,
             outMode: `explicit`,
             shortWait: true,
-            slowAnalysis: true,
+            slowAnalysis: `moving`,
+          }),
+      },
+      {
+        // A check through a warm daemon whose analysis holds its thread at a
+        // test-only pause point that reports no progress
+        // (`daemon-analysis-stuck`), as an analysis stuck in one step would
+        // (#173, review of #383). The daemon sends nothing, so its CLI's
+        // bound (3 s) ends the wait and it checks cold, and the daemon writes
+        // nothing more into the run's --out (heldPhase, afterFallback). A
+        // daemon that beat on a timer would keep its CLI waiting until the
+        // driver's backstop.
+        name: `a check through the daemon whose analysis is stuck past the bound`,
+        enters: [`a check whose daemon's analysis was stuck ran cold`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            steps: [`test`],
+            laterSteps: NO_LATER_STEPS,
+            outMode: `explicit`,
+            slowAnalysis: `stuck`,
           }),
       },
     ]),

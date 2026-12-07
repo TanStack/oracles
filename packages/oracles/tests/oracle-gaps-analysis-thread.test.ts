@@ -70,6 +70,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       'tests/run.oracle.test.ts': oracle([`src/x.ts#run`]),
       'tests/box.oracle.test.ts': oracle([`src/x.ts#Box.get`]),
       'tests/whole.oracle.test.ts': oracle([`src/y.ts`]),
+      'tests/alone.oracle.test.ts': oracle([`src/z.ts#alone`]),
       'tests/plain.test.ts': `export {}\n`,
     })
     const sources = [`src/x.ts`, `src/y.ts`]
@@ -79,6 +80,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       `tests/run.oracle.test.ts`,
       `tests/box.oracle.test.ts`,
       `tests/whole.oracle.test.ts`,
+      `tests/alone.oracle.test.ts`,
       `tests/plain.test.ts`,
     ].map((file) => join(pkg, file))
     const own = analyze(ts, pkg, sources, testFiles)
@@ -119,6 +121,12 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     // has none.
     expect(answer(own.owned, `src/x.ts`, 0)).toEqual([`<module>`, []])
     expect(own.owned.ownsAny(`src/y.ts`)).toBe(true)
+    // The authored mutants' source has an owner that the snapshot carries.
+    const text = readFileSync(join(pkg, `src/z.ts`), `utf8`)
+    expect(answer(crossed.owned, `src/z.ts`, text.indexOf(`return`))).toEqual([
+      `alone`,
+      [join(pkg, `tests/alone.oracle.test.ts`)],
+    ])
   })
 
   test(`a refusal crosses the thread as a refusal, with its fix`, async () => {
@@ -157,7 +165,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       until: (beats: number, ms: number) => boolean,
     ) => {
       const pause = pauseOf(point)
-      const thread = analysisThread()
+      const thread = analysisThread({ holdable: true })
       threads.push(thread)
       let beats = 0
       const done = withEnv(pause.env, () =>
@@ -166,19 +174,97 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       await waitFor(() => existsSync(pause.mark))
       const atMark = beats
       const markedAt = Date.now()
+      // This thread's own timer runs while the analysis holds its thread:
+      // the session's thread stays free (review of #383). An analysis on
+      // this thread would block it, and the hold would never be released.
+      let ticks = 0
+      const ticking = setInterval(() => (ticks += 1), 50)
       await waitFor(() => until(beats - atMark, Date.now() - markedAt))
+      clearInterval(ticking)
       const during = beats - atMark
       writeFileSync(pause.release, ``)
       await done
-      return during
+      return { during, ticks }
     }
     // Moving: four beats arrive while it holds, and the test then releases it.
-    expect(
-      await held(`daemon-analysis`, (beats) => beats >= 4),
-    ).toBeGreaterThanOrEqual(4)
+    const moving = await held(`daemon-analysis`, (beats) => beats >= 4)
+    expect(moving.during).toBeGreaterThanOrEqual(4)
     // Stuck: nothing for 2.5 s while it holds. A beat on a one-second timer
     // would come twice.
-    expect(await held(`daemon-analysis-stuck`, (_, ms) => ms > 2500)).toBe(0)
+    const stuck = await held(`daemon-analysis-stuck`, (_, ms) => ms > 2500)
+    expect(stuck.during).toBe(0)
+    expect(stuck.ticks).toBeGreaterThanOrEqual(10)
+  })
+
+  // Only the daemon's thread holds at the pause point: the cold check of a
+  // CLI that fell back must not take the hold (review of #383).
+  test(`a thread that is not holdable does not hold at the pause point`, async () => {
+    const pkg = ownedPackage()
+    const pause = pauseOf(`daemon-analysis-stuck`)
+    const thread = analysisThread()
+    threads.push(thread)
+    const done = await withEnv(pause.env, () =>
+      thread.analyze(request(pkg), () => {}),
+    )
+    expect(done.mutants.length).toBeGreaterThan(0)
+    expect(existsSync(pause.mark)).toBe(false)
+  })
+
+  // The ownership of two oracle files whose trees share a callee is the
+  // union of each file's alone: the walk's references cache serves the
+  // second entry what it resolved for the first (review of #383).
+  test(`the owners of two entries that share a callee are the union of each entry's owners`, () => {
+    const pkg = packageOf({
+      'src/shared.ts': `export function helper(n: number) {\n  return n + 1\n}\nexport function a(n: number) {\n  return helper(n)\n}\nexport function b(n: number) {\n  return helper(n) * 2\n}\nexport function c() {\n  return 0\n}\n`,
+      'tests/a.oracle.test.ts': oracle([`src/shared.ts#a`]),
+      'tests/b.oracle.test.ts': oracle([`src/shared.ts#b`, `src/shared.ts#c`]),
+    })
+    const files = [`tests/a.oracle.test.ts`, `tests/b.oracle.test.ts`].map(
+      (file) => join(pkg, file),
+    )
+    const text = readFileSync(join(pkg, `src/shared.ts`), `utf8`)
+    const ownedBy = (testFiles: Array<string>) => {
+      const { owned } = analyze(ts, pkg, [`src/shared.ts`], testFiles)
+      return (position: number) =>
+        [...owned.at(`src/shared.ts`, position).owners].sort()
+    }
+    const both = ownedBy(files)
+    const first = ownedBy(files.slice(0, 1))
+    const second = ownedBy(files.slice(1))
+    for (let position = 0; position < text.length; position += 1)
+      expect(both(position)).toEqual(
+        [...new Set([...first(position), ...second(position)])].sort(),
+      )
+    expect(both(text.indexOf(`n + 1`))).toEqual([...files].sort())
+  })
+
+  // The thread keeps its analysis between checks; an `owns` edit between two
+  // analyses on one thread gives what a fresh analysis gives.
+  test(`an owns edit between two analyses on one thread gives a fresh analysis's owners`, async () => {
+    const pkg = packageOf({
+      'src/x.ts': `export function run(n: number) {\n  return n > 0 ? n : -n\n}\nexport function other() {\n  return 1\n}\n`,
+      'tests/run.oracle.test.ts': oracle([`src/x.ts#run`]),
+    })
+    const thread = analysisThread()
+    threads.push(thread)
+    const at = (owned: {
+      at: (s: string, p: number) => { owners: Set<string> }
+    }) => [
+      ...owned.at(
+        `src/x.ts`,
+        readFileSync(join(pkg, `src/x.ts`), `utf8`).indexOf(`return 1`),
+      ).owners,
+    ]
+    expect(at((await thread.analyze(request(pkg), () => {})).owned)).toEqual([])
+    writeFileSync(
+      join(pkg, `tests/run.oracle.test.ts`),
+      oracle([`src/x.ts#run`, `src/x.ts#other`]),
+    )
+    const again = at((await thread.analyze(request(pkg), () => {})).owned)
+    expect(again).toEqual(
+      at(analyze(ts, pkg, request(pkg).sources, request(pkg).testFiles).owned),
+    )
+    expect(again).toEqual([join(pkg, `tests/run.oracle.test.ts`)])
   })
 
   // The program's build is no silent step: each file it reads is the
@@ -209,7 +295,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
 
   test(`close fails an analysis still running, and the next analysis starts a fresh thread`, async () => {
     const pkg = ownedPackage()
-    const thread = analysisThread()
+    const thread = analysisThread({ holdable: true })
     threads.push(thread)
     const pause = pauseOf(`daemon-analysis-stuck`)
     const running = withEnv(pause.env, () =>
@@ -256,6 +342,23 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       failed: true,
       ends: [`ERR_WORKER_OUT_OF_MEMORY`],
     })
+    // The default end: the process aborts with V8's out-of-memory words on
+    // stderr, which the supervisor reads for its remedy (index.mjs).
+    const aborting = join(pkg, `abort.mjs`)
+    writeFileSync(
+      aborting,
+      [
+        `import { analysisThread } from ${JSON.stringify(thread)}`,
+        `await analysisThread({ heapMb: 8 }).analyze(${JSON.stringify(request(pkg))}, () => {})`,
+      ].join(`\n`),
+    )
+    const aborted = spawnSync(process.execPath, [aborting], {
+      env,
+      encoding: `utf8`,
+    })
+    expect(aborted.status === 0).toBe(false)
+    if (process.platform !== `win32`) expect(aborted.signal).toBe(`SIGABRT`)
+    expect(aborted.stderr).toMatch(/heap out of memory/i)
   })
 
   test(`an error crosses the thread with its class, name and code`, async () => {

@@ -257,10 +257,20 @@ function holdAnalysis(progress) {
  * has an owner through the call trees, throws too. `progress` is called each
  * time the analysis moves on: a test file read, a source instrumented, a
  * file parsed for the program, a function walked for its owners
- * (analysis-thread.mjs beats on it).
+ * (analysis-thread.mjs beats on it). A `holdable` analysis may hold at the
+ * test-only pause point (holdAnalysis); the session's analysis thread is
+ * holdable only in the daemon, so the cold check of a CLI that fell back
+ * never takes the hold.
  */
-export function analyze(ts, pkg, sources, testFiles, progress = () => {}) {
-  holdAnalysis(progress)
+export function analyze(
+  ts,
+  pkg,
+  sources,
+  testFiles,
+  progress = () => {},
+  { holdable = true } = {},
+) {
+  if (holdable) holdAnalysis(progress)
   const relative = (file) => relativeWithin(pkg, file) ?? posix(file)
   // An oracle file is a test file that calls `oracleProperty`, or passes a
   // literal `owns` list to any call, such as a wrapper's (owners.mjs).
