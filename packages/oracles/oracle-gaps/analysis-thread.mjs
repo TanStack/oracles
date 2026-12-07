@@ -148,8 +148,9 @@ export function analysisThread({
         refusal ? new Refusal(message, fields.fix) : new Error(message),
         fields,
       )
-      if (name !== undefined) failure.name = name
-      if (stack) failure.stack = stack
+      // The analysis throws errors only, each with its name and stack.
+      failure.name = name
+      failure.stack = stack
       waiter.reject(failure)
     })
     // The first of `error` and `exit` fails what is pending; the other finds

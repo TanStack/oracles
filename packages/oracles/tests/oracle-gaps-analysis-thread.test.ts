@@ -285,6 +285,9 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       `await analysisThread().close()`,
       `const plain = analysisThread()`,
       `console.log((await plain.analyze(request, () => {})).mutants.length > 0)`,
+      // The same worker again, after it let the process go: it holds the
+      // process open while this analysis runs too.
+      `console.log((await plain.analyze(request, () => {})).mutants.length > 0)`,
       `const held = analysisThread({ holdable: true })`,
       `Object.assign(process.env, ${JSON.stringify(pause.env)})`,
       `const stuck = held.analyze(request, () => {}).then(() => 'resolved', (error) => error.message)`,
@@ -306,6 +309,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     expect(child.error, child.stderr).toBeUndefined()
     expect(child.status, child.stderr).toBe(0)
     expect(child.stdout.trim().split(`\n`)).toEqual([
+      `true`,
       `true`,
       `the analysis thread was closed true`,
     ])

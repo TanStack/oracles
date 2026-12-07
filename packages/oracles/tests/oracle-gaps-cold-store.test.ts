@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, test } from 'vitest'
-import { stateDirOf, storedUnits } from '../oracle-gaps/evidence.mjs'
+import { socketOf, stateDirOf, storedUnits } from '../oracle-gaps/evidence.mjs'
 import { realPathOf as cliPathOf } from '../oracle-gaps/paths.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -373,6 +373,35 @@ describe(`a corrupt store under a cold run`, { timeout: 60_000 }, () => {
       ).toHaveLength(1)
     } finally {
       holder.kill()
+    }
+  })
+
+  // A check's request goes only to a socket this user owns (CR-6 of #133):
+  // with a plain file at the daemon's socket path, the request refuses
+  // before it writes a byte, and says why (daemon.mjs send, review of #383).
+  // Windows names a pipe, with no owner check (README limits).
+  test(`a check through the daemon refuses an endpoint that is not this user's socket`, () => {
+    if (process.platform === `win32`) return
+    const pkg = fixturePackage()
+    const holder = spawn(
+      process.execPath,
+      [`-e`, `setInterval(() => {}, 1000)`],
+      { stdio: `ignore`, cwd: root },
+    )
+    const endpoint = socketOf(pkg)
+    try {
+      const state = stateDirOf(pkg)
+      mkdirSync(state, { recursive: true })
+      writeFileSync(join(state, `daemon.lock`), `${holder.pid}:held-by-test`)
+      mkdirSync(dirname(endpoint), { recursive: true })
+      writeFileSync(endpoint, `not a socket`)
+      const run = runCliSync(pkg, [`--daemon`])
+      expect(run.exitCode, run.stderr).not.toBe(0)
+      expect(run.stderr).toMatch(/is not a socket this user owns/)
+      expect(readFileSync(endpoint, `utf8`)).toBe(`not a socket`)
+    } finally {
+      holder.kill()
+      rmSync(endpoint, { force: true })
     }
   })
 })
