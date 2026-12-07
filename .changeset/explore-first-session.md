@@ -4,8 +4,8 @@
 
 The `oracles-explore` skill changes how a first session starts and how it shows the first bug:
 
-- The first message to the developer ends the first turn. It comes before any install, code read or probe, and it asks whether there is something specific to try. The release installs after the developer replies.
-- The first fixed bug is shown before any gap closing: the bug, its fix, and the oracle runs before and after. The walk-through is offered in the same message, and the session goes on without waiting for an answer.
+- The first message comes before any install, code read, or probe, and it ends the first turn with one question. If the developer named an area, it asks whether there is anything to know about that area first. Otherwise, it asks whether there is something specific to try, and offers to suggest a few places to start. `@tanstack/oracles` is installed after the developer replies.
+- Right after the first fixed bug, the session writes one short line (what it fixed, and the oracle's count before and after) and goes on closing gaps. At its next stop, it shows the fix in full and offers the walk-through, as a statement.
 - Milestone times come from the clock (`date`), not from an estimate.
-- A probe of TypeScript code is an `.mts` file run with `npx tsx`. A probe that compiles type snippets sets `types: []`.
-- A test suite of the repository's own that fails before any change gets one line, and no time.
+- A TypeScript probe is an `.mts` file run with `npx tsx`. A probe that compiles type snippets sets `types: []` only when the compiler fails inside `@types/node`.
+- If the repository's own test suite fails before any change, the session reports it in one line and spends no time on it.

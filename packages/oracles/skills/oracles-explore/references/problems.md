@@ -103,9 +103,11 @@ CommonJS and fails ("Top-level await is currently not supported with the
 'cjs' output format"): name it `.mts`.
 
 **A probe compiles TypeScript snippets** (to check what the types accept),
-and the compiler fails on `@types/node` or cannot find it (`TS2688`). Set
-`types: []` in the probe's compiler options, so only what the snippet imports
-is loaded.
+and the compiler fails inside `@types/node` or cannot find it (`TS2688`).
+Set `types: []` in the probe's compiler options, so only what the snippet
+imports is loaded. Do not set it by default: a library whose types use Node
+globals such as `Buffer` without importing them then fails with `TS2591`,
+which is not a finding.
 
 **A probe needs `fast-check` or another package from the repository.** A
 probe in the scratch directory cannot import the repository's packages by
