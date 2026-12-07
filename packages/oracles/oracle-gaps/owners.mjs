@@ -470,51 +470,55 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
   // entry was the analysis's cost: 110 s on TanStack DB's `db` package (122
   // oracle files, 1,985 entries), 3.3 s with each resolved once, with every
   // owner the same (issue #173).
-  const references = new Map()
-  const referencesFrom = (fn) => {
-    if (!references.has(fn)) references.set(fn, referencesOf(fn.node))
-    return references.get(fn)
-  }
   // Owners by function, and a whole file's owners by its source.
   const owners = new Map()
   const add = (key, oracle) =>
     owners.set(key, new Set([...(owners.get(key) ?? []), oracle]))
-  for (const [oracle, entries] of oracles)
-    for (const entry of entries) {
-      const [source, entryFunction] = splitEntry(entry)
-      if (entryFunction === undefined) {
-        add(source, oracle)
-        continue
-      }
-      const seen = new Set()
-      // Owning a function owns its whole text, every function defined in it
-      // whether or not anything calls it (a gap there often marks dead
-      // code), and what its text refers to outside it (maintainer
-      // decision, 2026-11-08).
-      const walk = (fn) => {
-        if (seen.has(fn)) return
-        seen.add(fn)
-        add(fn, oracle)
-        progress()
-        // The functions in a function's text follow it in document order.
-        // Module data owns only its own sites, not the functions it holds.
-        const functions = ts.isVariableDeclaration(fn.node)
-          ? []
-          : functionsOf(posix(relative(pkg, fn.node.getSourceFile().fileName)))
-        for (
-          let at = functions.indexOf(fn) + 1;
-          at < functions.length && functions[at].start < fn.end;
-          at += 1
-        )
-          walk(functions[at])
-        for (const next of referencesFrom(fn)) walk(next)
-      }
-      for (const fn of functionsOf(source))
-        if (fn.name === entryFunction) walk(fn)
-      progress()
+  // The references live in this block only: the walk needs them, and the
+  // ownership that a memo keeps does not (review of #383).
+  {
+    const references = new Map()
+    const referencesFrom = (fn) => {
+      if (!references.has(fn)) references.set(fn, referencesOf(fn.node))
+      return references.get(fn)
     }
-  // The references serve the walk only; the ownership keeps its owners.
-  references.clear()
+    for (const [oracle, entries] of oracles)
+      for (const entry of entries) {
+        const [source, entryFunction] = splitEntry(entry)
+        if (entryFunction === undefined) {
+          add(source, oracle)
+          continue
+        }
+        const seen = new Set()
+        // Owning a function owns its whole text, every function defined in it
+        // whether or not anything calls it (a gap there often marks dead
+        // code), and what its text refers to outside it (maintainer
+        // decision, 2026-11-08).
+        const walk = (fn) => {
+          if (seen.has(fn)) return
+          seen.add(fn)
+          add(fn, oracle)
+          progress()
+          // The functions in a function's text follow it in document order.
+          // Module data owns only its own sites, not the functions it holds.
+          const functions = ts.isVariableDeclaration(fn.node)
+            ? []
+            : functionsOf(
+                posix(relative(pkg, fn.node.getSourceFile().fileName)),
+              )
+          for (
+            let at = functions.indexOf(fn) + 1;
+            at < functions.length && functions[at].start < fn.end;
+            at += 1
+          )
+            walk(functions[at])
+          for (const next of referencesFrom(fn)) walk(next)
+        }
+        for (const fn of functionsOf(source))
+          if (fn.name === entryFunction) walk(fn)
+        progress()
+      }
+  }
   return {
     ...queries(functionsOf, owners),
     /**

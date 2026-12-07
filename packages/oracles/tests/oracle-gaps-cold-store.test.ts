@@ -198,6 +198,53 @@ describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
     expect(cold.runId).toBe(stored.runId)
   })
 
+  // The analysis's ownership crosses its thread for the selected sources and
+  // the authored mutants' sources (analysis-thread.mjs, `asked`): an
+  // authored mutant on a source that is not selected is judged by the
+  // oracle that owns it, not reported unowned (review of #383).
+  test(`an authored mutant on a source that is not selected keeps its owner`, () => {
+    const pkg = fixturePackage()
+    writeFileSync(
+      join(pkg, `src`, `half.ts`),
+      `export function half(n: number): number {\n  return n / 2\n}\n`,
+    )
+    const oracleFile = join(pkg, `tests`, `double.oracle.test.ts`)
+    writeFileSync(
+      oracleFile,
+      readFileSync(oracleFile, `utf8`).replace(
+        `owns: ['src/double.ts#double']`,
+        `owns: ['src/double.ts#double', 'src/half.ts#half']`,
+      ),
+    )
+    const mutants = mkdtempSync(join(realPathOf(tmpdir()), `gap-cold-mutants-`))
+    scratch.push(mutants)
+    writeFileSync(
+      join(mutants, `half.json`),
+      JSON.stringify({
+        id: `third`,
+        source: `src/half.ts`,
+        find: `n / 2`,
+        replace: `n / 3`,
+        intent: `a wrong divisor`,
+        author: `the analysis-thread review`,
+      }),
+    )
+    const run = runCliSync(pkg, [`--no-store`, `--mutants`, mutants])
+    const report = JSON.parse(
+      readFileSync(join(run.out, `results.json`), `utf8`),
+    )
+    const authored = (report.mutants ?? report.results ?? []).filter(
+      (result: { authored?: boolean }) => result.authored,
+    )
+    // Judged under its function, by the oracle that owns it.
+    expect(
+      authored.map((result: { function?: string; outcome?: string }) => [
+        result.function,
+        result.outcome,
+      ]),
+    ).toEqual([[`half`, `survived`]])
+  })
+
   test(`--no-store with --daemon is refused in process, with a fix line`, async () => {
     const { parseArgs } = await import(`../oracle-gaps/args.mjs`)
     const { Refusal } = await import(`../oracle-gaps/ending.mjs`)

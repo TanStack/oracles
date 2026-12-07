@@ -71,8 +71,6 @@ function hostFor(ts) {
     const host = {
       ...base,
       kept,
-      // The current analysis's `progress` (analysisOf).
-      progress: () => {},
       getSourceFile(name, language, onError, fresh) {
         // Each file read for a program is the analysis moving on, so a
         // program over many files beats as it builds (issue #173).
@@ -137,6 +135,7 @@ function manifestsOf(pkg, file) {
  */
 function analysisOf(ts, pkg, roots, declarations, progress) {
   const host = hostFor(ts)
+  // The host serves this analysis: the files it reads are its progress.
   host.progress = progress
   // One package's analysis: a daemon serves one package, and a process that
   // analyzes many (the CLI's own oracle) must not keep a program for each.
@@ -163,7 +162,6 @@ function analysisOf(ts, pkg, roots, declarations, progress) {
     for (const name of host.kept.keys())
       if (inDependencies(name)) host.kept.delete(name)
   const program = ts.createProgram(roots, compilerOptions(ts), host)
-  progress()
   // A package file the program no longer holds (renamed, deleted) leaves
   // the host's memory.
   const held = new Set(program.getSourceFiles().map((file) => file.fileName))
@@ -268,7 +266,7 @@ export function analyze(
   sources,
   testFiles,
   progress = () => {},
-  { holdable = true } = {},
+  { holdable = false } = {},
 ) {
   if (holdable) holdAnalysis(progress)
   const relative = (file) => relativeWithin(pkg, file) ?? posix(file)

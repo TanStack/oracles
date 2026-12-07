@@ -18,6 +18,7 @@ import { afterEach, describe, expect, test } from 'vitest'
 import ts from 'typescript-for-tanstack-oracles'
 import { analyze } from '../oracle-gaps/analysis.mjs'
 import { analysisThread } from '../oracle-gaps/analysis-thread.mjs'
+import { ownership } from '../oracle-gaps/owners.mjs'
 import { Refusal } from '../oracle-gaps/ending.mjs'
 import { realPathOf } from '../oracle-gaps/paths.mjs'
 
@@ -71,9 +72,16 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       'tests/box.oracle.test.ts': oracle([`src/x.ts#Box.get`]),
       'tests/whole.oracle.test.ts': oracle([`src/y.ts`]),
       'tests/alone.oracle.test.ts': oracle([`src/z.ts#alone`]),
+      // A selected source with no owner, a function owned outside the
+      // snapshot's sources, and a whole file with no function.
+      'src/w.ts': `export function idle() {\n  return 6\n}\n`,
+      'src/q.ts': `export function far() {\n  return 7\n}\n`,
+      'src/types.ts': `export type T = number\n`,
+      'tests/far.oracle.test.ts': oracle([`src/q.ts#far`]),
+      'tests/types.oracle.test.ts': oracle([`src/types.ts`]),
       'tests/plain.test.ts': `export {}\n`,
     })
-    const sources = [`src/x.ts`, `src/y.ts`]
+    const sources = [`src/x.ts`, `src/y.ts`, `src/w.ts`]
     // An authored mutant's source that is not selected.
     const asked = [`src/z.ts`]
     const testFiles = [
@@ -81,6 +89,8 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       `tests/box.oracle.test.ts`,
       `tests/whole.oracle.test.ts`,
       `tests/alone.oracle.test.ts`,
+      `tests/far.oracle.test.ts`,
+      `tests/types.oracle.test.ts`,
       `tests/plain.test.ts`,
     ].map((file) => join(pkg, file))
     const own = analyze(ts, pkg, sources, testFiles)
@@ -121,6 +131,13 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     // has none.
     expect(answer(own.owned, `src/x.ts`, 0)).toEqual([`<module>`, []])
     expect(own.owned.ownsAny(`src/y.ts`)).toBe(true)
+    expect(own.owned.ownsAny(`src/w.ts`)).toBe(false)
+    expect(own.owned.ownsFunction(join(pkg, `tests/far.oracle.test.ts`))).toBe(
+      true,
+    )
+    expect(
+      own.owned.ownsFunction(join(pkg, `tests/types.oracle.test.ts`)),
+    ).toBe(false)
     // The authored mutants' source has an owner that the snapshot carries.
     const text = readFileSync(join(pkg, `src/z.ts`), `utf8`)
     expect(answer(crossed.owned, `src/z.ts`, text.indexOf(`return`))).toEqual([
@@ -182,13 +199,17 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       await waitFor(() => until(beats - atMark, Date.now() - markedAt))
       clearInterval(ticking)
       const during = beats - atMark
+      const ms = Date.now() - markedAt
       writeFileSync(pause.release, ``)
       await done
-      return { during, ticks }
+      return { during, ticks, ms }
     }
     // Moving: four beats arrive while it holds, and the test then releases it.
     const moving = await held(`daemon-analysis`, (beats) => beats >= 4)
     expect(moving.during).toBeGreaterThanOrEqual(4)
+    // At most one beat every 200 ms (BEAT_MS): the hold moves on every
+    // 50 ms, and each move is no beat of its own.
+    expect(moving.during).toBeLessThanOrEqual(Math.floor(moving.ms / 200) + 2)
     // Stuck: nothing for 2.5 s while it holds. A beat on a one-second timer
     // would come twice.
     const stuck = await held(`daemon-analysis-stuck`, (_, ms) => ms > 2500)
@@ -208,6 +229,86 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     )
     expect(done.mutants.length).toBeGreaterThan(0)
     expect(existsSync(pause.mark)).toBe(false)
+    // In process, as the CLI's own oracles call it, the analysis does not
+    // hold either.
+    withEnv(pause.env, () =>
+      analyze(ts, pkg, request(pkg).sources, request(pkg).testFiles),
+    )
+    expect(existsSync(pause.mark)).toBe(false)
+  })
+
+  // The pause point holds only at its own point, with a mark and a release
+  // to end it, and only once.
+  test(`the analysis holds only at its own point, with its files, and once`, async () => {
+    const pkg = ownedPackage()
+    const thread = analysisThread({ holdable: true })
+    threads.push(thread)
+    const other = pauseOf(`daemon-warm`)
+    await withEnv(other.env, () => thread.analyze(request(pkg), () => {}))
+    expect(existsSync(other.mark)).toBe(false)
+    const unreleased = pauseOf(`daemon-analysis-stuck`)
+    const { ORACLE_GAPS_TEST_PAUSE_RELEASE: _release, ...noRelease } =
+      unreleased.env
+    const fresh = analysisThread({ holdable: true })
+    threads.push(fresh)
+    await withEnv(noRelease, () => fresh.analyze(request(pkg), () => {}))
+    expect(existsSync(unreleased.mark)).toBe(false)
+    // Once: a second analysis after the hold, with the release gone again,
+    // does not hold.
+    const once = pauseOf(`daemon-analysis`)
+    const holding = analysisThread({ holdable: true })
+    threads.push(holding)
+    const first = withEnv(once.env, () =>
+      holding.analyze(request(pkg), () => {}),
+    )
+    await waitFor(() => existsSync(once.mark))
+    writeFileSync(once.release, ``)
+    await first
+    rmSync(once.release)
+    const second = await holding.analyze(request(pkg), () => {})
+    expect(second.mutants.length).toBeGreaterThan(0)
+  })
+
+  // The worker holds the process open only while an analysis runs, close
+  // ends a running analysis's worker, and a close that is not awaited does
+  // not fail the next analysis (review of #383). Each runs in a process of
+  // its own, which must end by itself.
+  test(`the thread holds the process open only while an analysis runs`, () => {
+    const pkg = ownedPackage()
+    const thread = pathToFileURL(
+      join(import.meta.dirname, `../oracle-gaps/analysis-thread.mjs`),
+    ).href
+    const pause = pauseOf(`daemon-analysis-stuck`)
+    const script = [
+      `import { analysisThread } from ${JSON.stringify(thread)}`,
+      `const request = ${JSON.stringify(request(pkg))}`,
+      `await analysisThread().close()`,
+      `const plain = analysisThread()`,
+      `console.log((await plain.analyze(request, () => {})).mutants.length > 0)`,
+      `const held = analysisThread({ holdable: true })`,
+      `Object.assign(process.env, ${JSON.stringify(pause.env)})`,
+      `const stuck = held.analyze(request, () => {}).then(() => 'resolved', (error) => error.message)`,
+      `for (let at = 0; at < 1000; at += 1) {`,
+      `  if ((await import('node:fs')).existsSync(${JSON.stringify(pause.mark)})) break`,
+      `  await new Promise((r) => setTimeout(r, 20))`,
+      `}`,
+      `for (const name of Object.keys(${JSON.stringify(pause.env)})) delete process.env[name]`,
+      `held.close()`,
+      `const again = await held.analyze(request, () => {})`,
+      `console.log(await stuck, again.mutants.length > 0)`,
+    ].join(`\n`)
+    const file = join(pkg, `lifecycle.mjs`)
+    writeFileSync(file, script)
+    const child = spawnSync(process.execPath, [file], {
+      encoding: `utf8`,
+      timeout: 20_000,
+    })
+    expect(child.error, child.stderr).toBeUndefined()
+    expect(child.status, child.stderr).toBe(0)
+    expect(child.stdout.trim().split(`\n`)).toEqual([
+      `true`,
+      `the analysis thread was closed true`,
+    ])
   })
 
   // The ownership of two oracle files whose trees share a callee is the
@@ -293,6 +394,99 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     expect(moves).toBeGreaterThanOrEqual(62)
   })
 
+  // The walk resolves each function's references once (owners.mjs,
+  // referencesFrom): two entries with the same tree ask the type checker no
+  // more than one does, and each walked function and each entry moves the
+  // analysis on once (review of #383).
+  test(`the walk asks the checker once per function, and moves on once per function and entry`, () => {
+    const files: Record<string, string> = {
+      'tests/a.oracle.test.ts': oracle([`src/f0.ts#f0`]),
+      'tests/b.oracle.test.ts': oracle([`src/f0.ts#f0`]),
+    }
+    for (let at = 0; at < 20; at += 1)
+      files[`src/f${at}.ts`] =
+        at < 19
+          ? `import { f${at + 1} } from './f${at + 1}'\nexport function f${at}() {\n  return f${at + 1}()\n}\n`
+          : `export function f${at}() {\n  return ${at}\n}\n`
+    const pkg = packageOf(files)
+    const walk = (oracles: Array<string>) => {
+      const program = ts.createProgram([join(pkg, `src/f0.ts`)], {
+        allowJs: true,
+        noEmit: true,
+      })
+      const checker = program.getTypeChecker()
+      let lookups = 0
+      const counted = new Proxy(checker, {
+        get(target, key) {
+          const value = Reflect.get(target, key)
+          if (key !== `getSymbolAtLocation`) return value
+          return (...args: Array<unknown>) => {
+            lookups += 1
+            return Reflect.apply(value, target, args)
+          }
+        },
+      })
+      const proxied = new Proxy(program, {
+        get(target, key) {
+          if (key === `getTypeChecker`) return () => counted
+          return Reflect.get(target, key)
+        },
+      })
+      let moves = 0
+      ownership(
+        ts,
+        proxied,
+        pkg,
+        new Map(oracles.map((file) => [join(pkg, file), [`src/f0.ts#f0`]])),
+        () => (moves += 1),
+      )
+      return { lookups, moves }
+    }
+    const one = walk([`tests/a.oracle.test.ts`])
+    const two = walk([`tests/a.oracle.test.ts`, `tests/b.oracle.test.ts`])
+    expect(one.lookups).toBeGreaterThan(0)
+    expect(two.lookups).toBe(one.lookups)
+    // Twenty functions and one entry; the second entry walks the same twenty.
+    expect(one.moves).toBe(21)
+    expect(two.moves).toBe(42)
+  })
+
+  // Each test file read and each source instrumented moves the analysis on
+  // once: a package's twin that differs by two plain test files, or by one
+  // more selected source, moves on that many more times. Each count is of a
+  // fresh package, since the analysis keeps the last package's ownership.
+  test(`each test file and each selected source moves the analysis on once`, () => {
+    const files: Record<string, string> = {
+      'tests/run.oracle.test.ts': oracle([`src/a.ts#a`]),
+      'tests/one.test.ts': `export {}\n`,
+      'tests/two.test.ts': `export {}\n`,
+      'src/a.ts': `import { b } from './b'\nexport function a() {\n  return b()\n}\n`,
+      'src/b.ts': `export function b() {\n  return 1\n}\n`,
+    }
+    const movesOf = (sources: Array<string>, tests: Array<string>) => {
+      const pkg = packageOf(files)
+      let moves = 0
+      analyze(
+        ts,
+        pkg,
+        sources,
+        tests.map((file) => join(pkg, file)),
+        () => (moves += 1),
+      )
+      return moves
+    }
+    const base = movesOf([`src/a.ts`], [`tests/run.oracle.test.ts`])
+    expect(
+      movesOf(
+        [`src/a.ts`],
+        [`tests/run.oracle.test.ts`, `tests/one.test.ts`, `tests/two.test.ts`],
+      ),
+    ).toBe(base + 2)
+    expect(
+      movesOf([`src/a.ts`, `src/b.ts`], [`tests/run.oracle.test.ts`]),
+    ).toBe(base + 1)
+  })
+
   test(`close fails an analysis still running, and the next analysis starts a fresh thread`, async () => {
     const pkg = ownedPackage()
     const thread = analysisThread({ holdable: true })
@@ -359,6 +553,31 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     expect(aborted.status === 0).toBe(false)
     if (process.platform !== `win32`) expect(aborted.signal).toBe(`SIGABRT`)
     expect(aborted.stderr).toMatch(/heap out of memory/i)
+  })
+
+  test(`an error keeps its name and the worker's stack across the thread`, async () => {
+    const pkg = ownedPackage()
+    const broken = {
+      ...request(pkg),
+      sources: undefined as unknown as Array<string>,
+    }
+    const own = (() => {
+      try {
+        analyze(ts, pkg, broken.sources, broken.testFiles)
+      } catch (error) {
+        return error as Error
+      }
+      return undefined
+    })()
+    expect(own?.name).toBe(`TypeError`)
+    const thread = analysisThread()
+    threads.push(thread)
+    const crossed = (await thread
+      .analyze(broken, () => {})
+      .catch((error: unknown) => error)) as Error
+    expect([crossed.name, crossed.message]).toEqual([own?.name, own?.message])
+    // The stack is the worker's: it names the analysis's frame.
+    expect(crossed.stack).toMatch(/analysis\.mjs/)
   })
 
   test(`an error crosses the thread with its class, name and code`, async () => {

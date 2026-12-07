@@ -76,9 +76,9 @@ if (workerData?.role === role) {
         error: {
           ...plainFields(error),
           refusal: error instanceof Refusal,
-          name: error?.name,
-          message: String(error?.message ?? error),
-          stack: error?.stack,
+          name: error.name,
+          message: String(error.message ?? error),
+          stack: error.stack,
         },
       })
     }
@@ -130,17 +130,25 @@ export function analysisThread({
     })
     started.on(`message`, ({ id, progress, result, error }) => {
       const waiter = pending.get(id)
+      // A message for an analysis that close failed, from a worker that is
+      // ending, has no waiter.
       if (!waiter) return
-      if (progress) return waiter.beat()
+      if (progress) {
+        waiter.beat()
+        return
+      }
       pending.delete(id)
       if (pending.size === 0) started.unref()
-      if (error === undefined) return waiter.resolve(result)
+      if (error === undefined) {
+        waiter.resolve(result)
+        return
+      }
       const { refusal, name, message, stack, ...fields } = error
       const failure = Object.assign(
         refusal ? new Refusal(message, fields.fix) : new Error(message),
         fields,
       )
-      if (name !== undefined && name !== failure.name) failure.name = name
+      if (name !== undefined) failure.name = name
       if (stack) failure.stack = stack
       waiter.reject(failure)
     })
