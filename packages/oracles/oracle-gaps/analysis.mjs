@@ -6,7 +6,13 @@
 // oracle checks it in-process.
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import {
+  existsSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { packagePath } from './args.mjs'
 import { isWithin, posix, relativeWithin } from './paths.mjs'
@@ -62,10 +68,15 @@ function hostFor(ts) {
   if (!hosts.has(ts)) {
     const base = ts.createCompilerHost(compilerOptions(ts))
     const kept = new Map()
-    hosts.set(ts, {
+    const host = {
       ...base,
       kept,
+      // The current analysis's `progress` (analysisOf).
+      progress: () => {},
       getSourceFile(name, language, onError, fresh) {
+        // Each file read for a program is the analysis moving on, so a
+        // program over many files beats as it builds (issue #173).
+        host.progress()
         // A file is parsed again only when its text changed, a dependency's
         // declaration file too: an edit under node_modules with no lockfile
         // change is an input as any other (review of #314, F7).
@@ -80,7 +91,8 @@ function hostFor(ts) {
         kept.set(name, { text: file?.text ?? text, file, hash: undefined })
         return file
       },
-    })
+    }
+    hosts.set(ts, host)
   }
   return hosts.get(ts)
 }
@@ -125,6 +137,7 @@ function manifestsOf(pkg, file) {
  */
 function analysisOf(ts, pkg, roots, declarations, progress) {
   const host = hostFor(ts)
+  host.progress = progress
   // One package's analysis: a daemon serves one package, and a process that
   // analyzes many (the CLI's own oracle) must not keep a program for each.
   const last = analyses.get(ts)?.pkg === pkg ? analyses.get(ts) : undefined
@@ -200,6 +213,41 @@ function analysisOf(ts, pkg, roots, declarations, progress) {
 }
 
 /**
+ * Test-only (README "Test hooks"): the analysis's pause point. With
+ * ORACLE_GAPS_TEST_PAUSE_AT=daemon-analysis, the first analysis after the
+ * arm file (ORACLE_GAPS_TEST_PAUSE_ARM) exists writes its process id to the
+ * mark (ORACLE_GAPS_TEST_PAUSE_MARK), whole, and holds its thread,
+ * synchronously, as a large package's type checking does (issue #173),
+ * until the release file (ORACLE_GAPS_TEST_PAUSE_RELEASE) exists: released
+ * by the test, never by time. While it holds it moves on, as a long healthy
+ * analysis does (`progress`); at `daemon-analysis-stuck` it does not, as an
+ * analysis stuck in one step would. The mark keeps it from holding again.
+ */
+function holdAnalysis(progress) {
+  const {
+    ORACLE_GAPS_TEST_PAUSE_AT: at,
+    ORACLE_GAPS_TEST_PAUSE_MARK: mark,
+    ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
+    ORACLE_GAPS_TEST_PAUSE_ARM: arm,
+  } = process.env
+  if (
+    (at !== `daemon-analysis` && at !== `daemon-analysis-stuck`) ||
+    mark === undefined ||
+    release === undefined ||
+    (arm !== undefined && !existsSync(arm)) ||
+    existsSync(mark)
+  )
+    return
+  writeFileSync(`${mark}.tmp`, `${process.pid}`)
+  renameSync(`${mark}.tmp`, mark)
+  const wait = new Int32Array(new SharedArrayBuffer(4))
+  while (!existsSync(release)) {
+    Atomics.wait(wait, 0, 0, 50)
+    if (at === `daemon-analysis`) progress()
+  }
+}
+
+/**
  * The instrumented sources, the mutants (each with its function), the
  * oracle files' declarations, and the ownership. `testFiles` are the
  * absolute paths of every test file the package's config includes. A
@@ -207,25 +255,12 @@ function analysisOf(ts, pkg, roots, declarations, progress) {
  * that names a missing file or function throws, because it would hide gaps.
  * A run with no oracle file, or in which no function of a selected source
  * has an owner through the call trees, throws too. `progress` is called each
- * time the analysis moves on: a test file read, a source instrumented, the
- * program built, an `owns` entry walked (analysis-thread.mjs beats on it).
+ * time the analysis moves on: a test file read, a source instrumented, a
+ * file parsed for the program, a function walked for its owners
+ * (analysis-thread.mjs beats on it).
  */
 export function analyze(ts, pkg, sources, testFiles, progress = () => {}) {
-  // Test-only (ORACLE_GAPS_TEST_ANALYSIS_MS, README "Test hooks"): the
-  // analysis first holds its thread for that long, synchronously, as a large
-  // package's type checking does (issue #173): in steps of 100 ms that each
-  // tell `progress`, or, with `:stuck` after the time, in one step that
-  // tells nothing, as an analysis stuck in one step would.
-  const [heldText, stuck] = (
-    process.env.ORACLE_GAPS_TEST_ANALYSIS_MS ?? ``
-  ).split(`:`)
-  const hold = (ms) =>
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-  for (let left = Number(heldText || 0); left > 0; left -= 100) {
-    hold(stuck === `stuck` ? left : Math.min(100, left))
-    if (stuck === `stuck`) break
-    progress()
-  }
+  holdAnalysis(progress)
   const relative = (file) => relativeWithin(pkg, file) ?? posix(file)
   // An oracle file is a test file that calls `oracleProperty`, or passes a
   // literal `owns` list to any call, such as a wrapper's (owners.mjs).

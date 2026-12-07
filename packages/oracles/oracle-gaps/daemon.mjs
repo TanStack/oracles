@@ -156,18 +156,33 @@ function send(pkg, message, bounded = false) {
     // point. Once it is reached, the request writes the path and keeps
     // waiting, so a test acts on the CLI's wait rather than on the clock.
     const mark = process.env.ORACLE_GAPS_TEST_WAIT_MARK
+    // Test-only (ORACLE_GAPS_TEST_BOUND_MARK, a path): a check's request that
+    // still waits after twice its bound writes the path, so a test can see
+    // that the CLI waited past its bound on a daemon that worked, before it
+    // releases the daemon's hold (the e2e oracle's slow analysis).
+    const boundMark = bounded
+      ? process.env.ORACLE_GAPS_TEST_BOUND_MARK
+      : undefined
+    const boundTimer =
+      boundMark === undefined
+        ? undefined
+        : setTimeout(() => writeMark(boundMark, ``), 2 * WAIT_MS)
     const done = (value) => {
+      clearTimeout(boundTimer)
       socket.destroy()
       settle(value)
     }
-    const fail = reject
+    const fail = (error) => {
+      clearTimeout(boundTimer)
+      reject(error)
+    }
     // The request carries this CLI's environment, so it goes only to a socket
     // this user made (CR-6). On a shared host another user can listen on the
     // path first, in the shared temporary directory, so an endpoint that is
     // not ours is refused, and no byte of the request is written to it.
     const endpoint = socketOf(pkg)
     if (!endpointIsOurs(endpoint)) {
-      reject(
+      fail(
         new Error(
           `the daemon's socket ${endpoint} is not a socket this user owns, so the check does not send its environment to it; remove that path and check again`,
         ),

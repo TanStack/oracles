@@ -303,8 +303,8 @@ export function functionsIn(ts, file) {
 /**
  * Owners by source and function. `oracles` maps each oracle file to its
  * `owns` entries; `program` is a TypeScript program over the package's
- * sources and `pkg` the package's directory. `progress` is called after each
- * entry is walked.
+ * sources and `pkg` the package's directory. `progress` is called for each
+ * function walked and after each entry.
  */
 export function ownership(ts, program, pkg, oracles, progress = () => {}) {
   const checker = program.getTypeChecker()
@@ -495,6 +495,7 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
         if (seen.has(fn)) return
         seen.add(fn)
         add(fn, oracle)
+        progress()
         // The functions in a function's text follow it in document order.
         // Module data owns only its own sites, not the functions it holds.
         const functions = ts.isVariableDeclaration(fn.node)

@@ -1560,10 +1560,11 @@ const drawn = fc.record({
   // twice per check instead. Drawn last (randomness wins, 2026-11-16), so every
   // earlier field keeps its draws; one history in four draws it true.
   coldRepeat: fc.constantFrom(false, false, false, true),
-  // Whether every check's analysis first holds its thread for 6 s
-  // (ORACLE_GAPS_TEST_ANALYSIS_MS), as a large package's type checking does
-  // (issue #173): under `shortWait`, the witness that a slow analysis keeps
-  // the daemon's beats. It switches a test-only knob, so only the
+  // Whether a later check's analysis holds its thread at the test-only pause
+  // point `daemon-analysis` until its CLI has waited twice its bound, as a
+  // large package's type checking does (issue #173): under `shortWait`, the
+  // witness that a slow analysis keeps the daemon's beats. It switches a
+  // test-only hook, so only the
   // constructed history "a check through the daemon whose analysis outlasts
   // the bound" sets it. A constant, appended after every drawn field.
   slowAnalysis: fc.constant(false),

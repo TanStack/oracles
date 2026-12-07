@@ -2,7 +2,9 @@
 // analysis-thread.mjs, issue #173). Its ownership crosses the thread as a
 // snapshot, which must answer every query the check asks as the analysis's
 // own ownership does; a refusal must cross as a refusal, with its fix.
+import { spawnSync } from 'node:child_process'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,6 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, test } from 'vitest'
 import ts from 'typescript-for-tanstack-oracles'
 import { analyze } from '../oracle-gaps/analysis.mjs'
@@ -140,46 +143,79 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     expect((refused as Refusal & { fix: string }).fix).toMatch(/Declare owns:/)
   })
 
-  // The beat says the analysis moves on (analysis-thread.mjs): a slow
-  // analysis that moves on beats, and one stuck in one step does not, so its
-  // CLI's bound ends the wait as it did when the analysis held the session's
-  // thread (#173, review of the worker).
+  // The beat says the analysis moves on (analysis-thread.mjs): an analysis
+  // held at the test-only pause point that moves on beats, and one stuck in
+  // one step does not, so its CLI's bound ends the wait as it did when the
+  // analysis held the session's thread (#173, review of the worker). Beats
+  // are counted from the hold's mark, so the worker's start is no part of
+  // the count.
   test(`an analysis that moves on beats, and one stuck in one step does not`, async () => {
     const pkg = ownedPackage()
-    const timesOf = async (held: string) => {
-      const beats: Array<number> = []
-      const started = Date.now()
+    const held = async (point: string, until: (beats: number) => boolean) => {
+      const pause = pauseOf(point)
       const thread = analysisThread()
       threads.push(thread)
-      const done = withHold(held, () =>
-        thread.analyze(request(pkg), () => beats.push(Date.now() - started)),
+      let beats = 0
+      const done = withEnv(pause.env, () =>
+        thread.analyze(request(pkg), () => (beats += 1)),
       )
+      await waitFor(() => existsSync(pause.mark))
+      const atMark = beats
+      await waitFor(() => until(beats - atMark))
+      const during = beats - atMark
+      writeFileSync(pause.release, ``)
       await done
-      return beats
+      return during
     }
-    const moving = await timesOf(`1500`)
-    expect(moving.filter((at) => at < 1500).length).toBeGreaterThanOrEqual(4)
-    // Stuck for 2.5 s: nothing until the hold ends. A beat on a timer would
-    // come within the first second.
-    const stuck = await timesOf(`2500:stuck`)
-    expect(stuck.length).toBeGreaterThan(0)
-    expect(Math.min(...stuck)).toBeGreaterThanOrEqual(2400)
+    // Moving: four beats arrive while it holds, and the test then releases it.
+    expect(await held(`daemon-analysis`, (beats) => beats >= 4)).toBe(4)
+    // Stuck: nothing for 2.5 s while it holds. A beat on a one-second timer
+    // would come twice.
+    const started = Date.now()
+    expect(
+      await held(`daemon-analysis-stuck`, () => Date.now() - started > 2500),
+    ).toBe(0)
+  })
+
+  // The program's build is no silent step: each file it reads is the
+  // analysis moving on (CodeRabbit on #383), so a program over many files
+  // beats while it builds.
+  test(`each file the program reads, and each function walked, moves the analysis on`, () => {
+    const files: Record<string, string> = {
+      'tests/run.oracle.test.ts': oracle([`src/f0.ts#f0`]),
+    }
+    for (let at = 0; at < 20; at += 1)
+      files[`src/f${at}.ts`] =
+        at < 19
+          ? `import { f${at + 1} } from './f${at + 1}'\nexport function f${at}() {\n  return f${at + 1}()\n}\n`
+          : `export function f${at}() {\n  return ${at}\n}\n`
+    const pkg = packageOf(files)
+    let moves = 0
+    analyze(
+      ts,
+      pkg,
+      [`src/f0.ts`],
+      [join(pkg, `tests/run.oracle.test.ts`)],
+      () => (moves += 1),
+    )
+    // One test file, one source, twenty program files, twenty functions
+    // walked, one entry: at least 62 moves.
+    expect(moves).toBeGreaterThanOrEqual(62)
   })
 
   test(`close fails an analysis still running, and the next analysis starts a fresh thread`, async () => {
     const pkg = ownedPackage()
     const thread = analysisThread()
     threads.push(thread)
-    const started = Date.now()
-    const running = withHold(`10000:stuck`, () =>
+    const pause = pauseOf(`daemon-analysis-stuck`)
+    const running = withEnv(pause.env, () =>
       thread.analyze(request(pkg), () => {}),
     ).catch((error: unknown) => error)
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await waitFor(() => existsSync(pause.mark))
     await thread.close()
     const ended = (await running) as Error
     expect(ended).toBeInstanceOf(Error)
     expect(ended.message).toMatch(/closed/)
-    expect(Date.now() - started).toBeLessThan(5000)
     const again = await thread.analyze(request(pkg), () => {})
     expect(again.mutants.length).toBeGreaterThan(0)
   })
@@ -187,21 +223,35 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
   // A worker that runs out of memory ends the process as V8 ends one, so the
   // supervisor gives the documented remedy (README: "after an out-of-memory
   // crash the line says to give Node more memory"); the test takes the end.
-  test(`a thread that runs out of memory takes the out-of-memory end`, async () => {
+  // It runs in a process of its own with no heap flag: a
+  // --max-old-space-size in NODE_OPTIONS or on the command line sets every
+  // worker's heap, past the thread's limit (CodeRabbit on #383).
+  test(`a thread that runs out of memory takes the out-of-memory end`, () => {
     const pkg = ownedPackage()
-    const ends: Array<{ code?: string }> = []
-    const thread = analysisThread({
-      heapMb: 8,
-      outOfMemory: (error: { code?: string }) => ends.push(error),
+    const thread = pathToFileURL(
+      join(import.meta.dirname, `../oracle-gaps/analysis-thread.mjs`),
+    ).href
+    const script = [
+      `import { analysisThread } from ${JSON.stringify(thread)}`,
+      `const ends = []`,
+      `const thread = analysisThread({ heapMb: 8, outOfMemory: (error) => ends.push(error.code) })`,
+      `const failed = await thread.analyze(${JSON.stringify(request(pkg))}, () => {}).then(() => false, () => true)`,
+      `console.log(JSON.stringify({ failed, ends }))`,
+    ].join(`\n`)
+    // A file, not --eval: a worker takes its parent's flags, and Node
+    // refuses --input-type in a worker that runs a file.
+    const file = join(pkg, `oom.mjs`)
+    writeFileSync(file, script)
+    const { NODE_OPTIONS: _flags, ...env } = process.env
+    const child = spawnSync(process.execPath, [file], {
+      env,
+      encoding: `utf8`,
     })
-    threads.push(thread)
-    const failed = await thread
-      .analyze(request(pkg), () => {})
-      .catch((error: unknown) => error)
-    expect(failed).toBeInstanceOf(Error)
-    expect(ends.map((error) => error.code)).toEqual([
-      `ERR_WORKER_OUT_OF_MEMORY`,
-    ])
+    expect(child.status, child.stderr).toBe(0)
+    expect(JSON.parse(child.stdout.trim())).toEqual({
+      failed: true,
+      ends: [`ERR_WORKER_OUT_OF_MEMORY`],
+    })
   })
 
   test(`an error crosses the thread with its class, name and code`, async () => {
@@ -245,17 +295,45 @@ const request = (pkg: string) => ({
   testFiles: [join(pkg, `tests/run.oracle.test.ts`)],
 })
 
+/** The test-only pause point's environment, and its mark and release files. */
+function pauseOf(point: string) {
+  const marks = mkdtempSync(join(tmpdir(), `gap-analysis-pause-`))
+  dirs.push(marks)
+  const mark = join(marks, `pid`)
+  const release = join(marks, `release`)
+  return {
+    mark,
+    release,
+    env: {
+      ORACLE_GAPS_TEST_PAUSE_AT: point,
+      ORACLE_GAPS_TEST_PAUSE_MARK: mark,
+      ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
+    },
+  }
+}
+
 /**
- * Runs `start` with the analysis's test-only hold set: a thread's worker
- * copies the environment when it starts, which `analyze` does at once.
+ * Runs `start` with `env` set: a thread's worker copies the environment when
+ * it starts, which `analyze` does at once.
  */
-function withHold<T>(held: string, start: () => T): T {
-  const before = process.env.ORACLE_GAPS_TEST_ANALYSIS_MS
-  process.env.ORACLE_GAPS_TEST_ANALYSIS_MS = held
+function withEnv<T>(env: Record<string, string>, start: () => T): T {
+  const before = Object.fromEntries(
+    Object.keys(env).map((name) => [name, process.env[name]]),
+  )
+  Object.assign(process.env, env)
   try {
     return start()
   } finally {
-    if (before === undefined) delete process.env.ORACLE_GAPS_TEST_ANALYSIS_MS
-    else process.env.ORACLE_GAPS_TEST_ANALYSIS_MS = before
+    for (const [name, value] of Object.entries(before))
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+  }
+}
+
+/** Waits for `done`, by a count of 20 ms turns, for at most 20 s. */
+async function waitFor(done: () => boolean) {
+  for (let turns = 0; !done(); turns += 1) {
+    if (turns > 1000) throw new Error(`the condition did not hold within 20 s`)
+    await new Promise((resolve) => setTimeout(resolve, 20))
   }
 }

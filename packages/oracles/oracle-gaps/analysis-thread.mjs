@@ -10,9 +10,10 @@
 // session's checks, as the session's thread did.
 //
 // The check beats each time the analysis tells it that it moved on (a test
-// file read, a source instrumented, the program built, an `owns` entry
-// walked), at most every BEAT_MS, as it beats each time it polls a running
-// copy: a beat says that the work goes on, not only that the thread is free.
+// file read, a source instrumented, a file parsed for the program, a
+// function walked for its owners), at most every BEAT_MS, as it beats each
+// time it polls a running copy: a beat says that the work goes on, not only
+// that the thread is free.
 // An analysis stuck in one step sends nothing, and its CLI's bound ends the
 // wait as it did on the session's thread.
 //

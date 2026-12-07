@@ -3575,8 +3575,13 @@ export default async (env) => {
   }
 
   async function close() {
-    await closeContexts()
-    await analysis.close()
+    // The analysis thread ends even when a context's close fails (its 60 s
+    // backstop), so no worker and no pending analysis outlive the session.
+    try {
+      await closeContexts()
+    } finally {
+      await analysis.close()
+    }
     process.off(`exit`, removeHome)
     removeHome()
     try {
