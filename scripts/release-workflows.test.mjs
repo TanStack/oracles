@@ -20,6 +20,7 @@ const workflow = (name) =>
   parse(readFileSync(join(root, '.github/workflows', name), 'utf8'))
 const release = workflow('release.yml')
 const version = workflow('version.yml')
+const pr = workflow('pr.yml')
 
 // GitHub schedules workflow concurrency before job conditions. Only the
 // eligible publication job may join the shared queue, which retains up to
@@ -68,6 +69,40 @@ test('only guarded publication jobs enter the release queue', () => {
     change(other)
     assert.equal(allowed(other), false)
   }
+})
+
+// release.yml calls pr.yml when a version PR is merged, and its release job
+// needs that call to pass. A pkg.pr.new preview there is not needed, and its
+// failure blocked a release (actions run 47853743739).
+test('a merged version PR gets no preview, other passing runs do', () => {
+  const condition = pr.jobs.preview.if.replaceAll('needs.*.result', 'results')
+  const runs = new Function(
+    'github',
+    'results',
+    'always',
+    'contains',
+    `return (${condition})`,
+  )
+  const evaluate = (github, results = ['success', 'skipped']) =>
+    runs(
+      github,
+      results,
+      () => true,
+      (list, item) => list.includes(item),
+    )
+  assert.equal(
+    evaluate({ event_name: 'pull_request', event: { action: 'closed' } }),
+    false,
+  )
+  assert.equal(
+    evaluate({ event_name: 'pull_request', event: { action: 'synchronize' } }),
+    true,
+  )
+  assert.equal(evaluate({ event_name: 'push', event: {} }), true)
+  assert.equal(
+    evaluate({ event_name: 'push', event: {} }, ['success', 'failure']),
+    false,
+  )
 })
 
 test('version PR maintenance precedes validation without suppressing checks after failure', () => {
