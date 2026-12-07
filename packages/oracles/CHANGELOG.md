@@ -1,5 +1,27 @@
 # @tanstack/oracles
 
+## 0.0.2
+
+### Patch Changes
+
+- The documentation now describes the `oracle-gaps` time limits as they work; the behaviour does not change. The 0.0.1 notes said that a copy's backstop is `--hang-limit` plus 3 s per second of its file's time. It is `--hang-limit` (60 s by default) plus 300 times the file's unmutated time. The call budget counts calls, not the time between them, so in a file whose unmutated tests make fewer than about 333 calls, a copy inside its call budget can still pass the backstop; it is a gap, never a kill. The notes also said that a spin the clock can reach is a `timeout` named `(cause: spin)`. Such a spin, like a spin or no-progress cut whose cut test is flaky, makes the mutant `indeterminate`, a gap; only the backstop makes a `timeout`. A verdict that a copy recorded before any cut, on a reproducible route, still kills the mutant. After a backstop cut, no later copy of an operator mutant runs; an authored mutant runs the copy of every owner, and a kill in any owner decides it. ([#338](https://github.com/TanStack/oracles/pull/338))
+
+- The `oracle-gaps` CLI's cold runs (without `--daemon`) now use the same on-disk evidence store as the daemon, so a repeated run reuses every unit whose inputs are unchanged instead of computing all of them again. `--no-store` runs a check that computes every unit and keeps none. A cold run shares the store with a running daemon, waits up to 5 s for it, and resets a corrupt store only when no daemon holds the package's lock. A store error never fails a check: the run finishes without reuse and prints one note. Reuse needs `node:sqlite` (Node 22.13 or 23.4 and later); on earlier Nodes a cold run runs as before, silently. ([#364](https://github.com/TanStack/oracles/pull/364))
+
+- A check through `--daemon` now treats each tracked read as an input of the runs that made it, so after any change to a tracked input it reports what a cold run reports. Reads that stay untracked are listed below. Before, the daemon reused a run that read the old input. The new inputs are a file that a test reads through `fs` outside the package or under `node_modules`, or through `createReadStream`; a directory that a test lists (`readdir`, `opendir`, and their sync and `fs/promises` forms), by its entries; an environment variable that a test reads (or the set of variable names, when a test lists them); and a file or variable that Vitest, Vite, or the config reads in the CLI's process, while it loads or in a hook of any plugin, Vite's own included, such as the `tsconfig.json` that Vite's esbuild plugin reads or a sidecar file that a plugin writes into the code it transforms. ([#133](https://github.com/TanStack/oracles/pull/133))
+
+  The daemon now runs each check in the environment of the CLI that asked for it. A check from another environment, or after a file that Vitest, the config, or a plugin read or wrote has changed, starts a new daemon. Because Vitest and Vite read every environment variable while they start, any change to the environment runs every unit again, as a cold run does.
+
+  Each check now hashes every file input from its content, so an edit that keeps a file's size and modification time, as `cp -p`, `rsync -t`, or `touch -r` leave it, is no longer missed. A test that stats a file by its size or times has that metadata as an input too, while a directory's stat is an input by its kind alone.
+
+  A file that a test, or a Node process or worker thread it started at any depth, wrote before the test read it is the test's own output and no input, so a test whose child writes a temporary file is reused on an unchanged check.
+
+  Not every read is tracked yet. These stay untracked, and the README lists them: a read through a file descriptor, a link's target, the other stat calls, `glob`, `copyFile` and `cp`; a directory's own metadata; a child process started with an environment that drops `NODE_OPTIONS`, and a writer that is not Node. Run the check cold after an edit to one of them. Vitest's own discovery listings are left out on purpose.
+
+  The CLI sends its environment to its daemon's socket only when this user owns that socket, so another user's listener in the shared temporary directory cannot receive it.
+
+- Remove outline-draft callouts from the public documentation pages. ([#348](https://github.com/TanStack/oracles/pull/348))
+
 ## 0.0.1
 
 ### Patch Changes
