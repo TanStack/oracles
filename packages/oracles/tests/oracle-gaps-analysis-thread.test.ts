@@ -42,7 +42,9 @@ function packageOf(files: Record<string, string>) {
 const oracle = (owns: Array<string>) =>
   `import { oracleProperty } from '@tanstack/oracles'\noracleProperty('o', { owns: ${JSON.stringify(owns)} })\n`
 
-describe(`gap report analysis thread`, () => {
+// Each test starts a worker that loads TypeScript, and the beat test holds
+// the analysis for 4 s in all, past Vitest's 5 s default on a CI runner.
+describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
   test(`the thread's ownership answers every position, source and oracle file as the analysis's own does`, async () => {
     const pkg = packageOf({
       'src/x.ts': [
