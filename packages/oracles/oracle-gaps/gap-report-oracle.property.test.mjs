@@ -3999,6 +3999,10 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // The warm check's request may have waited twice its bound too, and its
     // mark is no crossing of the held check's (CodeRabbit on #383).
     rmSync(boundMark, { force: true })
+    // A hold before the arm is the warm check's, not the held check's: the
+    // daemon beats every waiting request, so the held check's CLI could wait
+    // past its bound on another check's hold (the mutation pass of #383).
+    const heldBeforeArm = existsSync(pauseMark)
     writeFileSync(armMark, ``)
     let ended = false
     const running = runClisAtOnce(dir, files, [
@@ -4017,7 +4021,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const crossed = existsSync(boundMark)
     writeFileSync(release, ``)
     const [run] = await running
-    run.analysisHeldBy = heldBy
+    run.analysisHeldBy = heldBeforeArm ? undefined : heldBy
     run.boundCrossed = crossed
     run.daemonPid = daemonsOf(dir)[0]
     return run
