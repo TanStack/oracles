@@ -3996,6 +3996,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         cold: false,
       }),
     )
+    // The warm check's request may have waited twice its bound too, and its
+    // mark is no crossing of the held check's (CodeRabbit on #383).
+    rmSync(boundMark, { force: true })
     writeFileSync(armMark, ``)
     let ended = false
     const running = runClisAtOnce(dir, files, [

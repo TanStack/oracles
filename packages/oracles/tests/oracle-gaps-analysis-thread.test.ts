@@ -151,7 +151,11 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
   // the count.
   test(`an analysis that moves on beats, and one stuck in one step does not`, async () => {
     const pkg = ownedPackage()
-    const held = async (point: string, until: (beats: number) => boolean) => {
+    // Holds at `point` until `until(beats, ms)`, both counted from the mark.
+    const held = async (
+      point: string,
+      until: (beats: number, ms: number) => boolean,
+    ) => {
       const pause = pauseOf(point)
       const thread = analysisThread()
       threads.push(thread)
@@ -161,20 +165,20 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       )
       await waitFor(() => existsSync(pause.mark))
       const atMark = beats
-      await waitFor(() => until(beats - atMark))
+      const markedAt = Date.now()
+      await waitFor(() => until(beats - atMark, Date.now() - markedAt))
       const during = beats - atMark
       writeFileSync(pause.release, ``)
       await done
       return during
     }
     // Moving: four beats arrive while it holds, and the test then releases it.
-    expect(await held(`daemon-analysis`, (beats) => beats >= 4)).toBe(4)
+    expect(
+      await held(`daemon-analysis`, (beats) => beats >= 4),
+    ).toBeGreaterThanOrEqual(4)
     // Stuck: nothing for 2.5 s while it holds. A beat on a one-second timer
     // would come twice.
-    const started = Date.now()
-    expect(
-      await held(`daemon-analysis-stuck`, () => Date.now() - started > 2500),
-    ).toBe(0)
+    expect(await held(`daemon-analysis-stuck`, (_, ms) => ms > 2500)).toBe(0)
   })
 
   // The program's build is no silent step: each file it reads is the
