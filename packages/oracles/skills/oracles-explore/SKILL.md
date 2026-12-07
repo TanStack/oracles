@@ -7,8 +7,9 @@ description: 'Explore an area of a codebase with @tanstack/oracles, or the whole
 
 ## Install the latest release
 
-Before exploring, install `@tanstack/oracles@latest` from npm as a dev
-dependency, using the repository’s package manager. For example, with pnpm:
+After the developer replies to your first message (step 1), install
+`@tanstack/oracles@latest` from npm as a dev dependency, using the
+repository’s package manager. For example, with pnpm:
 
 ```sh
 pnpm add -D @tanstack/oracles@latest
@@ -49,8 +50,12 @@ Work toward these milestones, in order:
    they settle some design questions
 
 Two things are tied to these milestones. (first session) Right after the
-first bug is fixed, offer the walk-through (step 5). When the gaps under
-the approved laws are closed, or the developer wants to stop, present
+first bug is fixed, before you go on closing gaps, write one short line:
+what you fixed, and the oracle's count before and after ("Fixed: `format`
+threw on a number parameter. The oracle: 6 of 450 tests failed before, all
+450 pass after. Going on with the gaps."). Then go on. At your next stop,
+show the fix in full (step 5), with the walk-through offer. When the gaps
+under the approved laws are closed, or the developer wants to stop, present
 (step 6): what it found first, the review suggestion, and the choice of
 shipping or keeping going, with the other spots.
 
@@ -58,6 +63,8 @@ A milestone is reached only when it is true: findings proved by probes,
 not quick checks; laws the developer approved, not ones you proposed. Each
 time you reach one, say so in a line, with the time since the session
 started ("Milestone 3 of 4: the oracle runs on your code. 14 minutes in.").
+Take the time from the clock, not from memory: run `date` before your first
+message, and again at each milestone.
 When you start something long, such as a gap check, say about how long it
 will take, and that they can step away: you will keep working, and when
 they come back, your latest message says where things stand.
@@ -145,6 +152,9 @@ credibility. So every finding needs a probe that the developer can run again.
 
 Stop and wait only when the developer must decide:
 
+- (first session) after your first message: whether there is something
+  specific to try, or, if they named an area, anything to know about it
+  first
 - which of the spots you present to dig into
 - whether a finding is a bug, or intended
 - a design question
@@ -178,26 +188,27 @@ needs cleaning up. If you delete or replace any file, name it, and say why.
 ## A feedback log, while this is a preview
 
 `@tanstack/oracles` is in preview, and its maintainers want to know where
-this session was rough. With your first decision question, ask in one line
-whether you may keep a short log of rough spots in `oracles-feedback.md`,
-at the root of the repository, uncommitted, for them to send to the
-maintainers. If they say no, keep none. If they agree, append a short
-entry whenever a skill or doc was unclear, wrong, or contradicted another; whenever you had to guess; whenever a command,
-install, or config step failed or needed a workaround; and whenever
-something took much longer than it should have. Each entry gives the time,
-what you were doing, what happened, the skill file and section, and what
-would have made it smooth. Keep entries short, and keep working: the log
-is for later, not a reason to stop.
+this session was rough. With your first decision question after your first
+message, ask in one line whether you may keep a short log of rough spots in
+`oracles-feedback.md`, at the root of the repository, uncommitted, for them
+to send to the maintainers. If they say no, keep none. If they agree, append
+a short entry whenever a skill or doc was unclear, wrong, or contradicted
+another; whenever you had to guess; whenever a command, install, or config
+step failed or needed a workaround; and whenever something took much longer
+than it should have. Each entry gives the time, what you were doing, what
+happened, the skill file and section, and what would have made it smooth.
+Keep entries short, and keep working: the log is for later, not a reason to
+stop.
 
 ## 1. Open
 
-(first session) Send your first message as soon as you have read this
-skill and glanced at the repository's README and `package.json`, before
-any other tool call: before reading the code, the tests, or the other
-skills, and before any probe. Installing the latest release as described
-above comes first. The developer should see what is about to
-happen right away. Write it for this repository, in plain words, in your own sentences,
-in a short paragraph and a short list:
+(first session) Your first message ends your first turn, whether or not the
+developer named an area. Send it as soon as you have read this skill and
+glanced at the repository's README and `package.json`, and before you
+install anything, read the code, the tests, or the other skills, or run a
+probe. The developer should see what is about to happen right away. Write it
+for this repository, in plain words, in your own sentences, in a short
+paragraph and a short list:
 
 - what you will do: look around their code, try the behaviors that matter
   most by calling the real code with chosen inputs, and then write an
@@ -211,12 +222,16 @@ in a short paragraph and a short list:
 - that it all runs on their machine, and nothing is published or committed
   unless they ask
 
-Mention nothing about this skill or its steps.
+End it with one question. If they named an area, say that you will start
+there, and ask whether there is anything they want you to know about it
+first. Otherwise, ask whether there is something specific they want you to
+try first; if not, you will look around and suggest a few places to start.
+Then wait for their reply. Mention nothing about this skill or its steps.
 
 In a later session, say in one line which area you will explore, and start.
 
-Then read the block that finishing the setup adds to the repository's
-instruction file: it is in
+Then install the latest release (above), and read the block that finishing
+the setup adds to the repository's instruction file: it is in
 [`oracles-setup` step 4](../oracles-setup/SKILL.md), under "Write the
 agent instructions". It governs you from the start of this session, though
 nobody has added it to the repository yet: who owns the laws and who owns
@@ -226,14 +241,16 @@ work, and the lint rule. Until the setup is finished, the lint rule means
 the repository's own lint: the oracles lint plugin comes with the setup,
 and its absence is not a problem to report.
 
-Then go straight on to look around. If they named an area, say that you
-will start there, and go on. They can name a part at any time, and you
-start there.
+Then go straight on to look around, or to the area they named. They can
+name a part at any time, and you start there.
 
 ## 2. Look around
 
 If the developer named a part of the code, look closely there. Otherwise,
-look around the repository, and make it quick. Read the public API and its
+look around the repository, and make it quick. Assume the repository's own
+test suite already works, and do not run it just to check. If its tests fail
+or do not start before you have changed anything, say so in one line, and do
+not spend time on them. Read the public API and its
 docs (the README, the API docs, the JSDoc), the existing tests, and the git
 history of fixes. The files that fixes change most often tell you more than
 a search for "fix":
@@ -603,12 +620,16 @@ them and stop.
    after. Follow the defect path in `oracles-design` step 7. With the
    oracle failing first, the fix is proved.
 
-   (first session) After the first fix, offer the walk-through at once. The
-   oracle is at its simplest now, so it is the best moment to see how it is
-   built. If they take it, follow the bug you just fixed through the file:
-   the history that produced it, what the driver did and saw, what the model
-   expected, and how the check reported the difference and shrank it. Show a
-   few lines of the file at each part, not a description of it. Then go on.
+   (first session) After the first fix, write the short line that "Your
+   goal" describes, and go on closing gaps. At your next stop, show the fix
+   in full, and offer the walk-through in that message. Write the offer as a
+   statement (you can walk them through the file whenever they want): it is
+   not a stop of its own. The oracle is at its simplest now, so it is the
+   best moment to see how it is built. If they take it, follow the bug you
+   just fixed through the file: the history that produced it, what the
+   driver did and saw, what the model expected, and how the check reported
+   the difference and shrank it. Show a few lines of the file at each part,
+   not a description of it. Then go on.
 
 5. **As the developer settles questions, change the law** and rewrite the law
    block's prose in the same step. Before you show results, check that the
