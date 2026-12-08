@@ -75,4 +75,16 @@ describe(`a stat input's hash`, () => {
     expect(metadataHash(join(dir, `sub`))).toBe(`directory`)
     expect(metadataHash(join(dir, `gone`))).toBe(`missing`)
   })
+
+  test(`is the same for a failed read whether the hasher throws it or names it`, () => {
+    const file = join(dir, `a.ts`)
+    writeFileSync(file, `x\n`)
+    // A worker's read throws; the CLI's per-check memo returns `missing`.
+    const thrown = metadataHash(file, () => {
+      throw Object.assign(new Error(`EACCES`), { code: `EACCES` })
+    })
+    expect(metadataHash(file, () => `missing`)).toBe(thrown)
+    expect(metadataHash(file, () => `not a file`)).toBe(thrown)
+    expect(thrown).not.toBe(metadataHash(file))
+  })
 })

@@ -194,6 +194,10 @@ export function metadataHash(path, contentOf = fileSha1) {
       // Unreadable (no permission), or removed since the stat.
       text = `unreadable`
     }
+    // The CLI's memo names a failed read instead of throwing it, so its
+    // names mean the same here: the session's hash is the one the worker
+    // recorded (review of #399).
+    if (text === `missing` || text === `not a file`) text = `unreadable`
     return sha1([stat.size, stat.mode, `file`, text].join(`\0`))
   } catch {
     return `missing`
