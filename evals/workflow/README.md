@@ -74,7 +74,7 @@ Rounds 09–12 played an ordinary user request through `claude -p`, one turn at 
 
 ```sh
 # One participant turn. The session ID is kept so later turns resume it.
-trial='<this trial folder>'; message_file="$1"
+trial=$(cd '<this trial folder>' && pwd) || exit 1; message_file="$1"
 mkdir -p "$trial/logs"
 turn=$(( $(ls "$trial"/logs/turn-*.json 2>/dev/null | wc -l) + 1 ))
 if [ -f "$trial/logs/session" ]; then session=(--resume "$(cat "$trial/logs/session")")
