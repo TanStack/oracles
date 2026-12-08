@@ -1,6 +1,6 @@
 {
   "name": "@tanstack/eslint-plugin-oracles",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "ESLint rules for oracle tests: no disabled or unit-test oracles, pure models, replayable seeds, and the production probe form",
   "author": "Kyle Mathews",
   "license": "MIT",
@@ -19,6 +19,10 @@
   ],
   "type": "module",
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",

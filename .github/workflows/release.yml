@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Validate
+    if: >-
+      github.repository == 'TanStack/oracles' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'changeset-release/main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    # Keep the same-commit syntax supported by actionlint's workflow parser.
+    uses: ./.github/workflows/pr.yml # zizmor: ignore[self-repository]
+
+  release:
+    needs: checks
+    # Skipped PR closures never enter this queue. Retain eligible pending jobs.
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: true # Changesets pushes release tags.
+      - name: Setup Tools
+        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
+      - name: Build packages
+        run: pnpm run build
+      - name: Check packages
+        run: pnpm run test:publint
+      - name: Publish packages
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ -n "$NPM_TOKEN" ]; then
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/release.npmrc"
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPM_CONFIG_USERCONFIG"
+          fi
+
+          # Invoke only publication, even if future changesets remain at this merge.
+          pnpm run changeset:publish
+
+          head_commit=$(git rev-parse HEAD)
+          release_manifests=()
+          tag_refs=()
+          for manifest in packages/*/package.json; do
+            if [ "$(jq -r '.private // false' "$manifest")" = true ]; then
+              continue
+            fi
+            name=$(jq -r '.name' "$manifest")
+            version=$(jq -r '.version' "$manifest")
+            tag="$name@$version"
+            tagged_commit=$(git rev-list -n 1 "$tag" 2>/dev/null) || continue
+            if [ "$tagged_commit" != "$head_commit" ]; then
+              continue
+            fi
+
+            release_manifests+=("$manifest")
+            tag_refs+=("refs/tags/$tag")
+          done
+
+          # Push all eligible tags before creating releases so a fresh retry
+          # can recover after a GitHub API failure.
+          if [ "${#tag_refs[@]}" -eq 0 ]; then
+            exit 0
+          fi
+          git push --atomic origin "${tag_refs[@]}"
+          for manifest in "${release_manifests[@]}"; do
+            name=$(jq -r '.name' "$manifest")
+            version=$(jq -r '.version' "$manifest")
+            tag="$name@$version"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              continue
+            fi
+            notes=$(mktemp "$RUNNER_TEMP/release-notes.XXXXXX")
+            awk -v heading="## $version" '
+              $0 == heading { found = 1; next }
+              found && /^## / { exit }
+              found { print }
+              END { if (!found) exit 1 }
+            ' "$(dirname "$manifest")/CHANGELOG.md" > "$notes"
+            gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes"
+          done
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # New npm packages need a token for their first publication. Once
+          # trusted publishers are configured, remove the secret to use OIDC.
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }} # zizmor: ignore[use-trusted-publishing]
