@@ -73,18 +73,21 @@ Read the new log lines through the agent tool while that shell remains active. T
 Rounds 09–12 played an ordinary user request through `claude -p`, one turn at a time, so that the participant never saw evaluation instructions. This is a recipe, not a runner; adapt it to the client in use:
 
 ```sh
-# One participant turn. The session ID is kept so later turns resume it.
+# One participant turn. The session ID is saved after a turn has run, and later turns resume it.
 trial=$(cd '<this trial folder>' >/dev/null && pwd) || exit 1; message_file="$1"
+[ -d "$trial/repo" ] || { echo "no repo in $trial" >&2; exit 1; }
 mkdir -p "$trial/logs"
 turn=$(( $(ls "$trial"/logs/turn-*.json 2>/dev/null | wc -l) + 1 ))
-if [ -f "$trial/logs/session" ]; then session=(--resume "$(cat "$trial/logs/session")")
-else id=$(uuidgen | tr A-Z a-z); echo "$id" > "$trial/logs/session"; session=(--session-id "$id"); fi
-cp "$message_file" "$trial/logs/message-$turn.txt"
+if [ -f "$trial/logs/session" ]; then id=$(cat "$trial/logs/session"); session=(--resume "$id")
+else id=$(uuidgen | tr A-Z a-z); session=(--session-id "$id"); fi
+cp "$message_file" "$trial/logs/message-$turn.txt" || exit 1
 message=$(cat "$trial/logs/message-$turn.txt")
 cd "$trial/repo" || exit 1
 claude --bare --settings '<settings file with only the auth helper>' --model '<model>' \
   --permission-mode acceptEdits "${session[@]}" -p "$message" \
-  --output-format json > "$trial/logs/turn-$turn.json"
+  --output-format json > "$trial/logs/turn-$turn.json" ||
+  { mv "$trial/logs/turn-$turn.json" "$trial/logs/failed-turn-$turn.json"; exit 1; }
+echo "$id" > "$trial/logs/session"
 ```
 
 The coordinator reads each turn's final message and answers by the policy. When a round has many sessions, a second fresh session with only the frozen policy and read access to the repository can apply it, while the coordinator checks its answers.
