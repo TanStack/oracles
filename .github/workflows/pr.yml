@@ -303,9 +303,9 @@ jobs:
   # package, so it has a job of its own (oracle-gaps/gap-report-typecheck-oracle.property.test.mjs).
   test-oracle-gaps-typecheck:
     name: Gap report TypeScript oracle
-    # Heavy: skipped on a docs-only pull request.
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.gaps == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
