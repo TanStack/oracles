@@ -3813,7 +3813,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       ...how,
       daemon: true,
       outName: `out-released`,
-      env,
+      ...(env === undefined ? {} : { env }),
     })
     const now = snapshotOf(out)
     // The files the abandoned check added, removed or changed, by name.
@@ -3866,29 +3866,31 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const release = join(marks, `release`)
     const served = join(marks, `served`)
     const outs = []
+    const env = {
+      ORACLE_GAPS_TEST_HOLD_OVERLAP: join(marks, `overlap`),
+      ORACLE_GAPS_TEST_PAUSE_AT: `daemon-warm`,
+      ORACLE_GAPS_TEST_PAUSE_MARK: join(marks, `warm`),
+      ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
+      ORACLE_GAPS_TEST_SERVED_MARK: served,
+      ORACLE_GAPS_TEST_WAIT_MS: `3000`,
+    }
     const [run] = await runClisAtOnce(
       dir,
       files,
-      [
-        {
-          ...how,
-          daemon: true,
-          env: {
-            ORACLE_GAPS_TEST_HOLD_OVERLAP: join(marks, `overlap`),
-            ORACLE_GAPS_TEST_PAUSE_AT: `daemon-warm`,
-            ORACLE_GAPS_TEST_PAUSE_MARK: join(marks, `warm`),
-            ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
-            ORACLE_GAPS_TEST_SERVED_MARK: served,
-            ORACLE_GAPS_TEST_WAIT_MS: `3000`,
-          },
-          backstopMs: 120_000,
-        },
-      ],
+      [{ ...how, daemon: true, env, backstopMs: 120_000 }],
       outs,
     )
     // The daemon that holds the check: the one the package's lock names.
     const [pid] = daemonsOf(dir)
-    if (afterFallback(run, files, how, { out: outs[0], pid, release, served }))
+    if (
+      afterFallback(run, files, how, {
+        out: outs[0],
+        pid,
+        release,
+        served,
+        env,
+      })
+    )
       states.add(`a slow daemon start was served by the daemon`)
     return [run]
   }
