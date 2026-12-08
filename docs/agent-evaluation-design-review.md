@@ -14,4 +14,4 @@ Keep their useful controls in the round's shared review:
 
 The original frozen sources and reviews remain in `<survey-cache>/2026-11-30.SpaxsC/completion/eval-design.GXelIE/`. The previous brief, proposed adapter laws and accounting/dispatch evidence are archived with their prototype at `<evals>/archive/pre-simplification-20261130-152024/`.
 
-No automatic runner, protocol policy or release threshold is required by this record. The next evidence is an actual prepared round, reviewed against the same rubric for both conditions.
+No automatic runner, protocol policy or release threshold is required by this record. Prepared rounds have since run under this rubric, starting with the [source-scope pilot](../evals/workflow/rounds/2026-11-30-source-scope.md); [what we tested](../evals/workflow/EXPERIMENTS.md) lists them. A claim that an instruction change helps agents still needs repeated fresh pairs.

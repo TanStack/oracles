@@ -311,15 +311,16 @@ No numeric default was adopted for Oracles or upstream Yallist.
 
 ## Exact product edit adopted after the experiments
 
-In the [design skill](../../packages/oracles/skills/oracles-design/SKILL.md), the
-old text said:
+The edit is in PR #325 and is not yet on main. In the
+[design skill](https://github.com/TanStack/oracles/blob/ce50102308bd94598dda46233873f07abcae7a4e/packages/oracles/skills/oracles-design/SKILL.md),
+the old text said:
 
 > **An `extra-work` gap is a fast path.** The change gives the same results
 > but does more work. Keep the shortcut and declare the bound that the
 > directive names, `work: { ratio }` on the property, which kills it under
 > the law `work bound`.
 
-It now says:
+PR #325 changes it to:
 
 > **An `extra-work` gap describes the observations tried.** The tested
 > histories recorded the same observations with more work; a later public
@@ -327,7 +328,7 @@ It now says:
 > declare that law's bound as `work: { ratio }` on the property, which kills
 > violations under `work bound`.
 
-The [root README](../../README.md) now makes the same factual distinction and
+In the same PR, the [root README](https://github.com/TanStack/oracles/blob/ce50102308bd94598dda46233873f07abcae7a4e/README.md) makes the same factual distinction and
 ties a bound to an adopted cost promise. The existing builtin-count and
 clock-dependent-work explanations remain.
 

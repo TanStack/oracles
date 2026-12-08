@@ -2,7 +2,7 @@
 
 ## Reader's guide
 
-Use this inventory to hand a feedback cluster or standalone item to a follow-up session. Cluster membership is provisional and follows reported attributes and explicit links. Closed issues and merged PRs supply historical context.
+Use the highlighted clusters and standalone items in this inventory to hand a feedback item to a follow-up session. A cluster outside the highlighted table needs the private full cluster index. Cluster membership is provisional and follows reported attributes and explicit links. Closed issues and merged PRs supply historical context.
 
 ## Repo framing
 
@@ -87,4 +87,4 @@ The exploratory design grammar relates the proposed changes across the complete 
 
 ## Agent-session evaluation
 
-The [agent-evaluation project brief](agent-evaluation-brief.md) specifies a small runner, independent task graders, and a protocol for comparing the current package with candidate CLI and skills. Capture a baseline using independent task graders before changing the product. Evaluation scope and existing tooling (private: `<survey-cache>/2026-11-30.SpaxsC/completion/agent-session-evaluation.md`)
+The [agent-evaluation project brief](agent-evaluation-brief.md) describes rounds of fresh agent sessions that compare the current package with a candidate CLI or skill change. It uses recipes, review templates and independent checks, with no custom runner. Run the baseline condition of a round before changing the product. Evaluation scope and existing tooling (private: `<survey-cache>/2026-11-30.SpaxsC/completion/agent-session-evaluation.md`)

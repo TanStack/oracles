@@ -54,7 +54,8 @@ The first pilot exposed two avoidable shell mistakes: returning before a backgro
 
 ```sh
 task_trial_dir='<this trial folder>'
-task_check_dir=$(mktemp -d "$task_trial_dir/logs/check.XXXXXX")
+mkdir -p "$task_trial_dir/logs"
+task_check_dir=$(mktemp -d "$task_trial_dir/logs/check.XXXXXX") || exit 1
 mkdir -p "$task_check_dir/tmp" "$task_check_dir/cache"
 TMPDIR="$task_check_dir/tmp" XDG_CACHE_HOME="$task_check_dir/cache" \
   pnpm oracle:gaps --out "$task_check_dir/report" > "$task_check_dir/run.log" 2>&1 &
@@ -79,9 +80,10 @@ turn=$(( $(ls "$trial"/logs/turn-*.json 2>/dev/null | wc -l) + 1 ))
 if [ -f "$trial/logs/session" ]; then session=(--resume "$(cat "$trial/logs/session")")
 else id=$(uuidgen | tr A-Z a-z); echo "$id" > "$trial/logs/session"; session=(--session-id "$id"); fi
 cp "$message_file" "$trial/logs/message-$turn.txt"
+message=$(cat "$trial/logs/message-$turn.txt")
 cd "$trial/repo"
 claude --bare --settings '<settings file with only the auth helper>' --model '<model>' \
-  --permission-mode acceptEdits "${session[@]}" -p "$(cat "$message_file")" \
+  --permission-mode acceptEdits "${session[@]}" -p "$message" \
   --output-format json > "$trial/logs/turn-$turn.json"
 ```
 
