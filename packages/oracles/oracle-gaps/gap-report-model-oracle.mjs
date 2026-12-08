@@ -5052,11 +5052,10 @@ const inertFlaky = (run) => ({
 // property, so its runs are fast-check's run sequence under the same seed: a
 // run whose `n` is positive judges and loops, and the others do the call
 // alone. The sequence is computed by fast-check itself, with the emitter's
-// parameters. It matches the wrapper's first runs (@fast-check/vitest's
-// `test.prop` under seed 1, checked 2026-11-23: runs 8 10 0 1 3 ... both ways)
-// and its shrinks (checked 2026-12-02: a failure at every positive `n` runs
-// 8 0 4 2 1 0 both ways). `propertyNs` are the runs of a property that passes;
-// `runProperty` gives a failing one its shrinks too.
+// parameters (seed 1: runs 8 10 0 1 3 ...; a failure at every positive `n`
+// then shrinks 0 4 2 1 0). `propertyNs` are the runs of a property that
+// passes; `runProperty` gives a failing one its shrinks too, and
+// gap-report-property-runs-oracle checks that order against the wrapper's.
 const PROPERTY = { min: 0, max: 10, numRuns: 20, seed: 1 }
 const propertyArbitrary = fc.integer({ min: PROPERTY.min, max: PROPERTY.max })
 const propertyNs = fc.sample(propertyArbitrary, {
@@ -5067,8 +5066,9 @@ const propertyNs = fc.sample(propertyArbitrary, {
 // whether it failed. Each of `propertyNs` runs until one fails; then the
 // runner shrinks, as fast-check's does: it tries the arbitrary's shrink
 // candidates of the current counterexample in order, and the first that fails
-// becomes the next, until none fails. The order equals fc.check's for every
-// failure predicate on 0 to 10 (all 2,048, checked 2026-12-02).
+// becomes the next, until none fails. The order equals the wrapper's for
+// every failure set on 0 to 10: gap-report-property-runs-oracle runs all
+// 2,048 under @fast-check/vitest with `propertyCall`.
 const runProperty = (run) => {
   for (const n of propertyNs) {
     if (!run(n)) continue
@@ -5088,6 +5088,10 @@ const runProperty = (run) => {
     return
   }
 }
+// The registration the emitter writes for an `asProp` test, so the oracle of
+// `runProperty` (gap-report-property-runs-oracle) runs the same one.
+const propertyCall = (name) =>
+  `fcTest.prop([fcv.integer({ min: ${PROPERTY.min}, max: ${PROPERTY.max} })], { numRuns: ${PROPERTY.numRuns}, seed: ${PROPERTY.seed} })('${name}', async (n) => {`
 const propertyRunsOf = (t) => (t.asProp ? propertyNs : [undefined])
 function runsOf(plan, tests, sites, active) {
   return runsOfTests(plan, tests, sites, active).map((run) =>
@@ -6957,7 +6961,7 @@ function oracleTestFile(plan, file) {
           ]
         : []),
       t.asProp
-        ? `  fcTest.prop([fcv.integer({ min: ${PROPERTY.min}, max: ${PROPERTY.max} })], { numRuns: ${PROPERTY.numRuns}, seed: ${PROPERTY.seed} })('${testName(t, index)}', async (n) => {`
+        ? `  ${propertyCall(testName(t, index))}`
         : `  test('${testName(t, index)}', ${hangsIn(t) || t.slow || t.ioWait || t.timerWait || t.pendingIo || t.timed || lazyGated(plan, file, t) || fsGated(plan, file, t) ? `async ` : ``}() => {`,
       ...partsOf(t).flatMap(campaign),
       `  })`,
@@ -8092,6 +8096,8 @@ function readSummary(summary) {
 
 export {
   drawn,
+  propertyCall,
+  runProperty,
   NO_STOPS,
   NO_LATER_STEPS,
   NO_FAULTS,
