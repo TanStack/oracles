@@ -33,6 +33,17 @@ function routeOf(registered) {
   return `unknown`
 }
 
+// The built-in law each cut by count or by state fails (M, 2026-11-16, "Spin,
+// no progress and the work budget are kills", restoring v21.1 K1 and P3): a
+// spin past the call budget and a copy past the mutant's work budget fail
+// bounded work, and a copy idle by state fails no progress. Only the backstop,
+// a wall-clock cut, is a gap.
+const BUILT_IN = {
+  spin: `bounded work`,
+  'work budget': `bounded work`,
+  'no progress': `no progress`,
+}
+
 /**
  * A mutant's outcome from its units. A test whose observations varied
  * between the two unmutated runs is nondeterministic: its failures judge
@@ -47,16 +58,66 @@ export function outcomeOf(
   assertions = false,
   pastBound = () => false,
 ) {
-  // A run that timed out recorded nothing. A kill in another run still
-  // decides; failing that, the mutant is `timeout`.
-  const timeout = units.some((unit) => unit.timedOut)
-    ? { outcome: `timeout`, detail: `run time limit` }
+  // A run that the backstop cut recorded nothing, and a test that Vitest's own
+  // limit ended (`Test timed out`) is the same kind of backstop (deterministic
+  // cuts, 2026-11-14): a gap that never keeps a kill from deciding. A kill in
+  // another run still decides; failing that, the mutant is `timeout`.
+  const timedOutTest = (test) =>
+    test.state === `failed` && /Test timed out/.test(test.message)
+  // A built-in cut's verdicts name the test that ended the copy. A test left out
+  // of judging (a flaky test, or a failing law, in `nondeterministic`) never
+  // judges, so its cut is no built-in kill: the copy ends as a gap (register C
+  // 2026-11-24, "Every built-in cut by an excluded test ends the copy as a
+  // gap"). Every cause of cut is checked here, not only a spin's.
+  const judgingBuiltIn = (unit) =>
+    (unit.builtIn ?? []).filter((v) => !nondeterministic.has(v.key))
+  // The timeout's detail is the cause of the first gap cut in report order:
+  // the backstop, a spin whose count could follow the clock (`spin`), or a
+  // no-progress cut that an excluded test caused (`no progress`).
+  const cut = [...units]
+    .sort((a, b) => byPath(a.file, b.file))
+    .find(
+      (unit) =>
+        (unit.timedOut &&
+          !(BUILT_IN[unit.cause] && judgingBuiltIn(unit).length)) ||
+        (unit.tests ?? []).some(timedOutTest),
+    )
+  const timeout = cut
+    ? { outcome: `timeout`, detail: cut.timedOut ? cut.cause : `backstop` }
     : undefined
   const failures = []
   // By file path (report order, `inReportOrder`), in whatever order the
   // runner gathered the units.
   for (const unit of [...units].sort((a, b) => byPath(a.file, b.file))) {
-    if (unit.timedOut) continue
+    // A copy cut by its call count or by no progress, and the copy whose
+    // work passed the mutant's work budget, record nothing of their own: each
+    // test the cut names fails the built-in law on its route. A spin whose
+    // count could follow the clock names none, and is a timeout (a gap).
+    if (unit.timedOut) {
+      for (const v of BUILT_IN[unit.cause] ? judgingBuiltIn(unit) : []) {
+        const route = routeOf(v.route)
+        failures.push({
+          test: v.test ?? `(unnamed test)`,
+          route,
+          verdicts: [{ law: BUILT_IN[unit.cause], route }],
+        })
+      }
+      // A verdict the copy recorded before its cut keeps its kill: a cut never
+      // erases a verdict that was already observed (register C 2026-11-24).
+      for (const v of unit.earlyVerdicts ?? []) {
+        // A test left out of judging never judges, before a cut or after one
+        // (An excluded test still runs, M 2026-11-23).
+        // The copy's record names the copy's file, so the key is the owner's.
+        if (nondeterministic.has(`${unit.file} > ${v.test}`)) continue
+        const route = routeOf(v.route)
+        failures.push({
+          test: v.test ?? `(unnamed test)`,
+          route,
+          verdicts: [{ ...v, route }],
+        })
+      }
+      continue
+    }
     const rows = new Map(unit.rows)
     for (const message of unit.setupErrors)
       failures.push({ setup: true, message })
@@ -87,7 +148,6 @@ export function outcomeOf(
           // fast-check's wrapper text ("Property failed …") is not an
           // assertion; the wrapped error, which its message quotes, decides.
           /AssertionError|expected .+ to /.test(test.message),
-        timeout: /Test timed out/.test(test.message),
         // fast-check quotes the error its predicate threw after its own
         // header; that error is the cause the report shows.
         message: (
@@ -153,9 +213,7 @@ export function outcomeOf(
       laws: lawsOf(unregistered),
     }
   const tests = failures.filter((f) => f.test)
-  if (tests.length > 0 && tests.every((f) => f.timeout))
-    return { outcome: `timeout`, by: tests.map((f) => f.test) }
-  const crashed = tests.filter((f) => f.route !== `framework` && !f.timeout)
+  const crashed = tests.filter((f) => f.route !== `framework`)
   if (crashed.length > 0)
     return {
       outcome: `crashed`,
@@ -203,7 +261,10 @@ function failureOf(unit) {
   const test = unit.tests.find((t) => t.state === `failed`)
   const text = test
     ? `${test.fullName}: ${test.message.split(`\n`)[0]}`
-    : (unit.setupErrors[0] ?? unit.unhandled[0] ?? `it failed`)
+    : (unit.setupErrors[0] ??
+      unit.unhandled[0] ??
+      unit.hooks?.[0]?.error ??
+      `it failed`)
   return text.slice(0, 300)
 }
 
@@ -215,17 +276,50 @@ function failureOf(unit) {
  * refusal says why. The contexts' order depends on their count; this order
  * does not, so the refusal, the files left out, and the nondeterministic
  * tests are listed alike on any machine.
+ *
+ * A test that fails with no mutant active (a failing law) judges nothing,
+ * as a nondeterministic test judges nothing, so it is left out per test,
+ * and its file's passing tests still judge (maintainer decision "Block per
+ * law", 2026-11-18). A describe whose hook failed (`hooks`) fails its tests
+ * so: they are failing laws, passed or skipped. Its records stay: its reach
+ * and its work count where a test's do, and only its judging is left out.
+ * `failing` gives each failing file's failing laws, keys in the order its
+ * reporter lists them, or the file alone when it failed outside its tests
+ * (it did not load, its run timed out, or an error came outside any test):
+ * such a file is broken, and judges nothing (maintainer decision "A broken
+ * owner file judges nothing", 2026-11-19). `passing` holds the files with a
+ * test that passed and is no failing law.
  */
 export function passOf(parts) {
   const units = parts.flat().sort((a, b) => byPath(a.file, b.file))
+  const failed = new Map()
+  const failing = new Map()
+  const passing = new Set()
+  for (const u of units) {
+    const hooked = new Set((u.hooks ?? []).flatMap((hook) => hook.keys))
+    const passes = outcomeOf([u]).outcome === `survived` && hooked.size === 0
+    const broken = u.timedOut || u.setupErrors.length + u.unhandled.length > 0
+    const laws = broken
+      ? []
+      : u.tests
+          .filter((t) => t.state === `failed` || hooked.has(t.key))
+          .map((t) => t.key)
+    if (!passes) {
+      failed.set(u.file, failureOf(u))
+      failing.set(u.file, laws.length > 0 ? laws : [u.file])
+    }
+    if (
+      !broken &&
+      u.tests.some((t) => t.state === `passed` && !laws.includes(t.key))
+    )
+      passing.add(u.file)
+  }
   return {
     units,
     rows: new Map(units.flatMap((u) => u.rows ?? [])),
-    failed: new Map(
-      units
-        .filter((u) => outcomeOf([u]).outcome !== `survived`)
-        .map((u) => [u.file, failureOf(u)]),
-    ),
+    failed,
+    failing,
+    passing,
   }
 }
 
@@ -235,16 +329,24 @@ export function passOf(parts) {
  * tests reached each site, and which `if` outcomes each oracle file saw. The
  * first run's records come in report order (`passOf`), and so do these lists.
  */
-export function baselineOf(firstRows, secondRows) {
+export function baselineOf(firstRows, secondRows, failing = []) {
+  // A failing law is left out whatever it observed (`leftOut`), so it is
+  // never listed as nondeterministic.
+  const laws = new Set(failing)
   const nondeterministic = new Set()
   for (const [key, row] of firstRows) {
     const again = secondRows.get(key)
     if (
       !row.background &&
+      !laws.has(key) &&
       (again?.hash !== row.hash || again?.observed !== row.observed)
     )
       nondeterministic.add(key)
   }
+  // The tests that judge nothing: the nondeterministic ones and the
+  // failing laws (`passOf`), whose verdicts, work, infections and operands
+  // neither kill nor stop a run.
+  const leftOut = new Set([...nondeterministic, ...laws])
   const reachedBy = new Map()
   for (const [key, row] of firstRows)
     for (const id of row.hits)
@@ -258,13 +360,13 @@ export function baselineOf(firstRows, secondRows) {
   for (const [key, row] of firstRows)
     if (
       !row.background &&
-      !nondeterministic.has(key) &&
+      !leftOut.has(key) &&
       !row.clocked &&
       !secondRows.get(key)?.clocked &&
       secondRows.get(key)?.calls === row.calls
     )
       work.set(key, row.calls)
-  return { firstRows, nondeterministic, reachedBy, rank, work }
+  return { firstRows, nondeterministic, leftOut, reachedBy, rank, work }
 }
 
 /**
@@ -278,7 +380,9 @@ export function targetsOf(mutant, baseline, owners, oracleFiles) {
   return {
     oracleKeys,
     testKeys,
-    oracleTargets: [...new Set(oracleKeys.map(fileOf))],
+    // Report order (byPath), so a mutant's owners are summed in one order
+    // however its copies ran.
+    oracleTargets: [...new Set(oracleKeys.map(fileOf))].sort(byPath),
     testTargets: [...new Set(testKeys.map(fileOf))],
   }
 }
@@ -310,13 +414,13 @@ const isUnmeasured = (mutant) =>
 
 // Whether a deterministic owner test, or the loaded code of an owner file,
 // infected the mutant (the capture's `infected` rows; a nondeterministic
-// test's infection judges nothing). `infectedBy` names the first owner test
+// test's infection, and a failing law's, judges nothing). `infectedBy` names the first owner test
 // with one; undefined when only loaded code did.
 function infectionOf(mutant, targets, baseline) {
   const id = mutant.number
   const infected = targets.oracleKeys.filter(
     (k) =>
-      !baseline.nondeterministic.has(k) &&
+      !baseline.leftOut.has(k) &&
       baseline.firstRows.get(k)?.infected?.includes(id),
   )
   const test = infected.find((k) => !k.endsWith(` > (background)`))
@@ -341,11 +445,11 @@ export function operandText([kind, text, digest]) {
 
 // The operand pairs that the owner tests' comparison recorded for a mutant,
 // as code spans: distinct, in test order, up to three. A nondeterministic
-// test's do not count.
+// test's, and a failing law's, do not count.
 function operandsOf(mutant, targets, baseline) {
   const pairs = []
   for (const k of targets.oracleKeys)
-    if (!baseline.nondeterministic.has(k))
+    if (!baseline.leftOut.has(k))
       for (const [id, pair] of baseline.firstRows.get(k)?.operands ?? [])
         if (id === mutant.number)
           pairs.push(pair.map((o) => codeSpan(operandText(o))).join(` and `))
@@ -364,6 +468,20 @@ const changedIn = (rows, keys, baseline) =>
     ),
     baseline,
   )
+
+// The tests of `rows` that reached a mutant: those its targets name, and,
+// where a file's loaded code reached it, every test of that file (maintainer
+// decision, 2026-11-06). Only these can judge it.
+function reachingIn(rows, targets) {
+  const reached = new Set(targets.oracleKeys)
+  const loadedIn = new Set(
+    targets.oracleKeys.filter((k) => k.endsWith(` > (background)`)).map(fileOf),
+  )
+  return [...rows.keys()].filter(
+    (k) =>
+      !rows.get(k).background && (reached.has(k) || loadedIn.has(fileOf(k))),
+  )
+}
 
 /**
  * An operator mutant's outcome from the units of its owner files. A mutant
@@ -387,18 +505,8 @@ export function judgeMutant(mutant, { owners, targets, units, baseline }) {
   if (owners.size === 0) return { outcome: `unowned` }
   if (targets.oracleKeys.length === 0) return { outcome: `unreached` }
   const rows = new Map(units.flatMap((u) => u.rows ?? []))
-  // Only owner tests that reach the site can judge it. Code that ran when a
-  // file loaded the module reaches every test of that file (maintainer
-  // decision, 2026-11-06).
-  const reaching = new Set(targets.oracleKeys)
-  const loadedIn = new Set(
-    targets.oracleKeys.filter((k) => k.endsWith(` > (background)`)).map(fileOf),
-  )
-  const compared = [...rows.keys()].filter(
-    (k) =>
-      (reaching.has(k) || loadedIn.has(fileOf(k))) &&
-      !rows.get(k).background &&
-      !baseline.nondeterministic.has(k),
+  const compared = reachingIn(rows, targets).filter(
+    (k) => !baseline.leftOut.has(k),
   )
   // A compared test's work judges the mutant when the two unmutated runs
   // agree on it, no run's count could follow the clock, and its route is
@@ -414,7 +522,7 @@ export function judgeMutant(mutant, { owners, targets, units, baseline }) {
   const result = {
     ...outcomeOf(
       units,
-      baseline.nondeterministic,
+      baseline.leftOut,
       false,
       (k, row) =>
         rose(k, row) &&
@@ -423,6 +531,23 @@ export function judgeMutant(mutant, { owners, targets, units, baseline }) {
         100 * row.calls > Math.round(100 * row.work) * baseline.work.get(k),
     ),
     seconds: units.reduce((sum, u) => sum + u.seconds, 0),
+  }
+  // A count cut whose copy the clock can reach is indeterminate, whichever
+  // sibling tests ran before it: the label uses the cut's clocked status alone
+  // (C 2026-11-23, "A count cut's label never depends on timing"; `timeout` is
+  // the backstop only, M-24, and an excluded test still runs, M 2026-11-23). A
+  // no-progress cut that an excluded test caused is indeterminate too: the
+  // register says "indeterminate if a flaky test caused it" (C 2026-11-24).
+  if (
+    result.outcome === `timeout` &&
+    (result.detail === `spin` || result.detail === `no progress`)
+  ) {
+    const open = { ...result, outcome: `survived`, class: `indeterminate` }
+    delete open.detail
+    open.nondeterministicBy = targets.oracleKeys.filter((k) =>
+      baseline.nondeterministic.has(k),
+    )
+    return open
   }
   if (result.outcome !== `survived`) return result
   result.changedTests = changedIn(rows, compared, baseline)
@@ -479,17 +604,66 @@ export function judgeMutant(mutant, { owners, targets, units, baseline }) {
 }
 
 /**
- * A mutant's outcome once its failing owners count: an owner file that
- * fails with no mutant active judges nothing, so a mutant that one of them
- * owns and no passing owner kills is `blocked`, and names those files
- * (`blockers`) in report order (maintainer disposition G5, 2026-11-11; the
- * v20 freeze's decision 2: a RED baseline gives a provisional report that
- * lists the blocked mutants and judges the rest). A kill stands.
+ * The failing laws and broken files that block a mutant with these owner
+ * files, from the first unmutated pass (`passOf`) and, for an operator
+ * mutant, its targets and the baseline. A mutant that a deterministic
+ * passing owner test reached (directly, or through code its file loaded) is
+ * judged, and has none. Otherwise its blockers are its owners' failing laws
+ * that reached it, and its owner files that judge nothing at all, which may
+ * reach anything they own: a broken file, and one whose every test is a
+ * failing law (maintainer decisions "Block per law", 2026-11-18, and "A
+ * broken owner file judges nothing", 2026-11-19, with its C reading: a
+ * mutant reached only by failing laws or broken files is blocked by them,
+ * as one reached only by nondeterministic tests is indeterminate). With
+ * none, a mutant that nothing reached stays unreached. An authored
+ * mutant's copy records no reach (`targets` undefined), so it is judged by
+ * every test of its owners, and blocked when no owner file has a passing
+ * test. A failing law still runs in its file's copies ("An excluded test
+ * still runs", 2026-11-23): one whose run a count cut ended (`units`, the
+ * mutant's runs, their `spunBy`) blocks the mutant by itself.
+ */
+export function blockersOf(
+  owners,
+  { failing, passing },
+  targets,
+  baseline,
+  units = [],
+) {
+  const all = [...owners]
+  const laws = new Set([...failing.values()].flat())
+  // A count cut that a failing law caused blocks the mutant by that law,
+  // whoever else reached it (register C 2026-11-23, "A count cut caused by
+  // a failing law is blocked by it").
+  const cutBy = units.flatMap((u) => (laws.has(u.spunBy) ? [u.spunBy] : []))
+  if (cutBy.length > 0) return cutBy
+  if (targets === undefined)
+    return all.some((file) => passing.has(file))
+      ? []
+      : all.flatMap((file) => failing.get(file) ?? [])
+  const reaching = new Set(reachingIn(baseline.firstRows, targets))
+  return [...reaching].some((k) => !baseline.leftOut.has(k))
+    ? []
+    : all.flatMap((file) =>
+        (failing.get(file) ?? []).filter(
+          (k) => !passing.has(file) || reaching.has(k),
+        ),
+      )
+}
+
+/**
+ * A mutant's outcome once its blockers count: a mutant that they hold and
+ * nothing kills is `blocked`, and names them (`blockedBy`) in report order,
+ * by file path and within a file in its reporter's order (a RED baseline
+ * gives a provisional report that lists the blocked mutants and judges the
+ * rest). A kill stands.
  */
 export const blockedOr = (judged, blockers) =>
   blockers.length === 0 || judged.outcome === `killed`
     ? judged
-    : { outcome: `blocked`, blockedBy: [...blockers].sort(byPath) }
+    : {
+        outcome: `blocked`,
+        blockedBy: [...blockers].sort((a, b) => byPath(fileOf(a), fileOf(b))),
+      }
 
 /** Whether the ordinary tests run, for information: only for a survivor. */
 export const needsOrdinary = (result, targets) =>
@@ -510,20 +684,31 @@ export const judgeOrdinary = (units) =>
  */
 export function judgeAuthored(units, baseline) {
   const result = {
-    ...outcomeOf(units, baseline.nondeterministic),
+    ...outcomeOf(units, baseline.leftOut),
     seconds: units.reduce((sum, u) => sum + u.seconds, 0),
+  }
+  // A count cut whose copy the clock can reach is indeterminate, as in
+  // judgeMutant (C 2026-11-23, "A count cut's label never depends on timing").
+  if (
+    result.outcome === `timeout` &&
+    (result.detail === `spin` || result.detail === `no progress`)
+  ) {
+    const open = { ...result, outcome: `survived`, class: `indeterminate` }
+    delete open.detail
+    return open
   }
   if (result.outcome !== `survived`) return result
   const rows = new Map(units.flatMap((u) => u.rows ?? []))
   result.changedTests = changedIn(
     rows,
     [...rows.keys()].filter(
-      (k) => !rows.get(k).background && !baseline.nondeterministic.has(k),
+      (k) => !rows.get(k).background && !baseline.leftOut.has(k),
     ),
     baseline,
   )
-  // An authored mutant is not instrumented, so only its changed observations
-  // are measured: the rest is `not-observed`, the patch changed the code.
+  // An authored mutant's copy counts calls only (check.mjs), so only its
+  // changed observations are measured: the rest is `not-observed`, the patch
+  // changed the code.
   result.class = result.changedTests.length > 0 ? `not-judged` : `not-observed`
   return result
 }

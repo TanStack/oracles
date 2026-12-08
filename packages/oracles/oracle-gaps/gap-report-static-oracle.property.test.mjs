@@ -305,7 +305,9 @@ function helpOf(dir) {
 // `--sample`, `--test-timeout`, `--hang-limit`, `--first-limit`) are
 // positive integers, `--pool` is `threads` or `forks`, `--config` names a
 // file of the package (relative to `--package`; maintainer finding F12,
-// 2026-11-10), `--mutants` names a
+// 2026-11-10), `--diff-base` names a commit of the git repository that
+// holds the package (a branch, a tag, or a commit id that exists; not a
+// range, a blob, an option, or nothing), `--mutants` names a
 // directory that exists and holds valid authored mutants (authored.mjs: JSON,
 // every field, ids of their own), an option that takes a value has one, and
 // no other option exists. Arguments that break one of these refuse the run
@@ -345,6 +347,7 @@ const argumentKinds = [
   `badMutantJson`,
   `mutantLacksField`,
   `repeatedMutantIds`,
+  `unknownDiffBase`,
 ]
 const argumentStates = [
   ...argumentKinds.map((kind) => `refused arguments: ${kind}`),
@@ -363,6 +366,19 @@ const badArguments = fc.record({
   long: fc.boolean(),
   // Whether the arguments name an output directory (`--out`).
   out: fc.boolean(),
+  // A `--diff-base` that names no commit of the fixture's repository (the
+  // repository that holds this file): a name git does not know, a commit id
+  // of the right shape that no object has, a range, a blob, an option of
+  // `git diff`, and an empty value. Drawn last, so the fields above draw as
+  // before.
+  rev: fc.constantFrom(
+    `no-such-rev`,
+    `0000000000000000000000000000000000000000`,
+    `HEAD..HEAD`,
+    `HEAD:package.json`,
+    `--cached`,
+    ``,
+  ),
 })
 // An `owns` key in an assertion's arguments in the ordinary test file, such
 // as `expect(x).toEqual({ owns: [...] })`: none, or an assertion form of
@@ -476,6 +492,11 @@ function argumentFault(bad, dir, sources) {
     badMutantJson: [withMutants, `broken.json`],
     mutantLacksField: [withMutants, `m-short`],
     repeatedMutantIds: [withMutants, `m-twice`],
+    // The cause names the option and the value as written.
+    unknownDiffBase: [
+      [...valid, `--diff-base`, bad.rev],
+      `--diff-base ${JSON.stringify(bad.rev)}`,
+    ],
   }[bad.kind]
   return {
     argv: [
@@ -1474,7 +1495,7 @@ const required = [
 oracleProperty({
   id: `oracle-gaps.report-static`,
   law: {
-    statement: `The gap report's static half keeps every Svelte rune where Svelte allows it, gives each run's default output a directory of its own under its package's state, so runs of one package and of two packages never collide, enumerates the promised operator mutants, marks exactly the probe-only code, refuses broken owns declarations, reads no owns from an assertion's arguments (an expect chain, Vitest's assert or chai, or expectTypeOf), gives each function the owners whose call trees contain it, anchors each mutant's key, keeps keys, probe marks, and ownership stable under unrelated edits, and keeps each derived class's \`super(...)\` call unconditional. In a derived constructor, no mutant site lies before the first statement that calls super or inside that statement (an arrow inherits super, so an arrow's call counts), and statements after it keep their sites. So no mutant, when active, prevents or delays the super call. With no mutant active the instrumented class behaves as its source does, and under every mutant the constructor completes with its base class's tag unless an early return ends it first. Bad arguments (a missing --package or --source, a --package that does not exist, a source outside the package, a bad --env-prefix, --seed, count, or limit, an unknown --pool, a --mutants directory that does not exist, an option with no value, an unknown option, one long past a pipe's buffer included, a --source that is missing or is a directory, a --config that is missing or is a directory, and a --mutants file that is not JSON, lacks a field, or repeats an id) refuse the real CLI, cold or with --daemon, with exit 2 and a refused: block that names the cause, then one fix: directive that offers no way around the fix, and no stack trace, and a last line oracle-gaps: done refused, which names the refusal's summary.md with --out; with --out, the refusal replaces an earlier run's results.json there and removes its error.log.`,
+    statement: `The gap report's static half keeps every Svelte rune where Svelte allows it, gives each run's default output a directory of its own under its package's state, so runs of one package and of two packages never collide, enumerates the promised operator mutants, marks exactly the probe-only code, refuses broken owns declarations, reads no owns from an assertion's arguments (an expect chain, Vitest's assert or chai, or expectTypeOf), gives each function the owners whose call trees contain it, anchors each mutant's key, keeps keys, probe marks, and ownership stable under unrelated edits, and keeps each derived class's \`super(...)\` call unconditional. In a derived constructor, no mutant site lies before the first statement that calls super or inside that statement (an arrow inherits super, so an arrow's call counts), and statements after it keep their sites. So no mutant, when active, prevents or delays the super call. With no mutant active the instrumented class behaves as its source does, and under every mutant the constructor completes with its base class's tag unless an early return ends it first. Bad arguments (a missing --package or --source, a --package that does not exist, a source outside the package, a bad --env-prefix, --seed, count, or limit, an unknown --pool, a --mutants directory that does not exist, an option with no value, an unknown option, one long past a pipe's buffer included, a --source that is missing or is a directory, a --config that is missing or is a directory, a --mutants file that is not JSON, lacks a field, or repeats an id, and a --diff-base that names no commit of the git repository that holds the package) refuse the real CLI, cold or with --daemon, with exit 2 and a refused: block that names the cause, then one fix: directive that offers no way around the fix, and no stack trace, and a last line oracle-gaps: done refused, which names the refusal's summary.md with --out; with --out, the refusal replaces an earlier run's results.json there and removes its error.log.`,
     authority: `The maintainer's gap-check decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), as for oracle-gaps.report; the frozen design's plan for an oracle over the checker's pure core (v19 P10, F4); the maintainer's few-seconds budget for an incremental test run (2026-11-05); for rune placement, Svelte 5's placement rule for runes (state_invalid_placement, effect_invalid_placement) and the maintainer's report of svelte-db's useLiveQuery.svelte.ts failing to compile under instrumentation (2026-11-08); for derived classes, the gap report's contract that instrumentation with no mutant active does not change behavior and that a mutant is a legal program variant (the operator contract in schemata.mjs), ECMAScript's rule that a derived constructor calls \`super\` before it reads \`this\` and before it returns, the maintainer's report of TanStack DB's subscription.ts failing with no mutant active (G11, 2026-11-09), and the maintainer's decision of 2026-11-09 on the derived constructor's site region (every shape of super, including an early return before it, is covered by the one rule); for the report-shaped ending, the maintainer's decision of 2026-11-10 ("we should never just crash -- the cli should also return something sensible") and the usage text in args.mjs, the CLI's documented interface; for the done line, the maintainer's request for a greppable stream (2026-11-12, relayed by the coordinator).`,
     limits: `The grammar and model of oracle-gaps.report, with its limits. Outcomes that need test runs, and the failing-owner refusal, belong to oracle-gaps.report. Same-named functions, accessors, and field arrows are judged for ownership only; runes only as $state, $state.raw, $derived, $derived.by, $effect, and $effect.pre in a .svelte.ts module, judged by a restatement of Svelte's placement rule rather than the compiler. A derived class is judged in this oracle's in-process run and in the end-to-end oracle's static half: the end-to-end oracle instruments its file and judges its sites as unowned, but no test imports or constructs the class, so no test runs it. The in-process run transpiles the file to CommonJS at ES2022; other downlevel targets and Vitest's own transform are not exercised. The mutant switch (switchFor) is a hand copy of the switch's contract in schemata.mjs, not the capture setup's runtime: the capture setup imports Vitest and installs timers and globals when it loads, so it cannot run in-process. The derived grammar has one derived class per history, with parameter properties, a field, statements before and after super, an early return before it, and the four forms of the super call (a statement, an arrow argument, and the right operand of \`&&\` or \`||\`). It has no super call in a method, a nested class, or a \`super.method()\` call, and no default parameter. Module-level data is four \`const\` declarations of the main source (an object literal, an array that holds \`devBuild\` as a value, a boolean, and an object of two methods), and a top-level loop of the \`..gen/\` file whose variable is no unit, each read in place by generated or witness functions or named by an owns entry; data imported from another file, \`let\` data, enums, and default exports are not generated. A destructured declaration (\`const { a } = obj\`) stays \`<module>\`, and a function made by a call (\`const h = memo(() => …)\`) now belongs to the unit \`h\`; neither is generated. Unnamed exports are seven files of a helper and one exported function each (an ES default function, a default arrow bare and in parentheses, CommonJS \`module.exports\` alone and chained through \`exports\`, \`exports.default\`, and \`exports.run\`), each calling its helper, owned through an owns entry that names them or through an importer that imports and calls each but \`exports.default\` (a default import of a CommonJS module resolves to the module, not its \`default\`, so a reference to \`exports.default\` through an import is not judged). TypeScript's \`export = <function>\` is named \`default\` by the same rule but is not generated, nor is \`export default class {}\` or \`module.exports = { ... }\` (whose methods are named by their properties). A mutant of these forms was keyed \`<module>\` before and is keyed \`default\` (or its export's name) now: a one-time change of saved keys. A method that module data holds references nothing, so whether a method's references stay out of the declaration's tree is not judged. The ending law is judged here only for argument refusals, one fault per history; refusals from the analysis and the runner, and the daemon's own path, are the end-to-end oracle's. No legal history reaches an internal error, so its shape (exit 3, the stack in error.log) is not judged; a calibration shows that the check rejects a stack trace on stderr. \`--help\` prints its usage text with no prefix and no done line, which the register's M entry "\`--help\` is exempt" (2026-11-16) adds to P10's exemptions, and this oracle owes exactly that text; \`--stop-daemon\`, read the same way as a command outside the run protocol (C, pending ratification), prints nothing and exits 0, which no oracle judges here (the end-to-end oracle runs it and does not observe its streams).`,
   },
@@ -1849,5 +1870,337 @@ oracleProperty({
   driver,
   check,
   calibrations,
+  // Each unit's wall-clock backstop: a test that runs past it fails loudly,
+  // and it decides no outcome of the CLI's (it is not a run budget). The
+  // generated units sat near 120 s on the CI runner (#144, #133, and #99's
+  // drawn `heavy`), so the backstop is 240 s (C ruling, 2026-11-17); cutting
+  // the generated unit's cost is #163.
+  timeout: 240_000,
+})
+
+// ## Mutant anchors stay inside their declaration
+//
+// This oracle owns the anchor that the gap report gives each mutant of a
+// source: the tokens of the innermost statement or declaration that holds the
+// mutant's site. The anchor is part of the mutant's key (report.mjs
+// `assignKeys`), so an anchor that spans the whole file makes the key change
+// with every edit to the file. The static analysis (analysis.mjs `analyze`)
+// computes the anchors. TypeScript's statement range does not cover a default
+// parameter, a property declaration, an enum member, a decorator, or a heritage
+// clause, so a walk up from one of their sites that stops at a statement
+// reaches the file, and the anchor becomes the whole file's tokens.
+//
+// The contract at a glance, one generated source each:
+//
+//   `export function p(a = 100 > 1) {}`  // → its `>` anchors to `a = 100 > 1`
+//   `export enum E { M = 101 > 1 }`      // → its `>` anchors to `M = 101 > 1`
+//   `export class C { x = 102 > 1 }`     // → its `>` anchors to `x = 102 > 1`
+//   `export function s(q: number) { return q > 103 }` // → `return q > 103`
+//
+// No mutant outside a statement anchors to the whole file (decision by the
+// maintainers on PR #196, 2026-11-23: a mutant outside a statement anchors to
+// its nearest declaration, never the whole file; the one-time change of gap
+// keys that follows is accepted and disclosed in its changeset).
+//
+// The history grammar writes one declaration per line, each with a distinct
+// number so that no two anchors match, and records the tokens that the
+// declaration spans, as TypeScript's parser would split them. The model
+// reads those tokens, never the production scanner, so its expected anchor is
+// the declared spelling. The driver writes the rendered file to a scratch
+// package, runs the static analysis, and observes each mutant's line and
+// anchor. The check compares each mutant's anchor with its line's declared
+// anchor, rejects an anchor equal to the whole file's tokens, and rejects a
+// declaration with no mutant, so a check that finds nothing cannot pass.
+//
+// Limits: one declaration per line, with no nested declarations, so the walk
+// is tested at its first level only. Operators are `>` comparisons only. The
+// generated kinds are the walk's reachable branches: a parameter, a property,
+// an enum member, a decorator, a heritage clause, a class or object computed
+// name (method, property, object method, object getter), an export default
+// expression, and a statement. Static blocks and accessors are not generated:
+// no site can anchor to them, because their parts are statements, parameters,
+// decorators, or computed names that the walk meets first (their branches were
+// deleted as unreachable). A computed name in an object-literal property
+// (`{ [k]: v }`) is not generated. The constructed histories' `build` ignores
+// the generated base, so their five bases are the same fixture, and the
+// generated campaigns are the only variety. Reach is counted from the plan:
+// the driver reports each kind the plan holds, and the per-line check that
+// a mutant was generated for each declaration is what ties that to production.
+// The `~n` suffix of a repeated anchor, the function part of a key, and
+// ownership are not judged here. The gap check cannot judge the gap CLI's own
+// sources: no owns entry names them, so the check refuses.
+
+const anchorKinds = [
+  `parameter`,
+  `property`,
+  `enumMember`,
+  `decorator`,
+  `heritage`,
+  `statement`,
+  `computedMethod`,
+  `computedProperty`,
+  `computedObjectMethod`,
+  `computedGetter`,
+  `exportDefault`,
+]
+const anchorSite = fc.record({
+  kind: fc.constantFrom(...anchorKinds),
+  typed: fc.boolean(),
+  isStatic: fc.boolean(),
+})
+const anchorHistories = fc.record({
+  sites: fc.array(anchorSite, { minLength: 1, maxLength: anchorKinds.length }),
+})
+
+// The history grammar: the rendered file, each line's declared tokens, and
+// the tokens of the whole file. A declaration's tokens are its spelling.
+const anchorPrelude = [
+  [`declare`, `function`, `dec`, `(`, `v`, `:`, `any`, `)`, `:`, `any`],
+  [`export`, `class`, `B`, `{`, `}`],
+  [`export`, `class`, `B2`, `{`, `}`],
+]
+function anchorDeclaration({ kind, typed, isStatic }, n) {
+  const constant = `${100 + n}`
+  switch (kind) {
+    case `parameter`:
+      return {
+        text: `export function p${n}(a${n}${typed ? ` : number` : ``} = ${constant} > 1) {}`,
+        tokens: [
+          `a${n}`,
+          ...(typed ? [`:`, `number`] : []),
+          `=`,
+          constant,
+          `>`,
+          `1`,
+        ],
+      }
+    case `property`:
+      return {
+        text: `export class C${n} { ${isStatic ? `static ` : ``}x${n}${typed ? ` : number` : ``} = ${constant} > 1 }`,
+        tokens: [
+          ...(isStatic ? [`static`] : []),
+          `x${n}`,
+          ...(typed ? [`:`, `number`] : []),
+          `=`,
+          constant,
+          `>`,
+          `1`,
+        ],
+      }
+    case `enumMember`:
+      return {
+        text: `export enum E${n} { M${n} = ${constant} > 1 }`,
+        tokens: [`M${n}`, `=`, constant, `>`, `1`],
+      }
+    case `decorator`:
+      return {
+        text: `export class D${n} { @dec(${constant} > 1) m${n}() {} }`,
+        tokens: [`@`, `dec`, `(`, constant, `>`, `1`, `)`],
+      }
+    case `heritage`:
+      return {
+        text: `export class H${n} extends (${constant} > 1 ? B : B2) {}`,
+        tokens: [`extends`, `(`, constant, `>`, `1`, `?`, `B`, `:`, `B2`, `)`],
+      }
+    case `statement`:
+      return {
+        text: `export function s${n}(q${n}: number) { return q${n} > ${constant} }`,
+        tokens: [`return`, `q${n}`, `>`, constant],
+      }
+    // A computed name is not a statement, and TypeScript's statement range
+    // leaves it out: the walk must stop at it, in a class method, a class
+    // property, an object method, and an object accessor (empty bodies, so
+    // no statement shares the line).
+    case `computedMethod`:
+      return {
+        text: `export class N${n} { [${constant} > 1]() {} }`,
+        tokens: [`[`, constant, `>`, `1`, `]`],
+      }
+    case `computedProperty`:
+      return {
+        text: `export class N${n} { [${constant} > 1] = 1 }`,
+        tokens: [`[`, constant, `>`, `1`, `]`],
+      }
+    case `computedObjectMethod`:
+      return {
+        text: `export const O${n} = { [${constant} > 1]() {} }`,
+        tokens: [`[`, constant, `>`, `1`, `]`],
+      }
+    case `computedGetter`:
+      return {
+        text: `export const G${n} = { get [${constant} > 1]() {} }`,
+        tokens: [`[`, constant, `>`, `1`, `]`],
+      }
+    // An export default expression is an ExportAssignment, which TypeScript's
+    // statement range leaves out.
+    case `exportDefault`:
+      return {
+        text: `export default (${constant} > 1)`,
+        tokens: [`export`, `default`, `(`, constant, `>`, `1`, `)`],
+      }
+    default:
+      throw new Error(`unknown anchor kind: ${kind}`)
+  }
+}
+function anchorFixture({ sites }) {
+  const declared = [
+    ...anchorPrelude.map((tokens) => ({ tokens, kind: `prelude` })),
+    ...sites.map((site, n) => ({
+      ...anchorDeclaration(site, n),
+      kind: site.kind,
+    })),
+  ]
+  return {
+    text: declared.map((d) => d.text ?? d.tokens.join(` `)).join(`\n`),
+    lines: declared.map((d, i) => ({
+      line: i + 1,
+      kind: d.kind,
+      anchor: d.tokens.join(` `),
+    })),
+    whole: declared.flatMap((d) => d.tokens).join(` `),
+  }
+}
+
+async function anchorDriver(plan, observe) {
+  const scratch = realpathSync(mkdtempSync(join(here, `.scratch-`)))
+  try {
+    writeFileSync(
+      join(scratch, `package.json`),
+      `{"name":"fixture","private":true}\n`,
+    )
+    mkdirSync(join(scratch, `src`))
+    mkdirSync(join(scratch, `tests`))
+    writeFileSync(join(scratch, `src/x.ts`), anchorFixture(plan).text)
+    const test = join(scratch, `tests/x.test.ts`)
+    writeFileSync(
+      test,
+      `declare const w: (o: unknown) => void\nw({ owns: ['src/x.ts'] })\n`,
+    )
+    const { mutants } = analyze(ts, scratch, [`src/x.ts`], [test])
+    keyAndSelect(mutants, { sources: [`src/x.ts`] })
+    observe(
+      `anchors`,
+      mutants.map((m) => ({
+        line: m.line,
+        operator: m.operator,
+        anchor: m.anchor,
+        key: m.key,
+      })),
+    )
+    for (const site of plan.sites) observe(`reach`, `anchor ${site.kind}`)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+function anchorCheck(plan, observations, expected) {
+  const got = observations.find((o) => o.checkpoint === `anchors`)?.value
+  if (!got)
+    return violation(`anchors`, `no analysis was observed`, `completion`)
+  for (const m of got) {
+    const owed = expected.lines.find((l) => l.line === m.line)
+    if (!owed || owed.kind === `prelude`)
+      return violation(
+        `anchors`,
+        `line ${m.line}: a ${m.operator} mutant outside the generated declarations`,
+        `anchor scope`,
+      )
+    if (m.anchor === expected.whole)
+      return violation(
+        `anchors`,
+        `line ${m.line}: a ${m.operator} mutant anchors to the whole file`,
+        `anchor scope`,
+        { actual: m.anchor, expected: owed.anchor },
+      )
+    if (m.anchor !== owed.anchor)
+      return violation(
+        `anchors`,
+        `line ${m.line}: a ${m.operator} mutant anchors to ${JSON.stringify(m.anchor)}, owed ${JSON.stringify(owed.anchor)}`,
+        `anchor scope`,
+        { actual: m.anchor, expected: owed.anchor },
+      )
+  }
+  // A declaration with no mutant would let the anchor law pass unjudged.
+  for (const owed of expected.lines)
+    if (owed.kind !== `prelude` && !got.some((m) => m.line === owed.line))
+      return violation(
+        `anchors`,
+        `line ${owed.line}: no mutant was generated for ${owed.kind}`,
+        `anchor scope`,
+      )
+  return pass
+}
+
+const corruptAnchors = (change) => (trace, plan) => {
+  const index = trace.findIndex((o) => o.checkpoint === `anchors`)
+  if (index < 0) return undefined
+  const value = structuredClone(trace[index].value)
+  if (change(value, anchorFixture(plan)) === false) return undefined
+  return trace.map((o, i) => (i === index ? { ...o, value } : o))
+}
+const anchorCalibrations = [
+  {
+    name: `a declaration's mutant anchors to the whole file, as the old walk did`,
+    law: `anchor scope`,
+    history: { constructed: `anchor parameter` },
+    corrupt: corruptAnchors((mutants, fixture) => {
+      const m = mutants.find(
+        (x) => fixture.lines[x.line - 1]?.kind === `parameter`,
+      )
+      if (!m) return false
+      m.anchor = fixture.whole
+    }),
+  },
+  {
+    name: `a declaration's mutants are dropped`,
+    law: `anchor scope`,
+    history: { constructed: `anchor enumMember` },
+    corrupt: corruptAnchors((mutants, fixture) => {
+      const kept = mutants.filter(
+        (x) => fixture.lines[x.line - 1]?.kind !== `enumMember`,
+      )
+      if (kept.length === mutants.length) return false
+      mutants.splice(0, mutants.length, ...kept)
+    }),
+  },
+]
+
+oracleProperty({
+  id: `oracle-gaps.report-anchor-scope`,
+  law: {
+    statement: `No mutant outside a top-level statement anchors to the whole file: each mutant's anchor is the tokens of the innermost statement or declaration that holds its site, so a default parameter, a property declaration, an enum member, a decorator, or a heritage clause anchors to its own declaration, and a statement's mutant anchors to that statement.`,
+    authority: `Decision by the maintainers on PR #196, 2026-11-23: a mutant outside a statement anchors to its nearest declaration (parameter, property, enum member, decorator, heritage clause), never the whole file; the one-time change of gap keys is accepted and disclosed in the changeset.`,
+    limits: `One declaration per line with no nested declarations; operators are > comparisons only. Static blocks and accessors are not generated (no site can anchor to them; their branches were removed). Computed names in object-literal properties are not generated. Constructed histories ignore their base, so their bases repeat one fixture. Reach is counted from the plan, and the per-line check ties it to production. The ~n suffix of a repeated anchor, the function part of a key, and ownership are not judged here, and the gap check refuses on the gap CLI's sources (no owns entry).`,
+  },
+  histories: {
+    arbitrary: anchorHistories,
+    states: anchorKinds.map((kind) => `anchor ${kind}`),
+    runs: 30,
+    fixedSeeds: [20261123],
+    constructed: [
+      ...anchorKinds.map((kind) => ({
+        name: `anchor ${kind}`,
+        enters: [`anchor ${kind}`],
+        build: () => ({
+          sites: [{ kind, typed: true, isStatic: true }],
+        }),
+      })),
+      {
+        name: `every anchor kind in one file`,
+        enters: anchorKinds.map((kind) => `anchor ${kind}`),
+        build: () => ({
+          sites: anchorKinds.map((kind) => ({
+            kind,
+            typed: false,
+            isStatic: false,
+          })),
+        }),
+      },
+    ],
+  },
+  model: (plan) => anchorFixture(plan),
+  driver: anchorDriver,
+  check: anchorCheck,
+  calibrations: anchorCalibrations,
   timeout: 120_000,
 })

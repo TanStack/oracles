@@ -15,17 +15,20 @@ permissions:
   contents: read
 
 jobs:
-  # The docs-only gate (the maintainer's ruling of 2026-11-23, "Docs-only PRs:
-  # light CI, merge on light checks"). A pull request whose changed files are
-  # all docs skips the heavy jobs, which name this job in `needs` and skip on
-  # its output. Docs are docs/** and every *.md file. Any other file runs the
-  # full workflow, and so does every push to main, which keeps a preview for
-  # each commit.
+  # Each heavy job below runs only when a path set it reads changed. The
+  # sets, and the job-to-set map, are in scripts/classify-changes.sh. The
+  # classifier diffs the base commit: a pull request's base sha, or a push's
+  # `before`. An all-zero or unknown base, an empty change list, and a path that
+  # no set names run every job (the fail-safe rule). A job that a gate skips
+  # is not a failure: the preview counts it as passed.
   changes:
     name: Classify changes
     runs-on: ubuntu-latest
     outputs:
-      docs_only: ${{ steps.classify.outputs.docs_only }}
+      framework: ${{ steps.classify.outputs.framework }}
+      gaps: ${{ steps.classify.outputs.gaps }}
+      eslint: ${{ steps.classify.outputs.eslint }}
+      all: ${{ steps.classify.outputs.all }}
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -36,25 +39,13 @@ jobs:
       - name: Classify changed files
         id: classify
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          docs_only=false
-          if [ "$EVENT_NAME" = pull_request ]; then
-            # --no-renames lists a moved file's old path too, so a code file
-            # moved into docs is not taken for a doc.
-            changed="$(git diff --name-only --no-renames "$BASE_SHA" HEAD)"
-            outside="$(printf '%s\n' "$changed" | grep -vE '^docs/|\.md$' || true)"
-            if [ -n "$changed" ] && [ -z "$outside" ]; then docs_only=true; fi
-          fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/classify-changes.sh "$BASE_SHA" HEAD >> "$GITHUB_OUTPUT"
   # The test suites run as parallel jobs. The workflow's wall time is then
   # its slowest job, about 6 to 7 minutes, not the sum of every suite, about
   # 21 minutes when they ran as one job. Each job should stay well under the
   # 10-minute limit; pr-shards.mjs records how each suite is split.
   #
-  # The jobs marked heavy below run only when the changes are not docs-only.
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -69,6 +60,8 @@ jobs:
       - run: pnpm run lint:check
       - run: pnpm run format:check
       - run: pnpm run typecheck
+      # The classifier's unit check: sample changes and the sets they must turn on.
+      - run: pnpm run test:ci-paths
       - run: pnpm --filter @tanstack/oracles run test
       # Checks the partition of the end-to-end gap oracle into CI shards
       # (packages/oracles/scripts/e2e-shards.mjs) ahead of the shard jobs,
@@ -83,6 +76,9 @@ jobs:
       - run: pnpm run test:sherif
   test-eslint-plugin:
     name: Test eslint-plugin-oracles
+    # Gated: runs when framework or eslint changed (scripts/classify-changes.sh).
+    needs: changes
+    if: needs.changes.outputs.framework == 'true' || needs.changes.outputs.eslint == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -97,9 +93,9 @@ jobs:
       - run: pnpm --filter @tanstack/eslint-plugin-oracles run test
   test-oracle-framework:
     name: Framework self-oracle (${{ matrix.shard }}/9)
-    # Heavy: skipped on a docs-only pull request.
+    # Gated: runs when framework changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.framework == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -120,15 +116,15 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
   test-oracle-gaps-fast:
-    name: Gap report oracles (${{ matrix.shard }}/3)
-    # Heavy: skipped on a docs-only pull request.
+    name: Gap report oracles (${{ matrix.shard }}/4)
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.gaps == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -138,27 +134,30 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       # The gap report's own oracles also run real Vitest runs on fixture
       # packages (test:oracle-gaps:fast): the static oracle in two shards,
-      # and the classify, probe-form, and mutant-validity oracles in a third.
-      # Packed with the first static shard, that job ran 8m10s and 9m08s on
-      # #122's CI, within a minute of the limit, so it runs apart.
+      # and the classify, probe-form, mutant-validity, and path-spelling
+      # oracles, with the object-literal dispatch oracle, in a third. The
+      # dispatch oracle is outside the static shards' name patterns, so it
+      # runs whole here. Packed with the first static shard, that job ran
+      # 8m10s and 9m08s on #122's CI, within a minute of the limit, so it
+      # runs apart.
       - run: |
-          if [ "$SHARD" = 3 ]; then
-            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling
+          if [ "$SHARD" = 4 ]; then
+            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
           fi
           pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static "$SHARD")"
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
   test-oracle-gaps-end-to-end:
-    name: Gap report end-to-end oracle (fixed seed, ${{ matrix.shard }}/4)
-    # Heavy: skipped on a docs-only pull request.
+    name: Gap report end-to-end oracle (fixed seed, ${{ matrix.shard }}/6)
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.gaps == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -166,18 +165,19 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's fixed-seed units, in four shards. Its random
+      # The end-to-end oracle's fixed-seed units, in six shards. Its random
       # units and determinism units run in their own jobs, and its
-      # calibrations run locally.
-      - run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed "$SHARD")"
+      # calibrations run locally. The verbose reporter prints each unit's
+      # duration, which pack-shards-from-ci.mjs reads from the log.
+      - run: pnpm exec vitest --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed "$SHARD")"
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
   test-oracle-gaps-random:
-    name: Gap report end-to-end oracle (random seed, ${{ matrix.shard }}/4)
-    # Heavy: skipped on a docs-only pull request.
+    name: Gap report end-to-end oracle (random seed, ${{ matrix.shard }}/7)
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.gaps == 'true'
     runs-on: ubuntu-latest
     # A high backstop only (the maintainer's decision of 2026-11-12, M-6):
     # each shard is packed to about 9 minutes and stays under 10 (P12).
@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -193,7 +193,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's random units, in four weighted shards. Each run
+      # The end-to-end oracle's random units, in seven weighted shards. Each run
       # draws a fresh campaign seed (the ORACLE_SEED line in the log). A failing
       # unit prints its Replay line and its history, cut at 2,000 characters
       # (#81), and does not shrink (GAP_E2E_SHRINKS=0; the maintainer's decision
@@ -209,17 +209,17 @@ jobs:
           SHARD: ${{ matrix.shard }}
           GAP_E2E_SHRINKS: 0
   test-oracle-gaps-determinism:
-    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/7)
-    # Heavy: skipped on a docs-only pull request.
+    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/14)
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.gaps == 'true'
     runs-on: ubuntu-latest
     # A high backstop only (M-6): each shard stays under 10 minutes (P12).
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -227,7 +227,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's determinism units, in seven shards, the witness
+      # The end-to-end oracle's determinism units, in fourteen shards, the witness
       # module's two halves among them (the maintainer's decision "#90 job
       # stays blocking", 2026-11-16). Each unit runs a history twice and
       # compares the results and fixed lines; heartbeats are checked for shape.
@@ -239,6 +239,9 @@ jobs:
     name: Test on Vitest 5 (test)
     # The package's vitest peer range includes 5; this job is the evidence.
     # The unit tests are light, and each self-oracle shard is its own heavy job.
+    # Gated: runs when framework or gaps changed (scripts/classify-changes.sh).
+    needs: changes
+    if: needs.changes.outputs.framework == 'true' || needs.changes.outputs.gaps == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -251,11 +254,11 @@ jobs:
       - run: pnpm --filter @tanstack/oracles exec vitest --version
       - run: pnpm run test
         working-directory: packages/oracles
-  # Heavy: skipped on a docs-only pull request.
   test-vitest-5-oracle-framework:
     name: Test on Vitest 5 (oracle-framework ${{ matrix.shard }})
+    # Gated: runs when framework changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.framework == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -294,11 +297,10 @@ jobs:
         working-directory: packages/oracles
   preview:
     name: Publish preview
-    # Only a commit that passes every check gets an installable preview.
-    # `always()` keeps a skipped need from skipping this job. The condition
-    # then blocks the preview on any failed or cancelled need, and on a
-    # skipped need unless the changes are docs-only. So a docs-only run skips
-    # only the heavy jobs, and the preview still publishes.
+    # Only a commit that passes every check gets an installable preview. A job
+    # that a path gate skipped counts as passed. `always()` keeps a skipped
+    # need from skipping this job, and the condition blocks the preview only
+    # on a failed or cancelled need.
     needs:
       - changes
       - test
@@ -311,8 +313,8 @@ jobs:
       - test-oracle-gaps-typecheck
       - test-vitest-5
       - test-vitest-5-oracle-framework
-      # The blocking Windows jobs (the non-blocking end-to-end job is not a
-      # dependency until it is green).
+      # The blocking Windows jobs (the end-to-end job is not a dependency
+      # until it is blocking, #211 and #311).
       - windows-unit
       - windows-gap-classify
       - windows-gap-oracles
@@ -320,8 +322,7 @@ jobs:
     if: >-
       always() &&
       !contains(needs.*.result, 'failure') &&
-      !contains(needs.*.result, 'cancelled') &&
-      (needs.changes.outputs.docs_only == 'true' || !contains(needs.*.result, 'skipped'))
+      !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -355,6 +356,9 @@ jobs:
   # them. Each job stays under 10 minutes; each has a timeout backstop.
   windows-unit:
     name: Windows unit suites
+    # Gated: runs when framework or gaps or eslint changed (scripts/classify-changes.sh).
+    needs: changes
+    if: needs.changes.outputs.framework == 'true' || needs.changes.outputs.gaps == 'true' || needs.changes.outputs.eslint == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -371,9 +375,9 @@ jobs:
         run: pnpm --filter @tanstack/eslint-plugin-oracles run test
   windows-gap-oracles:
     name: Windows gap report static oracle (${{ matrix.shard }}/2)
-    # Heavy: skipped on a docs-only pull request.
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.gaps == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
@@ -389,17 +393,21 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles run build
       # The same partition of the static oracle that Linux runs, by pattern.
+      # Vitest runs through node, not `pnpm exec`: on Windows the latter goes
+      # through cmd.exe, whose command line holds 8191 characters, and a
+      # shard's pattern of test names passed that with #290's tests ("The
+      # command line is too long").
       - name: Gap report static oracle
         shell: bash
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
-        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static-windows "$SHARD")"
+        run: node node_modules/vitest/vitest.mjs --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static-windows "$SHARD")"
   windows-gap-classify:
     name: Windows gap report classify, probe-form, and mutant-validity oracles
-    # Heavy: skipped on a docs-only pull request.
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.gaps == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -412,22 +420,24 @@ jobs:
       - run: pnpm --filter @tanstack/oracles run build
       - name: Gap report oracles
         working-directory: packages/oracles
-        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling
+        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
   windows-gap-end-to-end:
-    name: Windows gap report end-to-end oracle (fixed seed, ${{ matrix.shard }}/10)
-    runs-on: windows-latest
-    # Not blocking yet: these suites fail on Windows, tracked by class in
-    # https://github.com/TanStack/oracles/issues/72. Remove this line when they
-    # are green.
-    continue-on-error: true
-    # Heavy: skipped on a docs-only pull request.
+    name: Windows gap report end-to-end oracle (fixed seed, ${{ matrix.shard }}/11)
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.gaps == 'true'
+    runs-on: windows-latest
+    # Not blocking yet. The maintainer's decision (register M 2026-11-30) makes
+    # these jobs blocking once they stay green on #99's final runs. They did
+    # not: the torn-row witness (#211) and a bounded-retention flake (#311)
+    # failed on #99's last runs. Remove this line when both are fixed. Windows
+    # fixed seed 3/11's one failure on 985b8048 is owned by #185.
+    continue-on-error: true
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -442,9 +452,13 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         # The verbose reporter prints each test with its duration, which sizes the shards.
-        run: pnpm exec vitest --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed-windows "$SHARD")"
+        # Through node, not `pnpm exec`, for cmd.exe's command-line length (see the static job).
+        run: node node_modules/vitest/vitest.mjs --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed-windows "$SHARD")"
   windows-gap-cli:
     name: Windows gap CLI on a fixture
+    # Gated: runs when framework or gaps changed (scripts/classify-changes.sh).
+    needs: changes
+    if: needs.changes.outputs.framework == 'true' || needs.changes.outputs.gaps == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

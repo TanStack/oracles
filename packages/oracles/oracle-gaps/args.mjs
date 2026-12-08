@@ -1,5 +1,6 @@
 // The CLI's arguments, shared by the CLI (index.mjs) and the daemon
 // (daemon.mjs), which parses each request's arguments the same way.
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { availableParallelism } from 'node:os'
@@ -10,6 +11,9 @@ import { posix, realPathOf } from './paths.mjs'
 import { Refusal } from './ending.mjs'
 
 const flags = new Set([`daemon`, `stop-daemon`, `ordinary`, `help`])
+// The backstop base of a copy, in ms: the production default, and the e2e
+// driver's base. Its derivation is at check.mjs `limitFor` (B2, M 2026-11-23).
+const BACKSTOP_BASE_MS = 60000
 // The options that take a positive whole number.
 const counts = [
   `contexts`,
@@ -37,13 +41,23 @@ const valued = new Set([
 ])
 // The usage text `--help` prints (index.mjs).
 export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts,...>
-  [--env-prefix <name>] [--daemon] [--ordinary] [--tsconfig <file>]
-  [--seed <n>] [--mutants <dir>] [--out <dir>] [--only <id,id>]
-  [--diff-base <rev>] [--test-timeout <ms>] [--sample <n>] [--contexts <n>]
-  [--pool threads|forks] [--config <file>]
-  [--first-limit <ms>] [--hang-limit <ms>] [--mutant-limit <ms>]
+  [--env-prefix <name>] [--daemon] [--ordinary] [--seed <n>] [--mutants <dir>]
+  [--out <dir>] [--only <id,id>] [--diff-base <rev>] [--test-timeout <ms>]
+  [--sample <n>] [--contexts <n>] [--pool threads|forks] [--config <file>]
+  [--tsconfig <file>] [--hang-limit <ms>] [--first-limit <ms>]
+  [--mutant-limit <ms>]
   oracle-gaps --stop-daemon --package <dir>
   oracle-gaps --help
+
+Defaults: --env-prefix ORACLE; --test-timeout 65000 (Vitest's per-test limit,
+in ms; a mutant copy whose test runs past it is a gap, never a kill, so a heavy
+test should raise it); --hang-limit 60000 (the base of each copy's backstop, in
+ms, plus three times the most time a legal copy can take, from the file's
+unmutated time and its call budget); --contexts the machine's parallelism
+minus 2, at most 16; --pool threads (forks when a package has a native
+addon); --sample and --only off; --out a directory under the package's state.
+Retired: --first-limit and --mutant-limit are checked and print a note, and
+change nothing. A copy has no first budget, and a mutant's work budget bounds it.
 
 The paths in --source, --config, and --tsconfig are relative to --package.
 Without --config, the run loads the Vitest config that Vitest discovers for
@@ -199,6 +213,12 @@ function optionsOf(args, cwd) {
   // Authored mutants are the author's files: one that cannot be read
   // refuses the run before any work.
   if (mutants) loadAuthored(mutants)
+  // The commit `--diff-base` names, resolved once: the run marks lines
+  // changed since that commit, and a name git does not know would mark none.
+  const diffBase =
+    args[`diff-base`] === undefined
+      ? undefined
+      : commitOf(pkg, `diff-base`, args[`diff-base`])
   // Each source as the package names it (packagePath), a file of the
   // package.
   const sources = args.source.split(`,`).map((source) => {
@@ -225,7 +245,7 @@ function optionsOf(args, cwd) {
     ),
     sources,
     seed: args.seed,
-    diffBase: args[`diff-base`],
+    diffBase,
     // Each run's output is a directory of its own under the package's state
     // in the OS temp directory (`stateDirOf`), so runs of one package and of
     // two packages never collide (maintainer decision, 2026-11-10:
@@ -237,17 +257,20 @@ function optionsOf(args, cwd) {
     sample: args.sample ? Number(args.sample) : undefined,
     // A mutant can make a test hang. Oracles that run in milliseconds do not
     // need Vitest's default limits, which would make each hang cost seconds.
-    testTimeout: Number(args[`test-timeout`] ?? 15000),
-    // The base of each mutant run's time limit, in milliseconds; the limit
-    // adds three times the file's unmutated duration (see limitFor).
-    hangLimit: Number(args[`hang-limit`] ?? 10000),
-    // The base of a mutant run's first, short budget; a copy past it runs
-    // again alone with the full limit before it can be a timeout.
-    firstLimit: Number(args[`first-limit`] ?? 2000),
-    // The floor of a mutant's budget, which the runs that confirm its
-    // cut-off copies share (check.mjs, `budgetOf`): 30 s by default, room
-    // for three confirmations at the default hang limit.
-    mutantLimit: Number(args[`mutant-limit`] ?? 30000),
+    // Vitest's per-test limit stays at its default (M 2026-11-30): a copy whose
+    // test runs past it is cut by Vitest and is a gap, never a kill.
+    testTimeout: Number(args[`test-timeout`] ?? 65_000),
+    // The base of each mutant run's backstop time limit, in milliseconds; the
+    // limit adds three times the file's unmutated duration (see limitFor). A
+    // backstop reports a gap and never decides a kill (deterministic cuts,
+    // option A, 2026-11-14).
+    hangLimit: Number(args[`hang-limit`] ?? BACKSTOP_BASE_MS),
+    // The `--first-limit` option is retired (option A): it is validated and
+    // noted, and changes nothing.
+    retiredFirstLimit: args[`first-limit`] !== undefined,
+    // `--mutant-limit` is retired too (deterministic cuts, option A): the work
+    // budget bounds a mutant, so it is validated and noted, and changes nothing.
+    retiredMutantLimit: args[`mutant-limit`] !== undefined,
     // Vitest's worker pool. Threads start much faster than child processes;
     // a package with a native addon in its tree runs with `forks`.
     pool: args.pool ?? defaultPool(pkg),
@@ -281,6 +304,26 @@ export function packagePath(pkg, path) {
       `Name a file inside the package, relative to --package.`,
     )
   return posix(named)
+}
+
+/**
+ * The commit that `rev`, the value of `--<option>`, names in the git
+ * repository that holds `pkg`, as `{ rev, commit }`. Anything else refuses
+ * the run: a name git does not know, a range, a blob, an option, an empty
+ * value, or a package in no repository.
+ */
+function commitOf(pkg, option, rev) {
+  const parsed = spawnSync(
+    `git`,
+    [`rev-parse`, `--verify`, `--quiet`, `--end-of-options`, `${rev}^{commit}`],
+    { cwd: pkg, encoding: `utf8` },
+  )
+  if (parsed.status !== 0)
+    throw new Refusal(
+      `--${option} ${JSON.stringify(rev)} names no commit of the git repository that holds the package`,
+      `Pass --${option} a commit, branch, or tag of the package's git repository, such as HEAD.`,
+    )
+  return { rev, commit: parsed.stdout.trim() }
 }
 
 /** A run's directory name: its start time, then random bytes, unique per run. */

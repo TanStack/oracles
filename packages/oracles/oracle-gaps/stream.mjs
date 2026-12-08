@@ -54,9 +54,11 @@ export function change(result) {
  * and again in the summary.
  */
 export function gapLine(result) {
+  // A timeout names the cut that ended it (classify.mjs `outcomeOf`).
+  const cut = result.outcome === `timeout` ? ` (cause: ${result.detail})` : ``
   return streamLine(
     `gap`,
-    `${kindOf(result)} L${result.line ?? `?`} ${result.id} ${change(result)}`,
+    `${kindOf(result)} L${result.line ?? `?`} ${result.id} ${change(result)}${cut}`,
   )
 }
 
@@ -174,7 +176,9 @@ function violationLines(message) {
  * (undefined when it passed), and its tests, each with its state, its
  * error, and its names (`testNamesOf`). A file with no failing test (one
  * that did not load) replays whole. A control character in a name or a
- * failure prints as its escape, so each line stays one line. `config` is
+ * failure prints as its escape, so each line stays one line. `replays` says
+ * whether a failing file prints a replay: a failing oracle file that owns no
+ * function does not (law 3, the failing owner's replay). `config` is
  * the config `--config` named, relative to the package: Vitest would
  * discover another config or none, so the replay names it too.
  */
@@ -183,7 +187,7 @@ export function baselineLines(files, config, platform = process.platform) {
     config === undefined
       ? [`vitest`, `run`]
       : [`vitest`, `run`, `--config`, config]
-  return files.flatMap(({ file, ordinary, failure, tests }) => {
+  return files.flatMap(({ file, ordinary, replays = true, failure, tests }) => {
     const name = `${file}${ordinary ? ` (ordinary)` : ``}`
     const ran = tests.filter(
       (t) => t.state === `passed` || t.state === `failed`,
@@ -204,7 +208,7 @@ export function baselineLines(files, config, platform = process.platform) {
           `baseline`,
           `fail ${name}: ${tests.length === 0 ? `did not load` : `failed outside its tests`}: ${codeSpan(escapeControls(failure.split(`\n`)[0]))}`,
         ),
-        ...replayLines([...vitest, file], platform),
+        ...(replays ? replayLines([...vitest, file], platform) : []),
       ]
     const message = first.message ?? ``
     return [
@@ -214,16 +218,18 @@ export function baselineLines(files, config, platform = process.platform) {
       ),
       `  failing: ${codeSpan(escapeControls((first.names ?? [first.fullName]).join(` > `)))}: ${codeSpan(escapeControls(message.split(`\n`)[0]))}`,
       ...violationLines(message),
-      ...replayLines(
-        [
-          ...vitest,
-          file,
-          ...(first.names === undefined
-            ? []
-            : [`-t`, escapeControls(replayPattern(first.names))]),
-        ],
-        platform,
-      ),
+      ...(replays
+        ? replayLines(
+            [
+              ...vitest,
+              file,
+              ...(first.names === undefined
+                ? []
+                : [`-t`, escapeControls(replayPattern(first.names))]),
+            ],
+            platform,
+          )
+        : []),
     ]
   })
 }
@@ -245,22 +251,26 @@ export function verdictLine(files) {
 }
 
 /**
- * One line per oracle file that failed with no mutant active (G13): the
- * file, its failing test, and the step that unblocks the mutants it owns.
+ * One line per failing law of an oracle file (G13): the law, by its file
+ * and test names, that it judges nothing, and the step that unblocks it.
+ * A failing law is left out per test, so its file's passing tests judge the
+ * mutants the file owns, and a mutant that no passing owner test reached
+ * waits for it (maintainer decision "Block per law", 2026-11-18). A broken
+ * file, one that failed outside its tests, has no law to name, so its line
+ * names the file ("A broken owner file judges nothing", 2026-11-19). `laws`
+ * names the failing laws, as the runner gives them; without it, the failing
+ * tests are.
  */
 export function blockedLines(files) {
-  return files.flatMap(({ file, ordinary, failure, tests }) => {
+  return files.flatMap(({ file, ordinary, failure, laws }) => {
     if (ordinary || failure === undefined) return []
-    const first = tests.find((t) => t.state === `failed`)
-    const at =
-      first === undefined
-        ? ``
-        : ` at ${codeSpan(escapeControls((first.names ?? [first.fullName]).join(` > `)))}`
-    return [
+    const line = (name, what) =>
       streamLine(
         `blocked`,
-        `${codeSpan(file)} fails with no mutant active${at}, so the mutants it owns wait for it: make it pass (its replay is above), then check again.`,
-      ),
-    ]
+        `${codeSpan(escapeControls(name))} fails with no mutant active, so ${what}: a mutant that no passing owner test reached waits for it. Make it pass, then check again.`,
+      )
+    return laws.length === 0
+      ? [line(file, `none of its tests judges`)]
+      : laws.map((name) => line(name, `it judges nothing`))
   })
 }

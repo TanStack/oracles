@@ -36,7 +36,8 @@
 //    `not-infected`, and `not-observed` (classify.mjs).
 // 5. With --ordinary, runs a survivor against the ordinary tests that reach
 //    it, for information only: an ordinary test never closes a gap. Without
-//    it, ordinary test files do not run at all.
+//    it, ordinary test files run once, in the first unmutated pass, so the
+//    baseline reports each file's result (with --only, they do not run).
 //
 // Copies of the test files share one realm, so each copy must start from the
 // worker's first globals. To remove the globals a copy defines, the harness
@@ -85,16 +86,17 @@
 //     [--tsconfig <file>]     (the TypeScript config, relative to <dir>;
 //                              default tsconfig.json when present)
 //     [--seed <n>] [--mutants <dir>] [--out <dir>] [--only <id,id>]
-//     [--diff-base <rev>]
-//     [--first-limit <ms>]    (a copy's first budget; default 2000)
-//     [--hang-limit <ms>]     (the full limit a cut copy gets again; default 10000)
-//     [--mutant-limit <ms>]   (the floor of each mutant's budget, which the
-//                              runs that confirm its cut copies share; the
-//                              budget is the larger of this and ten times
-//                              its owner files' unmutated time; default 30000)
-//     [--test-timeout <ms>]   (default 15000; also bounds hooks and teardown.
-//                              Each mutant run also has a wall-clock limit of
-//                              10 s plus three times its file's unmutated time.)
+//     [--diff-base <rev>]     (judge only the mutants on lines changed since
+//                              <rev>, every line of an untracked source
+//                              included; the report marks the run as partial)
+//     [--hang-limit <ms>]     (the base of each copy's backstop, which adds
+//                              300 times its file's unmutated time;
+//                              default 60000)
+//     [--first-limit <ms>]    (retired: checked and noted, no effect)
+//     [--mutant-limit <ms>]   (retired: checked and noted, no effect)
+//     [--test-timeout <ms>]   (Vitest's per-test limit, also bounding hooks
+//                              and teardown; past it a copy is a gap, so raise
+//                              it for heavy tests; default 65000)
 //     [--sample <n>]          (a fixed-seed sample of n mutants per source;
 //                              the report marks the run as partial)
 //     [--contexts <n>]        (warm contexts, one worker each; default
@@ -194,7 +196,17 @@ const STOP_GRACE_MS = 2000
 // it before the child starts (startLog), and is then the only writer of the
 // child's stderr to it (superviseRun). Undefined until the log is open.
 let streamLog
-let writingEnding = false
+// Whether this run has asked its supervisor for its ending (askEnding). Once it
+// has, a stop is the supervisor's to answer, so this process ignores it.
+let endingAsked = false
+// The run's one ask, and whether an ending has claimed the run (endWith, or the
+// run's own end): a run writes exactly one ending.
+let asking
+let endingClaimed = false
+// The exit code of the claimed ending once its done line is written, and
+// undefined before that. A fault after the line is written changes nothing: the
+// run exits with this code after it sends `written` (endWith).
+let endingExit
 const logPathOf = (out) => join(out, `stream.log`)
 /** Appends `text` to the stream log at `path`; a failure is the refusal that ends the run. */
 const appendLog = (path, text) => {
@@ -422,10 +434,12 @@ function superviseRun(out, pkg) {
   let stopped
   // How the run ended: its exit code, or the signal that ended it.
   let ended
-  // Whether the run said that it writes its ending (a message it sends
-  // before it writes): then its done line is the last on each stream, and it
-  // ends with its own code, whatever stop reaches it.
+  // Whether the supervisor answered the run's ask with an ending that stands
+  // (the child writes it, and a stop it receives is no longer cut in), and
+  // whether the child has written its ending and says so (`written`), which
+  // makes its done line the last on each stream: it then ends with its own code.
   let ending = false
+  let written = false
   // Whether the run's stderr, which the CLI passes on, said that V8 ran out
   // of memory.
   let outOfMemory = false
@@ -451,7 +465,7 @@ function superviseRun(out, pkg) {
       // An abort or a kill of the child skips its own cleanup, and the CLI
       // outlives it, so a supervised run leaves no session directory.
       if (child) removeSession(pkg, child.pid)
-      if (ending)
+      if (written)
         return process.exit(
           ended?.code ?? 128 + constants.signals[ended?.signal ?? stopped],
         )
@@ -477,13 +491,22 @@ function superviseRun(out, pkg) {
     child.once(`close`, decide)
     setTimeout(decide, 2000).unref()
   }
+  // A test-only hold (ORACLE_GAPS_TEST_HOLD_FORWARD, #139): a stop recorded
+  // before the child's ending is not forwarded to the child until the child's
+  // ending begins. The file it names is written when the stop is recorded.
+  let heldForward
   const stop = (signal) => {
-    if (stopped) return
+    // Once the supervisor has answered `ending`, a stop neither replaces that
+    // ending nor cuts it short: the ending stands (P10), and the exit below
+    // waits for the child to end on its own (register M and C 2026-11-30).
+    if (stopped || ending) return
     stopped = signal
     if (child === undefined) return finish()
-    // On win32 a child that has written its ending is not stopped (taskkill
-    // would cut the ending short; on POSIX the child ignores the signal itself).
-    if (!ending || process.platform !== `win32`) signalTree(child.pid, signal)
+    const hold = process.env.ORACLE_GAPS_TEST_HOLD_FORWARD
+    if (hold !== undefined) {
+      writeFileSync(hold, ``)
+      heldForward = signal
+    } else signalTree(child.pid, signal)
     const deadline = Date.now() + STOP_GRACE_MS
     const poll = setInterval(() => {
       if (
@@ -531,8 +554,21 @@ function superviseRun(out, pkg) {
       `${process.env.ORACLE_GAPS_TEST_STARTED}.child`,
       `${child.pid}\n`,
     )
+  // The child asks before it writes its ending. A stop this process has
+  // received answers the ask with that stop, and the child ends with it; any
+  // other ask is answered as an ending that stands (P10, M 2026-11-30).
   child.on(`message`, (message) => {
-    if (message === `ending`) ending = true
+    if (message === `written`) return (written = true)
+    if (message !== `ending`) return
+    testPause(`ask`)
+    // A send to a child that has gone fails in its callback, not as an error on
+    // this process: the child's exit then decides the line (decide).
+    const answer = (reply) => child.send(reply, () => {})
+    if (stopped === undefined) {
+      ending = true
+      answer({ ending: true })
+    } else answer({ stopped })
+    if (heldForward !== undefined) signalTree(child.pid, heldForward)
   })
   // The run's stderr, passed on as it comes, written to the stream log as it is
   // (V8's own lines included, which the run does not write itself), and read
@@ -675,26 +711,84 @@ async function checkThroughDaemon(options) {
   return reply.stdout
 }
 
-// The run's ending, once: its refusal or error is written to its output
-// directory and stdout and stderr, and the process exits with its code.
-let ended = false
-const holdStops = () => {
-  writingEnding = true
-  process.send?.(`ending`)
+// The run's ending, once: its refusal, error or stop is written to stdout and
+// stderr (and a refusal or error to its output directory), and the process
+// exits with its code. Once an ending has begun, nothing ends the run again
+// (P10, v21.2 I7): not a stop, and not the error of a log that can no longer
+// be written. Before it is written, the run asks its supervisor (askEnding).
+/**
+ * Asks the supervisor whether the run's ending may stand (P10, register M
+ * 2026-11-30, "The supervisor's stop wins"). It answers with the stop it has
+ * received, which ends this run stopped, or without one, and then this run
+ * writes its ending. Only the supervisor orders its stops against the asks, so
+ * the outcome does not depend on how the OS delivers signals to the two
+ * processes. Resolves with the stop's signal, or undefined when the ending
+ * stands. An unsupervised run has no one to ask.
+ */
+function askEnding() {
+  endingAsked = true
+  asking ??= new Promise((resolve) => {
+    if (process.send === undefined) return resolve(undefined)
+    // With no supervisor left to answer (the channel closed, or the send fails),
+    // this run is an orphan: watchSupervisor kills its group within its tick,
+    // and no line is written. A failed send therefore needs no handling here.
+    process.once(`message`, (answer) => {
+      // A test-only hold (ORACLE_GAPS_TEST_PAUSE_AT=answered): the ending that the
+      // supervisor answered is held before it is written.
+      if (answer.stopped === undefined) testPause(`answered`)
+      resolve(answer.stopped)
+    })
+    process.send(`ending`, () => {})
+    // A test-only fault while the ask waits (ORACLE_GAPS_TEST_ASK_FAULT names a
+    // marker the fault writes first).
+    const fault = process.env.ORACLE_GAPS_TEST_ASK_FAULT
+    if (fault !== undefined) {
+      writeFileSync(fault, ``)
+      setImmediate(() => {
+        throw new Error(`a test fault while the ending awaits its answer`)
+      })
+    }
+  })
+  return asking
 }
-function endWith(error, out) {
-  if (ended) return
-  ended = true
-  const ending = endRun(error, out)
-  holdStops()
-  try {
-    writeStream(ending.stderr)
-  } catch {
-    // The log cannot take the ending, which writeStream wrote to stderr first.
-  }
-  process.stdout.write(`${ending.done}\n`)
-  exitWhenFlushed(ending.exitCode)
+/** Exits once the child's ending is written: the supervisor reads the exit as the run's. */
+function exitWritten(code) {
+  if (process.send === undefined || !process.connected)
+    return exitWhenFlushed(code)
+  process.send(`written`, () => exitWhenFlushed(code))
 }
+function end(endingOf) {
+  // A further error once the ending is claimed cannot write another ending. Once
+  // its done line is written, the run's ending stands (P10, register M
+  // 2026-11-30): the run exits with that ending's code after `written`, so the
+  // supervisor writes no line. Before the line, the process exits without
+  // `written`, so the supervisor writes the one done line of its exit and exits
+  // 3 (decide). Left alone, the child would hold its IPC channel open and never end.
+  if (endingClaimed)
+    return endingExit === undefined ? process.exit(3) : exitWritten(endingExit)
+  endingClaimed = true
+  void askEnding().then((stopped) => {
+    if (stopped !== undefined)
+      return process.exit(128 + constants.signals[stopped])
+    // A test-only fault after the answer (ORACLE_GAPS_TEST_ENDING_FAULT names a
+    // marker the fault writes first): the ending's write then throws, as a bug would.
+    const endingFault = process.env.ORACLE_GAPS_TEST_ENDING_FAULT
+    if (endingFault !== undefined) {
+      writeFileSync(endingFault, ``)
+      throw new Error(`a test fault after the ending is answered`)
+    }
+    const ending = endingOf()
+    try {
+      writeStream(ending.stderr)
+    } catch {
+      // The log cannot take the ending, which writeStream wrote to stderr first.
+    }
+    process.stdout.write(`${ending.done}\n`)
+    endingExit = ending.exitCode
+    exitWritten(ending.exitCode)
+  })
+}
+const endWith = (error, out) => end(() => endRun(error, out))
 
 // A file URL escapes a space, `#`, and the like, so the script's own URL is
 // compared with the URL of the path it was started as.
@@ -709,10 +803,12 @@ const supervisor = process.env.ORACLE_GAPS_INTERNAL_SUPERVISED
 let runStarted = false
 /** Ends an unsupervised run with its stopped line on both streams (#58). */
 function stopNow(signal) {
-  const line = `oracle-gaps: done stopped (${signal})\n`
-  process.stdout.write(line)
-  writeStream(line)
-  exitWhenFlushed(128 + constants.signals[signal])
+  const done = `oracle-gaps: done stopped (${signal})`
+  end(() => ({
+    stderr: `${done}\n`,
+    done,
+    exitCode: 128 + constants.signals[signal],
+  }))
 }
 
 async function run() {
@@ -742,6 +838,11 @@ async function run() {
     } catch (error) {
       return endWith(error, options?.out)
     }
+    // A test-only mark (ORACLE_GAPS_TEST_EXIT_MARK): the child writes it when its
+    // process exits on its own, which a child killed with its group never does.
+    const exitMark = process.env.ORACLE_GAPS_TEST_EXIT_MARK
+    if (exitMark !== undefined)
+      process.on(`exit`, () => writeFileSync(exitMark, ``))
     // A supervised child waits here, before it writes anything, so a test can
     // kill its supervisor while the child is silent (the watchdog's own case).
     await testPauseOnTimers(`child`)
@@ -749,13 +850,14 @@ async function run() {
   // A test that runs this CLI starts a run of its own, in a group of its own.
   delete process.env.ORACLE_GAPS_INTERNAL_SUPERVISED
   // A stop ends the run at once, with no line: an error that the stop causes
-  // is no refusal, and the supervisor writes the stopped line. Once the run
-  // writes its ending, a stop no longer cuts it off.
+  // is no refusal, and the supervisor writes the stopped line. A stop that
+  // reaches this process after it has asked for its ending is the supervisor's
+  // to answer (askEnding), so it is ignored here.
   // The all-or-nothing stop law (#57 and #58): a stop after the note writes one
   // done stopped line on each stream; a supervised child's stop is the
   // supervisor's line; a stop before the note waits for it (the early stop).
   const onStop = (signal) => {
-    if (writingEnding) return
+    if (endingAsked) return
     if (!supervised) return runStarted && stopNow(signal)
     process.exit(128 + constants.signals[signal])
   }
@@ -783,13 +885,32 @@ async function run() {
       const summary = await (options.daemon ? checkThroughDaemon : checkCold)(
         options,
       )
-      holdStops()
+      const stopped = await askEnding()
+      // An error that claimed the run while it asked is its ending, not this one.
+      if (endingClaimed) return
+      endingClaimed = true
+      if (stopped !== undefined)
+        return process.exit(128 + constants.signals[stopped])
       // The summary ends with the done line (report.mjs), which ends stderr
       // too.
       console.log(summary)
-      writeStream(`${summary.split(`\n`).at(-1)}\n`)
+      try {
+        writeStream(`${summary.split(`\n`).at(-1)}\n`)
+      } catch {
+        // The log cannot take the done line, which writeStream wrote to stderr
+        // first: the run's own ending stands, as endWith keeps it.
+      }
+      // A test-only fault after the done line is written and before `written` is
+      // sent (ORACLE_GAPS_TEST_WRITTEN_FAULT names a marker the fault writes first).
+      // It ends in the catch below, as an internal error does.
+      endingExit = 0
+      const writtenFault = process.env.ORACLE_GAPS_TEST_WRITTEN_FAULT
+      if (writtenFault !== undefined) {
+        writeFileSync(writtenFault, ``)
+        throw new Error(`a test fault after the ending is written`)
+      }
     }
-    exitWhenFlushed(0)
+    exitWritten(0)
   } catch (error) {
     endWith(error, options?.out)
   }
