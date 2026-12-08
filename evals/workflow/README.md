@@ -74,14 +74,14 @@ Rounds 09–12 played an ordinary user request through `claude -p`, one turn at 
 
 ```sh
 # One participant turn. The session ID is kept so later turns resume it.
-trial=$(cd '<this trial folder>' && pwd) || exit 1; message_file="$1"
+trial=$(cd '<this trial folder>' >/dev/null && pwd) || exit 1; message_file="$1"
 mkdir -p "$trial/logs"
 turn=$(( $(ls "$trial"/logs/turn-*.json 2>/dev/null | wc -l) + 1 ))
 if [ -f "$trial/logs/session" ]; then session=(--resume "$(cat "$trial/logs/session")")
 else id=$(uuidgen | tr A-Z a-z); echo "$id" > "$trial/logs/session"; session=(--session-id "$id"); fi
 cp "$message_file" "$trial/logs/message-$turn.txt"
 message=$(cat "$trial/logs/message-$turn.txt")
-cd "$trial/repo"
+cd "$trial/repo" || exit 1
 claude --bare --settings '<settings file with only the auth helper>' --model '<model>' \
   --permission-mode acceptEdits "${session[@]}" -p "$message" \
   --output-format json > "$trial/logs/turn-$turn.json"
