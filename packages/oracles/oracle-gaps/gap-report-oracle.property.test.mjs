@@ -7993,19 +7993,16 @@ const calibrations = [
   },
 ]
 
-// The daemon's other outcome is one law 15 does not see (#318): a mutant
-// it reports killed is reported unowned, or one unowned killed. Neither
-// outcome has a gap line on stdout (stdoutGapBreach, where an unowned
-// mutant is a warning, not a gap), so the daemon's stream stays clean and
-// only law 9's comparison with the cold run is left to reject it. A flip
-// into or out of a gap would also leave stdout's gap lines out of step with
-// results.json, and law 15, judged first, would reject that instead; so
-// would this flip if unowned ever became a gap. The history is bound, so
-// the candidate search can no longer move the calibration to a history
-// declared before it.
+// The daemon's other outcome is one law 15 cannot see (#318): a killed
+// mutant reported unowned, or an unowned one reported killed. Neither has a
+// stdout gap line (stdoutGapBreach: unowned is a warning, not a gap), so
+// only law 9's comparison with the cold run rejects it. A flip that makes
+// or unmakes a gap, as this one would if unowned became a gap, leaves
+// stdout's gap lines out of step, and law 15, judged first, rejects it.
 calibrations.push({
   name: `the daemon reports another outcome than the cold run`,
   law: `incremental equals cold`,
+  difference: `the daemon's report differs from the cold run's`,
   history: { constructed: `a second daemon check of the budget witness` },
   corrupt: (trace) => {
     const index = trace.findIndex(
