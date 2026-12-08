@@ -1560,6 +1560,15 @@ const drawn = fc.record({
   // twice per check instead. Drawn last (randomness wins, 2026-11-16), so every
   // earlier field keeps its draws; one history in four draws it true.
   coldRepeat: fc.constantFrom(false, false, false, true),
+  // Whether a later check's analysis holds its thread at a test-only pause
+  // point, as a large package's type checking does (issue #173): `moving`
+  // holds at `daemon-analysis` until its CLI has waited twice its bound, the
+  // witness that a slow analysis keeps the daemon's beats; `stuck` holds at
+  // `daemon-analysis-stuck`, which reports no progress, so its CLI falls back
+  // cold (heldPhase). It switches a test-only hook, so only the
+  // constructed history "a check through the daemon whose analysis outlasts
+  // the bound" sets it. A constant, appended after every drawn field.
+  slowAnalysis: fc.constant(false),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1664,6 +1673,7 @@ const constructedNeutral = {
   slowStart: false,
   holdOverlap: false,
   shortWait: false,
+  slowAnalysis: false,
   // A failing law that hangs where its output differs (constructed only).
   failingLawHangs: false,
 }
@@ -4039,6 +4049,7 @@ function resolveHistory(history) {
     spinThrows: history.spinThrows === true,
     slowStart: history.slowStart ?? false,
     shortWait: history.shortWait === true,
+    slowAnalysis: history.slowAnalysis ?? false,
     childWrite: history.childWrite === true,
     ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev

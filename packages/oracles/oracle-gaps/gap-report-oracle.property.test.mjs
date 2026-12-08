@@ -3523,6 +3523,22 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       plan.tests.some((t) => t.slow)
     )
       states.add(`a check through the daemon worked past its CLI's bound`)
+    // A warm daemon's check whose analysis held its thread at
+    // `daemon-analysis` (`slowAnalysis`, heldAnalysis) while its CLI waited
+    // twice its bound, and that did not fall back: the daemon beats while its
+    // analysis moves on (issue #173).
+    if (
+      plan.slowAnalysis === `moving` &&
+      step !== `start` &&
+      daemon.analysisHeldBy !== undefined &&
+      daemon.analysisHeldBy === daemon.daemonPid &&
+      daemon.boundCrossed &&
+      daemon.reported &&
+      !daemon.stream.notes.some((note) => coldFallbackNote.test(note))
+    )
+      states.add(
+        `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+      )
     // Two checks held in the daemon at once, the earlier of which computed
     // runs and the later reused them: the state in which the order of the
     // two matters, and in which a daemon that served an overlapping request
@@ -3779,7 +3795,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // completed cold run leaves none). The daemon that held the check must
   // serve that next check (its served mark): a fallback leaves a healthy
   // daemon to serve later checks (delta 3).
-  function afterFallback(run, files, how, { out, pid, release, served }) {
+  function afterFallback(run, files, how, { out, pid, release, served, env }) {
     run.daemonEnded = !isAlive(pid)
     run.heldBy = pid
     mkdirSync(out, { recursive: true })
@@ -3789,7 +3805,16 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const left = snapshotOf(out)
     rmSync(served, { force: true })
     writeFileSync(release, ``)
-    runCli(dir, files, { ...how, daemon: true, outName: `out-released` })
+    // The check after the fallback, from the held check's environment, so
+    // the daemon that held serves it rather than one started in its place
+    // (oracles-review of #383: the abandoned check writes the served mark
+    // too, so the mark alone shows nothing of this check).
+    const after = runCli(dir, files, {
+      ...how,
+      daemon: true,
+      outName: `out-released`,
+      ...(env === undefined ? {} : { env }),
+    })
     const now = snapshotOf(out)
     // The files the abandoned check added, removed or changed, by name.
     run.rewritten = [...new Set([...left.keys(), ...now.keys()])]
@@ -3800,6 +3825,11 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       !run.daemonEnded &&
       run.rewritten.length === 0 &&
       pidOf(served) === pid &&
+      after.exit === 0 &&
+      after.reported &&
+      !after.stream.notes.some((note) => coldFallbackNote.test(note)) &&
+      isAlive(pid) &&
+      daemonsOf(dir)[0] === pid &&
       run.exit === 0 &&
       run.reported &&
       run.stream.notes.some((note) => coldFallbackNote.test(note))
@@ -3836,29 +3866,31 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const release = join(marks, `release`)
     const served = join(marks, `served`)
     const outs = []
+    const env = {
+      ORACLE_GAPS_TEST_HOLD_OVERLAP: join(marks, `overlap`),
+      ORACLE_GAPS_TEST_PAUSE_AT: `daemon-warm`,
+      ORACLE_GAPS_TEST_PAUSE_MARK: join(marks, `warm`),
+      ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
+      ORACLE_GAPS_TEST_SERVED_MARK: served,
+      ORACLE_GAPS_TEST_WAIT_MS: `3000`,
+    }
     const [run] = await runClisAtOnce(
       dir,
       files,
-      [
-        {
-          ...how,
-          daemon: true,
-          env: {
-            ORACLE_GAPS_TEST_HOLD_OVERLAP: join(marks, `overlap`),
-            ORACLE_GAPS_TEST_PAUSE_AT: `daemon-warm`,
-            ORACLE_GAPS_TEST_PAUSE_MARK: join(marks, `warm`),
-            ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
-            ORACLE_GAPS_TEST_SERVED_MARK: served,
-            ORACLE_GAPS_TEST_WAIT_MS: `3000`,
-          },
-          backstopMs: 120_000,
-        },
-      ],
+      [{ ...how, daemon: true, env, backstopMs: 120_000 }],
       outs,
     )
     // The daemon that holds the check: the one the package's lock names.
     const [pid] = daemonsOf(dir)
-    if (afterFallback(run, files, how, { out: outs[0], pid, release, served }))
+    if (
+      afterFallback(run, files, how, {
+        out: outs[0],
+        pid,
+        release,
+        served,
+        env,
+      })
+    )
       states.add(`a slow daemon start was served by the daemon`)
     return [run]
   }
@@ -3919,27 +3951,114 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     )
     writeFileSync(armMark, ``)
     const outs = []
+    const heldEnv = { ...pause, ORACLE_GAPS_TEST_WAIT_MS: `3000` }
+    const startedAt = Date.now()
     const [run] = await runClisAtOnce(
       dir,
       files,
-      [
-        {
-          ...how,
-          daemon: true,
-          env: { ...pause, ORACLE_GAPS_TEST_WAIT_MS: `3000` },
-          backstopMs: 120_000,
-        },
-      ],
+      [{ ...how, daemon: true, env: heldEnv, backstopMs: 120_000 }],
       outs,
     )
+    // How long the held CLI waited: its 3 s bound, not the default 60 s.
+    run.heldMs = Date.now() - startedAt
     const pid = await heldPid(pauseMark, `a check held at ${point}`)
     const left = afterFallback(run, files, how, {
       out: outs[0],
       pid,
       release,
       served,
+      env: heldEnv,
     })
     return [run, left]
+  }
+  // A check through a warm daemon whose analysis holds its thread past its
+  // CLI's bound (`slowAnalysis`, issue #173): at the test-only pause point
+  // `daemon-analysis` (analysis.mjs), never by time, the analysis holds
+  // synchronously, as a large package's type checking does, and moves on
+  // while it holds, as a healthy one does. A warm check first starts the
+  // daemon with the pause disarmed, so the held check's session is open and
+  // its contexts warm; then the pause is armed. The driver waits for the
+  // hold, then for the CLI to have waited twice its bound (3 s) with the
+  // daemon still holding (ORACLE_GAPS_TEST_BOUND_MARK), or for the CLI to
+  // end, which a CLI that falls back cold does; only then does it release
+  // the hold. The law that a CLI never falls back while its daemon works
+  // judges the run; the state requires that the daemon held and that the
+  // CLI waited past its bound.
+  async function heldAnalysis(files, how) {
+    const marks = markDir(`gap-analysis-`)
+    const pauseMark = join(marks, `pid`)
+    const armMark = join(marks, `armed`)
+    const release = join(marks, `release`)
+    const boundMark = join(marks, `bound`)
+    const env = {
+      ...how.env,
+      ORACLE_GAPS_TEST_PAUSE_AT: `daemon-analysis`,
+      ORACLE_GAPS_TEST_PAUSE_MARK: pauseMark,
+      ORACLE_GAPS_TEST_PAUSE_ARM: armMark,
+      ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
+      ORACLE_GAPS_TEST_BOUND_MARK: boundMark,
+    }
+    stop()
+    // The warm check starts the daemon under the 3 s bound, which a slow
+    // runner's session open can outlast, so it is sent again, up to three
+    // times, until the daemon serves it (oracles-review of #383). A request
+    // from the same environment reaches the same daemon, and a cold
+    // fallback leaves it serving.
+    const servedByDaemon = (warm) =>
+      warm.reported &&
+      !warm.stream.notes.some((note) => coldFallbackNote.test(note))
+    let warmRun
+    for (let tries = 0; tries < 3; tries += 1) {
+      ;[warmRun] = await runClisAtOnce(dir, files, [
+        { ...how, daemon: true, outName: `out-warm`, env, backstopMs: 120_000 },
+      ])
+      if (servedByDaemon(warmRun)) break
+    }
+    // One observation, of the warm check that the daemon served, so the
+    // trace does not depend on how many tries it took.
+    observe(
+      `retention:warm`,
+      retentionBreaches(warmRun.retention, {
+        checkPid: warmRun.checkPid,
+        complete: warmRun.reported,
+        cold: false,
+      }),
+    )
+    // The warm check's request may have waited twice its bound too, and its
+    // mark is no crossing of the held check's (CodeRabbit on #383).
+    rmSync(boundMark, { force: true })
+    // A hold before the arm is the warm check's, not the held check's: the
+    // daemon beats every waiting request, so the held check's CLI could wait
+    // past its bound on another check's hold (the mutation pass of #383).
+    const heldBeforeArm = existsSync(pauseMark)
+    // So is a hold by a warm check whose CLI fell back cold: the daemon may
+    // start that check's analysis after the arm (CodeRabbit on #383). The
+    // warm check must have been served by the daemon.
+    const warmServed = servedByDaemon(warmRun)
+    writeFileSync(armMark, ``)
+    let ended = false
+    const running = runClisAtOnce(dir, files, [
+      { ...how, daemon: true, env, backstopMs: 120_000 },
+    ]).finally(() => {
+      ended = true
+    })
+    // A hold that never comes fails loudly below; the run is still awaited.
+    running.catch(() => {})
+    const heldBy = await heldPid(pauseMark, `a check held at daemon-analysis`)
+    for (let waited = 0; !ended && !existsSync(boundMark); waited += 20) {
+      if (waited >= 60_000)
+        throw new Error(
+          `oracle-gaps.report: a check held at daemon-analysis saw neither its CLI's bound mark nor its end within 60 s`,
+        )
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    const crossed = existsSync(boundMark)
+    writeFileSync(release, ``)
+    const [run] = await running
+    run.analysisHeldBy = heldBeforeArm || !warmServed ? undefined : heldBy
+    run.boundCrossed = crossed
+    run.daemonPid = daemonsOf(dir)[0]
+    return run
   }
   // One check through the daemon, with what the step does to the daemon
   // meanwhile: paused once the check has begun for longer than the CLI
@@ -4044,6 +4163,8 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     }
     if (step === `start` && plan.slowStart === `open`)
       return slowOpen(files, how)
+    if (step !== `start` && plan.slowAnalysis === `moving`)
+      return [await heldAnalysis(files, how)]
     // A check held past its CLI's bound at one of the daemon's points
     // (`heldPhase`): its point, the warm check's files, and the state the
     // fallback enters when it leaves what it owes.
@@ -4056,19 +4177,32 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           ]
         : step === `start`
           ? undefined
-          : plan.slowStart === `warm`
-            ? [`daemon-warm`, files, `a slow warm-up was served by the daemon`]
-            : plan.slowStart === `replace`
+          : plan.slowAnalysis === `stuck`
+            ? [
+                `daemon-analysis-stuck`,
+                files,
+                `a check whose daemon's analysis was stuck ran cold`,
+              ]
+            : plan.slowStart === `warm`
               ? [
-                  `daemon-replace`,
-                  previousFiles(),
-                  `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+                  `daemon-warm`,
+                  files,
+                  `a slow warm-up was served by the daemon`,
                 ]
-              : undefined
+              : plan.slowStart === `replace`
+                ? [
+                    `daemon-replace`,
+                    previousFiles(),
+                    `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+                  ]
+                : undefined
     if (holding !== undefined) {
       const [point, warmFiles, state] = holding
       const [run, left] = await heldPhase(files, warmFiles, how, point)
-      if (left) states.add(state)
+      // A stuck analysis falls back at its CLI's 3 s bound, well before the
+      // default 60 s (oracles-review of #383).
+      if (left && (point !== `daemon-analysis-stuck` || run.heldMs < 30_000))
+        states.add(state)
       return [run]
     }
     if (step !== `dieMidCheck` && step !== `resetBeforeRead`)
@@ -9241,6 +9375,8 @@ const required = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+  `a check whose daemon's analysis was stuck ran cold`,
   `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
@@ -9422,6 +9558,8 @@ const separate = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+  `a check whose daemon's analysis was stuck ran cold`,
   `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
@@ -17243,6 +17381,47 @@ oracleProperty({
             `revert`,
           ],
         }),
+      },
+      {
+        // A check through a warm daemon whose analysis holds its thread at a
+        // test-only pause point (`slowAnalysis`, heldAnalysis) until its CLI
+        // has waited twice its bound (3 s, `shortWait`), as a large package's
+        // type checking does (issue #173). The daemon's beats while the
+        // analysis moves on keep the CLI waiting: it must not fall back. The
+        // hold moves on itself; that production's own steps move on (each
+        // test file, source, parsed file and walked function) is the unit
+        // tests' (tests/oracle-gaps-analysis-thread.test.ts).
+        name: `a check through the daemon whose analysis outlasts the bound`,
+        enters: [
+          `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+        ],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            steps: [`test`],
+            laterSteps: NO_LATER_STEPS,
+            outMode: `explicit`,
+            shortWait: true,
+            slowAnalysis: `moving`,
+          }),
+      },
+      {
+        // A check through a warm daemon whose analysis holds its thread at a
+        // test-only pause point that reports no progress
+        // (`daemon-analysis-stuck`), as an analysis stuck in one step would
+        // (#173, review of #383). The daemon sends nothing, so its CLI's
+        // bound (3 s) ends the wait and it checks cold, and the daemon writes
+        // nothing more into the run's --out (heldPhase, afterFallback). A
+        // daemon that beat on a timer would keep its CLI waiting until the
+        // driver's backstop.
+        name: `a check through the daemon whose analysis is stuck past the bound`,
+        enters: [`a check whose daemon's analysis was stuck ran cold`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            steps: [`test`],
+            laterSteps: NO_LATER_STEPS,
+            outMode: `explicit`,
+            slowAnalysis: `stuck`,
+          }),
       },
     ]),
   },

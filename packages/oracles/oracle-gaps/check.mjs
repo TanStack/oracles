@@ -92,7 +92,8 @@ import {
   verdictLine,
   testNamesOf,
 } from './stream.mjs'
-import { analyze, isRunnerCopy } from './analysis.mjs'
+import { cliTypeScript, isRunnerCopy } from './analysis.mjs'
+import { analysisThread } from './analysis-thread.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
 import {
@@ -234,6 +235,7 @@ const ownFiles = [
   `args.mjs`,
   `check.mjs`,
   `analysis.mjs`,
+  `analysis-thread.mjs`,
   `classify.mjs`,
   `schemata.mjs`,
   `owners.mjs`,
@@ -560,6 +562,9 @@ function isModuleConfig(pkg, config) {
   )
 }
 
+// A cold run's session holds nowhere (openSession).
+const noPause = async () => {}
+
 /**
  * A session over one package: the Vitest that the package resolves, and warm
  * Vitest contexts that later checks reuse. A cold run opens a session for one
@@ -567,18 +572,21 @@ function isModuleConfig(pkg, config) {
  * a named point (daemon.mjs `pauseAt`); a cold run has none, so its check
  * never holds (v21.2 G43).
  */
-export async function openSession(pkg, pause = async () => {}) {
+export async function openSession(pkg, pause = noPause) {
   // The analysis reads with this CLI's own TypeScript, never the package's: a
   // TypeScript 7 package exposes its version and no compiler API. The CLI's
   // dependency is TypeScript 5, so a copy without the API is a broken install,
   // refused before any work. The dependency is an npm alias, so installing
   // this package puts no `typescript` where an adopter's tools resolve it.
-  const ts = createRequire(import.meta.url)(`typescript-for-tanstack-oracles`)
+  const ts = cliTypeScript()
   if (typeof ts.createSourceFile !== `function`)
     throw new Refusal(
       `the TypeScript this CLI depends on (${ts.version}) has no compiler API`,
       `Reinstall @tanstack/oracles, which depends on TypeScript 5.`,
     )
+  // The analysis runs on a thread of its own (analysis-thread.mjs), so this
+  // thread stays free to beat while it runs (issue #173).
+  const analysis = analysisThread({ holdable: pause !== noPause })
   // What Vitest, the config, and the config's own plugins read in this
   // process (`reading`): every plugin input is a daemon input (maintainer
   // decision, 2026-11-16, "All of them"). What Vitest and Vite read while
@@ -2225,13 +2233,22 @@ export default async (env) => {
     endPhase(`find test files`)
 
     // 1. The static half (analysis.mjs): instrumented sources, mutants,
-    // declarations, and ownership. A broken declaration refuses the run.
-    const { instrumented, mutants, declarations, owned } = analyze(
-      ts,
-      pkg,
-      options.sources,
-      [...contextSpecs.get(contexts[0]).keys()],
-    )
+    // declarations, and ownership. A broken declaration refuses the run. It
+    // runs on the session's analysis thread, and the check beats each time the
+    // analysis moves on, as each time it polls a running copy: a daemon whose
+    // analysis takes longer than its CLI's bound is working, so its CLI keeps
+    // waiting (issue #173). The ownership answers for the selected sources and
+    // those of the authored mutants.
+    const { instrumented, mutants, declarations, owned } =
+      await analysis.analyze(
+        {
+          pkg,
+          sources: options.sources,
+          testFiles: [...contextSpecs.get(contexts[0]).keys()],
+          asked: authored.map((mutant) => mutant.source),
+        },
+        progress,
+      )
     probeSites = mutants.filter((m) => m.probeGuard).map((m) => m.number)
     const previous = [...globalThis.__oracleGapsSchemata.keys()]
     globalThis.__oracleGapsSchemata = instrumented
@@ -3561,7 +3578,13 @@ export default async (env) => {
   }
 
   async function close() {
-    await closeContexts()
+    // The analysis thread ends even when a context's close fails (its 60 s
+    // backstop), so no worker and no pending analysis outlive the session.
+    try {
+      await closeContexts()
+    } finally {
+      await analysis.close()
+    }
     process.off(`exit`, removeHome)
     removeHome()
     try {

@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, test } from 'vitest'
-import { stateDirOf, storedUnits } from '../oracle-gaps/evidence.mjs'
+import { socketOf, stateDirOf, storedUnits } from '../oracle-gaps/evidence.mjs'
 import { realPathOf as cliPathOf } from '../oracle-gaps/paths.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -198,6 +198,53 @@ describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
     expect(cold.runId).toBe(stored.runId)
   })
 
+  // The analysis's ownership crosses its thread for the selected sources and
+  // the authored mutants' sources (analysis-thread.mjs, `asked`): an
+  // authored mutant on a source that is not selected is judged by the
+  // oracle that owns it, not reported unowned (review of #383).
+  test(`an authored mutant on a source that is not selected keeps its owner`, () => {
+    const pkg = fixturePackage()
+    writeFileSync(
+      join(pkg, `src`, `half.ts`),
+      `export function half(n: number): number {\n  return n / 2\n}\n`,
+    )
+    const oracleFile = join(pkg, `tests`, `double.oracle.test.ts`)
+    writeFileSync(
+      oracleFile,
+      readFileSync(oracleFile, `utf8`).replace(
+        `owns: ['src/double.ts#double']`,
+        `owns: ['src/double.ts#double', 'src/half.ts#half']`,
+      ),
+    )
+    const mutants = mkdtempSync(join(realPathOf(tmpdir()), `gap-cold-mutants-`))
+    scratch.push(mutants)
+    writeFileSync(
+      join(mutants, `half.json`),
+      JSON.stringify({
+        id: `third`,
+        source: `src/half.ts`,
+        find: `n / 2`,
+        replace: `n / 3`,
+        intent: `a wrong divisor`,
+        author: `the analysis-thread review`,
+      }),
+    )
+    const run = runCliSync(pkg, [`--no-store`, `--mutants`, mutants])
+    const report = JSON.parse(
+      readFileSync(join(run.out, `results.json`), `utf8`),
+    )
+    const authored = (report.mutants ?? report.results ?? []).filter(
+      (result: { authored?: boolean }) => result.authored,
+    )
+    // Judged under its function, by the oracle that owns it.
+    expect(
+      authored.map((result: { function?: string; outcome?: string }) => [
+        result.function,
+        result.outcome,
+      ]),
+    ).toEqual([[`half`, `survived`]])
+  })
+
   test(`--no-store with --daemon is refused in process, with a fix line`, async () => {
     const { parseArgs } = await import(`../oracle-gaps/args.mjs`)
     const { Refusal } = await import(`../oracle-gaps/ending.mjs`)
@@ -326,6 +373,35 @@ describe(`a corrupt store under a cold run`, { timeout: 60_000 }, () => {
       ).toHaveLength(1)
     } finally {
       holder.kill()
+    }
+  })
+
+  // A check's request goes only to a socket this user owns (CR-6 of #133):
+  // with a plain file at the daemon's socket path, the request refuses
+  // before it writes a byte, and says why (daemon.mjs send, review of #383).
+  // Windows names a pipe, with no owner check (README limits).
+  test(`a check through the daemon refuses an endpoint that is not this user's socket`, () => {
+    if (process.platform === `win32`) return
+    const pkg = fixturePackage()
+    const holder = spawn(
+      process.execPath,
+      [`-e`, `setInterval(() => {}, 1000)`],
+      { stdio: `ignore`, cwd: root },
+    )
+    const endpoint = socketOf(pkg)
+    try {
+      const state = stateDirOf(pkg)
+      mkdirSync(state, { recursive: true })
+      writeFileSync(join(state, `daemon.lock`), `${holder.pid}:held-by-test`)
+      mkdirSync(dirname(endpoint), { recursive: true })
+      writeFileSync(endpoint, `not a socket`)
+      const run = runCliSync(pkg, [`--daemon`])
+      expect(run.exitCode, run.stderr).not.toBe(0)
+      expect(run.stderr).toMatch(/is not a socket this user owns/)
+      expect(readFileSync(endpoint, `utf8`)).toBe(`not a socket`)
+    } finally {
+      holder.kill()
+      rmSync(endpoint, { force: true })
     }
   })
 })

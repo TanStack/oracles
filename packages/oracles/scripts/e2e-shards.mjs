@@ -793,6 +793,12 @@ export const shards = {
     `determinism: constructed history: daemon and store-backed cold checks interleave on one store`,
     `fixed seed 20261105: daemon and store-backed cold checks interleave on one store`,
     `random seed: daemon and store-backed cold checks interleave on one store`,
+    `determinism: constructed history: a check through the daemon whose analysis outlasts the bound`,
+    `fixed seed 20261105: a check through the daemon whose analysis outlasts the bound`,
+    `random seed: a check through the daemon whose analysis outlasts the bound`,
+    `determinism: constructed history: a check through the daemon whose analysis is stuck past the bound`,
+    `fixed seed 20261105: a check through the daemon whose analysis is stuck past the bound`,
+    `random seed: a check through the daemon whose analysis is stuck past the bound`,
   ],
 }
 
