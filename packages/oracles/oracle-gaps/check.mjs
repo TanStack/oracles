@@ -357,8 +357,8 @@ function hookPlugin(option, reading, unrecorded) {
 }
 
 /**
- * Hashes of files by content, memoized by size and modification time for
- * one check (`forget`, which each check calls first): an edit between two
+ * Hashes of files by content, memoized by size, modification time, change
+ * time and inode for one check (`forget`, which each check calls first): an edit between two
  * checks that keeps a file's size and modification time, as `cp -p` leaves
  * it, is still seen (D10; the TLA model's weakened-stamp run).
  */
@@ -374,7 +374,10 @@ function fileHashes() {
     // A test can stat or test for a directory (a fixtures folder): its input
     // is that a directory is there, not its content (review of #55).
     if (!stat.isFile()) return `not a file`
-    const stamp = `${stat.size}:${stat.mtimeMs}`
+    // The change time and the inode too: an edit within one check that keeps
+    // the size and puts the modification time back still moves them (review
+    // of #399). The digest is the text's, so the same text hashes the same.
+    const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`
     const known = memo.get(path)
     if (known?.stamp === stamp) return known.hash
     let hash

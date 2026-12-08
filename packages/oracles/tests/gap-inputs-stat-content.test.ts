@@ -2,6 +2,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   statSync,
   utimesSync,
@@ -29,13 +30,15 @@ describe(`a stat input's hash`, () => {
     writeFileSync(file, `export const a = 1\n`)
     const before = metadataHash(file)
     const { ino, mtimeMs } = statSync(file)
-    rmSync(file)
+    // The old file stays allocated while the new one is made, so the new one
+    // cannot reuse its inode (review of #399).
+    renameSync(file, join(dir, `a.ts.old`))
     writeFileSync(file, `export const a = 1\n`)
+    rmSync(join(dir, `a.ts.old`))
     const later = mtimeMs / 1000 + 5
     utimesSync(file, later, later)
     const after = statSync(file)
     expect(after.mtimeMs).not.toBe(mtimeMs)
-    // A new inode where the file system gives one (not every one reuses).
     if (process.platform !== `win32`) expect(after.ino).not.toBe(ino)
     expect(metadataHash(file)).toBe(before)
   })
