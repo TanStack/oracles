@@ -10,7 +10,7 @@ import { stateDirOf } from './evidence.mjs'
 import { posix, realPathOf } from './paths.mjs'
 import { Refusal } from './ending.mjs'
 
-const flags = new Set([`daemon`, `stop-daemon`, `ordinary`, `help`])
+const flags = new Set([`daemon`, `stop-daemon`, `ordinary`, `help`, `no-store`])
 // The backstop base of a copy, in ms: the production default, and the e2e
 // driver's base. Its derivation is at check.mjs `limitFor` (B2, M 2026-11-23).
 const BACKSTOP_BASE_MS = 60000
@@ -40,7 +40,7 @@ const valued = new Set([
 ])
 // The usage text `--help` prints (index.mjs).
 export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts,...>
-  [--env-prefix <name>] [--daemon] [--ordinary] [--seed <n>] [--mutants <dir>]
+  [--env-prefix <name>] [--daemon] [--no-store] [--ordinary] [--seed <n>] [--mutants <dir>]
   [--out <dir>] [--only <id,id>] [--diff-base <rev>] [--test-timeout <ms>]
   [--sample <n>] [--contexts <n>] [--pool threads|forks] [--config <file>]
   [--hang-limit <ms>] [--first-limit <ms>] [--mutant-limit <ms>]
@@ -95,6 +95,11 @@ export function parseArgs(argv, cwd = process.cwd()) {
     if (valued.has(key) && args[key] === undefined)
       problem ??= [`--${key} has no value`, `Give --${key} a value, ${help}.`]
   }
+  if (args.daemon === true && args[`no-store`] === true)
+    problem ??= [
+      `--no-store with --daemon: the daemon keeps the evidence store it reads and writes`,
+      `Drop --no-store, or drop --daemon.`,
+    ]
   try {
     if (problem) throw new Refusal(...problem)
     return optionsOf(args, cwd)
@@ -220,6 +225,10 @@ function optionsOf(args, cwd) {
     pkg,
     envPrefix,
     daemon: args.daemon === true,
+    // A cold run that computes every unit and keeps no store (D2, 2026-12-04):
+    // the reference of incremental equals cold. Refused with --daemon, whose
+    // store is its purpose (parseArgs).
+    noStore: args[`no-store`] === true,
     // Ordinary (non-oracle) test files run only when asked: they never close
     // a gap, and only report whether they would have caught a survivor.
     ordinary: args.ordinary === true,
