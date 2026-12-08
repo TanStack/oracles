@@ -8476,9 +8476,12 @@ const placeOf = (dir, path) =>
 // if the history had edited the file again. Nothing else changes: the removal
 // of a file the state lacks, and the stamp of a file that is written.
 const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-// `rewrite` writes every file of the state again with its own text, as a
-// checkout or a branch switch does: each gets a new inode and a later
-// modification time, and its text is unchanged (`rewriteFiles`).
+// `rewrite` writes every regular file of the state again with its own text,
+// as a checkout or a branch switch does: each gets a new inode and a later
+// modification time, and its text is unchanged (`rewriteFiles`). A file that
+// names its modification time (`keepStamp`) keeps it, and a link or a
+// directory is not a file to write again; the history that rewrites files
+// has neither.
 function writeFixture(dir, files, base, rewrite = false) {
   for (const sub of [
     `src`,

@@ -362,7 +362,7 @@ function hookPlugin(option, reading, unrecorded) {
  * checks that keeps a file's size and modification time, as `cp -p` leaves
  * it, is still seen (D10; the TLA model's weakened-stamp run).
  */
-function fileHashes() {
+export function fileHashes() {
   const memo = new Map()
   const hashOf = (path) => {
     let stat

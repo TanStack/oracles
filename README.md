@@ -312,7 +312,8 @@ runs cold` and runs the check in its own process, which reports what the
   never by their times or identity: a checkout, a branch switch, or `touch`
   gives a file new times and often a new inode with the same content, so a
   stat of it is unchanged (maintainer decision, 2026-12-08). A test whose
-  result depends on a file's times themselves is not seen (a limit). A
+  result depends on a file's times or inode while its size, mode, and
+  content stay the same is not seen (a limit). A
   directory's stat is an input by its kind alone, so a directory's own size
   or times are not (a limit, CR-13); the directories its tests list
   (`readdir`, `readdirSync`, `opendir`,

@@ -87,4 +87,21 @@ describe(`a stat input's hash`, () => {
     expect(metadataHash(file, () => `not a file`)).toBe(thrown)
     expect(thrown).not.toBe(metadataHash(file))
   })
+
+  test(`through the CLI's memo sees an edit within one check that keeps the size and the modification time`, async () => {
+    const { fileHashes } = await import(`../oracle-gaps/check.mjs`)
+    const hashOf = fileHashes()
+    const file = join(dir, `a.ts`)
+    // A whole second, which every file system keeps exactly.
+    const stamp = 1_700_000_000
+    writeFileSync(file, `open\n`)
+    utimesSync(file, stamp, stamp)
+    const before = metadataHash(file, hashOf)
+    writeFileSync(file, `shut\n`)
+    utimesSync(file, stamp, stamp)
+    expect(statSync(file).mtimeMs).toBe(stamp * 1000)
+    // The write moved the change time, which the memo's stamp holds.
+    expect(metadataHash(file, hashOf)).toBe(metadataHash(file))
+    expect(metadataHash(file, hashOf)).not.toBe(before)
+  })
 })
