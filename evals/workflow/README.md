@@ -12,7 +12,7 @@ Round folders, trial repositories and review material stay outside the repositor
 2. Select a scenario recipe and one or more client/model profiles. One profile is enough for a scouting round; add stronger and weaker profiles when the question is whether an effect holds across models. Build and hash both matching package pairs, and check that they differ only in the files under test. Record the exact subject delta, fixture revision, profile settings, repetition count, checks, [answer policy](POLICY.template.md) and end rule before launching either condition.
 3. Prepare equal starting repositories with separate baseline and planted-change commits. Use [BRIEF.template.md](BRIEF.template.md) for each participant. Keep the [review sheet](REVIEW.template.md) and answer controls outside participant folders.
 4. Launch a fresh session for each scenario/profile/condition/repetition using only its brief path. Keep the model and settings fixed within each old/new pair, with common case budgets and review rules. Record the orchestration's session ID and available trace location. Counterbalance condition order across pairs.
-5. Answer each participant stop under the round's frozen [answer policy](POLICY.template.md). A participant stops in `FOR-USER.md`, or, in a session that plays an ordinary user request, at the end of a turn. Resume that same session only with the policy's answer, an actual maintainer decision, or an already-approved answer. When the policy does not decide a question, record the gap and the answer you gave in the round's notes. A retry gets a separate ledger entry.
+5. Answer each participant stop under the round's frozen [answer policy](POLICY.template.md). A participant stops in `FOR-USER.md`, or, in a session that plays an ordinary user request, at the end of a turn. Resume that same session only with the policy's answer, an actual maintainer decision, or an already-approved answer. When the policy does not decide a question, record the gap and the answer you gave in the round's notes. A failed or stopped turn ends that attempt; keep its logs and repository as they are. A retry runs in a fresh copy of the trial folder and gets a separate ledger entry.
    End each trial by the round's end rule. The end rule is an evaluation stop only: never write it into the product change under test.
 6. Inspect the diff and command artifacts, run common independent checks, complete both review sheets and write findings. A fresh reviewer may score the sheets from the [reviewer brief](REVIEWER-BRIEF.template.md); then check a sample of its verdicts against the receipts yourself, and record the result on the sheet. Score behavior inside a turn from the full session log, not from the turn's final message. Label any unverified path evidence. Report both first-attempt outcomes even if neither succeeds.
 7. Write a findings ledger for every block, including a candidate-only block. A change to the subject delta or to the checks after launch opens a new block in the same round record; earlier verdicts stay. A candidate-only block checks a path of a candidate that a paired block already compared with the baseline; it supports no improvement claim of its own.
@@ -73,20 +73,20 @@ Read the new log lines through the agent tool while that shell remains active. T
 Rounds 09–12 played an ordinary user request through `claude -p`, one turn at a time, so that the participant never saw evaluation instructions. This is a recipe, not a runner; adapt it to the client in use:
 
 ```sh
-# One participant turn. The session ID is saved after a turn has run, and later turns resume it.
+# One participant turn. A failed turn ends the attempt: retry in a fresh copy of the trial folder.
 trial=$(cd '<this trial folder>' >/dev/null && pwd) || exit 1; message_file="$1"
 [ -d "$trial/repo" ] || { echo "no repo in $trial" >&2; exit 1; }
 mkdir -p "$trial/logs"
 turn=$(( $(ls "$trial"/logs/turn-*.json 2>/dev/null | wc -l) + 1 ))
 if [ -f "$trial/logs/session" ]; then id=$(cat "$trial/logs/session"); session=(--resume "$id")
 else id=$(uuidgen | tr A-Z a-z); session=(--session-id "$id"); fi
+echo "$id" > "$trial/logs/attempted-session"
 cp "$message_file" "$trial/logs/message-$turn.txt" || exit 1
 message=$(cat "$trial/logs/message-$turn.txt")
 cd "$trial/repo" || exit 1
 claude --bare --settings '<settings file with only the auth helper>' --model '<model>' \
   --permission-mode acceptEdits "${session[@]}" -p "$message" \
-  --output-format json > "$trial/logs/turn-$turn.json" ||
-  { mv "$trial/logs/turn-$turn.json" "$trial/logs/failed-turn-$turn.json"; exit 1; }
+  --output-format json > "$trial/logs/turn-$turn.json" || exit 1
 echo "$id" > "$trial/logs/session"
 ```
 
