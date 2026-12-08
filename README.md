@@ -307,10 +307,14 @@ runs cold` and runs the check in its own process, which reports what the
   package or outside it, `node_modules` included (`readFileSync`,
   `readFile`, `createReadStream`, and `fs/promises` `readFile`), each by the
   content that the run read; the files its tests stat, by their existence
-  and kind (`existsSync`), or by their size, times, identity, and mode
+  and kind (`existsSync`), or by their size, mode, and content
   (`statSync`, `stat` with or without a callback, and `fs/promises` `stat`),
-  where a directory's stat is an input by its kind alone, so a directory's
-  own size or times are not (a limit, CR-13); the directories its tests list
+  never by their times or identity: a checkout, a branch switch, or `touch`
+  gives a file new times and often a new inode with the same content, so a
+  stat of it is unchanged (maintainer decision, 2026-12-08). A test whose
+  result depends on a file's times themselves is not seen (a limit). A
+  directory's stat is an input by its kind alone, so a directory's own size
+  or times are not (a limit, CR-13); the directories its tests list
   (`readdir`, `readdirSync`, `opendir`,
   `opendirSync`, and `fs/promises` `readdir` and `opendir`), each by its
   entries' names and kinds; the environment variables its tests read, by

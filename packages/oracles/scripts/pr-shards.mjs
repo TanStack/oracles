@@ -110,6 +110,7 @@ const unmeasuredHistories = [
   'daemon and store-backed cold checks interleave on one store',
   'a check through the daemon whose analysis outlasts the bound',
   'a check through the daemon whose analysis is stuck past the bound',
+  'a recheck after every file was written again with its own text',
 ]
 const unmeasuredPrefix = {
   'oracle-gaps-determinism': 'constructed history: ',

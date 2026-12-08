@@ -108,7 +108,13 @@ import {
   specifierOf,
 } from './paths.mjs'
 import { stateDirOf } from './evidence.mjs'
-import { envHash, fileSha1, inputHash, watchReads } from './inputs.mjs'
+import {
+  envHash,
+  fileSha1,
+  inputHash,
+  metadataHash,
+  watchReads,
+} from './inputs.mjs'
 
 /**
  * The URL a resolved module is imported from: its real path. Under Node's
@@ -869,7 +875,9 @@ export default async (env) => {
       return logHolds(id, Number(n)) >= Number(n) ? `held` : `changed`
     }
     if (path.startsWith(`shared:`)) return sharedHolds(path, index)
-    if (/^(dir|dirs|stat|statx):/.test(path)) return inputHash(path)
+    // A stat input's text through this check's memo, as a read's (`fs:`).
+    if (path.startsWith(`statx:`)) return metadataHash(path.slice(6), hashOf)
+    if (/^(dir|dirs|stat):/.test(path)) return inputHash(path)
     const text =
       globalThis.__oracleGapsServe[index]?.get(path) ??
       globalThis.__oracleGapsSchemata.get(path)

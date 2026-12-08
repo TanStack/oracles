@@ -1569,6 +1569,14 @@ const drawn = fc.record({
   // constructed history "a check through the daemon whose analysis outlasts
   // the bound" sets it. A constant, appended after every drawn field.
   slowAnalysis: fc.constant(false),
+  // Whether the history's rechecks come after every file of the state was
+  // written again with its own text, as a checkout or a branch switch leaves
+  // it (`writeFixture`'s `rewrite`): new inodes and times, the same text. A
+  // stat input judges a file by its text, never its times (maintainer
+  // decision, 2026-12-08), so such a recheck computes nothing. Only the
+  // constructed history "a recheck after every file was written again with
+  // its own text" sets it. A constant, appended after every drawn field.
+  rewriteFiles: fc.constant(false),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1674,6 +1682,7 @@ const constructedNeutral = {
   holdOverlap: false,
   shortWait: false,
   slowAnalysis: false,
+  rewriteFiles: false,
   // A failing law that hangs where its output differs (constructed only).
   failingLawHangs: false,
 }
@@ -4050,6 +4059,7 @@ function resolveHistory(history) {
     slowStart: history.slowStart ?? false,
     shortWait: history.shortWait === true,
     slowAnalysis: history.slowAnalysis ?? false,
+    rewriteFiles: history.rewriteFiles === true,
     childWrite: history.childWrite === true,
     ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev
@@ -8466,7 +8476,10 @@ const placeOf = (dir, path) =>
 // if the history had edited the file again. Nothing else changes: the removal
 // of a file the state lacks, and the stamp of a file that is written.
 const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-function writeFixture(dir, files, base) {
+// `rewrite` writes every file of the state again with its own text, as a
+// checkout or a branch switch does: each gets a new inode and a later
+// modification time, and its text is unchanged (`rewriteFiles`).
+function writeFixture(dir, files, base, rewrite = false) {
   for (const sub of [
     `src`,
     `tests`,
@@ -8481,7 +8494,7 @@ function writeFixture(dir, files, base) {
   for (const path of written.get(dir) ?? [])
     if (!(path in files)) removePath(placeOf(dir, path))
   for (const [path, value] of Object.entries(files)) {
-    if (base !== undefined && sameState(base[path], value)) continue
+    if (!rewrite && base !== undefined && sameState(base[path], value)) continue
     const at = placeOf(dir, path)
     mkdirSync(dirname(at), { recursive: true })
     // A file may name the modification time it gets back (`keepStamp`).
@@ -8490,9 +8503,17 @@ function writeFixture(dir, files, base) {
     if (typeof text === `string`) {
       const changed = !existsSync(at) || readFileSync(at, `utf8`) !== text
       if (changed) writeFileSync(at, text)
+      else if (rewrite && value.mtime === undefined) {
+        // Removed and written again, two seconds later than it was, so its
+        // inode and its times both change, even on a coarse file system.
+        const later = statSync(at).mtimeMs / 1000 + 2
+        rmSync(at)
+        writeFileSync(at, text)
+        utimesSync(at, later, later)
+      }
       // The stamp is set after a content write, or where the time differs: a
-      // utimes call always advances the ctime, which a stat input reads, so an
-      // unchanged recheck must not make one (CR-20).
+      // utimes call always advances the ctime, so an unchanged recheck makes
+      // none (CR-20).
       if (
         value.mtime !== undefined &&
         (changed || Math.floor(statSync(at).mtimeMs / 1000) !== value.mtime)

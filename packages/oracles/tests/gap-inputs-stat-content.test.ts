@@ -1,0 +1,75 @@
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { metadataHash } from '../oracle-gaps/inputs.mjs'
+
+// A stat input (`statx:`) judges a file by its size, mode and text, never by
+// its times or its inode (maintainer decision, 2026-12-08): a checkout, a
+// branch switch, or `touch` gives a file new times and often a new inode with
+// the same text. On TanStack DB, type-checking tests stat each source, so a
+// revert recomputed them for 3.5 min while their text was unchanged.
+describe(`a stat input's hash`, () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), `gap-stat-`))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  test(`is unchanged when the file is written again with its own text`, () => {
+    const file = join(dir, `a.ts`)
+    writeFileSync(file, `export const a = 1\n`)
+    const before = metadataHash(file)
+    const { ino, mtimeMs } = statSync(file)
+    rmSync(file)
+    writeFileSync(file, `export const a = 1\n`)
+    const later = mtimeMs / 1000 + 5
+    utimesSync(file, later, later)
+    const after = statSync(file)
+    expect(after.mtimeMs).not.toBe(mtimeMs)
+    // A new inode where the file system gives one (not every one reuses).
+    if (process.platform !== `win32`) expect(after.ino).not.toBe(ino)
+    expect(metadataHash(file)).toBe(before)
+  })
+
+  test(`sees an edit that keeps the size and the modification time`, () => {
+    const file = join(dir, `a.ts`)
+    writeFileSync(file, `open\n`)
+    const { mtimeMs } = statSync(file)
+    const before = metadataHash(file)
+    writeFileSync(file, `shut\n`)
+    utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
+    expect(metadataHash(file)).not.toBe(before)
+  })
+
+  test.skipIf(process.platform === `win32`)(`sees a change of mode`, () => {
+    const file = join(dir, `a.sh`)
+    writeFileSync(file, `echo\n`)
+    const before = metadataHash(file)
+    chmodSync(file, 0o755)
+    expect(metadataHash(file)).not.toBe(before)
+  })
+
+  test(`uses the text hasher it is given, and names a directory and a missing path`, () => {
+    const file = join(dir, `a.ts`)
+    writeFileSync(file, `x\n`)
+    const seen: Array<string> = []
+    const hashed = metadataHash(file, (path: string) => {
+      seen.push(path)
+      return `memoized`
+    })
+    expect(seen).toEqual([file])
+    expect(hashed).not.toBe(metadataHash(file))
+    mkdirSync(join(dir, `sub`))
+    expect(metadataHash(join(dir, `sub`))).toBe(`directory`)
+    expect(metadataHash(join(dir, `gone`))).toBe(`missing`)
+  })
+})

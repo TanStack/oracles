@@ -1032,7 +1032,7 @@ function beforeLastLine(stderr, foreign) {
 }
 
 function runCli(dir, files, how = {}) {
-  writeFixture(dir, files, how.fixtureBase)
+  writeFixture(dir, files, how.fixtureBase, how.rewrite === true)
   const before = new Set(filesUnder(dir))
   // A cold run keeps no store unless the history opts in (`store`, the cold
   // repeat, D1): the other cold runs of this oracle are memory-only, as they
@@ -2276,7 +2276,7 @@ const byRole = (a, b) => {
  * starts, so a driver can watch the directory its own call writes.
  */
 async function runClisAtOnce(dir, files, hows, outs = []) {
-  writeFixture(dir, files, hows[0]?.fixtureBase)
+  writeFixture(dir, files, hows[0]?.fixtureBase, hows[0]?.rewrite === true)
   return Promise.all(
     hows.map(async (how) => {
       const { args, out: outBase } = cliArgs(dir, files, how)
@@ -3185,6 +3185,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const key = fingerprint(files, state, step === `otherInstall`)
     const how = {
       fixtureBase,
+      // A recheck after every file was written again with its own text
+      // (`rewriteFiles`): new inodes and times, the same text.
+      rewrite: plan.rewriteFiles && step === `recheck`,
       seed: state.seed,
       outMode: plan.outMode,
       unsupervised: plan.unsupervised,
@@ -3623,6 +3626,13 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       states.add(`evidence reused after a daemon restart`)
     if (unchangedComputed === 0 && reused > 0) {
       states.add(`an unchanged check through the daemon computed nothing`)
+      // Every file was written again with its own text before the recheck,
+      // a stat input's among them (`rewriteFiles`): the text decides, not
+      // the times or the inode (maintainer decision, 2026-12-08).
+      if (plan.rewriteFiles)
+        states.add(
+          `an unchanged check after every file was written again with its own text computed nothing`,
+        )
       if (plan.prePlugin)
         states.add(
           `an unchanged check through the daemon computed nothing under a config's pre plugin`,
@@ -9383,6 +9393,7 @@ const required = [
   `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
   `an unchanged check through the daemon computed nothing while a test made the files it reads`,
   `an unchanged check through the daemon computed nothing while a test wrote to the console`,
+  `an unchanged check after every file was written again with its own text computed nothing`,
 ]
 // The faults the CLI analyzes anyway: a package's TypeScript is no input.
 const analyzedFaults = [`noTypescript`, `apiLessTypescript`]
@@ -9569,6 +9580,8 @@ const separate = [
   `an unchanged check through the daemon computed nothing while a test made the files it reads`,
   // Its own constructed history (a test that writes to the console).
   `an unchanged check through the daemon computed nothing while a test wrote to the console`,
+  // Its own constructed history (`rewriteFiles`, a checkout's rewrite).
+  `an unchanged check after every file was written again with its own text computed nothing`,
 ]
 // A stop by SIGTERM exists only where Node can deliver it: on win32 kill is
 // TerminateProcess, so there the stop law is judged by SIGINT (the test stop
@@ -17422,6 +17435,26 @@ oracleProperty({
             outMode: `explicit`,
             slowAnalysis: `stuck`,
           }),
+      },
+      {
+        // A recheck after every file of the state was written again with its
+        // own text, as a checkout or a branch switch leaves it: each file has
+        // a new inode and later times. File b's test stats the gate file for
+        // its size (statSync), so the gate is a stat input. A stat input
+        // judges a file by its size, mode and text, never by its times or
+        // its inode (maintainer decision, 2026-12-08), so the recheck
+        // computes nothing; with the times in the key, it recomputed file
+        // b's units (TanStack DB's type-checking tests, which stat each
+        // source, recomputed for 3.5 min after a revert).
+        name: `a recheck after every file was written again with its own text`,
+        enters: [
+          `an unchanged check through the daemon computed nothing`,
+          `an unchanged check after every file was written again with its own text computed nothing`,
+        ],
+        build: (generated) => ({
+          ...gateKindHistory([``, `stat`, false]).build(generated),
+          rewriteFiles: true,
+        }),
       },
     ]),
   },

@@ -9,8 +9,8 @@
 // `not a file`, or `missing`), `dir:<path>` for a directory's listing,
 // hashed by its entries' names and kinds, or `dirs:<path>` for a recursive
 // one, `stat:<path>` for a test of whether a path exists and what it is,
-// hashed by that, `statx:<path>` for a path's metadata (its size, times,
-// identity, mode and kind, a directory's by its kind alone), `env:<name>`
+// hashed by that, `statx:<path>` for a path's metadata (a file's size, mode
+// and text, a directory's kind alone; never its times), `env:<name>`
 // for a variable, hashed by its value, or `env:*` for the
 // set of names, which code reads when it lists the environment. The harness (capture-setup.mjs) watches a test's reads in
 // its worker, and the session (check.mjs) watches what the config and its
@@ -35,9 +35,10 @@ const reads = [
 // resolution, which stats each module it imports, does not make every
 // module's text an input of every run. `existsSync` tells nothing more.
 const stats = [[fs, [`existsSync`]]]
-// The calls that read a path's metadata: a stat's size or times change with
-// the text, so the result is an input by all of them (`statx:`), not by kind
-// alone (133-1). The callback form of `stat` is one too (133-6).
+// The calls that read a path's metadata: a stat's size changes with the
+// text, so the result is an input by the file's size, mode, and text
+// (`statx:`), not by kind alone (133-1). The callback form of `stat` is one
+// too (133-6).
 const metadata = [
   [fs, [`statSync`, `stat`]],
   [fs.promises, [`stat`]],
@@ -167,29 +168,33 @@ function kindOf(path) {
 }
 
 /**
- * A path's metadata now: a file's size, times, identity, and mode, so that an
- * edit that keeps the size, or a hand edit that keeps the time, is still a
- * change (133-1). A directory's is its kind alone: its times move with every
- * entry the runner itself writes beside the tests, and its entries are an
- * input where a test lists them.
+ * A path's metadata now, as a stat input judges it: a file by its size, its
+ * mode, and its text, never by its times or its identity (inode). Times and
+ * identity are only a fast check of a change, and not a reliable one: a
+ * checkout, a branch switch, or `touch` gives a file new times, and often a
+ * new inode, with the same text, and `cp -p` keeps the times of a new text.
+ * So the text decides (maintainer decision, 2026-12-08; 133-1 asked that an
+ * edit which keeps the size, or a hand edit which keeps the time, is still a
+ * change, and the text hash sees both). A test whose result depends on a
+ * file's times themselves is not seen: a limit. `contentOf` hashes the text;
+ * the CLI passes its per-check memo (check.mjs, fileHashes), whose fast check
+ * is the size and modification time. A directory's is its kind alone: its
+ * times move with every entry the runner itself writes beside the tests, and
+ * its entries are an input where a test lists them.
  */
-function metadataHash(path) {
+export function metadataHash(path, contentOf = fileSha1) {
   try {
     const stat = original.statSync(path)
-    return stat.isFile()
-      ? sha1(
-          [
-            stat.size,
-            stat.mtimeMs,
-            stat.ctimeMs,
-            stat.ino,
-            stat.mode,
-            `file`,
-          ].join(`\0`),
-        )
-      : stat.isDirectory()
-        ? `directory`
-        : `other`
+    if (stat.isDirectory()) return `directory`
+    if (!stat.isFile()) return `other`
+    let text
+    try {
+      text = contentOf(path)
+    } catch {
+      // Unreadable (no permission), or removed since the stat.
+      text = `unreadable`
+    }
+    return sha1([stat.size, stat.mode, `file`, text].join(`\0`))
   } catch {
     return `missing`
   }
