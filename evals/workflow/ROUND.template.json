@@ -13,7 +13,26 @@
     "plugin": "path and SHA-256"
   },
   "budgetMinutesPerAttempt": "declare before launch",
-  "cases": [],
+  "endRule": "declare before launch: when a trial ends for the evaluation (for example, the first fixed bug reported with runs before and after, or the budget). An evaluation stop only; never part of the product change.",
+  "answerPolicy": {
+    "file": "POLICY.md in this round folder, frozen before launch",
+    "playedBy": "coordinator, or a helper session the coordinator checks; record which"
+  },
+  "checks": {
+    "primary": [
+      "declare before launch: what the change under test should alter"
+    ],
+    "held": ["declare before launch: what must not get worse"],
+    "scoring": "score in-turn behavior from the full session log"
+  },
+  "cases": [
+    {
+      "id": "fill-in",
+      "repo": "owner/name@sha",
+      "status": "development | held-out",
+      "why": "the distinguishing path this case exercises"
+    }
+  ],
   "trials": [],
   "privateReviewDirectory": "outside participant folders",
   "orchestration": "existing agent tools; record requested and resolved identities where exposed",
@@ -63,5 +82,15 @@
   "repetitionsPerProfileCase": "declare before launch",
   "comparison": "paired old/new within each profile; then inspect consistency across profiles",
   "optionalInstructionControls": ["no-oracles-guidance"],
-  "guidanceExposure": "For each selected condition, name the material supplied/withheld. Keep task contracts, executable behavior and ordinary acceptance checks common."
+  "guidanceExposure": "For each selected condition, name the material supplied/withheld. Keep task contracts, executable behavior and ordinary acceptance checks common.",
+  "blocks": [
+    {
+      "id": "b1",
+      "createdAt": "fill-in",
+      "subjectDelta": "as above",
+      "trials": [],
+      "note": "A change to the subject delta or to the checks after launch opens a new block here; earlier verdicts stay. A candidate-only block follows a paired block for the same claim."
+    }
+  ],
+  "agentProfiles_note": "One or more profiles. A single profile is a scouting round; add stronger and weaker profiles when the question is whether an effect holds across models."
 }

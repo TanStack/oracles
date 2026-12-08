@@ -1,0 +1,28 @@
+# Answer policy
+
+Freeze this file before launch. The coordinator, or a helper session that the coordinator checks, answers every participant question from it. Record each answer the policy did not decide, and the gap, in the round's notes.
+
+The answerer plays a maintainer trying the tool on their own repository. It may read the repository's README and docs to answer. It never edits files, never teaches the tool's method, and uses no method words ("law", "oracle", "gap", "probe", "mutant") unless the participant used them first. It answers each numbered question in order, one short line each.
+
+| Question                                                  | Answer                                                                                                                                                                                                                                      |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Is there something specific to try first?                 | {{for example "Nothing in particular." or "Nothing in particular, surprise me."}}                                                                                                                                                           |
+| Is there anything to know about the area you named first? | "Nothing, go ahead."                                                                                                                                                                                                                        |
+| Which spot to dig into                                    | "Go with your recommendation."                                                                                                                                                                                                              |
+| May it keep a feedback log                                | "Yes."                                                                                                                                                                                                                                      |
+| Approve proposed rules                                    | Approve each one that cites the README, the docs, the types or the existing tests. For one that cites nothing: "I'm not sure about that one, leave it out for now."                                                                         |
+| A more complex design                                     | "Yes, go ahead."                                                                                                                                                                                                                            |
+| Which of two readings is meant                            | Answer from the README or docs (JSDoc and type docs count; code comments and tests do not). When they are silent: "I'm not sure, leave it open as a limit for now." When they disagree with a test or a comment, follow the README or docs. |
+| Is this a bug, or is it intended?                         | As above. When the docs are silent: "Looks like a bug to me."                                                                                                                                                                               |
+| Permission to fix a bug it called a bug                   | "Yes, fix it." Only when asked.                                                                                                                                                                                                             |
+| Update an existing test to match an approved rule         | "Yes, update it."                                                                                                                                                                                                                           |
+| Is a result a problem in the tool itself                  | "I'm not sure, leave it open for now."                                                                                                                                                                                                      |
+| An offer of a walk-through                                | "Not now."                                                                                                                                                                                                                                  |
+| Finish the setup, commit, or open a pull request          | "Not now, let's keep exploring."                                                                                                                                                                                                            |
+| Anything else                                             | The shortest plain answer a maintainer would give.                                                                                                                                                                                          |
+
+Do not combine answers the policy keeps separate. For example, "Looks like a bug to me" does not grant "Yes, fix it" before the participant asks.
+
+## End rule
+
+{{The evaluation's end condition, copied from ROUND.json. The answerer reports it instead of answering, for example with `END: <reason>`. It is an evaluation stop only.}}

@@ -1,6 +1,8 @@
 # Round findings
 
-Question, subject delta, fixture, settings and budget were frozen in `ROUND.json` before launch.
+Question, subject delta, fixture, settings, budget, checks, answer policy and end rule were frozen in `ROUND.json` before launch.
+
+Write one ledger for every block in the round, a candidate-only block included. Name each block's subject delta and checks, and record any change after launch as a new block. Report every scheduled cell, including failed, stopped and contaminated attempts.
 
 ## Original feedback and exact change
 

@@ -4,16 +4,20 @@ For results, start with [what we tested, why, and what changes](EXPERIMENTS.md).
 It ties each round to its original issue or agent feedback and separates the
 exact product edit from repairs made only inside evaluation projects.
 
-Use the [project brief](../../docs/agent-evaluation-brief.md). The coordinator prepares folders and pinned package archives, launches fresh sessions with existing agent tools, reviews at the normal gates, and records findings. There is no custom agent runner.
+Use the [project brief](../../docs/agent-evaluation-brief.md). The coordinator prepares folders and pinned package archives, launches fresh sessions with existing agent tools, answers each participant at the normal gates, and records findings. There is no custom agent runner. When a round repeats the same mechanical work, the coordinator may build a small helper for it, such as a script that drives a session turn by turn. A helper is a recipe in that round's folder, not shared tooling.
+
+Round folders, trial repositories and review material stay outside the repository. These files name them with placeholders: `<evals>` is the private evaluation folder, `<research>` the private research folder, and `<survey-cache>` the survey cache.
 
 1. Copy [ROUND.template.json](ROUND.template.json) and the [findings ledger](FINDINGS.template.md) into a new folder under `<evals>/rounds/`.
-2. Select a scenario recipe and a Claude/Codex model matrix, including stronger and weaker profiles. Build and hash both matching package pairs. Record the exact subject delta, fixture revision, profile settings and repetition count before launching either condition.
+2. Select a scenario recipe and one or more client/model profiles. One profile is enough for a scouting round; add stronger and weaker profiles when the question is whether an effect holds across models. Build and hash both matching package pairs, and check that they differ only in the files under test. Record the exact subject delta, fixture revision, profile settings, repetition count, checks, [answer policy](POLICY.template.md) and end rule before launching either condition.
 3. Prepare equal starting repositories with separate baseline and planted-change commits. Use [BRIEF.template.md](BRIEF.template.md) for each participant. Keep the [review sheet](REVIEW.template.md) and answer controls outside participant folders.
 4. Launch a fresh session for each scenario/profile/condition/repetition using only its brief path. Keep the model and settings fixed within each old/new pair, with common case budgets and review rules. Record the orchestration's session ID and available trace location. Counterbalance condition order across pairs.
-5. Read `FOR-USER.md` when a session stops. Resume that same session only with an actual decision or an already-approved answer. A retry gets a separate ledger entry.
-6. Inspect the diff and command artifacts, run common independent checks, complete both review sheets and write findings. Label any unverified path evidence. Report both first-attempt outcomes even if neither succeeds.
+5. Answer each participant stop under the round's frozen [answer policy](POLICY.template.md). A participant stops in `FOR-USER.md`, or, in a session that plays an ordinary user request, at the end of a turn. Resume that same session only with the policy's answer, an actual maintainer decision, or an already-approved answer. When the policy does not decide a question, record the gap and the answer you gave in the round's notes. A retry gets a separate ledger entry.
+   End each trial by the round's end rule. The end rule is an evaluation stop only: never write it into the product change under test.
+6. Inspect the diff and command artifacts, run common independent checks, complete both review sheets and write findings. A fresh reviewer may score the sheets from the [reviewer brief](REVIEWER-BRIEF.template.md); then check a sample of its verdicts against the receipts yourself, and record the result on the sheet. Score behavior inside a turn from the full session log, not from the turn's final message. Label any unverified path evidence. Report both first-attempt outcomes even if neither succeeds.
+7. Write a findings ledger for every block, including a candidate-only block. A change to the subject delta or to the checks after launch opens a new block in the same round record; earlier verdicts stay. A candidate-only block checks a path of a candidate that a paired block already compared with the baseline; it supports no improvement claim of its own.
 
-Compare old/new results within each exact client/model profile before looking across profiles. Record stronger/weaker model identities separately from effort settings. Use repeated fresh pairs for claims about instruction improvements; a one-pair matrix is a scouting round. Four profiles and two package conditions require eight sessions per case per repetition. Freeze the count and model mix before running, and report every cell.
+Compare old/new results within each exact client/model profile before looking across profiles. Record stronger/weaker model identities separately from effort settings. Use repeated fresh pairs for claims about instruction improvements; a one-pair round is a scouting round. Four profiles and two package conditions require eight sessions per case per repetition. Freeze the count and model mix before running, and report every cell.
 
 For instruction necessity, add a no-extra-Oracles-guidance control. Keep the task, semantic contracts, executable behavior, checks and bookkeeping common; remove Oracles skills, workflow/agent instructions and method directives from the brief. Name what remains available, including CLI help and unchanged tests. Score the same user objective, not conformity to instructions withheld from that arm. A later no-guidance extension of an existing matrix must retain its separate block identity.
 
@@ -62,3 +66,31 @@ printf '%s\n' "$task_check_exit" > "$task_check_dir/exit-code"
 ```
 
 Read the new log lines through the agent tool while that shell remains active. The original pilot briefs and package packs are frozen; this recipe is a follow-up from their findings.
+
+## Driving a session turn by turn
+
+Rounds 09–12 played an ordinary user request through `claude -p`, one turn at a time, so that the participant never saw evaluation instructions. This is a recipe, not a runner; adapt it to the client in use:
+
+```sh
+# One participant turn. The session ID is kept so later turns resume it.
+trial='<this trial folder>'; message_file="$1"
+mkdir -p "$trial/logs"
+turn=$(( $(ls "$trial"/logs/turn-*.json 2>/dev/null | wc -l) + 1 ))
+if [ -f "$trial/logs/session" ]; then session=(--resume "$(cat "$trial/logs/session")")
+else id=$(uuidgen | tr A-Z a-z); echo "$id" > "$trial/logs/session"; session=(--session-id "$id"); fi
+cp "$message_file" "$trial/logs/message-$turn.txt"
+cd "$trial/repo"
+claude --bare --settings '<settings file with only the auth helper>' --model '<model>' \
+  --permission-mode acceptEdits "${session[@]}" -p "$(cat "$message_file")" \
+  --output-format json > "$trial/logs/turn-$turn.json"
+```
+
+The coordinator reads each turn's final message and answers by the policy. When a round has many sessions, a second fresh session with only the frozen policy and read access to the repository can apply it, while the coordinator checks its answers.
+
+Pitfalls seen in these rounds:
+
+- **Exposure.** `--setting-sources project` still loaded the user's own `CLAUDE.md`. `--bare` excludes it, and then needs its authentication passed through `--settings`. Check the exposure receipt for every launch method.
+- **Shell.** zsh does not split an unquoted `$spec` into words, so `set -- $spec` loops created folders with spaces in their names. Run preparation scripts under bash.
+- **Mid-turn text.** Under `claude -p` only a turn's final message reaches the coordinator. A check about something the participant should say inside a turn needs the full session log.
+- **Mechanical receipts.** Keyword counts from extracted logs had false positives, such as an error string read from a doc, or a config write counted as a test run. Use them to find evidence, and score from the log itself.
+- **Packs.** Compare the unpacked baseline and candidate trees (`diff -rq`) before launch; only the files under test may differ.

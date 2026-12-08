@@ -13,6 +13,8 @@ instruction experiment was not approved. Kyle subsequently approved fixing
 repeated `--source` in the CLI itself; that later product decision is recorded
 below and does not change the rounds' outcomes.
 
+The CLI changes that rounds 01–08 led to (repeated `--source`, `--only` refusals and the extra-work wording) are in PR #325. Until that PR merges, they are not on main, and the decision records linked below point at its head commit.
+
 ## How the rounds fit together
 
 Seven rounds do not mean seven product changes. We tested two instruction
@@ -405,6 +407,44 @@ broader inventory and remaining questions are in the
 [gap-closure record](https://github.com/TanStack/oracles/blob/ce50102308bd94598dda46233873f07abcae7a4e/packages/oracles/docs/decisions/gap-closure.md).
 These checks establish bounded product behavior and oracle sensitivity. No new
 agent matrix ran, and no agent-improvement claim follows from them.
+
+## Restoring the first-session behaviors — rounds 09–12
+
+**Original feedback.** A loss audit compared the onboarding behaviors that PR #7's discussion established with the `oracles-explore` skill on main. Four fresh sessions on main then showed the losses in practice:
+
+- no session sent a first message before installing and probing (4 of 4);
+- no session asked whether the developer had something specific to try (4 of 4);
+- most sessions closed gaps before they showed the first fixed bug (3 of 4).
+
+**Layer 1 — question.** Does a short edit to `oracles-explore` bring those behaviors back without new failures?
+
+**Layer 2 — experiments.**
+
+- Round 09 compared main with a first candidate on four development libraries. The coordinator played the developer from a written policy.
+- Round 10 compared main with a second candidate on four held-out libraries. A separate session applied the frozen policy while the coordinator checked its answers.
+- Rounds 11 and 12 checked only the candidate text, on paths that round 10 never reached.
+
+All rounds used one profile (Claude Opus through `claude -p`) and one repetition, so they are scouting rounds.
+
+**Layer 3 — meaning.**
+
+- **First question:** the candidate asked what to try in 8 of 8 sessions across rounds 09 and 10, against 0 of 8 for main.
+- **First message:** in round 10 the candidate's first message arrived after 0.2–0.3 minutes, against 1.2–4.2 for main.
+- **Round 09's stop:** its candidate stopped the session at the first fix. That stop was the evaluation's end condition, written into the product by mistake. The maintainer rejected it: "it's just a stopping point for the purpose of our eval".
+- **Rounds 11 and 12:** a turn-ending opener was needed when the developer names an area. Asked to send the opener and keep working in the same turn, sessions skipped it in 5 of 5 cases.
+- **What these results do not show:** an effect across models.
+
+**Product edit adopted.** PR #380 changed `oracles-explore`:
+
+- The first message ends the first turn with one question. With a named area, it asks whether there is anything to know about that area first. Otherwise it asks whether there is something specific to try, and offers a few places to start.
+- After the first fix, the session writes one short line, then shows the fix in full at its next stop.
+
+**Method changes from these rounds.** The answer policy and the end rule are frozen in `ROUND.json`, and the reviewer brief is a template. A change after launch opens a new block. The coordinator rechecks reviewer verdicts against the receipts.
+
+- [Round 09](rounds/2026-12-03-restore-first-session-r09.md)
+- [Round 10](rounds/2026-12-03-restore-first-session-r10.md)
+- [Round 11](rounds/2026-12-04-restore-first-session-r11.md)
+- [Round 12](rounds/2026-12-07-restore-first-session-r12.md)
 
 ## Work that remains untested
 
