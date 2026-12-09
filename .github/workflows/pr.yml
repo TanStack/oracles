@@ -63,8 +63,13 @@ jobs:
       - run: pnpm run test:ci-paths
       - run: pnpm run test:release
       - run: pnpm --filter @tanstack/oracles run test
+      # Checks the partition of the end-to-end gap oracle into CI shards
+      # (packages/oracles/scripts/e2e-shards.mjs) ahead of the shard jobs,
+      # which CI does not run yet: every test is in exactly one shard.
+      - run: pnpm --filter @tanstack/oracles run test:oracle-gaps:shards
       # The framework self-oracle and the gap report's static oracle each run
-      # as several jobs. Together they run exactly the tests one job ran
+      # as several jobs here; the end-to-end oracle runs as several jobs in
+      # gap-e2e-weekly.yml. Together they run exactly the tests one job ran
       # (packages/oracles/scripts/pr-shards.mjs).
       - run: pnpm --filter @tanstack/oracles run test:pr-shards
       - run: pnpm run test:publint
@@ -310,9 +315,10 @@ jobs:
       - name: Gap report oracles
         working-directory: packages/oracles
         run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
-  # The gap CLI's mutant runs are not in CI: they are too slow for a pull
-  # request (#420). This job keeps the Windows checks that run no mutant: the
-  # CLI's refusal of a package with no package.json, and the replay lines.
+  # The gap CLI's runs on a fixture, which run mutants, are in the weekly
+  # workflow (gap-e2e-weekly.yml, #420): they are too slow for a pull request.
+  # This job keeps the Windows checks that run no mutant: the CLI's refusal of
+  # a package with no package.json, and the replay lines.
   windows-gap-cli:
     name: Windows gap CLI refusal and replay lines
     # Gated: runs when framework or gaps changed (scripts/classify-changes.sh).
