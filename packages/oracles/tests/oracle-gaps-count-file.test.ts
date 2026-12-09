@@ -90,11 +90,19 @@ describe(`a count that one process raises while another reads it`, () => {
     try {
       let reads = 0
       let raises = 0
-      await new Promise<void>((resolve) => {
+      // A raise that throws (the failure this test looks for) rejects the
+      // wait, so the reader is still killed below.
+      await new Promise<void>((resolve, reject) => {
         reader.stdout.on(`data`, (chunk: Buffer) => {
           reads += chunk.length
           if (raises >= 400) return
-          raiseCount(file)
+          try {
+            raiseCount(file)
+          } catch (error) {
+            raises = 400
+            reject(error)
+            return
+          }
           raises += 1
           if (raises === 400) resolve()
         })
