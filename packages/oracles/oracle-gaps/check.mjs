@@ -13,16 +13,41 @@
 // units, the ownership, and the options. A cold run computes every unit. The
 // daemon keeps each unit in its evidence store with the hash of every module
 // the run imported, as Vitest reports them, and of what was served for each
-// instrumented or patched source; a stored unit is reused only while every
-// one of those hashes is unchanged. So a check through the daemon reports
-// what a cold run reports (the CLI oracle's law 9). Not covered: a file a
-// test reads through `fs`, an environment variable other than the seed, and
-// a new file that changes how an unchanged import resolves.
+// instrumented or patched source, and of every other read the run made: a
+// file its tests read through `fs` on any path, a variable they read, and
+// what the config and its plugins read in this process (inputs.mjs; every
+// read is a daemon input, maintainer decision, 2026-11-16). A stored unit is
+// reused only while every one of those hashes is unchanged. So a check
+// through the daemon reports what a cold run reports (the CLI oracle's law
+// 9). Not covered: a read through another fs API than those inputs.mjs
+// watches, a read from a child process that a test starts with an environment
+// that drops NODE_OPTIONS (#143), and a new file that changes how an unchanged
+// import resolves. A worker thread a test starts is covered (capture-setup.mjs).
+// Own output (law 9, round 13, accepted 2026-12-02 (maintainer)): a path that
+// the run's own process tree wrote, created or copied before the read, is not
+// an input, and a directory the run added entries to is not an input; mkdir
+// and mkdtemp count as writes (inputs.mjs, capture-setup.mjs, settleIn). A path
+// the run read present and then changed, which the tree did not write first, is
+// an input that moved, so its run is not stored. Limit, accepted 2026-12-02
+// (maintainer): a later run that finds a leftover of an earlier run at such a
+// path reuses the stored run, so a test whose outcome depends on that leftover
+// is not hermetic, and not covered.
+// Vitest's own results cache is the runner's output (inputs.mjs isRunnerFile).
+// Node's own reads of the package.json files that a require consults (main,
+// type) are covered by a wrapper on Module._resolveFilename in the copy
+// (capture-setup.mjs). That is a private Node API, not a documented one: if a
+// Node version renames it, capture-setup.mjs throws at setup, so the copy and
+// the check fail loudly rather than run unwrapped; if Node changes its
+// behaviour so that the wrapper is bypassed, the package.json histories
+// (`an edit to the package.json main that a test requires`, and `type`) show it
+// as a daemon result that differs from the cold one (law 9, incremental equals
+// cold, RED on the unwrapped copy).
 //
 // A unit's identity also carries the global inputs: this CLI's own files,
 // the harness, the Vite config and the files it loads, the package's
 // manifest and the lockfile, the Node version, and the options that change a
 // run (the seed, the test timeout, and bail).
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -67,7 +92,8 @@ import {
   verdictLine,
   testNamesOf,
 } from './stream.mjs'
-import { analyze, isRunnerCopy } from './analysis.mjs'
+import { cliTypeScript, isRunnerCopy } from './analysis.mjs'
+import { analysisThread } from './analysis-thread.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
 import {
@@ -82,6 +108,19 @@ import {
   specifierOf,
 } from './paths.mjs'
 import { stateDirOf } from './evidence.mjs'
+import { envHash, fileSha1, inputHash, watchReads } from './inputs.mjs'
+
+/**
+ * The URL a resolved module is imported from: its real path. Under Node's
+ * preserve-symlinks mode (NODE_PRESERVE_SYMLINKS=1, or --preserve-symlinks) a
+ * require resolves a package to its link, not its target, and an ESM import of
+ * the link does not find the dependencies that sit beside the target (pnpm
+ * links each package from node_modules/.pnpm): "Cannot find package
+ * '@vitest/utils'". The target is what Node imports by default, so the real
+ * path loads the same module in either mode.
+ */
+export const moduleUrlOf = (resolved) =>
+  pathToFileURL(realpathSync.native(resolved)).href
 import {
   baselineOf,
   blockedOr,
@@ -196,6 +235,7 @@ const ownFiles = [
   `args.mjs`,
   `check.mjs`,
   `analysis.mjs`,
+  `analysis-thread.mjs`,
   `classify.mjs`,
   `schemata.mjs`,
   `owners.mjs`,
@@ -203,6 +243,8 @@ const ownFiles = [
   `stream.mjs`,
   `authored.mjs`,
   `capture-setup.mjs`,
+  `inputs.mjs`,
+  `child-writes.mjs`,
   `paths.mjs`,
   `evidence.mjs`,
   `daemon.mjs`,
@@ -256,10 +298,67 @@ class KeepOrder {
   }
 }
 
-/** Hashes of files by content, memoized by size and modification time. */
+/**
+ * Every plugin of a resolved config, Vite's and Vitest's own as well as the
+ * config's, with each hook run under `reading` (openSession), so what a hook
+ * reads is a session input: the tsconfig.json that Vite's esbuild plugin
+ * reads is an input as a sidecar of the config's own plugin is (review of
+ * #133, F1). A `load` or `transform` hook names the module it serves. The
+ * runner's own plugin is left as it is. A plugin is wrapped once; a hook is
+ * a function or an object with a `handler`, as Vite takes it.
+ */
+const hooked = new WeakSet()
+function pluginHooks(plugins, reading, unrecorded) {
+  for (const option of plugins) {
+    if (option.name === `oracle-gaps-schemata` || hooked.has(option)) continue
+    hooked.add(option)
+    hookPlugin(option, reading, unrecorded)
+  }
+}
+function hookPlugin(option, reading, unrecorded) {
+  for (const [name, hook] of Object.entries(option)) {
+    const handler = typeof hook === `function` ? hook : hook?.handler
+    if (typeof handler !== `function`) continue
+    const at = { load: 0, transform: 1 }[name]
+    const watched = function (...args) {
+      const id = at === undefined ? undefined : args[at]
+      return reading.run(
+        {
+          hook: true,
+          module:
+            typeof id === `string`
+              ? `fs:${posix(id.split(`?`)[0])}`
+              : undefined,
+          // Vite's own plugins stat a path to learn only whether it is a file
+          // (resolution, as inputs.mjs's stat family says), so their metadata
+          // reads are kind reads: an edit of the file keeps its kind.
+          kindOnly: option.name.startsWith(`vite:`),
+        },
+        () => handler.apply(this, args),
+      )
+    }
+    // A frozen plugin object cannot take the wrapper: its assignment throws
+    // in this module's strict code. Its hooks are not recorded, so the check
+    // stores no unit of them, and names the plugin (CR-2).
+    try {
+      option[name] =
+        typeof hook === `function` ? watched : { ...hook, handler: watched }
+    } catch {
+      unrecorded.add(String(option.name))
+      return
+    }
+  }
+}
+
+/**
+ * Hashes of files by content, memoized by size and modification time for
+ * one check (`forget`, which each check calls first): an edit between two
+ * checks that keeps a file's size and modification time, as `cp -p` leaves
+ * it, is still seen (D10; the TLA model's weakened-stamp run).
+ */
 function fileHashes() {
   const memo = new Map()
-  return (path) => {
+  const hashOf = (path) => {
     let stat
     try {
       stat = statSync(path)
@@ -274,7 +373,7 @@ function fileHashes() {
     if (known?.stamp === stamp) return known.hash
     let hash
     try {
-      hash = sha1(readFileSync(path))
+      hash = fileSha1(path)
     } catch {
       // Removed between the stat and the read.
       return `missing`
@@ -282,6 +381,8 @@ function fileHashes() {
     memo.set(path, { stamp, hash })
     return hash
   }
+  hashOf.forget = () => memo.clear()
+  return hashOf
 }
 
 /** The lockfile that pins the package's dependencies, if any. */
@@ -341,9 +442,7 @@ export async function workspaceBundles(pkg) {
   const requireVite = createRequire(
     createRequire(join(pkg, `package.json`)).resolve(`vite`),
   )
-  const esbuild = await import(
-    pathToFileURL(requireVite.resolve(`esbuild`)).href
-  )
+  const esbuild = await import(moduleUrlOf(requireVite.resolve(`esbuild`)))
   // A package's one ESM entry: its `exports` for `.`, under `import`, else
   // `node` or `default`. A package with no `exports`, or one that also
   // exports a subpath (other than its manifest), has none.
@@ -463,6 +562,9 @@ function isModuleConfig(pkg, config) {
   )
 }
 
+// A cold run's session holds nowhere (openSession).
+const noPause = async () => {}
+
 /**
  * A session over one package: the Vitest that the package resolves, and warm
  * Vitest contexts that later checks reuse. A cold run opens a session for one
@@ -470,27 +572,132 @@ function isModuleConfig(pkg, config) {
  * a named point (daemon.mjs `pauseAt`); a cold run has none, so its check
  * never holds (v21.2 G43).
  */
-export async function openSession(pkg, pause = async () => {}) {
+export async function openSession(pkg, pause = noPause) {
   // The analysis reads with this CLI's own TypeScript, never the package's: a
   // TypeScript 7 package exposes its version and no compiler API. The CLI's
   // dependency is TypeScript 5, so a copy without the API is a broken install,
   // refused before any work. The dependency is an npm alias, so installing
   // this package puts no `typescript` where an adopter's tools resolve it.
-  const ts = createRequire(import.meta.url)(`typescript-for-tanstack-oracles`)
+  const ts = cliTypeScript()
   if (typeof ts.createSourceFile !== `function`)
     throw new Refusal(
       `the TypeScript this CLI depends on (${ts.version}) has no compiler API`,
       `Reinstall @tanstack/oracles, which depends on TypeScript 5.`,
     )
+  // The analysis runs on a thread of its own (analysis-thread.mjs), so this
+  // thread stays free to beat while it runs (issue #173).
+  const analysis = analysisThread({ holdable: pause !== noPause })
+  // What Vitest, the config, and the config's own plugins read in this
+  // process (`reading`): every plugin input is a daemon input (maintainer
+  // decision, 2026-11-16, "All of them"). What Vitest and Vite read while
+  // Vitest loads and while a context warms (`warmReads`, some hundred files
+  // and variables) is a global input of every unit (globalKey). What a hook
+  // of the config's own plugins reads (`hookReads`, pluginHooks), at any
+  // time, is an input of every unit that settles after it, with its hash
+  // from that read (settleIn). A daemon whose session read a file that has
+  // changed since is replaced (inputsChanged, daemon.mjs), since a plugin or
+  // a module may keep what it read. A load or transform hook's read of the
+  // module it serves is that module's own text, the module's input already.
+  // A file that the session wrote earlier in the check before it read it,
+  // such as the config Vite bundles into a temporary file, is the session's
+  // own output (maintainer decision, 2026-11-17, "Own writes aren't
+  // inputs": the same process, earlier in the check). Each check starts
+  // with no write (`wrote`), and a file the session wrote must still hold
+  // what it wrote at the next check (`written`, inputsChanged), since a
+  // hand edit of it is no write of the session. So is a variable that the
+  // CLI set (ORACLE_GAPS_STATE, which names each check's output), which a
+  // copy may read too. A read that comes after its warm ended, from work the
+  // warm left behind, is a hook's read, so the global inputs stay those of
+  // the warm itself.
+  const warmReads = new Map()
+  const hookReads = new Map()
+  // The hook reads in the order they came (`hookLog`), kept once in the
+  // store per session (`hook-log:<id>`): a unit names the part of the log
+  // that came before it settled (`hooks:<id>:<n>`), which is an input while
+  // every read in that part holds its hash, so no unit carries the reads
+  // themselves (about 3,000 on TanStack DB's suite; review of #133).
+  const hookLogId = sha1(`${process.pid}:${Date.now()}:${Math.random()}`)
+  const hookLog = []
+  // How much of the hook log the store holds (see check).
+  let hookLogStored = 0
+  // Per check: how far each session's log still holds (logHolds).
+  const holds = new Map()
+  const wrote = new Set()
+  const written = new Map()
+  const reading = new AsyncLocalStorage()
+  watchReads((read, write) => {
+    const at = reading.getStore()
+    const key =
+      at?.kindOnly && read.startsWith(`statx:`)
+        ? `stat:${read.slice(`statx:`.length)}`
+        : read
+    if (write === true && key.startsWith(`env:`)) wrote.add(key)
+    const reads = at?.hook || at?.done ? hookReads : warmReads
+    if (at === undefined || at.discovery || key === at.module) return
+    // A stat of a file the session wrote is no input either, as a copy's stat
+    // of its own output is not (capture-setup.mjs, ownOutput; CR-3).
+    const ownWrite =
+      wrote.has(key) || wrote.has(key.replace(/^(stat|statx):/, `fs:`))
+    // A read, or the read that a write which keeps its bytes makes before it
+    // (133-3, CR-21), is an input unless the session wrote the file first.
+    if (write !== true && !ownWrite && !reads.has(key)) {
+      const hash = key.startsWith(`env:`)
+        ? reads === hookReads
+          ? envHash(key.slice(4))
+          : null
+        : inputHash(key)
+      reads.set(key, hash)
+      if (reads === hookReads) hookLog.push([key, hash])
+    }
+    if (write === true) {
+      // A write is the session's, once it has succeeded: the file must still
+      // hold the text it wrote at the next check, so its hash is taken now,
+      // not at the check's end, where a hand edit made in between would be
+      // stored as the session's own text (`written`; CR-14).
+      wrote.add(key)
+      if (key.startsWith(`fs:`)) written.set(key, inputHash(key))
+      // A listed path that this write changed is no longer held by the hook
+      // log's prefixes, which a later unit would otherwise still judge held
+      // (CR-18).
+      holds.clear()
+    }
+  })
+  // Runs `work` as a warm under `reading`.
+  const warming = async (work) => {
+    const at = {}
+    try {
+      return await reading.run(at, work)
+    } finally {
+      at.done = true
+    }
+  }
+  // The plugins whose hooks could not be recorded (hookPlugin). While any is
+  // here, the session keeps no unit: each check computes every unit, as a cold
+  // run does, and names each plugin on its stream (CR-2).
+  const unrecorded = new Set()
+  globalThis.__oracleGapsPluginHooks = (plugins) =>
+    pluginHooks(plugins, reading, unrecorded)
   const requireTarget = createRequire(join(pkg, `package.json`))
   let createVitest
+  let resolved
   try {
-    ;({ createVitest } = await import(
-      pathToFileURL(requireTarget.resolve(`vitest/node`)).href
-    ))
+    resolved = requireTarget.resolve(`vitest/node`)
+    ;({ createVitest } = await warming(() => import(moduleUrlOf(resolved))))
   } catch (error) {
+    // Where Vitest resolved and whether that is a real path (a symbolic link's
+    // target is what ESM imports from), named so a failure on another machine
+    // says which layout it had (the CI failure of the held histories).
+    const layout =
+      resolved === undefined
+        ? `resolved nothing`
+        : realPathOf(resolved) === posix(resolved)
+          ? `resolved ${resolved}, a real path`
+          : `resolved ${resolved}, not its real path ${realPathOf(resolved)}`
+    // The layout comes before the error's text, and the text's line breaks are
+    // flattened: the refusal's first line is the one a driver reads (the CI
+    // failure of the held histories, 3a3d54b1 showed no layout at all).
     throw new Refusal(
-      `the package's Vitest failed to load: ${error?.message ?? error}`,
+      `the package's Vitest failed to load (${layout}; NODE_OPTIONS ${JSON.stringify(process.env.NODE_OPTIONS ?? null)}; NODE_PRESERVE_SYMLINKS ${JSON.stringify(process.env.NODE_PRESERVE_SYMLINKS ?? null)}; execArgv ${JSON.stringify(process.execArgv)}): ${String(error?.message ?? error).replaceAll(`\n`, ` / `)}`,
       `Install a working Vitest in the package, so that vitest/node loads from it.`,
     )
   }
@@ -527,7 +734,11 @@ export async function openSession(pkg, pause = async () => {}) {
   writeFileSync(join(home, `host`), hostname())
   const harness = join(home, `capture-setup.mjs`)
   copyFileSync(join(here, `capture-setup.mjs`), harness)
-  // The harness imports the path rule beside it (capture-setup.mjs).
+  // The harness imports the input rule and the path rule beside it, and
+  // preloads the child-write log into the processes a test starts
+  // (capture-setup.mjs).
+  copyFileSync(join(here, `inputs.mjs`), join(home, `inputs.mjs`))
+  copyFileSync(join(here, `child-writes.mjs`), join(home, `child-writes.mjs`))
   copyFileSync(join(here, `paths.mjs`), join(home, `paths.mjs`))
   // One wrapper config per context, over the package's own config (a path
   // relative to the package, or undefined for none). Each serves its own
@@ -571,6 +782,11 @@ export default async (env) => {
   plugins: [{
     name: 'oracle-gaps-schemata',
     enforce: 'pre',
+    // Every resolved plugin's hooks read their inputs under the runner's
+    // watch (check.mjs, pluginHooks).
+    configResolved(resolved) {
+      globalThis.__oracleGapsPluginHooks(resolved.plugins)
+    },
     // A workspace dependency loads from its one-file bundle
     // (workspaceBundles). A copy of a test file is not resolved here, so
     // Vite keeps the absolute path that Vitest imports it by, and \`load\`
@@ -629,6 +845,10 @@ export default async (env) => {
   // The test file that each copy stands for, by the copy's path (issue #312).
   globalThis.__oracleGapsOrigins = new Map()
   serveCopies()
+  // The session gives the caller's directory back on close: a process that
+  // stays in the package holds it, and win32 cannot remove a directory that a
+  // process has as its working directory.
+  const callerCwd = process.cwd()
   // Vitest resolves test-file filters and parts of its project setup against
   // the working directory, so the runner works from the package directory.
   process.chdir(pkg)
@@ -641,10 +861,57 @@ export default async (env) => {
   // module by the text that its context serves.
   const servedHash = (path, index) => {
     if (path.startsWith(`fs:`)) return hashOf(path.slice(3))
+    // A variable by its value in the environment this check runs under, and
+    // a directory by its listing now.
+    if (path.startsWith(`env:`)) return envHash(path.slice(4))
+    if (path.startsWith(`hooks:`)) {
+      const [, id, n] = path.split(`:`)
+      return logHolds(id, Number(n)) >= Number(n) ? `held` : `changed`
+    }
+    if (path.startsWith(`shared:`)) return sharedHolds(path, index)
+    if (/^(dir|dirs|stat|statx):/.test(path)) return inputHash(path)
     const text =
       globalThis.__oracleGapsServe[index]?.get(path) ??
       globalThis.__oracleGapsSchemata.get(path)
     return text === undefined ? hashOf(path) : sha1(text)
+  }
+  // The inputs that many units read alike, a variable or a file under
+  // node_modules, are stored once per distinct set (`shared:<hash>`, a row
+  // of the store) and named by each unit that read them (sharedInputs), so
+  // a unit keeps only the inputs that are its own (review of #133, M
+  // "Optimize #133 before merging"). A set holds while each of its inputs
+  // holds its hash, judged once per check and context.
+  const shared = new Map()
+  const sharedHolds = (path, index) => {
+    const key = `${path}:${index}`
+    if (!shared.has(key)) {
+      const inputs = currentStore?.get(path)?.variants[0]?.inputs
+      shared.set(
+        key,
+        inputs?.every(([input, hash]) => servedHash(input, index) === hash)
+          ? `held`
+          : `changed`,
+      )
+    }
+    return shared.get(key)
+  }
+  // How much of a session's hook log, from its start, still holds its
+  // hashes in this check: a unit that names `hooks:<id>:<n>` is unchanged
+  // while the first n reads hold. Another session's log is read from the
+  // store; the current one's grows while the check runs, so the count
+  // extends as later units ask.
+  let currentStore
+  const logHolds = (id, n) => {
+    const log =
+      id === hookLogId
+        ? hookLog
+        : (currentStore?.get(`hook-log:${id}`)?.variants[0]?.inputs ?? [])
+    const held = holds.get(id) ?? { count: 0, broken: false }
+    holds.set(id, held)
+    while (!held.broken && held.count < Math.min(n, log.length))
+      if (servedHash(log[held.count][0]) === log[held.count][1]) held.count += 1
+      else held.broken = true
+    return held.count
   }
   // A context transformed a module (its wrapper's transform hook): the hash
   // of what it then serves.
@@ -737,7 +1004,7 @@ export default async (env) => {
       const requireVite = createRequire(
         createRequire(requireTarget.resolve(`vitest/node`)).resolve(`vite`),
       )
-      esbuild = await import(pathToFileURL(requireVite.resolve(`esbuild`)).href)
+      esbuild = await import(moduleUrlOf(requireVite.resolve(`esbuild`)))
     } catch {
       return
     }
@@ -783,7 +1050,12 @@ export default async (env) => {
     await new Promise((resolve) => service.on(`exit`, resolve))
     throw new Error(`The service was stopped`)
   }
-  async function warmContext(settings, index) {
+  // A context warms under `reading` (see warmReads): what its config, Vite,
+  // and Vitest read while it warms is a global input.
+  function warmContext(settings, index) {
+    return warming(() => warmIn(settings, index))
+  }
+  async function warmIn(settings, index) {
     await fromConfig(index, settings.config, warmProbe())
     writeWrapper(index, settings.config)
     // A context that fails to open gives its listener allowance back: one
@@ -808,6 +1080,10 @@ export default async (env) => {
           teardownTimeout: settings.testTimeout,
           typecheck: { enabled: false },
           coverage: { enabled: false },
+          // The runner orders the files itself (KeepOrder), so Vitest's
+          // results cache, which it reads when a context warms and writes
+          // after each run, would only be an input that every run changes.
+          cache: false,
           // Vitest 5 caches transformed modules on disk by default, keyed by
           // the file, not by what this runner's plugin serves for it, so a
           // patched or instrumented source could come back as an earlier text.
@@ -835,6 +1111,17 @@ export default async (env) => {
         throw error
       }),
     )
+    // Vitest's discovery of the test files lists the package's directories.
+    // Each check discovers them again, outside any warm (specsOf), so what a
+    // listing found is never stale: those listings are no global input. The
+    // `--out` directories that runs create beside the tests would otherwise
+    // change every unit's identity at every check.
+    for (const project of context.projects ?? []) {
+      const globFiles = project.globFiles
+      if (typeof globFiles === `function`)
+        project.globFiles = (...args) =>
+          reading.run({ discovery: true }, () => globFiles.apply(project, args))
+    }
     // Vitest 3 calls this step `init`; Vitest 4 renamed it `standalone`.
     await fromConfig(
       index,
@@ -1181,6 +1468,10 @@ export default async (env) => {
       rows,
       inputs: importsOf(file, modules, closing),
       readAt: closing.readAt,
+      own: closing.own,
+      // A child process's log lost lines, so its reads are not all here
+      // (child-writes.mjs): the run is not stored (CR-19).
+      childLost: closing.childLost === true,
     }
   }
 
@@ -1211,6 +1502,8 @@ export default async (env) => {
       seconds,
       inputs: importsOf(file, modules, closing),
       readAt: closing.readAt,
+      own: closing.own,
+      childLost: closing.childLost === true,
     }
   }
 
@@ -1592,6 +1885,8 @@ export default async (env) => {
               rows: own.map((row) => [row.key, row]),
               inputs: importsOf(item.file, [], closings.get(copies[i])),
               readAt: closings.get(copies[i])?.readAt,
+              own: closings.get(copies[i])?.own,
+              childLost: closings.get(copies[i])?.childLost === true,
             }
           }),
           timedOutAt: current,
@@ -1666,6 +1961,8 @@ export default async (env) => {
               .map((row) => [map(row.key), { ...row, key: map(row.key) }]),
             inputs: importsOf(item.file, modules, closings.get(copy)),
             readAt: closings.get(copy)?.readAt,
+            own: closings.get(copy)?.own,
+            childLost: closings.get(copy)?.childLost === true,
           }
         }),
       }
@@ -1790,12 +2087,57 @@ export default async (env) => {
     return environments
   }
 
-  async function check(
+  // A check, after which each file the session wrote is known by its text.
+  async function check(...args) {
+    const store = args[1]
+    const log = args[2] ?? console.error
+    const unstored = () => unrecorded.size > 0
+    const kept = {
+      get: (id) => (unstored() ? undefined : store.get(id)),
+      put: (id, entry) => {
+        if (!unstored()) store.put(id, entry)
+      },
+      flush: () => store.flush?.(),
+    }
+    try {
+      return await checkIn(args[0], kept, ...args.slice(2))
+    } finally {
+      for (const name of unrecorded)
+        log(
+          streamLine(
+            `note`,
+            `plugin ${escapeControls(name)} has a frozen hook object: this check runs cold and stores no unit of it`,
+          ),
+        )
+      // A file the session wrote and then removed (Vite deletes the config it
+      // bundles into a temporary file once it has loaded it) is no longer the
+      // session's to keep: it is stored as missing, so the removal is not a
+      // change that restarts the daemon. An edit that keeps the file in place
+      // is still seen, since its hash stays the one taken when it was written
+      // (CR-14, and the regression that the write-time hash caused).
+      for (const key of wrote)
+        if (key.startsWith(`fs:`) && inputHash(key) === `missing`)
+          written.set(key, `missing`)
+      // The session's hook log, for units that later sessions look up, once
+      // it has grown: a put marks the store to be written again, whole.
+      if (hookLog.length > hookLogStored && !unstored()) {
+        store.put(`hook-log:${hookLogId}`, {
+          inputs: [...hookLog],
+          unit: null,
+        })
+        hookLogStored = hookLog.length
+      }
+    }
+  }
+  async function checkIn(
     options,
     store,
     log = console.error,
     progress = () => {},
     gone = () => false,
+    // The daemon's diagnostic line (its log, daemon.log): a unit a check did
+    // not store, and why. Undefined for a cold run, which writes none.
+    diag = undefined,
   ) {
     // A check whose caller has gone (a daemon's CLI that checked cold) stops
     // before it writes more into its --out: here, at each phase's end, and
@@ -1805,6 +2147,13 @@ export default async (env) => {
       if (gone()) throw new Error(`the check's caller has gone`)
     }
     stopIfGone()
+    // Each check hashes every input from its text (fileHashes), and starts
+    // with no write of its own.
+    hashOf.forget()
+    wrote.clear()
+    holds.clear()
+    shared.clear()
+    currentStore = store
     const authored = options.mutants ? loadAuthored(options.mutants) : []
     seedVariable = `${options.envPrefix}_SEED`
     if (options.retiredFirstLimit)
@@ -1899,13 +2248,22 @@ export default async (env) => {
     endPhase(`find test files`)
 
     // 1. The static half (analysis.mjs): instrumented sources, mutants,
-    // declarations, and ownership. A broken declaration refuses the run.
-    const { instrumented, mutants, declarations, owned } = analyze(
-      ts,
-      pkg,
-      options.sources,
-      [...contextSpecs.get(contexts[0]).keys()],
-    )
+    // declarations, and ownership. A broken declaration refuses the run. It
+    // runs on the session's analysis thread, and the check beats each time the
+    // analysis moves on, as each time it polls a running copy: a daemon whose
+    // analysis takes longer than its CLI's bound is working, so its CLI keeps
+    // waiting (issue #173). The ownership answers for the selected sources and
+    // those of the authored mutants.
+    const { instrumented, mutants, declarations, owned } =
+      await analysis.analyze(
+        {
+          pkg,
+          sources: options.sources,
+          testFiles: [...contextSpecs.get(contexts[0]).keys()],
+          asked: authored.map((mutant) => mutant.source),
+        },
+        progress,
+      )
     probeSites = mutants.filter((m) => m.probeGuard).map((m) => m.number)
     const previous = [...globalThis.__oracleGapsSchemata.keys()]
     globalThis.__oracleGapsSchemata = instrumented
@@ -1933,8 +2291,22 @@ export default async (env) => {
         ]
           .sort()
           .map((file) => [file, hashOf(file)]),
+        // What Vitest, Vite, and the config read while Vitest loaded and the
+        // contexts warmed (warmReads), each by its value at that read: the
+        // contexts were warmed on that text, so a file edited since is keyed
+        // by what the run used, and the next check, which finds the file
+        // changed, computes it again (CR-4). A variable is read now.
+        [...warmReads]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, hash]) => [
+            key,
+            key.startsWith(`env:`) ? servedHash(key) : hash,
+          ]),
         process.version,
         options.seed ?? null,
+        // The seed variable's name is `${envPrefix}_SEED`: a test reads it, so
+        // a unit under another prefix is another unit (R7, 2026-12-04).
+        options.envPrefix,
         settings,
         // A run cut off under one limit may end under a longer one.
         options.hangLimit,
@@ -1995,12 +2367,48 @@ export default async (env) => {
     // a file's from the copy's first read of it (`readAt`), a module's from
     // its context's transform of it, or else its hash at the start, or now.
     // A path that changed while the run ran is invalidated, and the run is
-    // not stored (undefined); nor is a run with no known input.
-    function settleIn(context, started, paths, readAt = {}) {
+    // not stored (undefined); nor is a run with no known input. `label` names
+    // the unit in the diagnostic line (`diag`) of a run that is not stored.
+    // `own` is the run's own output (capture-setup.mjs): a path its tree
+    // created or copied is no input when the run read it absent, and so is a
+    // directory it made entries in (law 9, own outputs are not inputs). A path
+    // present when read, which the run then changed, is still an input.
+    function settleIn(
+      context,
+      started,
+      given,
+      runReadAt = {},
+      label,
+      own = [],
+    ) {
       const index = indexOf.get(context)
       const served = servedBy(index)
       const loads = globalThis.__oracleGapsLoads[index]
-      let stable = paths.length > 0
+      const owned = (path) =>
+        own.some((root) => path === root || path.startsWith(`${root}/`))
+      const runPaths = given.filter((key) => {
+        const path = key.slice(key.indexOf(`:`) + 1)
+        const absent = (runReadAt[key] ?? started.get(key)) === `missing`
+        if (/^(fs|stat|statx|dir|dirs):/.test(key) && absent && owned(path))
+          return false
+        if (
+          /^(dir|dirs):/.test(key) &&
+          own.some((root) => root.startsWith(`${path}/`))
+        )
+          return false
+        return true
+      })
+      let stable = runPaths.length > 0
+      const moved = []
+      // What the config's plugins have read so far, each with its hash from
+      // its read: the run may have read through any of it (see hookReads).
+      // A variable that the CLI set (`wrote`) is its own output, which a
+      // copy may read too (the harness's fallback read of ORACLE_GAPS_STATE).
+      const hooks = `hooks:${hookLogId}:${hookLog.length}`
+      const paths = [...new Set([...runPaths, hooks])].filter(
+        (path) => !(path.startsWith(`env:`) && wrote.has(path)),
+      )
+      const readAt = { [hooks]: `held`, ...runReadAt }
       const inputs = paths.map((path) => {
         const now = servedHash(path, index)
         const hash =
@@ -2011,12 +2419,28 @@ export default async (env) => {
           context.invalidateFile(posix(path))
           loads?.delete(path)
         }
-        if (hash !== now) stable = false
+        if (hash !== now) {
+          stable = false
+          moved.push(
+            `${path} read at ${hash.slice(0, 12)}, at check end ${now.slice(0, 12)}`,
+          )
+        }
         served.set(path, now)
         return [path, hash]
       })
+      if (!stable && label !== undefined && diag !== undefined)
+        diag(
+          `oracle-gaps: note unit ${label} is not stored: ${
+            moved.length > 0
+              ? `an input moved during its run: ${moved.join(`; `)}`
+              : `it read no input`
+          }`,
+        )
       return stable ? inputs : undefined
     }
+    // The name a diagnostic line gives a unit: its file, spec and select.
+    const labelOf = (file, spec, select) =>
+      `${relativeWithin(pkg, file) ?? posix(file)} spec ${spec} select ${JSON.stringify(select ?? null)}`
     // A copy cut by a clock or by its call count: its own run's timeout, or
     // Vitest's own limit ("Test timed out"), which the copy outlived. Such a
     // copy is never charged, and it ends the mutant's copies (the outcome rule,
@@ -2030,11 +2454,31 @@ export default async (env) => {
     // A unit cut by the wall clock is not stored: a rerun on another machine
     // can finish it, so the daemon reruns it rather than reuse a backstop
     // decision (M, 2026-11-23; I8, I12). A count or state cut is stored.
-    const remember = (id, unit, inputs) => {
+    // A unit is stored without the hashes of what its copy read (`readAt`),
+    // which only its settling used: the stored inputs hold them.
+    const remember = (id, { readAt, own, ...unit }, inputs) => {
       if (!inputs) return
-      const entry = { inputs, unit }
+      const entry = { inputs: sharedInputs(inputs), unit }
       hook?.stored(entry)
       if (!cutByTime(unit)) store.put(id, entry)
+    }
+    // A unit's inputs with those that many units read alike (see
+    // sharedHolds) moved into one stored set, which the unit names.
+    const sharedInputs = (inputs) => {
+      const common = []
+      const own = []
+      for (const input of inputs)
+        (input[0].startsWith(`env:`) || input[0].includes(`/node_modules/`)
+          ? common
+          : own
+        ).push(input)
+      if (common.length < 2) return inputs
+      // In one order, so the copies of a file, which read the same modules
+      // in different orders, name one set.
+      common.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      const path = `shared:${sha1(JSON.stringify(common))}`
+      if (!store.get(path)) store.put(path, { inputs: common, unit: null })
+      return [...own, [path, `held`]]
     }
     // A batch run in a slot's context, with the inputs to store each item
     // under: the modules its file's unmutated run read, and those its copy
@@ -2051,18 +2495,25 @@ export default async (env) => {
         items,
         options.seed ?? null,
       )
-      const inputs = items.map(({ file }, k) =>
-        settleIn(
-          context,
-          started,
-          [
-            ...new Set([
-              ...(fileInputs.get(file) ?? []),
-              ...(batch.units[k]?.inputs ?? []),
-            ]),
-          ],
-          batch.units[k]?.readAt,
-        ),
+      const inputs = items.map(({ file, spec, select }, k) =>
+        // A unit whose child log lost lines is not stored (CR-19).
+        batch.units[k]?.childLost
+          ? undefined
+          : settleIn(
+              context,
+              started,
+              [
+                ...new Set([
+                  ...(fileInputs.get(file) ?? []),
+                  ...(batch.units[k]?.inputs ?? []),
+                ]),
+              ],
+              batch.units[k]?.readAt,
+              batch.units[k] && !batch.units[k].skipped
+                ? labelOf(file, spec, select)
+                : undefined,
+              batch.units[k]?.own,
+            ),
       )
       return { ...batch, inputs }
     }
@@ -2104,7 +2555,19 @@ export default async (env) => {
       if (!result.timedOut && spec.startsWith(`unmutated:`))
         fileInputs.set(file, result.inputs)
       if (paths) {
-        const inputs = settleIn(context, started, paths, result.readAt)
+        // A run whose child log lost lines is not stored (CR-19).
+        const inputs = result.childLost
+          ? undefined
+          : settleIn(
+              context,
+              started,
+              paths,
+              result.readAt,
+              keep && !result.skipped
+                ? labelOf(file, spec, runOptions.select)
+                : undefined,
+              result.own,
+            )
         if (keep) remember(id, result, inputs)
       }
       return result
@@ -2261,23 +2724,25 @@ export default async (env) => {
     const mostCalls = new Map()
     const callBudgetFor = (file) =>
       Math.max(CALL_FLOOR, 100 * (mostCalls.get(file) ?? 0))
-    // A copy's wall-clock backstop reports a gap and never decides a kill, and no
-    // legal copy reaches it (M, 2026-11-23, "Backstops are fine, set high"). Its
-    // limit is the base, `--hang-limit` (args.mjs BACKSTOP_BASE_MS, 60 s), plus
-    // 300 times the file's unmutated seconds: the file's time at a scale of 100,
-    // the call budget over the most calls (C 2026-11-30, "The backstop's margin is
-    // 3x over the legal maximum"). The budget is 100 times the most calls, or
-    // CALL_FLOOR when that is larger. At 1,000 calls or more, a legal copy makes at
-    // most 100 times the file's calls, so it takes at most about 100 times the
-    // file's call time, which 300 times the file's time covers. Below 1,000 calls
-    // the floor lets a legal copy make up to 100,000 calls, more than 100 times the
-    // file's: a file under about 333 calls can have a legal copy past this
-    // backstop, which is cut as a gap, never a kill. That band is accepted under the
-    // maintainer's words for backstops ("set the timing high enough that if it does
-    // get hit it's a) rare and b) something is wrong"): such a copy does more than
-    // 300 times its file's work. Mutant copies have this one backstop. Vitest's
-    // per-test limit is separate and stays at its 65 s default (M 2026-11-30): a
-    // copy whose test passes it is cut by Vitest and is a gap, never a kill.
+    // A copy's wall-clock backstop reports a gap and never decides a kill (M
+    // 2026-11-23, "Backstops are fine, set high"). Its limit is the base,
+    // `--hang-limit` (args.mjs BACKSTOP_BASE_MS, 60 s), plus 300 times the file's
+    // unmutated seconds: the file's time at a scale of 100, the call budget over
+    // the most calls (C 2026-11-30, "The backstop's margin is 3x over the legal
+    // maximum"). The budget is 100 times the most calls, or CALL_FLOOR when that is
+    // larger. At 1,000 calls or more, a legal copy makes at most 100 times the
+    // file's calls, so it takes about 100 times the file's call time if its calls
+    // cost what they did unmutated, which 300 times the file's time covers. Below
+    // 1,000 calls the floor lets a legal copy make up to 100,000 calls, more than
+    // 100 times the file's: a file under about 333 calls can have a legal copy past
+    // this backstop. No finite limit avoids such a band, since the call budget
+    // counts calls and not the time between them, so the band is accepted (M
+    // 2026-12-02, "The backstop band is accepted"): a copy past the backstop is cut
+    // as a gap, never a kill. Scaling by the budget over the most calls, uncapped,
+    // gave a 0.1 s file with one call a 30,060 s backstop. Mutant copies have this
+    // one backstop. Vitest's per-test limit is separate and stays at its 65 s
+    // default (M 2026-11-30): a copy whose test passes it is cut by Vitest and is a
+    // gap, never a kill.
     const limitFor = (file) =>
       options.hangLimit + 3000 * (fileSeconds.get(file) ?? 10) * 100
     // A mutant's work budget (maintainer disposition G1, option A): the larger of
@@ -3048,7 +3513,22 @@ export default async (env) => {
         `mutant phase: ${results.length} mutants in ${mutantSeconds.toFixed(1)}s`,
       ),
     )
-    await store.flush?.()
+    // The store is a cache (D5, 2026-12-04): a flush that fails loses reuse,
+    // never a result, so the check reports and says so once. Only a daemon's
+    // store throws here, and it keeps the units for its next write, which the
+    // daemon makes before it replies, so the note says the first write failed,
+    // not that the evidence is lost (review CR-1 of #364). The error's text is
+    // escaped to keep the note one line (CR-8).
+    try {
+      await store.flush?.()
+    } catch (error) {
+      log(
+        streamLine(
+          `note`,
+          `the evidence store's first write of this check's evidence failed, and the store keeps it for its next write: ${escapeControls(String(error?.message ?? error))}`,
+        ),
+      )
+    }
     writeFileSync(
       join(options.out, `results.json`),
       JSON.stringify(
@@ -3113,12 +3593,47 @@ export default async (env) => {
   }
 
   async function close() {
-    await closeContexts()
+    // The analysis thread ends even when a context's close fails (its 60 s
+    // backstop), so no worker and no pending analysis outlive the session.
+    try {
+      await closeContexts()
+    } finally {
+      await analysis.close()
+    }
     process.off(`exit`, removeHome)
     removeHome()
+    try {
+      process.chdir(callerCwd)
+    } catch {
+      // The caller's directory was removed meanwhile: there is none to return to.
+    }
   }
 
-  return { check, close }
+  /**
+   * Whether a file the session read (warmReads, hookReads) or wrote
+   * (written) holds other text now: a
+   * daemon then serves no more checks, since a plugin or a module may keep
+   * what it read (daemon.mjs).
+   */
+  // The keys whose text changed since the session read or wrote them (the
+  // restart reason names them, daemon.mjs `restartReason`).
+  // The session's input state now: how many tracked inputs it compares, which
+  // changed (their keys), and each gate input's stored and current hash (a key
+  // that names a gate, for the daemon's log).
+  const inputState = () => {
+    const changed = []
+    const gates = []
+    let compared = 0
+    for (const [key, hash] of [...warmReads, ...hookReads, ...written]) {
+      if (key.startsWith(`env:`)) continue
+      compared += 1
+      const now = inputHash(key)
+      if (now !== hash) changed.push(key)
+      if (key.includes(`gate`)) gates.push({ key, stored: hash, now })
+    }
+    return { compared, changed, gates }
+  }
+  return { check, close, inputState }
 }
 
 /**
@@ -3146,7 +3661,10 @@ function identityOf(options, authored, testFiles, oracleCount) {
     if (existsSync(file))
       hash.update(`${name(file)}\0${readFileSync(file, `utf8`)}\0`)
   hash.update(JSON.stringify(authored))
-  const { out, daemon, pkg, mutants, ...decisive } = options
+  // The store's choice (`noStore`, D2) changes how a result is produced, never
+  // the result, so it is not part of the identity (law 9: a run's identity is
+  // the same for a cold run and its reference).
+  const { out, daemon, noStore, pkg, mutants, ...decisive } = options
   hash.update(JSON.stringify({ ...decisive, only: [...(options.only ?? [])] }))
   return {
     id: hash.digest(`hex`).slice(0, 12),

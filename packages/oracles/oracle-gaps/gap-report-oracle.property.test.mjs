@@ -230,7 +230,10 @@
  *    state reports: the same exit status and refusal cause, the same run
  *    identity, results, and summary. Only how the result was produced may
  *    differ: durations, the options that name the output directory and the
- *    daemon, and the counts of reused and computed evidence. The edits change
+ *    daemon, and the counts of reused and computed evidence. A check through
+ *    the daemon whose plugin hook cannot be recorded (a frozen hook object) is
+ *    computed as a cold run computes it and stores no unit of it; its stream
+ *    note names the plugin. The edits change
  *    a test, a source statement, the source's line numbers, an owns list,
  *    the authored mutant, a helper module that one oracle file imports, a
  *    module that a test imports only where its output differs, the
@@ -284,6 +287,14 @@
  *    hold released by the daemon's count of accepted requests, so its reach
  *    names a measured overlap, not two processes' timing. A completed check
  *    through the daemon names its own report in its done line.
+ *    The daemon that serves a check is the one that served the check before
+ *    it, unless the step's edit changed the CLI's environment, the CLI's code,
+ *    or a config-time plugin input (pluginConfig, tsconfig, configListing,
+ *    pluginWrite). At such a step the next check is served by a different
+ *    daemon (the restart rule, G34: model restartOwed, one way). Nothing is
+ *    asserted at any other step: an extra restart costs warm state only, and
+ *    incremental equals cold guards correctness. Limit: a check that was
+ *    refused before its session ran is not judged, since its pid is timing.
  * 10. **The runner runs the package as Vitest does.** From any install path
  *    (one with a space and `#` included), for any spelling of `--source`
  *    (`./`, a redundant segment, an absolute path through a symbolic link
@@ -526,10 +537,26 @@
  * the check it overlaps must report, for each mutant, what a cold run of
  * the state before or after the edit reports, and the runner must store no
  * run under a text it did not read (see the limits). An edit can change a
- * file that a test reads through `fs` (`fsData`). Law 9's edits do not
- * include an environment variable other than the seed, a new file that changes how an
+ * file that a test reads through `fs` (`fsData`), and the gate input that
+ * file b's verdict reads (`inputGate`): a file in the package, outside it,
+ * or under node_modules, the variable GAP_INPUT_GATE, or a file the config's
+ * own plugin reads, since every read is a daemon input (maintainer decision,
+ * 2026-11-16). Law 9's edits do not include another environment variable
+ * than the seed and the gate's, a new file that changes how an
  * unchanged import resolves, a change to the Vite config or the installed
  * packages, or checks at once other than the two that start the daemon.
+ * Own output (law 9, round 13, 2026-12-02; accepted 2026-12-02 (maintainer)):
+ * a path the run's own process tree wrote, created or copied before the read,
+ * is not an input, and a directory the run added entries to is not an input;
+ * mkdir and mkdtemp count as writes (the constructed histories `ownOutput`: a
+ * test whose child makes the file it checks for, a copy its child reads, a
+ * listing before a write, a directory its child makes, checks, and removes). A
+ * path the run reads present and then changes, which the tree did not write
+ * first, is an input that moved, so its run is not stored (a file the test
+ * rewrites with different content each run). The limit, accepted 2026-12-02
+ * (maintainer): a later run that finds a leftover of an earlier run at such a
+ * path reuses the stored run, so a test whose outcome depends on its own
+ * leftover is not hermetic, and is not covered.
  * The harness keeps every global a copy defines configurable, by wrapping
  * `Object.defineProperty`, `Object.defineProperties`, and
  * `Reflect.defineProperty`, so that each copy in the shared realm starts
@@ -537,6 +564,7 @@
  * descriptor or the identity of those functions can behave differently
  * under the report, which law 3's capture clause does not cover
  * (maintainer decision, 2026-11-08; such a test belongs outside the
+ * owns-declaring files). The daemon count after a stop is read from the process list. Two
  * owns-declaring files). The daemon count after a stop is read from the process list. Two
  * daemon defects have no observation here: a stale lock removed without
  * the atomic claim (two daemons serve until the loser sees its lock taken,
@@ -606,7 +634,24 @@ import {
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fc from 'fast-check'
 import { socketOf, stateDirOf } from './daemon.mjs'
-import { storedUnits } from './evidence.mjs'
+import { quietly, storedUnits } from './evidence.mjs'
+import { createRequire } from 'node:module'
+
+// The states of a store-backed cold run that reuses: a Node without
+// node:sqlite runs a cold check memory-only by design (D-A, 2026-12-04), so
+// there they are counted, not required (review CR-7 of #364).
+const coldReuseStates = [
+  `a cold run reused stored evidence`,
+  `a store-backed cold run reused stored evidence after a daemon check`,
+]
+const hasSqlite = quietly(() => {
+  try {
+    createRequire(import.meta.url)(`node:sqlite`)
+    return true
+  } catch {
+    return false
+  }
+})
 
 /**
  * Overwrites every file of the daemon's evidence store under `stateDir` with
@@ -692,11 +737,21 @@ import {
   sourceArgument,
   outsideRepository,
   ENV_PREFIX,
+  gateFiles,
+  gateTextFor,
   HEARTBEAT_MS,
   FULL_LIMIT_MS,
   backstopOf,
   NO_LATER_STEPS,
   NO_STOPS,
+  NO_FAULTS,
+  NO_INPUT_STEPS,
+  inputEnv,
+  outsideOf,
+  CONFIG_GATE_READS,
+  RESTART_NOT_JUDGED,
+  restartJudged,
+  restartOwed,
 } from './gap-report-model-oracle.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -766,6 +821,9 @@ function cliArgs(
     only,
     pool,
     diffBase,
+    // A cold run that computes every unit and keeps no store (--no-store,
+    // decision D2, 2026-12-04): the reference of incremental equals cold.
+    noStore = false,
   } = {},
 ) {
   const out = outMode === `default` ? undefined : join(dir, outName)
@@ -779,6 +837,7 @@ function cliArgs(
   const args = [
     join(cli, `index.mjs`),
     ...(daemon ? [`--daemon`] : []),
+    ...(noStore ? [`--no-store`] : []),
     `--package`,
     path(dir),
     `--source`,
@@ -973,9 +1032,16 @@ function beforeLastLine(stderr, foreign) {
 }
 
 function runCli(dir, files, how = {}) {
-  writeFixture(dir, files)
+  writeFixture(dir, files, how.fixtureBase)
   const before = new Set(filesUnder(dir))
-  const { args, out: outBase } = cliArgs(dir, files, how)
+  // A cold run keeps no store unless the history opts in (`store`, the cold
+  // repeat, D1): the other cold runs of this oracle are memory-only, as they
+  // were, so the daemon's store is the only store they judge (a cold run that
+  // stored units would make the daemon's reuse, and the states it names, differ).
+  const { args, out: outBase } = cliArgs(dir, files, {
+    ...how,
+    noStore: how.noStore ?? !(how.daemon === true || how.store === true),
+  })
   // Each call has its own output directory: its retention lines are then its own, even when a
   // daemon serves several checks of one test. A run with the default output directory names
   // no --out (the CLI picks a fresh one). `outBreak` puts a line break in its name, where the
@@ -1005,8 +1071,12 @@ function runCli(dir, files, how = {}) {
       // The slow kill's hold reads this run's stream log (beatHold in the
       // model): a cold run with an --out of its own. A daemon keeps the
       // environment of the call that started it, so a check through the
-      // daemon names no log, and its slow kill waits as before.
-      ...(out !== undefined && how.daemon !== true
+      // daemon names no log, and its slow kill waits as before. A store-backed
+      // cold run names no log either: the global key of a unit reads every
+      // variable the warm reads by its value (globalKey), so a per-run log
+      // path would make each run's units unequal to the daemon's and to one
+      // another's, and no run could reuse the store (the cold repeat's reach).
+      ...(out !== undefined && how.daemon !== true && how.store !== true
         ? { GAP_BEAT_LOG: join(out, `stream.log`) }
         : {}),
       ...pathEnv(how),
@@ -2206,7 +2276,7 @@ const byRole = (a, b) => {
  * starts, so a driver can watch the directory its own call writes.
  */
 async function runClisAtOnce(dir, files, hows, outs = []) {
-  writeFixture(dir, files)
+  writeFixture(dir, files, hows[0]?.fixtureBase)
   return Promise.all(
     hows.map(async (how) => {
       const { args, out: outBase } = cliArgs(dir, files, how)
@@ -2296,6 +2366,10 @@ function namedScratch(text, names) {
 // check runs cold instead (R39: a cold fallback names its cause).
 const coldFallbackNote =
   /^oracle-gaps: note the package's daemon sent nothing for \d+ s; this check runs cold/
+// The note a CLI writes for a plugin whose hook object is frozen, so that its
+// hooks cannot be recorded: the check runs cold and stores no unit (CR-2).
+const frozenPluginNote =
+  /^oracle-gaps: note plugin gap-frozen has a frozen hook object: this check runs cold and stores no unit of it$/
 
 // A run's own output directory, `out`, named `<out>` in each
 // spelling the stack may use, wherever it is a whole path: not followed by
@@ -2417,13 +2491,35 @@ function streamLogOf(out, stderr, stdout, name) {
   } catch {
     // No log: the run wrote none.
   }
+  const equal =
+    log !== undefined &&
+    JSON.stringify(lines(log)) === JSON.stringify(lines(stderr))
+  // Where the log and the stderr first differ, with scratch paths named, so a
+  // failure names the line; absent when they are equal, so a passing run's
+  // trace does not change.
+  const at = equal
+    ? -1
+    : (() => {
+        const a = lines(log)
+        const b = lines(stderr)
+        let i = 0
+        while (i < a.length && i < b.length && a[i] === b[i]) i += 1
+        return i
+      })()
   return {
     stderrFirst: name(lines(stderr)[0] ?? ``),
     stdoutFirst: name(lines(stdout)[0] ?? ``),
     exists: log !== undefined,
-    equal:
-      log !== undefined &&
-      JSON.stringify(lines(log)) === JSON.stringify(lines(stderr)),
+    equal,
+    ...(equal || log === undefined
+      ? {}
+      : {
+          firstDifference: {
+            line: at + 1,
+            log: name(lines(log)[at] ?? `(none)`),
+            stderr: name(lines(stderr)[at] ?? `(none)`),
+          },
+        }),
   }
 }
 
@@ -2820,6 +2916,9 @@ function readRunIn(dir, out, status, stderr, cli, stdout, derived) {
       laws: r.laws,
       // The cut that ended a timeout (classify.mjs `outcomeOf`).
       cause: r.outcome === `timeout` ? r.detail : undefined,
+      // The error that a crash's first failing test threw (classify.mjs
+      // `outcomeOf`), so a classification violation names the crash.
+      crash: r.outcome === `crashed` ? r.detail : undefined,
       // The built-in law of a kill that a cut by count or state decided
       // (bounded work or no progress), null for a behavioral law.
       builtIn:
@@ -2903,6 +3002,16 @@ const waitGone = async (pid) => {
  * The paths that the package's daemon stored any run under, from its
  * evidence store (evidence.mjs), or none when it has stored nothing.
  */
+// Whether the package's store holds no unit. A store that cannot be read (the
+// corruptStore step overwrites it) decides no state: false, not a guess.
+function storedNoneReadable(dir) {
+  try {
+    return storedUnits(stateDirOf(realpathSync(dir))).length === 0
+  } catch {
+    return false
+  }
+}
+
 function storedInputs(dir) {
   return storedUnits(stateDirOf(realpathSync(dir))).flatMap((row) =>
     row.variants.flatMap((variant) => variant.inputs.map(([path]) => path)),
@@ -2935,8 +3044,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   if (!reportText.includes(RUN_LINE))
     throw new Error(`the cli edit no longer finds the summary's run line`)
   const cold = new Map()
+  // A state is its files, its seed, its CLI, and the variables it sets.
   const fingerprint = (files, state, other = false) =>
-    JSON.stringify([files, state.seed, state.cliEdited, other])
+    JSON.stringify([
+      files,
+      state.seed,
+      state.cliEdited,
+      other,
+      inputEnv(plan, state),
+    ])
   cold.set(fingerprint(fixtureFiles(plan), initialState(plan)), cli)
   // A cold result without the run identity, which every edit changes, so
   // that two states compare by what they report.
@@ -2969,9 +3085,65 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   let spunBefore = false
   // Whether the daemon stored a run under the mid-run marker.
   let markerStored = false
+  // The directories of the test-only marks that a step names in a daemon's
+  // environment. A daemon that the CLI starts in place of an ended one
+  // inherits that environment and serves the checks after the step, writing
+  // its marks there, so each is removed only once the history's daemons are
+  // gone: removed at the step's end, a later check's mark write failed in the
+  // daemon, which then exited and took its session directory, and the
+  // mid-run marker in it, along (#165).
+  const markDirs = []
+  // A directory for a step's marks, in `markDirs` from the start, so a step
+  // that throws before its end leaves none behind.
+  const markDir = (prefix) => {
+    const marks = mkdtempSync(join(realpathSync(tmpdir()), prefix))
+    markDirs.push(marks)
+    return marks
+  }
+  // The hold's mark is a fresh directory in every run, so a restart's recorded
+  // environment names it by the order it first appeared in this history, which
+  // is the same in each run of it (the determinism law). Its path is not an
+  // observation.
+  const holdMarks = new Map()
+  const markOrdinal = (path) => {
+    if (!holdMarks.has(path)) holdMarks.set(path, holdMarks.size + 1)
+    return holdMarks.get(path)
+  }
+  const recordedEnv = (env) =>
+    env === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(env).map(([name, value]) => [
+            name,
+            name === `ORACLE_GAPS_TEST_HOLD_OVERLAP`
+              ? `hold mark ${markOrdinal(value)}`
+              : value,
+          ]),
+        )
   // How many runs the daemon computed in a check of a state that nothing
   // changed, where it owes none (undefined elsewhere).
   let unchangedComputed
+  // The daemon check before this one, and the pid and inputs that served it
+  // (the restart observable, G34): undefined after a start or a kill. A pid
+  // is recorded as its ordinal among the daemons this history met (the first
+  // is 1), so the trace repeats between runs, where process ids do not.
+  // The files and step of the previous check (R1: writeFixture writes only what changed).
+  let lastFiles
+  let lastStep
+  let lastDaemon
+  // The gate text the last check wrote (`gateSeen`), and the text on disk after
+  // it (`gateOnDisk`): a pluginWrite warm rewrites the file as open (law 9).
+  let gateSeen = true
+  let gateOnDisk = true
+  const daemonOrdinals = new Map()
+  const ordinalOf = (pid) => {
+    if (!daemonOrdinals.has(pid))
+      daemonOrdinals.set(pid, daemonOrdinals.size + 1)
+    // DIAGNOSTIC (test-only, to revert): ordinal -> real pid, for violation text.
+    globalThis.__oracleRealPids ??= new Map()
+    globalThis.__oracleRealPids.set(daemonOrdinals.get(pid), pid)
+    return daemonOrdinals.get(pid)
+  }
   // The check through the daemon during which a mid-run edit landed, and a
   // cold run of the state before the edit (the `midrun` step).
   let midrunChecks
@@ -2991,6 +3163,11 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     }
     return other
   }
+  // A history with no daemon (`coldOnly`, constructed only): its checks run
+  // the default cold CLI, with the store a cold run uses (D1), against the
+  // --no-store reference, through the same edits, and it starts no daemon. Its
+  // check runs that cold CLI twice, the second run reusing the first's units.
+  const coldOnly = plan.coldOnly === true
   const checkAt = async (step) => {
     const state = trail.at(-1)
     writeFileSync(
@@ -3003,8 +3180,19 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         : reportText,
     )
     const files = fixtureFiles(resolveHistory(state.history), state)
+    // R1 (the driver's rule, writeFixture): a daemon check writes only the files
+    // whose state text changed since the previous check. A start, a restart or
+    // crash step, and a check after one write every file (fixtureBase undefined).
+    const previousStep = lastStep
+    const fixtureBase =
+      RESTART_NOT_JUDGED.has(step) || RESTART_NOT_JUDGED.has(previousStep)
+        ? undefined
+        : lastFiles
+    lastFiles = files
+    lastStep = step
     const key = fingerprint(files, state, step === `otherInstall`)
     const how = {
+      fixtureBase,
       seed: state.seed,
       outMode: plan.outMode,
       unsupervised: plan.unsupervised,
@@ -3017,11 +3205,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       ...configArgs(plan),
       // After the `config` edit, `--config` names the second config.
       ...(state.altConfig ? { config: altConfigPath(plan) } : {}),
-      // A warm daemon's check under a 3 s bound (`shortWait`): one that works
+      // The gate variable of this state, when file b's verdicts read one, and
+      // a warm daemon's check under a 3 s bound (`shortWait`): one that works
       // longer tells its CLI so, by its beats.
-      ...(plan.shortWait && step !== `start`
-        ? { env: { ORACLE_GAPS_TEST_WAIT_MS: `3000` } }
-        : {}),
+      env: {
+        ...inputEnv(plan, state),
+        ...(plan.shortWait && step !== `start`
+          ? { ORACLE_GAPS_TEST_WAIT_MS: `3000` }
+          : {}),
+      },
     }
     // The first check may be two at once, which must reach one daemon, and
     // so are the two after a crash.
@@ -3050,35 +3242,53 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // either check may still be the one the daemon runs first. The daemon
     // writes the count to the mark when it releases the hold.
     const overlapMark =
-      twice && plan.holdOverlap
-        ? join(mkdtempSync(join(realpathSync(tmpdir()), `gap-overlap-`)), `n`)
-        : undefined
+      twice && plan.holdOverlap ? join(markDir(`gap-overlap-`), `n`) : undefined
     const hold = overlapMark
       ? { env: { ORACLE_GAPS_TEST_HOLD_OVERLAP: overlapMark } }
       : {}
-    const [daemon, ...others] = twice
-      ? (
-          await runClisAtOnce(dir, files, [
-            { ...how, daemon: true, ...hold },
-            { ...how, daemon: true, outName: `out-daemon-2`, ...hold },
-          ])
-        ).sort(byRole)
-      : await daemonChecks(step, files, how, () => {
-          // The files of the state before this step's edit.
-          const before = trail.at(-2)
-          return fixtureFiles(resolveHistory(before.history), before)
-        })
+    // The environment each of the checks at once sends: the hold's, which
+    // replaces the plan's (`...hold` above). The daemon they start keeps it, so
+    // the next check from another environment restarts the daemon (law 9).
+    const sentEnv = twice ? (hold.env ?? how.env) : how.env
+    // A cold-only history's check is the default cold CLI, recorded where the
+    // daemon's check is recorded, so the comparison with the reference is the same.
+    const [daemon, ...others] = coldOnly
+      ? [runCli(dir, files, { ...how, store: true })]
+      : twice
+        ? (
+            await runClisAtOnce(dir, files, [
+              { ...how, daemon: true, ...hold },
+              { ...how, daemon: true, outName: `out-daemon-2`, ...hold },
+            ])
+          ).sort(byRole)
+        : await daemonChecks(step, files, how, () => {
+            // The files of the state before this step's edit.
+            const before = trail.at(-2)
+            return fixtureFiles(resolveHistory(before.history), before)
+          })
     // Whether the daemon held its first check until it had accepted both.
     const heldTogether =
       overlapMark !== undefined &&
       existsSync(overlapMark) &&
       Number(readFileSync(overlapMark, `utf8`)) >= 2
-    if (overlapMark)
-      rmSync(dirname(overlapMark), { recursive: true, force: true })
-    if (!cold.has(key)) cold.set(key, runCli(dir, files, how))
+    // The reference is cold in the sense of incremental equals cold: it
+    // computes every unit (--no-store), so the store cannot judge itself.
+    if (!cold.has(key))
+      cold.set(
+        key,
+        runCli(dir, files, { ...how, noStore: true, fixtureBase: undefined }),
+      )
     const coldRun = cold.get(key)
     if (plan.outMode === `default`)
       states.add(`a daemon check with the default output directory`)
+    // The store-backed cold run of a cold repeat (`coldRepeat`, D1): after the
+    // daemon's checks of this state, on the store the daemon shares; in a
+    // history with no daemon, the second of its two runs. It writes every file,
+    // as the reference does (fixtureBase undefined), so the two see one state.
+    const storeRun =
+      plan.coldRepeat === true
+        ? runCli(dir, files, { ...how, store: true, fixtureBase: undefined })
+        : undefined
     // A check through the daemon of a state that nothing changed reuses
     // every run that the store keeps (the README's reuse contract: a run is
     // reused while its inputs are unchanged), so where no test reads the
@@ -3088,11 +3298,116 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // after the daemon's earlier check of the same state, whose evidence is
     // stored before it replies. So one of the two computes and the other
     // reuses, whichever order the daemon took them in.
-    const reuseOwed = plan.tests.every((t) => !t.flaky)
+    // A plugin whose hook cannot be recorded stores no unit, so its rechecks
+    // reuse nothing and compute as a cold run does (law 9, CR-2).
+    const reuseOwed = plan.tests.every((t) => !t.flaky) && !plan.frozenPlugin
     unchangedComputed =
       step === `recheck` && reuseOwed ? computedRuns(daemon) : undefined
     const laterComputed =
       twice && reuseOwed ? computedRuns(others[0]) : undefined
+    // The restart observable (G34): the pid that ran this check (check.pid),
+    // against the pid of the daemon's previous check. A start or a kill has no
+    // previous daemon to compare with, since its pid changes by its own act.
+    const cliCode =
+      step === `otherInstall` ? `other` : state.cliEdited ? `edited` : `copy`
+    const priorDaemon = lastDaemon
+    // Whether the CLI's protocol ran this check cold, after its daemon held it
+    // or sent nothing (heldPhase, slowOpen, a cold fallback, R39).
+    const fellBack =
+      daemon.held === true ||
+      daemon.stream.notes.some((note) => coldFallbackNote.test(note))
+    // The gate text that this check leaves for the next one (`inputOpen`). A
+    // pluginWrite gate is a file the config's plugin writes in configResolved,
+    // as `open` (gatePlugin), at every warm of the session: a daemon that
+    // warmed in this check (a start, or a new process id) leaves the file open,
+    // whatever the hand edit made, so the next check compares with `open`, not
+    // with the hand edit's state (law 9; the restart rule's pluginWrite limit).
+    // Any other check leaves the text the hand edit made.
+    const warmedHere =
+      daemon.checkPid !== undefined &&
+      (priorDaemon === undefined ||
+        ordinalOf(daemon.checkPid) !== priorDaemon.pid)
+    // The text the check starts on: a step that edits the gate (its state
+    // differs from the state the last check wrote) starts on the edit's state;
+    // any other step starts on the text the previous check left on disk, which
+    // a warm of the plugin rewrote as `open` (the restart law compares it).
+    const writesGate = state.inputOpen !== gateSeen
+    const startOpen =
+      plan.inputRead === `pluginWrite` && !writesGate
+        ? gateOnDisk
+        : state.inputOpen
+    const leftOpen =
+      plan.inputRead === `pluginWrite`
+        ? warmedHere
+          ? true
+          : startOpen
+        : state.inputOpen
+    gateSeen = state.inputOpen
+    gateOnDisk = leftOpen
+    lastDaemon =
+      daemon.checkPid === undefined
+        ? undefined
+        : {
+            pid: ordinalOf(daemon.checkPid),
+            env: sentEnv,
+            cliCode,
+            inputOpen: leftOpen,
+            reported: daemon.reported === true,
+            fellBack,
+            step,
+          }
+    const restart =
+      daemon.checkPid === undefined
+        ? undefined
+        : {
+            step,
+            previousStep,
+            pid: ordinalOf(daemon.checkPid),
+            previousPid: priorDaemon?.pid,
+            env: recordedEnv(sentEnv),
+            previousEnv: recordedEnv(priorDaemon?.env),
+            cliCode,
+            previousCode: priorDaemon?.cliCode,
+            inputOpen: startOpen,
+            previousInputOpen: priorDaemon?.inputOpen,
+            reported: daemon.reported === true,
+            previousReported: priorDaemon?.reported,
+            fellBack,
+            previousFellBack: priorDaemon?.fellBack,
+          }
+    // The restart observation is recorded only where the restart law judges
+    // it (model: restartJudged): a refused check's daemon pid depends on when
+    // the previous daemon exits, and a held check's on the CLI's fallback, so
+    // recording either would make the trace nondeterministic (law 9; S-3(a)).
+    const judged =
+      restart !== undefined &&
+      priorDaemon !== undefined &&
+      restartJudged({ reported: restart.reported, fellBack }, priorDaemon) &&
+      restartOwed(
+        plan,
+        {
+          env: restart.env,
+          cliCode: restart.cliCode,
+          inputOpen: restart.inputOpen,
+        },
+        {
+          env: restart.previousEnv,
+          cliCode: restart.previousCode,
+          inputOpen: restart.previousInputOpen,
+        },
+      )
+    // A cold history's check reused stored evidence: the state the constructed
+    // history of repeated cold runs enters (D1, 2026-12-04).
+    if (coldOnly && (daemon.evidence?.reused ?? 0) > 0)
+      states.add(`a cold run reused stored evidence`)
+    if (
+      storeRun !== undefined &&
+      !coldOnly &&
+      (storeRun.evidence?.reused ?? 0) > 0
+    )
+      states.add(
+        `a store-backed cold run reused stored evidence after a daemon check`,
+      )
     for (const [i, run] of [daemon, ...others].entries()) {
       // A daemon's call: the daemon the driver killed during it, if any, or
       // the one that held its check until the CLI fell back, wrote the lines
@@ -3103,7 +3418,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           checkPid: run.checkPid,
           killed: run.killed ?? run.heldBy,
           complete: run.reported,
-          cold: false,
+          // A cold history's run keeps no unit in memory (D1, D6): its
+          // retention is judged as a cold call's.
+          cold: coldOnly,
         }),
       )
       observe(
@@ -3118,6 +3435,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         step: i === 0 ? step : `${step} (a second check at once)`,
         markerStored,
         unchangedComputed: i === 0 ? unchangedComputed : laterComputed,
+        restart: i === 0 && judged ? restart : undefined,
         midrun:
           i === 0 && step === `midrun` && midrunChecks
             ? {
@@ -3172,6 +3490,31 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         },
       })
     }
+    // The store-backed run is judged as a cold call's retention (cold), as a
+    // cold-only history's run is, and compared with the reference (law 9).
+    if (storeRun !== undefined) {
+      observe(
+        `retention:daemon`,
+        retentionBreaches(storeRun.retention, {
+          checkPid: storeRun.checkPid,
+          complete: storeRun.reported,
+          cold: true,
+        }),
+      )
+      observe(`incremental-store`, {
+        step,
+        cold: {
+          exit: coldRun.exit,
+          refusal: coldRun.refusal,
+          report: coldRun.report,
+        },
+        store: {
+          exit: storeRun.exit,
+          refusal: storeRun.refusal,
+          report: storeRun.report,
+        },
+      })
+    }
     if (twice && step === `start`)
       states.add(`two checks started the daemon at once`)
     // A warm daemon's check under the short bound that ran a slow copy's 10 s
@@ -3188,6 +3531,22 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       plan.tests.some((t) => t.slow)
     )
       states.add(`a check through the daemon worked past its CLI's bound`)
+    // A warm daemon's check whose analysis held its thread at
+    // `daemon-analysis` (`slowAnalysis`, heldAnalysis) while its CLI waited
+    // twice its bound, and that did not fall back: the daemon beats while its
+    // analysis moves on (issue #173).
+    if (
+      plan.slowAnalysis === `moving` &&
+      step !== `start` &&
+      daemon.analysisHeldBy !== undefined &&
+      daemon.analysisHeldBy === daemon.daemonPid &&
+      daemon.boundCrossed &&
+      daemon.reported &&
+      !daemon.stream.notes.some((note) => coldFallbackNote.test(note))
+    )
+      states.add(
+        `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+      )
     // Two checks held in the daemon at once, the earlier of which computed
     // runs and the later reused them: the state in which the order of the
     // two matters, and in which a daemon that served an overlapping request
@@ -3220,6 +3579,25 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       [daemon, ...others].every((run) => run.refusal !== undefined)
     )
       states.add(`two checks at once on a session that cannot open`)
+    // A frozen plugin object (CR-2): the check named the plugin, and the store
+    // holds no unit of it (stored units are the session's, storedUnits).
+    if (
+      plan.frozenPlugin &&
+      daemon.stream.notes.some((note) => frozenPluginNote.test(note)) &&
+      storedNoneReadable(dir)
+    )
+      states.add(
+        `a check through the daemon with a frozen plugin object named it and stored no unit`,
+      )
+    // A daemon restart on a changed plugin input (G34): the check whose plugin
+    // gate file changed was served by a new daemon.
+    if (
+      judged &&
+      restart.pid !== restart.previousPid &&
+      CONFIG_GATE_READS.has(plan.inputRead) &&
+      restart.inputOpen !== restart.previousInputOpen
+    )
+      states.add(`a daemon restart on a changed plugin input`)
     if (plan.fault === `brokenVitest` && daemon.refusal !== undefined)
       states.add(`a session failure larger than a socket buffer`)
     const after = {
@@ -3264,6 +3642,27 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         states.add(
           `an unchanged check through the daemon computed nothing while a test read a source through fs`,
         )
+      // File b read a file that its test's child process tree wrote, in a
+      // new temporary directory each run: the file is the tree's own output,
+      // so the unchanged recheck reused b's runs (`childWrite`).
+      if (plan.childWrite)
+        states.add(
+          `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+        )
+      // File b made the files it reads during its run (`ownOutput`): the
+      // unchanged recheck reused b's runs, although each read was of the run's
+      // own output (check.mjs, settleIn; the own-output rule of law 9).
+      if (plan.ownOutput !== `none`)
+        states.add(
+          `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+        )
+      // File a's test wrote to the process's streams, so its copy appended to
+      // the run's own test-output.log, which the run creates (capture-setup.mjs,
+      // isRunnerOwnAppend): the unchanged recheck reused a's runs.
+      if (plan.consoleOutput)
+        states.add(
+          `an unchanged check through the daemon computed nothing while a test wrote to the console`,
+        )
     }
     // A daemon check after an edit that computed fewer runs cut off by their
     // call budget than the cold run of the same state reused such a run, so
@@ -3304,6 +3703,17 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // The other install's summary reads otherwise by construction, so its
     // check is no edit, and the next edit is compared with the state before.
     if (step === `otherInstall`) return
+    // A hand edit of a file the config's plugin writes leaves the cold result
+    // as it was (the cold run's plugin writes the file again); the check
+    // through the daemon is judged against it all the same.
+    if (
+      step === `inputGate` &&
+      plan.inputRead === `pluginWrite` &&
+      daemon.reported
+    )
+      states.add(
+        `a hand edit of a file the config's plugin writes was checked through the daemon`,
+      )
     // An edit that changes the cold result is one a stale cache could miss.
     if (step !== `start` && result(previous) !== result(coldRun)) {
       states.add(`edit ${step} changed the cold result`)
@@ -3312,6 +3722,30 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         states.add(
           `an edit to data read through ${plan.fsRead} changed the cold result`,
         )
+      // An edit of only the gate input that file b's verdicts read, by each
+      // kind, and one that kept the gate file's size and modification time.
+      if (step === `inputGate`) {
+        states.add(
+          `an edit to the ${plan.inputRead} gate input changed the cold result`,
+        )
+        // Only a gate file keeps its stamp; a listing's edit renames a file.
+        if (
+          plan.keepStamp &&
+          ![
+            `env`,
+            `listing`,
+            `opendir`,
+            `tsconfig`,
+            `configListing`,
+            `stat`,
+            `statAsync`,
+            `statCallback`,
+          ].includes(plan.inputRead)
+        )
+          states.add(
+            `an edit that kept a file's size and modification time changed the cold result`,
+          )
+      }
       // The daemon's previous check stored runs of file b's copies that read
       // the data and spun (`spinData`), a file that b's unmutated run never
       // reads: the runner must store each such run under the inputs it read
@@ -3369,7 +3803,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // completed cold run leaves none). The daemon that held the check must
   // serve that next check (its served mark): a fallback leaves a healthy
   // daemon to serve later checks (delta 3).
-  function afterFallback(run, files, how, { out, pid, release, served }) {
+  function afterFallback(run, files, how, { out, pid, release, served, env }) {
     run.daemonEnded = !isAlive(pid)
     run.heldBy = pid
     mkdirSync(out, { recursive: true })
@@ -3379,7 +3813,16 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     const left = snapshotOf(out)
     rmSync(served, { force: true })
     writeFileSync(release, ``)
-    runCli(dir, files, { ...how, daemon: true, outName: `out-released` })
+    // The check after the fallback, from the held check's environment, so
+    // the daemon that held serves it rather than one started in its place
+    // (oracles-review of #383: the abandoned check writes the served mark
+    // too, so the mark alone shows nothing of this check).
+    const after = runCli(dir, files, {
+      ...how,
+      daemon: true,
+      outName: `out-released`,
+      ...(env === undefined ? {} : { env }),
+    })
     const now = snapshotOf(out)
     // The files the abandoned check added, removed or changed, by name.
     run.rewritten = [...new Set([...left.keys(), ...now.keys()])]
@@ -3390,6 +3833,11 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       !run.daemonEnded &&
       run.rewritten.length === 0 &&
       pidOf(served) === pid &&
+      after.exit === 0 &&
+      after.reported &&
+      !after.stream.notes.some((note) => coldFallbackNote.test(note)) &&
+      isAlive(pid) &&
+      daemonsOf(dir)[0] === pid &&
       run.exit === 0 &&
       run.reported &&
       run.stream.notes.some((note) => coldFallbackNote.test(note))
@@ -3422,33 +3870,35 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // must still run, write nothing more into the run's --out, and serve the
   // next check (afterFallback).
   async function slowOpen(files, how) {
-    const marks = mkdtempSync(join(realpathSync(tmpdir()), `gap-open-`))
+    const marks = markDir(`gap-open-`)
     const release = join(marks, `release`)
     const served = join(marks, `served`)
     const outs = []
+    const env = {
+      ORACLE_GAPS_TEST_HOLD_OVERLAP: join(marks, `overlap`),
+      ORACLE_GAPS_TEST_PAUSE_AT: `daemon-warm`,
+      ORACLE_GAPS_TEST_PAUSE_MARK: join(marks, `warm`),
+      ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
+      ORACLE_GAPS_TEST_SERVED_MARK: served,
+      ORACLE_GAPS_TEST_WAIT_MS: `3000`,
+    }
     const [run] = await runClisAtOnce(
       dir,
       files,
-      [
-        {
-          ...how,
-          daemon: true,
-          env: {
-            ORACLE_GAPS_TEST_HOLD_OVERLAP: join(marks, `overlap`),
-            ORACLE_GAPS_TEST_PAUSE_AT: `daemon-warm`,
-            ORACLE_GAPS_TEST_PAUSE_MARK: join(marks, `warm`),
-            ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
-            ORACLE_GAPS_TEST_SERVED_MARK: served,
-            ORACLE_GAPS_TEST_WAIT_MS: `3000`,
-          },
-          backstopMs: 120_000,
-        },
-      ],
+      [{ ...how, daemon: true, env, backstopMs: 120_000 }],
       outs,
     )
     // The daemon that holds the check: the one the package's lock names.
     const [pid] = daemonsOf(dir)
-    if (afterFallback(run, files, how, { out: outs[0], pid, release, served }))
+    if (
+      afterFallback(run, files, how, {
+        out: outs[0],
+        pid,
+        release,
+        served,
+        env,
+      })
+    )
       states.add(`a slow daemon start was served by the daemon`)
     return [run]
   }
@@ -3477,7 +3927,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
   // fallback. Once the CLI has ended, afterFallback judges what the daemon
   // left. Returns the held run and whether the fallback left what it owes.
   async function heldPhase(files, warmFiles, how, point) {
-    const marks = mkdtempSync(join(realpathSync(tmpdir()), `gap-held-`))
+    const marks = markDir(`gap-held-`)
     const pauseMark = join(marks, `pid`)
     const armMark = join(marks, `armed`)
     const release = join(marks, `release`)
@@ -3509,28 +3959,114 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     )
     writeFileSync(armMark, ``)
     const outs = []
+    const heldEnv = { ...pause, ORACLE_GAPS_TEST_WAIT_MS: `3000` }
+    const startedAt = Date.now()
     const [run] = await runClisAtOnce(
       dir,
       files,
-      [
-        {
-          ...how,
-          daemon: true,
-          env: { ...pause, ORACLE_GAPS_TEST_WAIT_MS: `3000` },
-          backstopMs: 120_000,
-        },
-      ],
+      [{ ...how, daemon: true, env: heldEnv, backstopMs: 120_000 }],
       outs,
     )
+    // How long the held CLI waited: its 3 s bound, not the default 60 s.
+    run.heldMs = Date.now() - startedAt
     const pid = await heldPid(pauseMark, `a check held at ${point}`)
     const left = afterFallback(run, files, how, {
       out: outs[0],
       pid,
       release,
       served,
+      env: heldEnv,
     })
-    rmSync(marks, { recursive: true, force: true })
     return [run, left]
+  }
+  // A check through a warm daemon whose analysis holds its thread past its
+  // CLI's bound (`slowAnalysis`, issue #173): at the test-only pause point
+  // `daemon-analysis` (analysis.mjs), never by time, the analysis holds
+  // synchronously, as a large package's type checking does, and moves on
+  // while it holds, as a healthy one does. A warm check first starts the
+  // daemon with the pause disarmed, so the held check's session is open and
+  // its contexts warm; then the pause is armed. The driver waits for the
+  // hold, then for the CLI to have waited twice its bound (3 s) with the
+  // daemon still holding (ORACLE_GAPS_TEST_BOUND_MARK), or for the CLI to
+  // end, which a CLI that falls back cold does; only then does it release
+  // the hold. The law that a CLI never falls back while its daemon works
+  // judges the run; the state requires that the daemon held and that the
+  // CLI waited past its bound.
+  async function heldAnalysis(files, how) {
+    const marks = markDir(`gap-analysis-`)
+    const pauseMark = join(marks, `pid`)
+    const armMark = join(marks, `armed`)
+    const release = join(marks, `release`)
+    const boundMark = join(marks, `bound`)
+    const env = {
+      ...how.env,
+      ORACLE_GAPS_TEST_PAUSE_AT: `daemon-analysis`,
+      ORACLE_GAPS_TEST_PAUSE_MARK: pauseMark,
+      ORACLE_GAPS_TEST_PAUSE_ARM: armMark,
+      ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
+      ORACLE_GAPS_TEST_BOUND_MARK: boundMark,
+    }
+    stop()
+    // The warm check starts the daemon under the 3 s bound, which a slow
+    // runner's session open can outlast, so it is sent again, up to three
+    // times, until the daemon serves it (oracles-review of #383). A request
+    // from the same environment reaches the same daemon, and a cold
+    // fallback leaves it serving.
+    const servedByDaemon = (warm) =>
+      warm.reported &&
+      !warm.stream.notes.some((note) => coldFallbackNote.test(note))
+    let warmRun
+    for (let tries = 0; tries < 3; tries += 1) {
+      ;[warmRun] = await runClisAtOnce(dir, files, [
+        { ...how, daemon: true, outName: `out-warm`, env, backstopMs: 120_000 },
+      ])
+      if (servedByDaemon(warmRun)) break
+    }
+    // One observation, of the warm check that the daemon served, so the
+    // trace does not depend on how many tries it took.
+    observe(
+      `retention:warm`,
+      retentionBreaches(warmRun.retention, {
+        checkPid: warmRun.checkPid,
+        complete: warmRun.reported,
+        cold: false,
+      }),
+    )
+    // The warm check's request may have waited twice its bound too, and its
+    // mark is no crossing of the held check's (CodeRabbit on #383).
+    rmSync(boundMark, { force: true })
+    // A hold before the arm is the warm check's, not the held check's: the
+    // daemon beats every waiting request, so the held check's CLI could wait
+    // past its bound on another check's hold (the mutation pass of #383).
+    const heldBeforeArm = existsSync(pauseMark)
+    // So is a hold by a warm check whose CLI fell back cold: the daemon may
+    // start that check's analysis after the arm (CodeRabbit on #383). The
+    // warm check must have been served by the daemon.
+    const warmServed = servedByDaemon(warmRun)
+    writeFileSync(armMark, ``)
+    let ended = false
+    const running = runClisAtOnce(dir, files, [
+      { ...how, daemon: true, env, backstopMs: 120_000 },
+    ]).finally(() => {
+      ended = true
+    })
+    // A hold that never comes fails loudly below; the run is still awaited.
+    running.catch(() => {})
+    const heldBy = await heldPid(pauseMark, `a check held at daemon-analysis`)
+    for (let waited = 0; !ended && !existsSync(boundMark); waited += 20) {
+      if (waited >= 60_000)
+        throw new Error(
+          `oracle-gaps.report: a check held at daemon-analysis saw neither its CLI's bound mark nor its end within 60 s`,
+        )
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    const crossed = existsSync(boundMark)
+    writeFileSync(release, ``)
+    const [run] = await running
+    run.analysisHeldBy = heldBeforeArm || !warmServed ? undefined : heldBy
+    run.boundCrossed = crossed
+    run.daemonPid = daemonsOf(dir)[0]
+    return run
   }
   // One check through the daemon, with what the step does to the daemon
   // meanwhile: paused once the check has begun for longer than the CLI
@@ -3555,22 +4091,34 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       // root, the tests' files live where `tests` links to).
       const target = fixturePathOf(
         plan,
-        plan.midrunTarget === `data` ? `tests/data.json` : `tests/strict.ts`,
+        plan.midrunTarget === `data`
+          ? `tests/data.json`
+          : plan.midrunTarget === `gate`
+            ? gateFiles[plan.inputRead]
+            : `tests/strict.ts`,
       )
       const after = files[target]
-      const value = after.includes(`true`)
-      // The marker goes in the running daemon's session directory, where
-      // the test finds it beside the runner's harness. With no daemon
-      // running (a step before killed it), no edit lands.
-      const [daemonPid] = daemonsOf(dir)
-      const marker =
-        daemonPid && join(dir, `.oracle-gaps-${daemonPid}`, `midrun.txt`)
-      if (marker && existsSync(dirname(marker)))
-        writeFileSync(marker, `pending:${value}\n`)
+      const value =
+        plan.midrunTarget === `gate`
+          ? after === gateTextFor(plan.inputRead, true)
+          : after.includes(`true`)
       const before = {
         ...files,
-        [target]: after.replace(String(value), String(!value)),
+        [target]:
+          plan.midrunTarget === `gate`
+            ? gateTextFor(plan.inputRead, !value)
+            : after.replace(String(value), String(!value)),
       }
+      // The marker sits in the package, not in the daemon's session directory:
+      // the check that the edit overlaps restarts the daemon (file b's text
+      // counts its mid-run edits, which the session reads), and a restart
+      // removes the session directory. The name is one for the package, since
+      // the restarted daemon has another process id. It is runner-owned
+      // (inputs.mjs isRunnerFile), so no run takes it as an input. With no
+      // daemon running (a step before killed it), no edit lands.
+      const [daemonPid] = daemonsOf(dir)
+      const marker = daemonPid && join(dir, `.oracle-gaps-midrun.txt`)
+      if (marker) writeFileSync(marker, `pending:${value}\n`)
       const during = runCli(dir, before, { ...how, daemon: true })
       const landed =
         marker &&
@@ -3584,15 +4132,30 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           states.add(
             `a run edited the ${plan.midrunTarget} it had read, during a check through the daemon`,
           )
+        // The text this check started from is one an earlier edit made: the
+        // first state's helper is strict and its data open, so an edit that
+        // restores either started from an edited text (#165).
+        if (plan.midrunBy === `b` && value)
+          states.add(
+            `a run edited the text an earlier edit had made, during a check through the daemon`,
+          )
       }
-      const next = runCli(dir, files, { ...how, daemon: true })
+      const next = runCli(dir, files, {
+        ...how,
+        daemon: true,
+        fixtureBase: before,
+      })
       // The marker is out of a run's inputs by design; a runner that stored
       // a run under it would let the marker's edit, and not the helper's or
       // the data's, decide whether a run is stored.
       markerStored ||= storedInputs(dir).some((path) =>
-        path.endsWith(`/midrun.txt`),
+        path.endsWith(`/.oracle-gaps-midrun.txt`),
       )
-      midrunChecks = { during, before: runCli(dir, before, how), landed }
+      midrunChecks = {
+        during,
+        before: runCli(dir, before, { ...how, fixtureBase: undefined }),
+        landed,
+      }
       // The check the edit overlapped, through the daemon, and the cold run of
       // the state before the edit: each call's lines are judged as any call's.
       for (const run of [during, midrunChecks.before])
@@ -3608,6 +4171,8 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     }
     if (step === `start` && plan.slowStart === `open`)
       return slowOpen(files, how)
+    if (step !== `start` && plan.slowAnalysis === `moving`)
+      return [await heldAnalysis(files, how)]
     // A check held past its CLI's bound at one of the daemon's points
     // (`heldPhase`): its point, the warm check's files, and the state the
     // fallback enters when it leaves what it owes.
@@ -3620,25 +4185,38 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           ]
         : step === `start`
           ? undefined
-          : plan.slowStart === `warm`
-            ? [`daemon-warm`, files, `a slow warm-up was served by the daemon`]
-            : plan.slowStart === `replace`
+          : plan.slowAnalysis === `stuck`
+            ? [
+                `daemon-analysis-stuck`,
+                files,
+                `a check whose daemon's analysis was stuck ran cold`,
+              ]
+            : plan.slowStart === `warm`
               ? [
-                  `daemon-replace`,
-                  previousFiles(),
-                  `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+                  `daemon-warm`,
+                  files,
+                  `a slow warm-up was served by the daemon`,
                 ]
-              : undefined
+              : plan.slowStart === `replace`
+                ? [
+                    `daemon-replace`,
+                    previousFiles(),
+                    `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+                  ]
+                : undefined
     if (holding !== undefined) {
       const [point, warmFiles, state] = holding
       const [run, left] = await heldPhase(files, warmFiles, how, point)
-      if (left) states.add(state)
+      // A stuck analysis falls back at its CLI's 3 s bound, well before the
+      // default 60 s (oracles-review of #383).
+      if (left && (point !== `daemon-analysis-stuck` || run.heldMs < 30_000))
+        states.add(state)
       return [run]
     }
     if (step !== `dieMidCheck` && step !== `resetBeforeRead`)
       return [runCli(dir, files, { ...how, daemon: true })]
     stop()
-    const marks = mkdtempSync(join(realpathSync(tmpdir()), `gap-pause-`))
+    const marks = markDir(`gap-pause-`)
     const pauseMark = join(marks, `pid`)
     const armMark = join(marks, `armed`)
     const waitMark = join(marks, `waited`)
@@ -3671,7 +4249,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     let warm
     if (!mid) {
       const [warmRun] = await runClisAtOnce(dir, files, [
-        { ...how, daemon: true, outName: `out-warm`, env },
+        {
+          ...how,
+          daemon: true,
+          outName: `out-warm`,
+          env: { ...how.env, ...env },
+        },
       ])
       observe(
         `retention:warm`,
@@ -3681,6 +4264,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
           cold: false,
         }),
       )
+      // The daemon writes its served mark after its reply, and the reply
+      // resolves once the CLI's socket closes, so the CLI may exit before the
+      // mark exists: the mark is awaited, not sampled (diag, 2026-12-03).
+      for (
+        let waited = 0;
+        pidOf(servedMark) === undefined && waited < 10_000;
+        waited += 20
+      )
+        await new Promise((r) => setTimeout(r, 20))
       warm = pidOf(servedMark)
       // The warm daemon is stopped before the pause is armed: an armed daemon
       // holds the stop's own connection unread, so the stop would never end.
@@ -3688,7 +4280,9 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       writeFileSync(armMark, ``)
     }
     let finished = false
-    const running = runClisAtOnce(dir, files, [{ ...how, daemon: true, env }])
+    const running = runClisAtOnce(dir, files, [
+      { ...how, daemon: true, env: { ...how.env, ...env } },
+    ])
     running.then(() => {
       finished = true
     })
@@ -3725,7 +4319,6 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     if (killed && !isAlive(pid)) runs[0].killed = pid
     if (runs[0].retention.some((line) => line.pid === runs[0].killed))
       states.add(`a killed daemon's retention lines were judged as its own`)
-    rmSync(marks, { recursive: true, force: true })
     // Each label needs its pause's observation: a kill the driver sent and saw
     // through (gone), and the CLI's report of the check. A label without a pause
     // is attested, not observed, so it is an error rather than a state.
@@ -3838,6 +4431,8 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         // It exited meanwhile.
       }
     }
+    for (const marks of markDirs)
+      rmSync(marks, { recursive: true, force: true })
   }
 }
 
@@ -3906,6 +4501,7 @@ async function driver(plan, observe) {
       cli: plan.cliPath === `spaced` ? copy : here,
       ...configArgs(plan),
       env: {
+        ...inputEnv(plan, initialState(plan)),
         ...(plan.rejectBatch > 0
           ? { ORACLE_GAPS_TEST_REJECT_BATCH: String(plan.rejectBatch) }
           : {}),
@@ -4432,6 +5028,9 @@ async function driver(plan, observe) {
           key: m.key,
           kind: m.class ?? m.outcome,
         })),
+        // An internal error's error.log (readRun reads it for a run that
+        // exits 3), for the violation's message. Only then, as for `cold`.
+        stderr: partial.exit === 3 ? partial.stderr : undefined,
       })
       if (partial.exit === 0) states.add(`a partial run of one function`)
       if (partial.exit === 0 && plan.fault === `brokenOwner`)
@@ -5676,13 +6275,19 @@ async function driver(plan, observe) {
         observe,
         states,
       )
-    for (const state of states) observe(`reach`, state)
+    // Reach is a set (the glossary's `reach`; the framework reads it as one),
+    // so its order carries no law. The insertion order of two states followed
+    // the daemon's timing: the two runs of one history recorded the same
+    // states in another order (CI 46958617422, observation 59, "reused
+    // evidence" and "edit helper changed the cold result"). Record them sorted.
+    for (const state of [...states].sort()) observe(`reach`, state)
   } finally {
     if (copy) rmSync(copy, { recursive: true, force: true })
     rmSync(`${dir}.samples`, { recursive: true, force: true })
     rmSync(`${dir}.runner-writes`, { recursive: true, force: true })
     rmSync(`${dir}.runner-timers`, { recursive: true, force: true })
     removePath(`${dir}.link`)
+    rmSync(outsideOf(dir), { recursive: true, force: true })
     written.delete(dir)
     dropHook(dir)
     try {
@@ -5735,12 +6340,26 @@ function incrementalCheck(observations, expected, plan) {
       // reads the old text and its mutant runs read the new one, so their
       // results legitimately mix the two. This is the one place that
       // excludes them, and only when the edit landed (fourth review,
-      // F-C1). Every other mutant is judged against both cold runs.
+      // F-C1). Every other mutant is judged against both cold runs. An
+      // authored mutant's result names no owner files, so its owners are its
+      // function's in the model, as its outcome's are (#165: an authored
+      // mutant that file b owns, crashed by the editing test).
       const { editing, landed } = value.midrun
+      const authoredOwners = (result) => {
+        const fn = plan.authoredList?.find(
+          (a) => a.id === result.authoredId,
+        )?.fn
+        return fn === undefined
+          ? []
+          : [...ownersOf(plan)(fn)].map((file) => `tests/${file}.test.ts`)
+      }
       const unjudged = (result) =>
         landed &&
         editing !== undefined &&
-        (result.oracleFiles ?? []).some((file) => file.endsWith(editing.file))
+        (result.authored
+          ? authoredOwners(result)
+          : (result.oracleFiles ?? [])
+        ).some((file) => file.endsWith(editing.file))
       const allowed = (result) =>
         unjudged(result) ||
         JSON.stringify(result) === resultOf(before, result.key) ||
@@ -5759,6 +6378,47 @@ function incrementalCheck(observations, expected, plan) {
               ],
             },
           )
+    }
+    // The restart observable (G34, law 9, one way): where the restart rule owes
+    // a new daemon (model: restartOwed), the check's daemon must differ from the
+    // one that served the check before it. Nothing is asserted at any other
+    // step. A recorded pid that no pair judges is a timing value: the driver
+    // records it only where judged, so the trace must not carry it.
+    if (
+      value.restart !== undefined &&
+      !restartJudged(
+        { reported: value.restart.reported, fellBack: value.restart.fellBack },
+        value.restart.previousPid === undefined
+          ? undefined
+          : {
+              pid: value.restart.previousPid,
+              reported: value.restart.previousReported,
+              fellBack: value.restart.previousFellBack,
+            },
+      )
+    )
+      return violation(
+        `incremental`,
+        `the check through the daemon at ${step} recorded its daemon's pid, though no pair judges it (a fault, a held or cold-fallback check, or a check that did not report): the pid depends on timing`,
+        `a tracked change restarts the daemon`,
+      )
+    if (value.restart !== undefined) {
+      const { restart: r } = value
+      const owed = restartOwed(
+        plan,
+        { env: r.env, cliCode: r.cliCode, inputOpen: r.inputOpen },
+        {
+          env: r.previousEnv,
+          cliCode: r.previousCode,
+          inputOpen: r.previousInputOpen,
+        },
+      )
+      if (owed && r.pid === r.previousPid)
+        return violation(
+          `incremental`,
+          `the check through the daemon at ${step} kept the daemon that served its previous check (pid ${r.pid}, real ${globalThis.__oracleRealPids?.get(r.pid)}), though the environment, the CLI's code, or a config-time plugin input changed`,
+          `a tracked change restarts the daemon`,
+        )
     }
     if (value.unchangedComputed > 0)
       return violation(
@@ -5802,7 +6462,7 @@ function incrementalCheck(observations, expected, plan) {
     if (daemon.held && daemon.exit !== cold.exit)
       return violation(
         `incremental`,
-        `after ${step}, the daemon held the check and the CLI did not fall back to a cold check: it exited ${daemon.exit}${daemon.exit > 128 ? ` when the driver's backstop stopped it` : ``}, and the cold run exited ${cold.exit}`,
+        `after ${step}, the daemon held the check and the CLI did not fall back to a cold check: it exited ${daemon.exit}${daemon.exit > 128 ? ` when the driver's backstop stopped it` : ``} (${daemon.refusal ?? daemon.stderr ?? `no refusal`}), and the cold run exited ${cold.exit}`,
         `cold fallback`,
       )
     if (daemon.rewritten.length > 0)
@@ -5853,6 +6513,48 @@ function incrementalCheck(observations, expected, plan) {
             expected: cold.report.results[at],
           }
         : { actual: daemon.report, expected: cold.report },
+    )
+  }
+  return undefined
+}
+
+/**
+ * Law 9 for a store-backed cold run of a cold repeat (`coldRepeat`): it reports
+ * what the --no-store reference of its state reports, by the comparison a
+ * check through the daemon makes (its exit, its refusal, and its report). The
+ * daemon's own checks are judged by incrementalCheck, unchanged.
+ */
+function storeCheck(observations) {
+  for (const { value } of observations.filter(
+    (o) => o.checkpoint === `incremental-store`,
+  )) {
+    const { step, cold, store } = value
+    if (
+      store.exit !== cold.exit ||
+      store.refusal !== cold.refusal ||
+      (cold.report !== undefined) !== (store.report !== undefined)
+    )
+      return violation(
+        `incremental`,
+        `after ${step}, the store-backed cold run exited ${store.exit} (${store.refusal ?? `no refusal`}), and the --no-store cold run exited ${cold.exit} (${cold.refusal ?? `no refusal`})`,
+        `incremental equals cold`,
+        { actual: store, expected: cold },
+      )
+    if (cold.report === undefined) continue
+    if (JSON.stringify(store.report) === JSON.stringify(cold.report)) continue
+    const at = cold.report.results.findIndex(
+      (r, i) => JSON.stringify(r) !== JSON.stringify(store.report.results[i]),
+    )
+    return violation(
+      `incremental`,
+      `after ${step}, the store-backed cold run's report differs from the --no-store cold run's${at >= 0 ? ` at ${cold.report.results[at].key}` : ``}`,
+      `incremental equals cold`,
+      at >= 0
+        ? {
+            actual: store.report.results[at],
+            expected: cold.report.results[at],
+          }
+        : { actual: store.report, expected: cold.report },
     )
   }
   return undefined
@@ -6181,6 +6883,7 @@ function check(plan, observations, expected) {
       )
     return (
       incrementalCheck(observations, expected, plan) ??
+      storeCheck(observations) ??
       daemonCheck(observations) ??
       pass
     )
@@ -6233,7 +6936,7 @@ function check(plan, observations, expected) {
     if (kind !== owed.kind)
       return violation(
         `cli`,
-        `${site(got)}: ${kind}, owed ${owed.kind}`,
+        `${site(got)}: ${kind}, owed ${owed.kind}${got.crash === undefined ? `` : `; the crash threw ${JSON.stringify(got.crash)}`}`,
         owed.kind === `unowned` || kind === `unowned`
           ? `ownership`
           : `classification`,
@@ -6591,6 +7294,7 @@ function check(plan, observations, expected) {
   }
   return (
     incrementalCheck(observations, expected, plan) ??
+    storeCheck(observations) ??
     daemonCheck(observations) ??
     pass
   )
@@ -6859,7 +7563,7 @@ function endsBreach(run, { checked = true } = {}) {
     return { difference: `the run wrote no stream.log` }
   if (checked && !run.log.equal)
     return {
-      difference: `the run's stream.log is not its stderr, line for line`,
+      difference: `the run's stream.log is not its stderr, line for line${run.log.firstDifference ? `: line ${run.log.firstDifference.line} is ${JSON.stringify(run.log.firstDifference.log)} in the log and ${JSON.stringify(run.log.firstDifference.stderr)} on stderr` : ``}`,
     }
   // A completed run's results.json sits beside its stream log, in the
   // directory the log names (law 15's stream log, the maintainer's decision
@@ -7057,7 +7761,7 @@ function leadBreach(plan, cli, observations, expected) {
     if (partial.exit !== 0)
       return violation(
         `partial`,
-        `the partial run exited ${partial.exit}`,
+        `the partial run exited ${partial.exit}${partial.stderr ? `; its error log: ${partial.stderr.split(`\n`).slice(0, 8).join(`\n`)}` : ``}`,
         `completion`,
       )
     const owners = ownersOf(plan)
@@ -7249,6 +7953,19 @@ const calibrations = [
     ),
   },
   {
+    // The violation names the error of the crash it reports (its `crash`).
+    name: `a kill is reported as a crash, and names the error`,
+    law: `classification`,
+    difference: `the crash threw "calibration error"`,
+    corrupt: firstWhere(
+      (m) => !m.probe && m.outcome === `killed`,
+      (m) => {
+        m.outcome = `crashed`
+        m.crash = `calibration error`
+      },
+    ),
+  },
+  {
     name: `an owned mutant is reported as unowned`,
     law: `ownership`,
     corrupt: firstWhere(
@@ -7308,16 +8025,48 @@ const calibrations = [
   },
 ]
 
+// The daemon's other outcome is one law 15 cannot see (#318): a killed
+// mutant reported unowned, or an unowned one reported killed. Neither has a
+// stdout gap line (stdoutGapBreach: unowned is a warning, not a gap), so
+// only law 9's comparison with the cold run rejects it. A flip that makes
+// or unmakes a gap, as this one would if unowned became a gap, leaves
+// stdout's gap lines out of step, and law 15, judged first, rejects it.
 calibrations.push({
   name: `the daemon reports another outcome than the cold run`,
   law: `incremental equals cold`,
+  difference: `the daemon's report differs from the cold run's`,
+  history: { constructed: `a second daemon check of the budget witness` },
   corrupt: (trace) => {
     const index = trace.findIndex(
       (o) => o.checkpoint === `incremental` && o.value.daemon.report,
     )
     if (index < 0) return undefined
     const value = structuredClone(trace[index].value)
-    const changed = value.daemon.report.results[0]
+    const changed = value.daemon.report.results.find(
+      (r) =>
+        r.class === undefined &&
+        r.probeGuard !== true &&
+        [`killed`, `unowned`].includes(r.outcome),
+    )
+    if (!changed) return undefined
+    changed.outcome = changed.outcome === `killed` ? `unowned` : `killed`
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
+calibrations.push({
+  name: `the store-backed cold run reports another outcome than the --no-store run`,
+  law: `incremental equals cold`,
+  history: {
+    constructed: `daemon and store-backed cold checks interleave on one store`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) => o.checkpoint === `incremental-store` && o.value.store.report,
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    const changed = value.store.report.results[0]
     if (!changed) return undefined
     changed.outcome = changed.outcome === `killed` ? `unreached` : `killed`
     return trace.map((o, i) => (i === index ? { ...o, value } : o))
@@ -7543,8 +8292,57 @@ calibrations.push(
 // holds only when the edit landed (fourth review of #55, F-C1): with no
 // edit, that check reads one state, so a mutant of file b that it reports
 // as neither cold run does, killed for survived, is a violation.
+// The restart observable (G34, law 9's restart rule, one way): a check that
+// a changed config-time plugin input or environment owes a new daemon, and
+// that kept its daemon, is named.
 calibrations.push({
-  name: `the check a mid-run edit did not reach flips a mutant of the editing file`,
+  name: `the check that a changed plugin input reached kept the daemon of the check before it`,
+  law: `a tracked change restarts the daemon`,
+  history: {
+    constructed: `an edit to a file the config's plugin reads when the config resolves`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) =>
+        o.checkpoint === `incremental` &&
+        o.value.restart?.previousPid !== undefined &&
+        o.value.restart.reported &&
+        o.value.restart.previousReported &&
+        o.value.restart.pid !== o.value.restart.previousPid,
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    value.restart.pid = value.restart.previousPid
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
+calibrations.push({
+  name: `the check that an environment change reached kept the daemon of the check before it`,
+  law: `a tracked change restarts the daemon`,
+  history: {
+    constructed: `an edit to an environment variable that a test reads`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) =>
+        o.checkpoint === `incremental` &&
+        o.value.restart?.previousPid !== undefined &&
+        o.value.restart.reported &&
+        o.value.restart.previousReported &&
+        o.value.restart.pid !== o.value.restart.previousPid &&
+        JSON.stringify(o.value.restart.env) !==
+          JSON.stringify(o.value.restart.previousEnv),
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    value.restart.pid = value.restart.previousPid
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
+calibrations.push({
+  name: `the check a mid-run edit did not reach reports a mutant of the editing file as neither cold run did`,
   law: `incremental equals cold`,
   history: {
     constructed: `a test edits the helper it read, during a check through the daemon`,
@@ -7559,12 +8357,13 @@ calibrations.push({
       (r.oracleFiles ?? []).some((file) => file.endsWith(`tests/b.test.ts`)),
     )
     if (!owned) return undefined
-    // The edit did not land, and the check reports file b's mutant
-    // survived where it ran killed, or killed where it survived.
+    // The edit did not land, and the check reports file b's mutant decided
+    // by a test that neither cold run names. A stdout gap line names no
+    // deciding test, so no stream law reads it: a flip to or from survived
+    // changes the gap lines too, and the stdout gap law (#115) would report
+    // it first.
     value.midrun.landed = false
-    owned.outcome = owned.outcome === `survived` ? `killed` : `survived`
-    delete owned.by
-    delete owned.detail
+    owned.by = [`a test that no run of this check ran`]
     return trace.map((o, i) => (i === index ? { ...o, value } : o))
   },
 })
@@ -7584,17 +8383,50 @@ calibrations.push({
     )
     if (index < 0) return undefined
     const value = structuredClone(trace[index].value)
+    // Killed, so that a wrong line in its result is one no stream law reads
+    // (as above).
     const other = value.midrun.during.report?.results.find(
       (r) =>
+        r.outcome === `killed` &&
         (r.oracleFiles ?? []).length > 0 &&
         (r.oracleFiles ?? []).every(
           (file) => !file.endsWith(`tests/b.test.ts`),
         ),
     )
     if (!other) return undefined
-    other.outcome = other.outcome === `survived` ? `killed` : `survived`
-    delete other.by
-    delete other.laws
+    other.line += 1
+    return trace.map((o, i) => (i === index ? { ...o, value } : o))
+  },
+})
+
+// An authored mutant's result names no owner files, so the exemption reads
+// its owners from the model (#165). One that the editing file does not own
+// is judged there as any other file's mutant: an exemption that skipped
+// every authored mutant would let a wrong result for it through.
+calibrations.push({
+  name: `the check a mid-run edit reached reports another file's authored mutant as neither cold run did`,
+  law: `incremental equals cold`,
+  history: {
+    constructed: `a test edits the helper it read twice, during checks through the daemon`,
+  },
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) =>
+        o.checkpoint === `incremental` &&
+        o.value.midrun?.landed &&
+        o.value.midrun.during.report?.results.some(
+          (r) => r.authored && r.outcome === `killed`,
+        ),
+    )
+    if (index < 0) return undefined
+    const value = structuredClone(trace[index].value)
+    // Killed (file a's test judges it), so it prints no gap line, and a
+    // wrong line in its result is one that no stream law reads.
+    const other = value.midrun.during.report.results.find(
+      (r) => r.authored && r.outcome === `killed`,
+    )
+    if (!other) return undefined
+    other.line += 1
     return trace.map((o, i) => (i === index ? { ...o, value } : o))
   },
 })
@@ -8177,6 +9009,36 @@ const incrementalStates = [
   `the daemon ran from a path with a space and #`,
   `of two checks held in the daemon at once, one computed and the other reused`,
 ]
+// The kinds of gate input that file b's verdicts may read (`inputRead`).
+const inputKinds = [
+  `inside`,
+  `outside`,
+  `module`,
+  `env`,
+  `pluginConfig`,
+  `pluginTransform`,
+  `listing`,
+  `opendir`,
+  `stream`,
+  `tsconfig`,
+  `configListing`,
+  `stat`,
+  `statAsync`,
+  `statCallback`,
+  `append`,
+  `flagAppend`,
+  `required`,
+  `childRead`,
+  `threadRead`,
+  `requireMain`,
+  `requireType`,
+  `wxExisting`,
+  `rplus`,
+  `threadNested`,
+  `childLost`,
+  `linkDotDot`,
+  `threadStrict`,
+]
 // Law 9's states that a constructed history of their own reaches, not the
 // edit sequence: the mid-run edit, and an edit to data a test reads through
 // fs, by each read.
@@ -8184,16 +9046,28 @@ const ownedIncrementalStates = [
   `edit midrun changed the cold result`,
   `an edit landed during a check through the daemon`,
   `a run edited the helper it had read, during a check through the daemon`,
+  `a run edited the text an earlier edit had made, during a check through the daemon`,
   `an unchanged check through the daemon computed nothing`,
   `an unchanged check through the daemon computed nothing under a config's pre plugin`,
   `an unchanged check through the daemon computed nothing while a test read a source through fs`,
   `a capture row read while the worker wrote it`,
   `a run edited the data it had read, during a check through the daemon`,
+  `a run edited the gate it had read, during a check through the daemon`,
   `edit fsData changed the cold result`,
   `an edit to data read through sync changed the cold result`,
   `an edit to data read through promise changed the cold result`,
   `an edit to data read through callback changed the cold result`,
   `an edit to data read through statDir changed the cold result`,
+  // Every read is a daemon input (maintainer decision, 2026-11-16): an edit
+  // of only the gate input that file b's verdicts read, by each kind, and an
+  // edit that kept the gate file's size and modification time (D10).
+  ...inputKinds.map(
+    (kind) => `an edit to the ${kind} gate input changed the cold result`,
+  ),
+  `a hand edit of a file the config's plugin writes was checked through the daemon`,
+  `edit inputGate changed the cold result`,
+  `an edit that kept a file's size and modification time changed the cold result`,
+  `a daemon restart on a changed plugin input`,
 ]
 // The static states (probe structure and ownership through the reference
 // tree) are gap-report-static-oracle's: it reaches each in every campaign,
@@ -8548,8 +9422,14 @@ const required = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+  `a check whose daemon's analysis was stuck ran cold`,
+  `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+  `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+  `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+  `an unchanged check through the daemon computed nothing while a test wrote to the console`,
 ]
 // The faults the CLI analyzes anyway: a package's TypeScript is no input.
 const analyzedFaults = [`noTypescript`, `apiLessTypescript`]
@@ -8725,8 +9605,17 @@ const separate = [
   `an edit to data that only a copy spun alone read changed the cold result`,
   `a slow warm-up was served by the daemon`,
   `a check through the daemon worked past its CLI's bound`,
+  `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+  `a check whose daemon's analysis was stuck ran cold`,
+  `a check through the daemon with a frozen plugin object named it and stored no unit`,
   `a slow daemon start was served by the daemon`,
   `a check abandoned while a context warmed in place of a cut one wrote nothing more`,
+  // Each has its own constructed history (#179; own writes of the test's
+  // process tree).
+  `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+  `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+  // Its own constructed history (a test that writes to the console).
+  `an unchanged check through the daemon computed nothing while a test wrote to the console`,
 ]
 // A stop by SIGTERM exists only where Node can deliver it: on win32 kill is
 // TerminateProcess, so there the stop law is judged by SIGINT (the test stop
@@ -8875,6 +9764,24 @@ const oneOwnerHistory = (generated, fields) => ({
 // its `owns` is written alternates between a wrapper's call and
 // `oracleProperty` across the list, so both forms reach the states they name;
 // a build that names a declaration (`neither`, `both`) keeps it.
+// The input fields this branch draws last (inputRead to frozenPlugin) at their
+// neutral values. A construction that does not name one of them runs without
+// it, and the history it returns is then taken back as drawn. A literal that
+// names one keeps its value.
+const BRANCH_NEUTRAL = {
+  // A construction that does not name the store-backed cold run (`coldRepeat`,
+  // drawn) runs without it: its checks are the daemon's alone.
+  coldRepeat: false,
+  inputRead: `none`,
+  keepStamp: false,
+  inputSteps: NO_INPUT_STEPS,
+  childWrite: false,
+  childEnvironment: `node`,
+  midrunGate: false,
+  scratchPlugin: false,
+  frozenPlugin: false,
+  ownOutput: `none`,
+}
 const withDeclaration = (constructed) =>
   constructed.map((item, index) => ({
     ...item,
@@ -8882,8 +9789,15 @@ const withDeclaration = (constructed) =>
       // A literal construction that does not name the pair witness's field
       // (`pair`, drawn last) runs without it; one that names it keeps it.
       pair: false,
+      ...BRANCH_NEUTRAL,
+      // A construction's build spreads the record it receives, so the neutral
+      // values must be in that record too: the drawn values of the branch's
+      // fields would otherwise come back over the defaults above (the CI
+      // failure of main's "a copy waiting on a pipe it opened" on 551472f5,
+      // which ran with the drawn childWrite, scratchPlugin and inputRead).
       ...item.build({
         ...generated,
+        ...BRANCH_NEUTRAL,
         // The end-to-end dimensions a generated base may draw: a construction
         // that does not name them runs without them (review of #57, apiLess).
         logBlocked: false,
@@ -8898,6 +9812,11 @@ const withDeclaration = (constructed) =>
         failingLawCalls: `none`,
         failingLawHook: `none`,
         failingLawSpins: false,
+        // A frozen plugin stores no unit (CR-2), so a construction that does
+        // not name it cannot reach a state of reuse: it runs with a plugin
+        // that can be wrapped. The CR-2 history names it itself.
+        frozenPlugin: false,
+        ownOutput: `none`,
         declaration: index % 2 === 0 ? `wrapper` : `oracleProperty`,
         ownerless: false,
         owners: [`a`, ...generated.owners.slice(1)],
@@ -8968,6 +9887,74 @@ const witnessEditSequence = (witness) => (generated) => ({
   steps: witnessSteps,
 })
 
+// `reuses` is false for a kind whose run the copy must not store (a child whose
+// log lost lines, CR-19): its check after the edit is no unchanged reuse, so the
+// history stops after the edit, and enters no unchanged-reuse state.
+const gateKindHistory = ([name, inputRead, keepStamp, reuses = true]) => ({
+  name,
+  enters: [
+    ...(inputRead === `pluginWrite`
+      ? [
+          `a hand edit of a file the config's plugin writes was checked through the daemon`,
+        ]
+      : [
+          `edit inputGate changed the cold result`,
+          `an edit to the ${inputRead} gate input changed the cold result`,
+        ]),
+    ...(reuses
+      ? [`an unchanged check through the daemon computed nothing`]
+      : []),
+    ...(keepStamp
+      ? [
+          `an edit that kept a file's size and modification time changed the cold result`,
+        ]
+      : []),
+    // A plugin input that the session holds restarts the daemon: the check
+    // after its edit is served by a new daemon (G34, the restart observable).
+    ...(CONFIG_GATE_READS.has(inputRead)
+      ? [`a daemon restart on a changed plugin input`]
+      : []),
+  ],
+  build: (generated) => ({
+    ...generated,
+    functions: [[{ kind: `push`, quote: `'` }]],
+    containers: [],
+    overloads: [],
+    owners: [`b`],
+    library: [],
+    libraryOwners: [],
+    runes: [],
+    derived: null,
+    dotGen: false,
+    dataOwners: [],
+    exportOwners: [],
+    importer: `none`,
+    wholeFile: `none`,
+    template: false,
+    tests: [{ ...judging(`b`, `fixed seed`, 1), fn: 0 }],
+    witness: false,
+    authored: null,
+    secondAuthored: false,
+    fault: `none`,
+    stability: `none`,
+    ordinary: false,
+    native: `none`,
+    boot: false,
+    cliPath: `plain`,
+    concurrentStart: false,
+    lazyGate: false,
+    fsRead: `none`,
+    prePlugin: false,
+    // A config the plugin can sit in, which Vitest discovers.
+    configPlace: `discovered`,
+    inputRead,
+    keepStamp,
+    laterSteps: NO_LATER_STEPS,
+    inputSteps: NO_INPUT_STEPS,
+    steps: reuses ? [`inputGate`, `recheck`] : [`inputGate`],
+  }),
+})
+
 // A constructed history whose only owned function is a kill, owned by file a
 // alone, with the tests given (the rest of the generated base is left as the
 // grammar draws it, as the histories above do).
@@ -9013,7 +10000,7 @@ oracleProperty({
   law: {
     statement: `The gap report enumerates the promised operator mutants, leaves out exactly the probe-only code, discovers every oracle that owns a function's call tree and refuses broken ownership, judges each mutant only by its owners' tests on their registered routes and counts only law verdicts on reproducible routes as kills, which outrank a run that never ends, anchors each mutant by its function and normalized statement, lists every gap and unowned mutant once with consistent counts, keeps keys stable under unrelated edits, reports through one daemon per package what a cold run reports at every state of a sequence of edits, and bounds a mutant's copies by one work budget per mutant (site evaluations, never time) and names in each heartbeat a mutant that is running, in a file that runs it, leaves nothing in the package and writes nothing where Vitest's include could find it while it runs, leaves no process running once it is stopped, runs the package as Vitest does from any install path and any --source spelling: one instance of each workspace dependency, no refusal over an unbuildable devDependency, child processes for a native addon anywhere in the tree, a capture that a test's builtin spies cannot see, and a refusal of test.projects; leads its report with every test file's baseline, blocks only the mutants a failing oracle file owns and judges the rest, prints every line of its stream with the prefix oracle-gaps: and its kind, one decisive baseline line before any mutant, and a done line last, and every run that does not complete ends, cold or through the daemon, with a refusal that exits 2, prints a refused: block and one fix: directive with no stack trace, and writes the refusal to the run's output directory. A run with --diff-base runs every test file's baseline, judges only the mutants on lines changed since that commit, every line of a source git does not track included, each marked inDiff and judged as the run without it judges it, and says on its stream, in summary.md, and in results.json that the run is partial.`,
     authority: `The maintainer's decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), not in this package's records, including that a kill by reach agreement alone is a gap and that an incremental run through the daemon equals a cold one (v19.3); the project's oracle guide on quiet exclusions; the oracle rubric's outcome kinds (ORC-006); the CLI's documented operator list in schemata.mjs; the maintainer's dispositions G1, G2, G4, G5, G6, and G13 of the framework papercut ledger (2026-11-11) and the v20 freeze's namespacing, one-loop, and provisional-report decisions (2026-11-10); the maintainer's request for a greppable stream (2026-11-12, relayed by the coordinator with its decisions of that day: the same prefixes on stdout and stderr, a done line for a stopped run, and no --max-gaps).`,
-    limits: `the flaky two-part spin ("a flaky test's later part spins past the call budget") is reached by no generated or constructed history, only by a fixed replay of seed -880625410: its constructed form can't be taken back. It stays unreached by the maintainer's decision (register M 2026-11-30), owner #185. Windows fixed seed 3/11 failed once on 985b8048 ("every outcome class", src/sut.ts:f0:36:delete-call#0: killed, owed unregistered-kill, CI job 141364987798); CI printed its history cut at 2,000 characters, so it is not attributed. It stays an open counterexample owned by #185 (register M 2026-11-30). Random seed 1710167751 ("a reset check after its warm daemon was replaced") breaks incremental equals cold in the check a mid-run edit overlaps, src/sut.ts#report:binary-swap crashed in that check and reported by neither cold run. Its edit never lands, because the editing test's guard throws on the fixture's before-state. It stays an open counterexample owned by #165 (register M 2026-12-01). Copy resolution (#312) is witnessed by the replay of random seed 1499477532 only: its constructed form can't be taken back (#185). The batch watchdog's rule that each started copy runs until it closes or its file finishes (#99, commit 32b60bac) is witnessed by the replay of random seed -1042284152 only: no generated or constructed history forces Vitest to start a batch's copies out of their given order, so a watchdog that stops at the last-started copy's close is rejected only by that replay. A file under about 333 calls can have a legal copy past its backstop (the base plus 300 times its time; the call floor allows 100,000 calls); such a copy is cut as a gap, never a kill, a band the maintainer's words for backstops accept (C 2026-11-30). A spinData copy's spin is the last event of its campaign, so the position-blind readsClock, waited, waitsIn, and spinThrows terms of its spin cut equal the position-aware judgment (C 2026-11-29). The emitter (gap-report-model-oracle.mjs) places the test's after-work clock read (6616), its timer, pendingIo, and ioWait waits (6625 to 6661), and its spin's own data read (6703) before the spin loop (6701 to 6706); the loop has no exit, so no clock read, timer wait, or own I/O completion of its test falls after the spin's cut. The verdict's re-read after the loop runs only where the spin is not taken. Where the call budget falls in the production loop, the cut is judged by clockedAtCut (model 5224, used at 5419). A measurement of 300 generated histories (seed 20261201: 30 with a spinData verdict, 316 spin copies) found no event after a spin; the detector flagged a planted clock read in 30 of 30. Constructed histories share the same emitter. Law 12 judges refusals. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform. #99's limits (per-history backstop, timing-independent count-cut labels, and the wait of a cut copy) are in its pull request body; a clocked count cut is indeterminate, whichever sibling ran. Law 12 judges refusals. Known limits of the ending's ask (#139): check.mjs writes its results.json and summary.md before the ask, so a completed run that gets a stopped answer keeps its completed report; on win32, the decide step reads a stop recorded before the child's exit at its close or after 2 s, not at the stop itself; and a child whose supervisor was killed mid-ask has no reader for its stderr, so the orphan history judges stdout and its liveness, not stderr. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform. 'a check after the daemon's evidence store was corrupted' is required on POSIX only, because win32 may keep the store's shared memory mapped and refuse another process's write to it; the step still runs on win32, overwrites what the OS allows, enters the state (counted, not required) when it overwrote every file, and its check is judged as any other.`,
+    limits: `the flaky two-part spin ("a flaky test's later part spins past the call budget") is reached by no generated or constructed history, only by a fixed replay of seed -880625410: its constructed form can't be taken back. It stays unreached by the maintainer's decision (register M 2026-11-30), owner #185. Windows fixed seed 3/11 failed once on 985b8048 ("every outcome class", src/sut.ts:f0:36:delete-call#0: killed, owed unregistered-kill, CI job 141364987798); CI printed its history cut at 2,000 characters, so it is not attributed. It stays an open counterexample owned by #185 (register M 2026-11-30). Random seed 1710167751 ("a reset check after its warm daemon was replaced", as #99's branch drew it; main draws no mid-run edit for it) is fixed (#165): its history is replayed locally only, because its determinism unit outlasts the 900 s limit (P12). No committed unit runs two landed mid-run checks after a reset with a replaced warm daemon. In a landed mid-run check, a stale stored baseline of the editing file is not witnessed (#329). Copy resolution (#312) is witnessed by the replay of random seed 1499477532 only: its constructed form can't be taken back (#185). The batch watchdog's rule that each started copy runs until it closes or its file finishes (#99, commit 32b60bac) is witnessed by the replay of random seed -1042284152 only: no generated or constructed history forces Vitest to start a batch's copies out of their given order, so a watchdog that stops at the last-started copy's close is rejected only by that replay. A file under about 333 calls can have a legal copy past its backstop (the base plus 300 times its time; the call floor allows 100,000 calls); such a copy is cut as a gap, never a kill, a band the maintainer accepts (M 2026-12-02, "The backstop band is accepted"). A spinData copy's spin is the last event of its campaign, so the position-blind readsClock, waited, waitsIn, and spinThrows terms of its spin cut equal the position-aware judgment (C 2026-11-29). The emitter (gap-report-model-oracle.mjs) places the test's after-work clock read, its timer, pendingIo, and ioWait waits, and its spin's own data read before the spin loop; the loop has no exit, so no clock read, timer wait, or own I/O completion of its test falls after the spin's cut. The verdict's re-read after the loop runs only where the spin is not taken. Where the call budget falls in the production loop, the cut is judged by the model's clockedAtCut. The check in tests/gap-report-spin-order.test.ts asserts, over 300 generated histories (seed 20261201), that each clock, timer or own I/O event after a spinData spin has a kind its test showed before the spin (a sync data read is no I/O), and that its test shows before the spin exactly the event kinds its fields give, none exactly when the model's readsClock, waitsIn and spinThrows call it unclocked (a spin behind a hang, or behind a wait past every horizon, is never reached and is not checked). Generated spin tests reach only the timerWait, spinThrows and async fsRead forms, so the check also puts each timed form, the test and short pendingIo forms, the slow, ioWait, stops and timerWait forms on a real spin test (a runner pendingIo form is checked to leave its spin unreached), and each of its detector's patterns and reachability rules fails a check when removed; it flags a clock read, a timer and an I/O read planted after such a spin. The verdict's re-read of the data after the spin is the one later event, and its kind is already read before the spin. Constructed histories share the same emitter. Law 12 judges refusals. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform. #99's limits (per-history backstop, timing-independent count-cut labels, and the wait of a cut copy) are in its pull request body; a clocked count cut is indeterminate, whichever sibling ran. Law 12 judges refusals. Known limits of the ending's ask (#139): check.mjs writes its results.json and summary.md before the ask, so a completed run that gets a stopped answer keeps its completed report; on win32, the decide step reads a stop recorded before the child's exit at its close or after 2 s, not at the stop itself; and a child whose supervisor was killed mid-ask has no reader for its stderr, so the orphan history judges stdout and its liveness, not stderr. The one internal error a history reaches is the constructed rejected-batch history (rejectBatch, a test-only fault that rejects a batch's run after its copies are in Vitest's and Vite's state). Its run is judged in this order: the output namespace, process warnings, and config lines, as for any run; then bounded retention, which owes the rejected batch's own line with its state after retirement; then the stream law (law 15) on both streams, as for any run, so its error line and its done line carry the prefix, and no other line does not, which the state \`a run ended in an internal error\` declares; then exit 3 with an internal error's done line last on both streams, no stack frame on stderr, and an error.log in its output directory. What the error.log's stack says is not judged. An internal error that no fault constructs is a completion failure, reported before the stream law; an internal error through the daemon is reached by no history, and its ending is the same function's (endRun), by inspection. The internal error's lines follow the register's C entry "The internal-error line" (2026-11-16): the general law (endsBreach) owes every run that ends through endRun one error line on stderr naming the done line's log, the output directory's error.log, and none on stdout, and owes the supervisor's own exit 3 none. The message's escape is witnessed by the fault's message, which holds a line break and a forged done line after it; the log path's escape only on POSIX, where the rejected batch's output directory holds a line break (a name on win32 cannot). Paths in a completed run's lines (the results note, the done line's report, the test-output note) are escaped the same way, by inspection: no completed history names such a directory. P10's exempt lines (v21.2 P10 and I3) are read by their own shapes (exemptBlocks), never by indentation alone: a baseline failure's indented details, a refusal's block, Node's warning with its \`--trace-warnings\` frames and its hint, V8's fatal block, esbuild's message block, and Vite's own \`[vite]\` line. The V8, traced-warning, and esbuild blocks are calibrated beside our own line with no prefix (the stream calibrations put them before the rejected-batch run's done line, and the law must name our line alone); no generated history prints any of them or a Vite line, and a shape of those tools that exemptBlocks does not name is read as a stray. The stdout summary's exemption is unused and not exercised: the CLI prefixes every summary line (its summary, legend, and function kinds). \`--help\` prints its usage text with no prefix and no done line, exempt by the register's M entry "\`--help\` is exempt" (2026-11-16), and the static oracle's Help law owes exactly that text; \`--stop-daemon\` prints nothing and exits 0, read the same way as a command outside the run protocol (C, pending ratification), and this oracle runs it without observing its streams. A syntax error in a module that the config imports lets the esbuild that Vite bundles configs with print its block before the refusal (trace, Vite 7.3.7, esbuild 0.28.2: \`✘ [ERROR] Unexpected end of file\`, an empty line, \`    helper.ts:2:0:\`, the code frame, then the refused block): its lines are exempt by the register's M entry "Other tools' output is exempt" (2026-11-16), the refusal and the done line around them keep the prefix, and no history generates it. Bounded retention reads the hook's lines (retention-hook.mjs). Its count of one line per batch (runner law L2) rests on the index the hook takes when a batch starts, so a CLI that skipped a batch's index and its line together, or that omitted only the line of a check's last batch, keeps the indices 0..n-1 and is not seen; a check that ended before its report (the rejected batch, a stopped run) and a daemon the driver killed are judged for at most one line per index, since the batches they were running at their end owe none. A line's process is told by check.pid, which the check writes, and the driver itself knows only the daemon it killed. The cold store's law (held) counts the entries given to the store's put that a full collection leaves reachable, so a store that kept only a part of an entry (its unit without the entry) is not seen; staleOpen reads Vitest's own close state (closingPromise, set when close starts), so a close that starts and never resolves is the runner oracle's (L8); and a context replaced after a check's last batch is observed only by a later check's first batch through the daemon. The run whose process aborts is declared on every platform. Its win32 witness (process.abort through ORACLE_GAPS_TEST_ABORT_AT, under the win32 supervisor) lands in #79; until then the Windows end-to-end job is non-blocking (C entry (c)). On win32 Node cannot deliver SIGTERM (its kill is TerminateProcess, which ends the process with no stopped line), so the stop states that name SIGTERM are required on POSIX only, and a stop there goes through the CLI's test stop hook and is observed as SIGINT, which owes its done line as any stop does (no history sends a win32 child.kill, the SIGKILL-equivalent that owes none); every SIGINT state stays required on win32. A stop as the CLI starts lands only in one of two holds: the driver's own preload before the CLI's first statement (outcome a, nothing written; POSIX only, since its witness is a signal's default action), or the CLI's hold after its started marker, which the stop the CLI keeps releases (outcome b, judged only when the supervisor started no child); a stop during Node's own start between the two is not generated, since its outcome follows timing. The drawn spawn delay is a wait inside a hold, so it cannot move a stop out of it. Stop runs that land while the config warms (ORACLE_GAPS_TEST_WARM_PROBE) are still drawn, and on win32 every drawn stop goes through ORACLE_GAPS_TEST_STOP: each is a test-only hook that a drawn field switches, main's pattern, which the review of #57 (A3) brought to the maintainer; only the stop after the completed line (ORACLE_GAPS_TEST_HOLD_UNTIL) was made constructed-only. A missing \`ps\` is generated only as a PATH that names no command, on POSIX, where the run is supervised. The unsupervised path (stopNow, every win32 stop) is reached on POSIX by one constructed history whose stop is held at the run's note, before the check starts a process: an unsupervised POSIX run has no group to end, so a stop while the witness's test spins leaves that test's own child (measured; C 2026-11-13, Windows (e)), which win32 ends with the job object libuv puts its children in. Argument refusals are the static oracle's; the check's rejection of a stack trace, a missing fix, and a wrong exit code is calibrated in the static oracle, through the same refusalBreach, and here only a refused run reported as complete is calibrated, because each calibration here runs real CLI histories. Law 15's stdout gap lines are judged against each completed run's own results.json, by id: the cold run, and each check through the daemon (every step's check and the check that a mid-run edit overlaps); a stopped run and a refusal list no gaps and are not judged so. A line's change is read loosely: its code on one line, whole or cut after a kept part and ended with \`...\`; where the printer cuts (60 code points, kept 57) is the classify oracle's law 8 (\`shortened\`), in-process. A line with any text after its change does not read and fails loudly: the \` (cause: <cause>)\` suffix that #99 adds to timeout lines is not read yet, so whichever of #99 and #115 lands second extends readGapLine. Hangs only as an owner test that awaits a promise that never settles, under a 1 s first budget and a 20 s full limit, and a slow run only as two witnesses whose tests wait where the output changed, 3 s in one that then judges and 10 s in two one-test owners of one that does not; busy loops only on instrumented code (cut by the call budget), no slow runs past the full limit that would end, hangs in ordinary or nondeterministic tests, setup errors other than a throw at module load, loops, multi-line conditions, two functions on one line, or await, new, and void statements; nested functions, object-literal methods, accessors, and class-field arrows only where no test calls them (their ownership is the static oracle's); two source files of one package, with no re-exports, namespace imports, or calls into another package; --only only in a stopped run and a partial run of one function's mutants, and no --sample or --diff-base; the baseline's failures only as one failing owner test that throws an error and a setup file that throws, so a baseline law violation's law and counterexample lines are the classify oracle's; a derived class's file is instrumented and its sites are judged as unowned, but no test imports or constructs the class, so its no-mutant and super-region behavior is the static oracle's (in-process), not this oracle's; package configs only as vite.config or vitest.config with one of the extensions .ts, .mts, .cts, .js, .mjs, and .cjs (not every pair), as config/gap-vitest with the same extension through --config, or none, as an object or a sync or async function, with no plugins of their own except one enforce: 'pre' transform that appends a comment to each module of the package (prePlugin) and a plugin whose load reads each test file with a sync read (loadPlugin), drawn for a config in ES module syntax and reached by its own constructed history too; a plugin whose output depends on anything but the module's text (a sidecar file it reads) and an environment variable that changes between checks are not generated, since the runner tracks neither yet and the daemon's environment is fixed when it starts (F-A1: the maintainer decided on 2026-11-13 that the daemon tracks both and restarts when they change, in the next pull request); and test.projects only as a refusal, and only under the package's own package.json; the supervisor-death state is required and entered only off win32: win32 has no supervisor until #79, so there the state is not reached and its history is not judged (platform-scoped reach; the win32 run is unsupervised, which register C entry (e) of #58 records as not guaranteeing that no process outlives the CLI); a config's test.root only in four shapes, drawn for an ES module config that Vitest discovers in the package (the randomness-wins decision, 2026-11-16) and each reached by its own constructed history of one owner and one context, where the test files' globs and the setup file are relative to the root (issue #101): the directory that holds the tests, the directory above the package, a directory of the package that holds no test file, and the package's tests as a symbolic link to the directory that holds them (required on every platform, since Windows creates the link as the driver's other links); not under --config (nor in a history whose config edit names a second config), a CommonJS config, a parent's config, test.projects, several contexts with different roots, or a root that is the filesystem's root; the runner serves each copy of a test file by its absolute path, through its pre plugin's load (which answers before the config's own plugins) and through its read of the copy's path for Vitest's pragma read (serveCopies), and histories run copies only in Vite's server environments (node and the pragma's ssr environment): jsdom and happy-dom, Vite's client environment, are not generated (the #103 merge-gate review ran jsdom by hand under all five root shapes, and the copies loaded in each); a top-level await only in an ES module config and require only in a CommonJS one, as Vitest itself loads no other; a --config outside the package is refused by design, through the rule for paths outside the package (args.mjs), and no history generates one; contexts only one, four, or eleven, and process warnings judged only as MaxListenersExceededWarning on the CLI's own stderr (a daemon's process warnings go to its log); a context that fails to open gives back its listener allowance, which no observation shows (a kept allowance only raises the limit, so no warning follows), so that accounting is fixed by inspection; no probe-bound states, so reach agreement's killing of probe mutants is not checked; no gap answers or gate; law 9 judges the witness module's outcome classes along one constructed edit sequence only (a test edit, a helper edit, and a revert), which runs as two constructed histories, one for each half of the module (captureA and captureB, whose union is the module and which share no function; a function stays with the functions its tests or statements read), since the whole module along it took one CI job (#106, #145; maintainer decision "A one-history job over budget is cut by cost", 2026-11-16), so an interaction between functions of different halves, beyond the ones the split keeps together, is not judged along the sequence (the whole module runs together in \`every outcome class\` and in generated histories, which take no steps); and the budget witness's outcome classes along one constructed second check with nothing changed, because a generated history with the witness module or the budget witness takes no steps (maintainer decision, 2026-11-11, and the runtime review's P1-a, 2026-11-12; this oracle owns the gap); the state "a timed-out run reused after an edit" counts only runs cut by their call budget (the spin, in the first half), a count the CLI records, by the maintainer's decision "#104 state narrowed, #99 restores" (2026-11-17), which narrows "#90 job stays blocking" for that state only: the reuse of a run cut by the clock (a hang) is judged by law 9 but not required, because on main a hang's timeout is stored only when the sampler saw the copy idle, which load decides, and otherwise its confirmation is cut short by its mutant's budget and not kept (#104); #99 makes a hang a state-based no-progress kill and restores the reach as "a run killed for no progress, reused after an edit" (#156); law 9's edits come between checks, except one, midrun, which lands during a check through the daemon: a test of file a, whose context has loaded file b's helper, rewrites the helper in the baseline's first run of file a, before file b's runs read it, in one context or several; or a test of file b rewrites its own helper, or the data file that its verdict read through a sync fs read, after file b's judged tests read them, in the run that judges with the old text (review of #55, F1); that check must report, for each mutant, what a cold run of the state before the edit or of the state after it reports, and exit as one of them does (third review of #55, F-C), compared per mutant result rather than per file; when file b's own test lands the edit, b's baseline reads the old text and b's mutant runs read the new one, so b's own mutants in that check are not judged, since their results legitimately mix the two texts (maintainer decision, 2026-11-13), while every other mutant there is judged against both cold runs, with the check's exit code, its mutants' keys, and its stream; the stronger follow-up compares each run's raw outcome with the cold outcome of the state that run read; and the next check, with nothing changed, must equal a cold run of the state after the edit, compared for equality of results only, not for what the daemon reused or computed (the runner's rule: a run whose input changed after the run read it is invalidated and not stored, settleIn); a check through the daemon of a state that nothing changed must compute no run that was not cut off, judged where no test reads the clock (F-A, F-A2), and a test's fs read of a file and the module that the context serves from it are two inputs, each under its own hash (F-A2); an edit during a mutant run is not generated, and a file is edited mid-run only by the run's own tests, not by another process at an arbitrary time; a file that a test reads through fs is edited only as one JSON file that file b's verdict reads by a sync, a promise, or a callback read, or by a sync read after it stats its own directory and tests that it exists (statDir: the directory is an input as a directory, not by its content, and is not itself edited), each read first checking that its fs function keeps its own name and length (the runner stores a run under the files in the package that its copy reads with readFileSync, readFile, existsSync, or statSync, or the fs/promises readFile or stat, each with its hash at the copy's first read; a read outside the package or under node_modules, from a worker thread or a child process that a test starts, or through any other fs API, which includes readdir, opendir, glob, globSync, createReadStream, realpath, lstat, access, open, a read through a file descriptor (read, readSync, readv, fstat, fstatSync, and readFileSync or readFile given a file descriptor), copyFile and copyFileSync, cp and cpSync, openAsBlob, statfs, readlink, the callback stat, exists, watch, watchFile, and the fs/promises access, open, and glob, is no input, and none is generated: the maintainer decided on 2026-11-13 that every fs read except watch and watchFile is an input, which a follow-up of #55 implements, and until then this oracle owns the gap); a run cut off by its clock writes no closing row, so it is stored under its file's known inputs only, while a run that spun ends and keeps the inputs it named (F-D), in a batch as alone; a spun copy that reads a file that its file's unmutated run never reads is generated (spinData: file b's verdict tests that read the data spin on the function they test while it is open), and the data's edit is judged by law 9 for copies that spin in a batch; a copy that spins alone (runAlone, after a batch with an error outside any test) is generated too (spinThrows: each spun copy schedules an error that fires after its test), and its data's edit is judged the same way; an error outside any test only from a copy that spins, so the alone path's other units (a slow copy's confirmation) stay unwitnessed; a test that rewrites a file it read with the same text makes the next check compute that run again (1 run in the self-edit histories), since the edit changes the file's modification time: the daemon is conservative there, nothing goes stale, and content keys (D10) remove it, with a selfWrite dimension in that pull request; the mid-run marker sits in the daemon's session directory, .oracle-gaps-<pid>, whose location predates #55; the runner's hash memo knows a file by its size and modification time, so an edit that keeps both is not seen, and no history makes one (D10, planned in phase 2, A5); law 9's edits leave out other environment variables, new files that change how an unchanged import resolves, Vite config and installed-package changes, and concurrent checks other than two that start the daemon; cut-off charging judged only under one budget; native addons only as a binding.gyp or a prebuilt .node file, not as optional platform packages; a scratch package lies in the CLI's directory (.scratch-*), in a directory beside it whose name extends the CLI directory's name (siblingDir, drawn), or in the OS temp directory, so the driver's inside-the-CLI label is judged against a prefix that is not a parent; a CLI path spelled with another drive-letter case or separator than the package's is win32-only and not generated; daemon races (two CLIs reading one error file, a CLI hearing closing from the failing daemon it started, a reset connection on macOS) fixed by inspection; a daemon that stops answering only at four holds, each released by a count, never by time: a fresh daemon's first check held before it runs until the daemon accepts the driver's next request (ORACLE_GAPS_TEST_HOLD_OVERLAP), which stands in for a session slower to open than the bound while the CLI carries the warm-up pause; and, after a warm check with the pause disarmed (ORACLE_GAPS_TEST_PAUSE_ARM), the daemon's own pauses (pauseAt): before a check runs (daemon-check), before a check that reuses every run warms its contexts (daemon-warm), and before a context warms in place of one that a cut stopped, after the test edit (daemon-replace), each released by the driver's file once the CLI has ended; the CLI's bound is the socket's idle timeout on a daemon that sends nothing (60 s; these histories shorten it to 3 s), a wall-clock bound that changes the run's path and never its outcome; its cold check must equal a cold run (law 9's cold fallback, R39), and it never holds, since only the daemon gives its session the pauses (G43: a hook changes no outcome); the daemon must still run after the fallback, must leave the run's --out as the CLI left it once released (every file's text, with a poison the driver writes into its results.json and error.log), and must serve the next check (its served mark); the daemon drops a check whose CLI has gone before it runs, at each phase's end, and after each context that warms in place of a cut one, which is the one stretch inside a phase with no running copy to beat, and a check ends only once every context's share of a phase has; not witnessed: a gone CLI found while two contexts are both warming in place of cut ones (the wait for every context's share is by inspection), and a copy that starts in the moment between the CLI's bound and the daemon's reading of the closed connection, which runs to its end and writes into the run's --out (the race is the bound's own, a wall clock's, and no history generates it); the held warm-up and the held re-warm rely on the warm daemon's check reaching its hold within the 3 s bound, as the shortWait history relies on its first copy starting within it, and the driver's wait for the hold fails loudly otherwise; the one beat left, a running copy's poll, is witnessed by a warm daemon's check under the 3 s bound while a copy waits 10 s (shortWait); a CLI whose daemon is closing and hung waits 60 s and fails with an internal error rather than checking cold, and --stop-daemon against a hung daemon has no bound (merge gate F3; owed: a constructed history that closes a held daemon, issue #135); a fallback whose cold check refuses is not generated (law 9's refusal-notes comparison would see the fallback note); the runner's copies of the test files exist only in memory, and its harness and Vitest configs sit in the package's .oracle-gaps-<pid>, which the next run removes once a killed run has left it (judged after two stopped runs, not after a SIGKILL); a default --out is judged here too: the default-directory histories (a stop, a daemon check, and the unsupervised daemon check) run without --out, and their directory is named <default out> in the trace; the namespace is checked after each run and, in a stopped run, while the run runs; a slow kill in a later owner, after earlier owners' confirmations spent the budget, becomes a timeout (owner order; not generated); the Vitest 5 path of the copies' pragma read and of the runner is verified from Vitest 5's source only, since the Vitest 5 CI job runs no gap oracle; a batch whose run reports an error outside any test reruns each copy alone (unitsBatch, runAlone) with its first budget, and a copy cut there is kept as a timeout with no confirmation, a defect older than this oracle's budget work that no history reaches (no history has an error outside any test beside a slow copy), recorded here with that trace for the maintainer; stale-session removal is scoped to this host's session directories (a host file), and is not judged across pid namespaces; a generated history stops only while the witness spins, or aborts, and on win32 not at all, since every other stop switches a test-only hook (the hold after the completed line, the warm probe, and on win32 the test stop file; randomness wins, 2026-11-16), so only the halves of every outcome class stop with one; the stop law covers SIGTERM and SIGINT sent to the CLI; a SIGKILL of a supervisor is witnessed on POSIX by the constructed history "a supervised child exits when its supervisor is killed" (its child exits within the watchdog tick), and a signal sent to the daemon is not witnessed here, and its witness is one test that spins synchronously and starts one child process; the mutant budget is witnessed as two slow owners whose confirmations pass the --mutant-limit floor, not through its multiple of the owners' unmutated time, and authored mutants have no confirmations to budget; the witness w_slowpair is a wall-clock window, since the CLI's budget has no controlled clock and a fixture cannot see the time the CLI measures for its file: with one-test owner files p and q of measured unmutated time t each (a file first in its context pays the instrumented transform too), a wait W of 10 s, a 20 s --hang-limit and a 15 s --mutant-limit, it tells a budget from none only while (a) its first attempt is cut, W > 1 s + 3t, (b) its two confirmations do not fit the budget, 2W > max(15 s, 10 x 2t), and (c) each would fit its own full limit, W < 20 s + 3t; (b) is the binding one, so it holds while the two files' time stays under about 2 s together (about 1 s each, some 20 times the authoring machine's idle and 5 to 10 times its loaded measurements), and under one budget a run's overhead must stay under 10 s + 3t; CI runners measure 1.5 to 2.3 times the idle machine; beyond that w_slowpair would read not-judged; heartbeats are checked for shape only (maintainer decision "Heartbeats are progress, not outcome", 2026-11-14): each names a mutant of the run, or the baseline, in a file that runs it, and a beat after its mutant's own gap line is a breach, while their set and count, which depend on timing, are not compared and no busy mutant's beat is owed; the shape law reads "was running" only against a mutant's own streamed gap line, so a beat that names a killed mutant (which streams no line) after it finished, or a mutant that has not started, is not a breach; the state "a heartbeat named a busy mutant" is required (maintainer decision "#90 job stays blocking", 2026-11-16) and is entered only through a deterministic hold (#84): the slow kill's test, where its output differs, holds until the run's stream log has one more heartbeat that names a mutant in its file, released by the CLI's own line and never by the clock, so a cold run that holds it has such a beat on any machine; the state is entered only by a cold run that has the slow kill and named its stream log to the hold (\`every outcome class\`, which pins its own --out, and drawn histories with the slow kill and an --out), and a beat anywhere else enters nothing: a check through the daemon (a daemon keeps the environment of the call that started it), a stop run, a run with the default output directory, and the first half of the witness sequence (no slow kill; its I/O wait spans the interval by timing) run unheld, and their beats are progress only; a held copy that no beat releases is cut by the CLI's budget and is judged \`timeout, owed killed\` (the bound of 2,400 polls on the hold is a backstop that the CLI's 15 s budget and 20 s limit always reach first); a config only in the package's parent directory is generated one level up, in a temporary directory with no package.json (so its .js or .ts name is CommonJS), as a plain config, one that throws, one with no default export, or one that defines test.projects; a config two or more levels up, or a parent config beside a package config, is not generated, and the order in one directory follows Vitest's configFiles list by inspection; a package with no config lives in a temporary directory, where no parent has a config; a counterexample shrinks through at most six histories, and within half the unit's timeout, so it can be larger than the smallest that fails; in CI's random units it does not shrink (GAP_E2E_SHRINKS=0, the maintainer's decision "Shrink briefly in CI", 2026-11-17), and its history is filed whole; module-level data only as four \`const\` declarations of the main source (an object literal, an array that holds a function, a boolean, and an object of two methods), read in place, with no data imported from another file, destructured, reassigned, or declared as an enum or a default export; the work law only through shortcut witnesses (an early return before a counting loop with a bound twin of ratio 2, and a push beside one that calls String with a bound twin of ratio 1), the early return in tests that reach the clock by each watched path and in tests that wait a turn, a generated test's bound of 1 derived from its plan; probe code is never work (maintainer decision, 2026-11-16), so the model and the capture count no probe-only site, and only a constructed history (a probe branch under a generated test's work bound) reaches a probe branch beside a bound: the fixed seeds' generated histories reach neither that state nor \`killed by a work bound in a generated function\`, which stays measured; work counts are observed only through a bound's ratio and a rise, never as numbers (v21.2 O1), so a counter that skips every site on a probe's line, which drops only the condition sites of an elseIf that run once on both sides, survives (mutant M6, equivalent under these observations), while one that skips every site of a function that holds probe code is killed (M7), and one warm-cache witness whose selection reproduces observations but not work; work is the capture's count of site evaluations per test, so code with no site (a plain assignment, a for...of pass, a builtin's own work) counts nothing and a test's histories are summed, and a test whose work varies between the unmutated runs while its observations agree is not generated. The skip law (law 4: a mutant is judged without a run only where no owner's unmutated run reached its site with a value that the mutant changes) is judged through the kills, crashes, and setup errors of mutants whose value changed, and through the survivors of those whose value did not: for \`?.\` on an \`undefined\` and a \`null\` object (the drawn \`absentObjects\`), on an absent object two or three links deep, and past a link whose object is absent, where JavaScript short-circuits the rest of the chain so a plain read there changes nothing (the drawn \`optionalChains\`), and for a returned value made \`undefined\`, in the constructed history \`a value change at a ?. read and at a return\`; for a \`?.\` whose object is absent only while the module loads (a booted first function), in \`a ?. read of an object absent only at load\`, whose mutant throws as the module loads and is a setup error; and for a comparison swap, a dropped \`!\`, a skipped call, a boolean flip, a forced \`if\`, a loop that never runs, a dropped field, a value-position call, and an arithmetic swap, by the witness module's kills under \`every outcome class\`. A logical operator's swap (\`&&\`, \`||\`, \`??\`) has no killable site in the grammar (its only sites are probe guards and the old probe form), so that its switch infects the site on every reach is fixed by inspection. The switch's extra infection (it infects on every reach, including a \`return-undefined\` of a value that is already \`undefined\`) costs a run and changes no outcome only because its active form computes exactly the mutated expression; the \`?.\` helper's active form throws wherever it infects, so it infects exactly where the link's own object is absent and no earlier link of the chain short-circuited, and the outer links' helpers are told of an earlier link's short-circuit. An optional element read (\`a?.[k]\`) is not generated: it goes through the same capture helper as \`a?.b\`, so under its mutant an absent object throws before the key expression runs, where the plain read \`a[k]\` evaluates the key first; a key with an observed effect or a throw of its own is judged by that order, which differs from the real mutant's, and no history reaches it. An optional call (\`f?.()\`) is no site; where it feeds a later \`?.\` link, it passes its short-circuit on to that link, so the link's mutant is skipped where the call's method is absent, and runs where the call ran; this is judged for a method that returns an object or nothing, absent itself or behind an absent object (the drawn \`call\` and \`returns\` of \`optionalChains\`), and for a plain read of \`v\` after the call. The generated calls take no arguments; the spread that marks a call as run comes before any argument, so a call's arguments run only where it does, as before. The pass-through keeps, per call site, a stack of the open evaluations' records, so a record pairs with its evaluation only where evaluations of the same expression nest and each one ends. Four cases break the pairing, and no history generates any of them: an evaluation of the same expression nested in the receiver, or in the method lookup, that throws and is caught there after its call ran leaves a run record open, so an outer evaluation whose method is absent reads it as run (a false infection, and a false throw under the next link's mutant, P3); one nested in the call's arguments or in the method's body that throws before its call runs leaves a not-run record open, so an outer evaluation whose call ran reads it as skipped (a false skip: the next link's mutant is judged without a run, the class of issue #109, P5); and two async evaluations of the same expression interleaved at an \`await\` close each other's records (a false skip or a false throw). Each is filed for an owner as issue #162. Open Limits, owned by the in-process runner oracle (L1, state \"torn tail at a cut-off read\"; RED: captureLines without the guard): (a) the batch's cut-off read (runBatch's rowsOf after the cut-off) drops a partial last row, and no witness reaches that drop yet, because a copy held half written across the cut-off did not observe its release in the harness; (b) a short fragment on the strict path, which the no-newline mutant does not reach. The strict read after a finished run (a fragment is an internal error) is witnessed by the no-newline mutant. Windows idle gap (recorded, not witnessed): the state \`a hang cut off for idleness\` is required on every platform, and win32 reaches it (run 43683794816, job 132719872988), so it is not platform-scoped. The sampler (capture-setup.mjs) counts a copy idle only after 500 ms with no late tick, no non-quiet handle, utilization at most 5%, and no timer due, so \`every outcome class\` reaches the state only when the sampler sees that window. On win32 the check missed it once (run 43683794816, job 132719872940); the cause is not confirmed (a late tick on a shared runner, or a stdio handle outside \`quiet\` for this file's console output, are the candidates). Its witness, a test-only hold at the hang until the window is seen, is owed, and that is a timing dependency the determinism-under-load rule forbids; the maintainer decides whether it lands before the Windows job becomes blocking. A run killed before it cleans up may leave its own directory: the CLI killed with SIGKILL (\`kill\`, constructed only), the unsupervised abort, and every abort on win32. The constructed history \`a run after a killed CLI\` kills the CLI and its check's group while the witness spins, and the run after it must remove the directory the killed CLI wrote, through the \`host\` file that CLI wrote. Every other stop run that opens a session also finds a killed run's directory that the driver wrote, under a pid that no process can have (above Linux's pid_max and macOS's 99999, and not a multiple of 4 as every win32 pid is). The abort's killed directory is never followed by a run. Whether a run is killed is read from the stop and the platform, not observed, so a win32 supervisor (#79) must narrow it to the unsupervised abort. A run stopped before its first statement can remove nothing, so a killed run followed by such a stop would keep the killed run's directory whatever the CLI does; no history has that order (a stop before the CLI starts is the last run of its history, and the killed runs are not followed by one). On POSIX a supervised run's directory is removed by its supervisor once the child ends, whatever ended it; an unsupervised run removes its own when its process exits, and that path is judged on win32 alone (its hookStops histories), since POSIX's one unsupervised history is stopped at its note, before a session opens. No history makes a removal fail or reuses a pid, so the catch and the live-pid guard of removeSession are not judged; their witnesses are owed (#168). Block per law (2026-11-18) and "A broken owner file judges nothing" (2026-11-19): a failing law is drawn as one test of file a or b, at the start or the end of its file, calling the first generated function not at all, once (and maybe repeating it until the unmutated output), or past the call floor, or as a describe's law whose beforeAll or afterAll throws. A failing law still runs in its file's copies ("An excluded test still runs", 2026-11-23), and a failing law that spins under a mutant is drawn only through its own call repeated until the unmutated output (failingLawSpins) or a call that spins; a failing law that changes state a later test reads is not generated, so a kill by a passing law that reads such state is not judged (review of #176, round 1 F3: a failing fast-check property's shrink state, or an abandoned async body after a per-test timeout, feeding a later passing law's kill, whose replay of that law alone does not reproduce). Its witness needs a drawn field where a failing law writes a module-level value that a later passing law reads; owner: issue #210. A file-level beforeEach or afterEach that throws fails every test, and its report names one failing law per test, not the hook; it is not generated. A describe's failing hook fails only that describe's laws; a hook that fails only under a mutant is not read. Load reach follows the maintainer's decision "Load reach goes to every owner file" (2026-11-23, #186): the model's census counts every test of an owner file that loads the module (#204), the failing owner's passing pair included under per-law blocking, so code run at load in a file with a failing law is judged by that file's passing tests. A file whose tests fail and that also errs outside its tests is left out whole, and is not generated. Platform scopes (R56): 'a run stopped by SIGTERM while a worker spun' is judged on POSIX only, because Node cannot be sent SIGTERM on win32 (C-26, ratified by M-29; the win32 stop is the SIGINT of the test stop file). 'a supervised check with no ps on its PATH' is judged on POSIX only, because ps is a POSIX tool and the win32 watchdog reads liveness with signal 0; the other supervision states, including the supervisor-death witness, are judged on every platform. 'a check after the daemon's evidence store was corrupted' is required on POSIX only, because win32 may keep the store's shared memory mapped and refuse another process's write to it; the step still runs on win32, overwrites what the OS allows, enters the state (counted, not required) when it overwrote every file, and its check is judged as any other.`,
   },
   histories: {
     // A failing history shrinks through at most six smaller ones. Each runs
@@ -9035,11 +10022,13 @@ oracleProperty({
       ...required,
       ...posixStops,
       ...everyStops,
+      ...(hasSqlite ? coldReuseStates : []),
       `a property test's later run spins into bounded work`,
       `a soft verdict before a property test's later spin kills`,
       `a property test's count cut lands in its first part after a run with no positive n`,
     ],
     measured: [
+      ...(hasSqlite ? [] : coldReuseStates),
       // Reached by a fixed replay of seed -880625410 only where its take-back holds (#185).
       `a flaky test's later part spins past the call budget`,
       ...staticStates,
@@ -9232,6 +10221,9 @@ oracleProperty({
             configRequire: false,
             contexts: 4,
             steps: null,
+            scratchPlugin: false,
+            frozenPlugin: false,
+            ownOutput: `none`,
             dataOwners: ['b', 'a'],
             exportOwners: ['b', 'b', 'b', 'b', 'a', 'none'],
             importer: 'a',
@@ -9274,6 +10266,15 @@ oracleProperty({
           heavy: 0,
           // The pair witness's field (`pair`, drawn last), at its neutral value.
           pair: false,
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          scratchPlugin: false,
+          frozenPlugin: false,
+          ownOutput: `none`,
           failingLaw: `none`,
           failingLawAt: `end`,
           failingLawCalls: `none`,
@@ -9510,6 +10511,15 @@ oracleProperty({
           failingLawSpins: false,
           diffBase: `none`,
           authoredSpan: false,
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          scratchPlugin: false,
+          frozenPlugin: false,
+          ownOutput: `none`,
         },
       },
       {
@@ -9690,6 +10700,15 @@ oracleProperty({
           failingLawSpins: false,
           diffBase: `none`,
           authoredSpan: false,
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          scratchPlugin: false,
+          frozenPlugin: false,
+          ownOutput: `none`,
         },
       },
       {
@@ -9902,6 +10921,237 @@ oracleProperty({
           failingLawSpins: false,
           diffBase: `none`,
           authoredSpan: false,
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          scratchPlugin: false,
+          frozenPlugin: false,
+          ownOutput: `none`,
+        },
+      },
+      {
+        // #165 (seed -12515519, "a reset check after its warm daemon was replaced"), replayed by its history (register M, "Replay by history"). The fields that the grammar gained after it was filed hold their neutral values; `stopRuns` and `faults` are the drawn constants, `laterSteps` a literal. The reset step left a daemon, started by the CLI in place of the one it ended, whose environment named the step's marks; the step removed them, so the next check's served mark failed in that daemon, which exited and removed the mid-run marker with its session directory. The edit landed, but the driver read it as not landed, and judged file b's own mutants.
+        name: `a filed mid-run edit after a reset check whose warm daemon was replaced`,
+        history: {
+          ...{
+            functions: [
+              [
+                { kind: 'until', quote: "'" },
+                { kind: 'record' },
+                { kind: 'readData', shape: 'methods' },
+                { kind: 'oldProbe' },
+                { kind: 'helperCall', helper: 'reportTwice' },
+              ],
+              [
+                { kind: 'valueCall', target: 1 },
+                { kind: 'valueCall', target: 0 },
+                { kind: 'if', op: '>=', k: 2, not: true, quote: "'" },
+                { kind: 'elseIf', op: '<', k: 8, quote: "'" },
+                { kind: 'fieldCall', target: 0 },
+              ],
+              [
+                { kind: 'flag', value: true },
+                { kind: 'helperCall', helper: 'report' },
+                { kind: 'fieldCall', target: 3 },
+              ],
+            ],
+            containers: [],
+            overloads: [true],
+            owners: ['a', 'both', 'b'],
+            library: [],
+            libraryOwners: ['b'],
+            runes: [[{ kind: 'runeStateRaw' }]],
+            derived: null,
+            sourceSpelling: 'dot',
+            dotGen: false,
+            ownsSpelling: 'plain',
+            wholeFile: 'a',
+            template: false,
+            tests: [
+              {
+                file: 'b',
+                route: 'random seed',
+                registered: true,
+                name: 'route',
+                fn: 5,
+                input: 9,
+                judges: false,
+                law: 'L',
+                channel: 'expect',
+                flaky: false,
+                judgeBy: 'soft',
+                hangs: false,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: true,
+                cleanupThrows: false,
+                asProp: false,
+                then: { route: 'fixed history', input: 1 },
+                work: null,
+                timed: false,
+              },
+              {
+                file: 'c',
+                route: 'probe calibration',
+                registered: true,
+                name: 'route',
+                fn: 6,
+                input: 1,
+                judges: false,
+                law: 'reach agreement',
+                channel: 'observe',
+                flaky: false,
+                judgeBy: 'verdict',
+                hangs: false,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: false,
+                cleanupThrows: true,
+                asProp: true,
+                then: { route: 'random seed', input: 6 },
+                work: null,
+                timed: false,
+              },
+              {
+                file: 'c',
+                route: 'random seed',
+                registered: true,
+                name: 'route',
+                fn: 0,
+                input: 0,
+                judges: false,
+                law: 'L',
+                channel: 'observe',
+                flaky: false,
+                judgeBy: 'verdict',
+                hangs: false,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: false,
+                cleanupThrows: false,
+                asProp: false,
+                then: { route: 'probe calibration', input: 3 },
+                work: null,
+                timed: false,
+              },
+              {
+                file: 'c',
+                route: 'determinism',
+                registered: true,
+                name: 'plain',
+                fn: 4,
+                input: 0,
+                judges: false,
+                law: 'L',
+                channel: 'expect',
+                flaky: true,
+                judgeBy: 'soft',
+                hangs: false,
+                slow: false,
+                shrinks: false,
+                draws: false,
+                ioWait: false,
+                stops: false,
+                rawImport: false,
+                cleanupThrows: false,
+                asProp: false,
+                then: { route: 'determinism', input: 8 },
+                work: null,
+                timed: false,
+              },
+            ],
+            witness: false,
+            authored: { stmt: 4, kind: 'ambiguous' },
+            declaration: 'oracleProperty',
+            ownerless: false,
+            fault: 'none',
+            stability: 'none',
+            ordinary: false,
+            lazyGate: false,
+            secondAuthored: true,
+            consoleOutput: true,
+            config: 'async',
+            configEnv: false,
+            setupGlobal: true,
+            native: 'gyp',
+            depSubpath: true,
+            unbuiltDep: true,
+            boot: true,
+            budget: 'two',
+            onlyRun: false,
+            pragma: false,
+            cliPath: 'spaced',
+            concurrentStart: false,
+            configFile: 'vitest.config.ts',
+            configPlace: 'parent',
+            packageType: 'module',
+            configAwait: false,
+            configRequire: true,
+            contexts: 11,
+            steps: ['resetBeforeRead'],
+            dataOwners: ['a', 'b'],
+            exportOwners: [],
+            importer: 'a',
+            midrunBy: 'b',
+            midrunTarget: 'helper',
+            prePlugin: false,
+            fsRead: 'none',
+            tornRows: false,
+            pauseEngages: true,
+            warmReplaced: true,
+            testRoot: 'parent',
+            loadPlugin: false,
+            rejectBatch: 0,
+            outMode: 'explicit',
+            logBlocked: false,
+            overlap: false,
+            stopWitness: false,
+            spawnStop: false,
+            spawnSignal: 'SIGINT',
+            spawnDelay: 139,
+            spawnOnStart: false,
+            claimScenario: false,
+            logLost: false,
+            supervisorDeath: false,
+            unsupervised: false,
+            psMissing: false,
+            holdOverlap: false,
+            replyHeld: false,
+            spinData: true,
+            siblingDir: false,
+            hookStops: false,
+            spinThrows: false,
+            slowStart: false,
+            shortWait: false,
+            pair: false,
+            absentObjects: [],
+            optionalChains: [],
+            failingLaw: 'none',
+            failingLawAt: 'end',
+            failingLawCalls: 'none',
+            failingLawHook: 'none',
+            failingLawSpins: false,
+            diffBase: 'none',
+            authoredSpan: false,
+            hangMs: null,
+            heavy: 0,
+            failingLawHangs: false,
+          },
+          stopRuns: NO_STOPS,
+          faults: NO_FAULTS,
+          laterSteps: [`midrun`],
         },
       },
     ],
@@ -9923,6 +11173,12 @@ oracleProperty({
           spinData: false,
           wholeFile: `none`,
           fault: `none`,
+          // No gate input: its states are the daemon-input histories', and the
+          // witness module's own runs are the costliest of the campaign (the
+          // Windows job of this one history; review of #133, F6).
+          inputRead: `none`,
+          keepStamp: false,
+          inputSteps: NO_INPUT_STEPS,
           authored: { stmt: 0, kind: `apply` },
           stability: `insertGuard`,
           steps: null,
@@ -10765,6 +12021,7 @@ oracleProperty({
           steps: [`midrun`],
           midrunBy: `b`,
           midrunTarget: `helper`,
+          midrunGate: false,
           fsRead: `none`,
           lazyGate: false,
         }),
@@ -10820,6 +12077,7 @@ oracleProperty({
           steps: [`midrun`],
           midrunBy: `b`,
           midrunTarget: `data`,
+          midrunGate: false,
           fsRead: `sync`,
           lazyGate: false,
         }),
@@ -15452,6 +16710,767 @@ oracleProperty({
           // Pinned: a drawn `heavy` adds calls to every run and moves the budget.
           heavy: 0,
         }),
+      },
+      // Appended at the end of the list (C-6). File b's own test edits its
+      // helper during a check through the daemon twice: the second edit starts
+      // from the text the first made (strict false), so the editing test's
+      // guard must require that text, not the first state's, or it throws
+      // before it writes and the edit never lands (#165). Only the second
+      // edit enters the state. The reset, warm and stop fields stay off, so
+      // only the guard decides whether the edit lands.
+      {
+        name: `a test edits the helper it read twice, during checks through the daemon`,
+        enters: [
+          `a run edited the text an earlier edit had made, during a check through the daemon`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          // An authored mutant of f0, which only file a owns, so the check
+          // the edit reached judges it (the calibration below).
+          authored: { stmt: 0, kind: `apply` },
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          steps: [`midrun`, `midrun`],
+          laterSteps: NO_LATER_STEPS,
+          faults: NO_FAULTS,
+          stopRuns: NO_STOPS,
+          midrunBy: `b`,
+          midrunTarget: `helper`,
+          fsRead: `none`,
+          lazyGate: false,
+          // Pinned: each of these changes what a check runs or cuts.
+          heavy: 0,
+          hangMs: null,
+          pair: false,
+          diffBase: `none`,
+          spinData: false,
+          spinThrows: false,
+          slowStart: false,
+          failingLaw: `none`,
+          tornRows: false,
+          spawnStop: false,
+          warmReplaced: false,
+          // Pinned: a drawn span moves the authored mutant's target.
+          authoredSpan: false,
+          prePlugin: false,
+          loadPlugin: false,
+        }),
+      },
+      // Every read is a daemon input (maintainer decision, 2026-11-16, "All
+      // of them"). File b's verdict also waits on one gate input, and the
+      // one edit flips only that input from `open` to `shut`: the cold run
+      // then reports b's mutant as a survivor, and the daemon must not
+      // reuse a kill that read the open gate (law 9). A second check with
+      // nothing changed then computes nothing (the `unchanged reuse` law), so
+      // a daemon that never reuses, which equals a cold run trivially, fails
+      // too. One history per kind of input, appended last, so the histories
+      // before them keep their seeds' samples.
+      ...[
+        // A file in the package that the test reads, written back with its
+        // size and modification time, as `cp -p` leaves it: the daemon must
+        // see the new text all the same (D10).
+        [
+          `an edit to a file in the package that keeps its size and modification time`,
+          `inside`,
+          true,
+        ],
+        [
+          `an edit to a file outside the package that a test reads`,
+          `outside`,
+          false,
+        ],
+        [
+          `an edit to a file under node_modules that a test reads`,
+          `module`,
+          false,
+        ],
+        [`an edit to an environment variable that a test reads`, `env`, false],
+        [
+          `an edit to a file the config's plugin reads when the config resolves`,
+          `pluginConfig`,
+          false,
+        ],
+        // Written back with its size and modification time, too.
+        [
+          `an edit to a file the config's plugin reads when it transforms a test`,
+          `pluginTransform`,
+          true,
+        ],
+        // A directory's listing, by readdirSync and by opendirSync: the edit
+        // renames the one file in it.
+        [`an edit to a directory listing that a test reads`, `listing`, false],
+        [
+          `an edit to a directory a test reads through opendir`,
+          `opendir`,
+          false,
+        ],
+        // The package's gate file read through a stream, written back with
+        // its size and modification time.
+        [`an edit to a file a test reads through a stream`, `stream`, true],
+        // An input of Vite's own esbuild plugin (review of #133, F1).
+        [
+          `an edit to the tsconfig that Vite's own plugin reads`,
+          `tsconfig`,
+          false,
+        ],
+        // A listing that the config makes when it loads (review of #133, F2).
+        [
+          `an edit to a directory the config lists when it loads`,
+          `configListing`,
+          false,
+        ],
+        // A hand edit of a file that the config's plugin writes (review of
+        // #133, F3): the cold run's plugin writes it again, so the cold
+        // result does not change.
+        [
+          `a hand edit of a file the config's plugin writes`,
+          `pluginWrite`,
+          false,
+        ],
+      ].map(gateKindHistory),
+      {
+        // A file that the test's own child process tree wrote earlier in the
+        // check is no input of the test (maintainer decisions "Own writes
+        // aren't inputs", 2026-11-17, and "Optimize #133 before merging",
+        // 2026-11-19): file b reads, as it loads, a file that a node
+        // grandchild of its test wrote in a new temporary directory, so the
+        // unchanged recheck through the daemon must reuse b's runs although
+        // the file's path differs in every run (`unchanged reuse`).
+        name: `a test that reads a file its child process wrote, rechecked through the daemon`,
+        enters: [
+          `an unchanged check through the daemon computed nothing`,
+          `an unchanged check through the daemon computed nothing while a test read what its child process wrote`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [{ ...judging(`b`, `fixed seed`, 1), fn: 0 }],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          cliPath: `plain`,
+          concurrentStart: false,
+          lazyGate: false,
+          fsRead: `none`,
+          prePlugin: false,
+          inputRead: `none`,
+          keepStamp: false,
+          laterSteps: NO_LATER_STEPS,
+          inputSteps: NO_INPUT_STEPS,
+          steps: [`recheck`],
+          childWrite: true,
+          // In an environment that transforms file b for the client, as a
+          // jsdom environment does (`childEnvironment`).
+          childEnvironment: `client`,
+          midrunGate: false,
+        }),
+      },
+      ...[
+        [
+          `an edit to a file the test stats for its size, by statSync`,
+          `stat`,
+          false,
+        ],
+        [
+          `an edit to a file the test stats for its size, by fs/promises stat`,
+          `statAsync`,
+          false,
+        ],
+        [
+          `an edit to a file the test stats for its size, by the callback stat`,
+          `statCallback`,
+          false,
+        ],
+        [`an edit to a file a test appends to, then reads`, `append`, false],
+        [
+          `an edit to a file a test appends to with flag a, then reads`,
+          `flagAppend`,
+          false,
+        ],
+        [`an edit to a file a test requires as JSON`, `required`, false],
+        [
+          `an edit to a file that a test child process reads`,
+          `childRead`,
+          false,
+        ],
+      ].map(gateKindHistory),
+      {
+        // File a's test writes to the process's streams (`consoleOutput`), so
+        // its copy appends to the run's own test-output.log, which the run
+        // creates. That append is no input (capture-setup.mjs, isRunnerOwnAppend),
+        // so the unchanged recheck through the daemon reuses both files' runs.
+        // With the exemption removed, the log grows while the run settles,
+        // the runs are never stored, and the recheck computes them again.
+        name: `a test that writes to the console, rechecked through the daemon`,
+        enters: [
+          `an unchanged check through the daemon computed nothing`,
+          `an unchanged check through the daemon computed nothing while a test wrote to the console`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 0 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          cliPath: `plain`,
+          concurrentStart: false,
+          lazyGate: false,
+          fsRead: `none`,
+          prePlugin: false,
+          inputRead: `none`,
+          keepStamp: false,
+          laterSteps: NO_LATER_STEPS,
+          inputSteps: NO_INPUT_STEPS,
+          steps: [`recheck`],
+          childWrite: false,
+          childEnvironment: `node`,
+          midrunGate: false,
+          consoleOutput: true,
+        }),
+      },
+      // File b reads the gate in a worker thread (worker_threads, #143): the
+      // harness gives each worker its preload (capture-setup.mjs), so the
+      // worker's read is an input and the edit changes the cold result.
+      gateKindHistory([
+        `an edit to a file a test reads inside a worker thread`,
+        `threadRead`,
+        false,
+      ]),
+      // File b requires a package: its main picks the file it loads, and the
+      // edit changes only that package.json. Node reads the main itself, so
+      // only the resolver wrapper (capture-setup.mjs) records the edit.
+      gateKindHistory([
+        `an edit to the package.json main that a test requires`,
+        `requireMain`,
+        false,
+      ]),
+      // The same package's type: a CommonJS file loads as a module after the
+      // edit, and the test's require then fails to see its export.
+      gateKindHistory([
+        `an edit to the package.json type that a test requires`,
+        `requireType`,
+        false,
+      ]),
+      {
+        // File b's test edits the gate that its own verdict reads, during a
+        // check through the daemon (`midrunGate`, I12 for the gate kinds). A run
+        // that read the old text and settled after the edit is not stored, so
+        // the check that follows equals a cold run of the state after the edit.
+        name: `an edit to a gate that a test reads, during a check through the daemon`,
+        enters: [
+          `an edit landed during a check through the daemon`,
+          `edit midrun changed the cold result`,
+          `a run edited the gate it had read, during a check through the daemon`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [[{ kind: `push`, quote: `'` }]],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 0 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          cliPath: `plain`,
+          concurrentStart: false,
+          lazyGate: false,
+          fsRead: `none`,
+          prePlugin: false,
+          inputRead: `stat`,
+          keepStamp: false,
+          laterSteps: NO_LATER_STEPS,
+          inputSteps: NO_INPUT_STEPS,
+          steps: [`midrun`],
+          midrunBy: `b`,
+          midrunGate: true,
+          contexts: 1,
+          budget: `two`,
+          // The driver finds the daemon's session directory beside the package, so
+          // the package is not a sibling of the check's directory here.
+          siblingDir: false,
+          childWrite: false,
+          childEnvironment: `node`,
+        }),
+      },
+      // Appended after the last recorded constructed history (the order
+      // canary): the four gate kinds of the CodeRabbit repairs (CR-12, CR-19,
+      // CR-21, CR-25).
+      // A worker that a worker starts reads the file: the nested worker has
+      // the preload too (CR-25).
+      gateKindHistory([
+        `an edit to a file a test reads inside a worker started by a worker`,
+        `threadNested`,
+        false,
+      ]),
+      // A failed exclusive create of the file, and then its read: the failed
+      // write makes nothing the tree's own (CR-12).
+      gateKindHistory([
+        `an edit to a file a test tries to create exclusively, then reads`,
+        `wxExisting`,
+        false,
+      ]),
+      // A write with flag r+ and no bytes, then the read: the write keeps the
+      // file's text, so the text is an input (CR-21).
+      gateKindHistory([
+        `an edit to a file a test opens for update, then reads`,
+        `rplus`,
+        false,
+      ]),
+      // A child process whose write log cannot be opened: it keeps its
+      // result, and the verdict follows the file it read (CR-19).
+      gateKindHistory([
+        `an edit to a file that a child process reads when its own log fails`,
+        `childLost`,
+        false,
+        false,
+      ]),
+      // A path through a symbolic link and `..` (CR-22).
+      gateKindHistory([
+        `an edit to a file a test reads through a link and dot-dot`,
+        `linkDotDot`,
+        false,
+      ]),
+      // A worker whose 'use strict' directive must stay first (CR-24).
+      gateKindHistory([
+        `an edit to a file a test reads in a worker with strict mode`,
+        `threadStrict`,
+        false,
+      ]),
+      {
+        // A config plugin that writes a scratch file beside the config, tests
+        // whether it exists, and removes it at each resolve: the stat of the
+        // session's own write is no input, so the unchanged check reuses every
+        // run and does not restart the daemon (check.mjs, ownWrite; CR-3).
+        name: `an unchanged check through the daemon while a config's plugin writes, stats and removes a scratch file`,
+        enters: [`an unchanged check through the daemon computed nothing`],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          laterSteps: NO_LATER_STEPS,
+          steps: [`recheck`],
+          scratchPlugin: true,
+          configPlace: `discovered`,
+          configFile: `vite.config.mjs`,
+          config: `object`,
+        }),
+      },
+      {
+        // A config whose plugin object is frozen: its hooks cannot take the runner's
+        // wrapper, so the check names the plugin and stores no unit of it, and
+        // computes each unit as a cold run does (CR-2).
+        name: `a check through the daemon of a config whose plugin object is frozen`,
+        enters: [
+          `a check through the daemon with a frozen plugin object named it and stored no unit`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          laterSteps: NO_LATER_STEPS,
+          steps: [`recheck`],
+          frozenPlugin: true,
+          ownOutput: `none`,
+          configPlace: `discovered`,
+          configFile: `vite.config.mjs`,
+          config: `object`,
+        }),
+      },
+      ...[
+        // The three shapes of a test's own output (ownOutput, the model): the
+        // test reads a file its child process makes, a copy its child reads, or
+        // a directory it writes into. Each unchanged recheck must reuse every run
+        // (law 9, own outputs are not inputs; check.mjs settleIn).
+        [
+          `created`,
+          `a file its child process makes after the test checks for it`,
+        ],
+        [`copied`, `a copy its child process reads, in a directory it removes`],
+        [`listed`, `a directory it lists before it writes a file into it`],
+        [
+          `childStat`,
+          `a directory its child process makes, checks for, and removes`,
+        ],
+      ].map(([ownOutput, shape]) => ({
+        name: `an unchanged check through the daemon while a test made the files it reads: ${shape}`,
+        enters: [
+          `an unchanged check through the daemon computed nothing while a test made the files it reads`,
+        ],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `push`, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: null,
+          secondAuthored: false,
+          fault: `none`,
+          stability: `none`,
+          ordinary: false,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          cliPath: `plain`,
+          concurrentStart: false,
+          contexts: 1,
+          laterSteps: NO_LATER_STEPS,
+          steps: [`recheck`],
+          childWrite: false,
+          ownOutput,
+          configPlace: `discovered`,
+          configFile: `vite.config.mjs`,
+          config: `object`,
+        }),
+      })),
+      {
+        // Repeated cold runs through an edit sequence (D1, 2026-12-04): each
+        // state is checked by the default cold CLI, with the store a cold run
+        // uses, against the --no-store reference. The steps walk a test, a
+        // source, the owns list, a helper, the OS cleaning the store's state,
+        // and a corrupt store that no daemon holds (so a cold run starts it
+        // again, D3). No daemon is started.
+        name: `repeated cold runs through an edit sequence`,
+        enters: hasSqlite ? [coldReuseStates[0]] : [],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 5), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: { stmt: 0, kind: `apply` },
+          fault: `none`,
+          stability: `none`,
+          // Pinned: a cold history starts no daemon, so the daemon's fields
+          // are at their neutral values.
+          concurrentStart: false,
+          holdOverlap: false,
+          shortWait: false,
+          cliPath: `plain`,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          ordinary: false,
+          outMode: `explicit`,
+          diffBase: `none`,
+          hangMs: null,
+          heavy: 0,
+          warmReplaced: false,
+          laterSteps: NO_LATER_STEPS,
+          faults: NO_FAULTS,
+          stopRuns: NO_STOPS,
+          coldRepeat: true,
+          coldOnly: true,
+          steps: [
+            `test`,
+            `source`,
+            `owns`,
+            `helper`,
+            `cleanState`,
+            `corruptStore`,
+          ],
+        }),
+      },
+      {
+        // Daemon checks and store-backed cold runs on one store (D1, D3): after
+        // each daemon check, the default cold CLI runs on the store that the
+        // daemon holds, and its report must be the --no-store reference's. The
+        // steps reuse the state (`recheck`, so a cold run reuses what the daemon
+        // stored), remove the state directory while the daemon holds its store
+        // (`cleanState`), and overwrite the store (`corruptStore`) while the
+        // daemon holds it open, so a cold run must not reset a store a daemon
+        // holds. The check's daemon is the one the oracle starts (not coldOnly).
+        name: `daemon and store-backed cold checks interleave on one store`,
+        enters: hasSqlite ? [coldReuseStates[1]] : [],
+        build: (generated) => ({
+          ...generated,
+          // The config and plugin fields that a generated base may draw, at the
+          // values of the constructed histories that reuse evidence (a drawn
+          // plugin or lazy gate leaves units unstored, so no run reuses them).
+          configFile: `vite.config.mjs`,
+          configPlace: `discovered`,
+          config: `object`,
+          configEnv: false,
+          setupGlobal: false,
+          loadPlugin: false,
+          prePlugin: false,
+          lazyGate: false,
+          fsRead: `none`,
+          testRoot: `none`,
+          packageType: `module`,
+          runes: [],
+          derived: null,
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          importer: `none`,
+          functions: [
+            [{ kind: `if`, op: `>`, k: 4, not: false, quote: `'` }],
+            [{ kind: `push`, quote: `'` }],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          library: [],
+          libraryOwners: [],
+          wholeFile: `none`,
+          template: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 5), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1), fn: 1 },
+          ],
+          witness: false,
+          authored: { stmt: 0, kind: `apply` },
+          fault: `none`,
+          stability: `none`,
+          concurrentStart: false,
+          holdOverlap: false,
+          shortWait: false,
+          cliPath: `plain`,
+          native: `none`,
+          boot: false,
+          budget: `two`,
+          ordinary: false,
+          outMode: `explicit`,
+          diffBase: `none`,
+          hangMs: null,
+          heavy: 0,
+          warmReplaced: false,
+          laterSteps: NO_LATER_STEPS,
+          faults: NO_FAULTS,
+          stopRuns: NO_STOPS,
+          coldRepeat: true,
+          coldOnly: false,
+          steps: [
+            `test`,
+            `recheck`,
+            `helper`,
+            `cleanState`,
+            `corruptStore`,
+            `revert`,
+          ],
+        }),
+      },
+      {
+        // A check through a warm daemon whose analysis holds its thread at a
+        // test-only pause point (`slowAnalysis`, heldAnalysis) until its CLI
+        // has waited twice its bound (3 s, `shortWait`), as a large package's
+        // type checking does (issue #173). The daemon's beats while the
+        // analysis moves on keep the CLI waiting: it must not fall back. The
+        // hold moves on itself; that production's own steps move on (each
+        // test file, source, parsed file and walked function) is the unit
+        // tests' (tests/oracle-gaps-analysis-thread.test.ts).
+        name: `a check through the daemon whose analysis outlasts the bound`,
+        enters: [
+          `a check through the daemon whose analysis outlasted its CLI's bound was served`,
+        ],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            steps: [`test`],
+            laterSteps: NO_LATER_STEPS,
+            outMode: `explicit`,
+            shortWait: true,
+            slowAnalysis: `moving`,
+          }),
+      },
+      {
+        // A check through a warm daemon whose analysis holds its thread at a
+        // test-only pause point that reports no progress
+        // (`daemon-analysis-stuck`), as an analysis stuck in one step would
+        // (#173, review of #383). The daemon sends nothing, so its CLI's
+        // bound (3 s) ends the wait and it checks cold, and the daemon writes
+        // nothing more into the run's --out (heldPhase, afterFallback). A
+        // daemon that beat on a timer would keep its CLI waiting until the
+        // driver's backstop.
+        name: `a check through the daemon whose analysis is stuck past the bound`,
+        enters: [`a check whose daemon's analysis was stuck ran cold`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            steps: [`test`],
+            laterSteps: NO_LATER_STEPS,
+            outMode: `explicit`,
+            slowAnalysis: `stuck`,
+          }),
       },
       // Appended at the end of the list (seed 1707861369). An unregistered
       // property test fails at its first run (n = 8) and records its verdict

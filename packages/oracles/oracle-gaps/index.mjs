@@ -659,7 +659,7 @@ function asksForCheck(argv) {
 /** The summary of a check run in this process. */
 async function checkCold(options) {
   const { openSession } = await import(`./check.mjs`)
-  const { memoryStore } = await import(`./evidence.mjs`)
+  const { coldStore, memoryStore, stateDirOf } = await import(`./evidence.mjs`)
   const session = await openSession(options.pkg)
   // A test-only abort (ORACLE_GAPS_TEST_ABORT_AT=check, inert unless set), after
   // the session has begun, where a V8 out-of-memory abort would strike. The
@@ -672,11 +672,24 @@ async function checkCold(options) {
     if (process.platform === `win32`) process.abort()
     else process.kill(process.pid, `SIGABRT`)
   }
+  // A cold run uses the store the daemon uses, in the package's state
+  // directory (D1, 2026-12-04), unless --no-store names a run that computes
+  // every unit (the reference of incremental equals cold, D2). A corrupt store
+  // is started again only under the package's lock, which a live daemon
+  // holds, so a daemon's store is never removed under it (D-B).
+  const { takeResetLock } = await import(`./daemon.mjs`)
+  const store = options.noStore
+    ? memoryStore()
+    : await coldStore(stateDirOf(options.pkg), {
+        resetGrant: () => takeResetLock(options.pkg),
+        note: (text) => writeStream(`${streamLine(`note`, text)}\n`),
+      })
   try {
-    return await session.check(options, memoryStore(), (line) =>
+    return await session.check(options, store, (line) =>
       writeStream(`${line}\n`),
     )
   } finally {
+    await store.close()
     await session.close()
   }
 }

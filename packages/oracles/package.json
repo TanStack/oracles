@@ -1,6 +1,6 @@
 {
   "name": "@tanstack/oracles",
-  "version": "0.0.0",
+  "version": "0.0.3",
   "description": "Oracle-based testing: laws, generated histories, independent models, and gap reports",
   "author": "Kyle Mathews",
   "license": "MIT",
@@ -20,6 +20,10 @@
   ],
   "type": "module",
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "main": "dist/esm/index.js",
   "module": "dist/esm/index.js",
   "types": "dist/esm/index.d.ts",
