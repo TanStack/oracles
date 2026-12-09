@@ -16093,7 +16093,7 @@ oracleProperty({
               catchesBudget: false,
               callWork: 0,
             })),
-            faults: [],
+            faults: NO_FAULTS,
             diffBase: `none`,
             authoredSpan: false,
             failingLawHangs: false,
