@@ -5607,13 +5607,22 @@ async function driver(plan, observe) {
     // by count is a gap, `indeterminate` (register C 2026-11-24). Only a loop
     // that stays under the budget in one part (19,999 calls, not the 30,000
     // that pass it at once) with a later part (`then`) spins in that later
-    // part. No deterministic test loops, so the spin the run counts
-    // (`evidence.spin`) is the flaky test's. An indeterminate mutant from
-    // flaky-only reach, with no spin, does not enter it (#185). `indeterminate`
-    // is a survived mutant's class: no mutant's outcome is `indeterminate`.
+    // part. No deterministic test loops and the witness module is absent, so
+    // the spin the run counts (`evidence.spin`) is the flaky test's: the
+    // witness module's own tests spin and are flaky. The flaky test's file
+    // owns the function it calls, so the test runs in the mutant's copies. An
+    // indeterminate mutant from flaky-only reach, with no spin, does not
+    // enter it (#185). `indeterminate` is a survived mutant's class: no
+    // mutant's outcome is `indeterminate`.
     if (
+      !plan.history.witness &&
       plan.history.tests.some(
-        (t) => t.flaky && t.loops > 0 && t.loops < 30_000 && t.then,
+        (t) =>
+          t.flaky &&
+          t.loops > 0 &&
+          t.loops < 30_000 &&
+          t.then &&
+          [t.file, `both`].includes(plan.history.owners[t.fn]),
       ) &&
       plan.history.tests.every((t) => t.flaky || !t.loops) &&
       cli.evidence?.spin > 0 &&
