@@ -7993,18 +7993,31 @@ const calibrations = [
   },
 ]
 
+// The daemon's other outcome is one law 15 cannot see (#318): a killed
+// mutant reported unowned, or an unowned one reported killed. Neither has a
+// stdout gap line (stdoutGapBreach: unowned is a warning, not a gap), so
+// only law 9's comparison with the cold run rejects it. A flip that makes
+// or unmakes a gap, as this one would if unowned became a gap, leaves
+// stdout's gap lines out of step, and law 15, judged first, rejects it.
 calibrations.push({
   name: `the daemon reports another outcome than the cold run`,
   law: `incremental equals cold`,
+  difference: `the daemon's report differs from the cold run's`,
+  history: { constructed: `a second daemon check of the budget witness` },
   corrupt: (trace) => {
     const index = trace.findIndex(
       (o) => o.checkpoint === `incremental` && o.value.daemon.report,
     )
     if (index < 0) return undefined
     const value = structuredClone(trace[index].value)
-    const changed = value.daemon.report.results[0]
+    const changed = value.daemon.report.results.find(
+      (r) =>
+        r.class === undefined &&
+        r.probeGuard !== true &&
+        [`killed`, `unowned`].includes(r.outcome),
+    )
     if (!changed) return undefined
-    changed.outcome = changed.outcome === `killed` ? `unreached` : `killed`
+    changed.outcome = changed.outcome === `killed` ? `unowned` : `killed`
     return trace.map((o, i) => (i === index ? { ...o, value } : o))
   },
 })
