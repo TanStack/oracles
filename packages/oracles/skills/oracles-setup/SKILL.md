@@ -544,10 +544,12 @@ is not Vite's default name. The baseline prints which config it used.
   `oracle-gaps --stop-daemon --package <dir>` (it also exits after 30 idle
   minutes).
 - Pass `--only <id,id>` (using the `<id>` from a `gap` line or the report's
-  `rerun: --only <id>`) to verify a targeted mutant fix quickly: it runs
-  only those mutants and runs the baseline only for their owning oracle
-  files. A `--only` run is partial, so run the full check without `--only`
-  before calling gaps closed.
+  `rerun: --only <id>`, or one `Key` per `--only`) to verify a targeted mutant
+  fix quickly: it runs only those mutants and runs the baseline only for
+  their owning oracle files. Each `--only` adds its values. Pass
+  `--gaps-of <dir>`, the output directory of an earlier check, to rerun
+  every gap of that check by its key. Both make a partial run, so run the
+  full check without them before calling gaps closed.
 - Read the exit code. **0:** the run completed; work from its report.
   **2:** refused. It prints `refused: <cause>` and one `fix: <directive>`.
   Do what the `fix:` line says, then run again. **3:** an internal error, "a
