@@ -93,6 +93,7 @@ import {
   testNamesOf,
 } from './stream.mjs'
 import { cliTypeScript, isRunnerCopy } from './analysis.mjs'
+import { codeKey, isCodePath } from './code-key.mjs'
 import { analysisThread } from './analysis-thread.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
@@ -257,6 +258,7 @@ const ownFiles = [
   `daemon.mjs`,
   `ending.mjs`,
   `typecheck.mjs`,
+  `code-key.mjs`,
   `../src/oracle-property.ts`,
 ].map((file) => join(here, file))
 
@@ -316,6 +318,11 @@ class KeepOrder {
  * a function or an object with a `handler`, as Vite takes it.
  */
 const hooked = new WeakSet()
+/** Whether a plugin of the config, not Vite's, Vitest's or this runner's, loads or transforms modules. */
+const transformsCode = (option) =>
+  !/^oracle-gaps-/.test(option.name ?? ``) &&
+  !/^(vite|vitest)(:|$)/.test(option.name ?? ``) &&
+  (option.load !== undefined || option.transform !== undefined)
 function pluginHooks(plugins, reading, unrecorded) {
   for (const option of plugins) {
     if (option.name === `oracle-gaps-schemata` || hooked.has(option)) continue
@@ -686,8 +693,17 @@ export async function openSession(pkg, pause = noPause) {
   // here, the session keeps no unit: each check computes every unit, as a cold
   // run does, and names each plugin on its stream (CR-2).
   const unrecorded = new Set()
-  globalThis.__oracleGapsPluginHooks = (plugins) =>
-    pluginHooks(plugins, reading, unrecorded)
+  // Whether a context's config has a plugin, other than Vite's, Vitest's and
+  // this runner's own, that loads or transforms modules: such a plugin may
+  // read a comment, so while one is here every module is keyed by its text,
+  // never by its code (code-key.mjs). Undefined until a context resolves its
+  // plugins; once true, it stays true for the session.
+  let foreignCode
+  globalThis.__oracleGapsPluginHooks = (plugins) => {
+    if (plugins.some(transformsCode)) foreignCode = true
+    else foreignCode ??= false
+    return pluginHooks(plugins, reading, unrecorded)
+  }
   const requireTarget = createRequire(join(pkg, `package.json`))
   let createVitest
   let resolved
@@ -886,7 +902,38 @@ export default async (env) => {
     const text =
       globalThis.__oracleGapsServe[index]?.get(path) ??
       globalThis.__oracleGapsSchemata.get(path)
+    // A JS or TS module of the package is keyed by its code, without its
+    // comments and formatting (code-key.mjs), unless a config plugin could
+    // read its comments; a text that does not parse is keyed by its text.
+    if (foreignCode === false && isCodePath(path)) {
+      const code = codeHashOf(path, text)
+      if (code !== undefined) return code
+    }
     return text === undefined ? hashOf(path) : sha1(text)
+  }
+  // A module's code key, memoized by its path and the hash of its text: the
+  // text served for it, or else its file's text through this check's memo.
+  const codeKeys = new Map()
+  const codeHashOf = (path, text) => {
+    const textHash = text === undefined ? hashOf(path) : sha1(text)
+    if (textHash === `missing` || textHash === `not a file`) return undefined
+    const memo = `${path}\0${textHash}`
+    if (!codeKeys.has(memo)) {
+      let source = text
+      if (source === undefined)
+        try {
+          const bytes = readFileSync(path)
+          // The text read must be the text hashed: a file edited between the
+          // two is keyed by its text, and its code key is not kept.
+          if (sha1(bytes) !== textHash) return undefined
+          source = bytes.toString(`utf8`)
+        } catch {
+          // Removed between the hash and the read: keyed by its text.
+          return undefined
+        }
+      codeKeys.set(memo, codeKey(ts, path, source))
+    }
+    return codeKeys.get(memo)
   }
   // The inputs that many units read alike, a variable or a file under
   // node_modules, are stored once per distinct set (`shared:<hash>`, a row

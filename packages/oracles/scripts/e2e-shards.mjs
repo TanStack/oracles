@@ -814,6 +814,9 @@ export const shards = {
     `determinism: constructed history: a run of the gaps of an earlier run (--gaps-of)`,
     `fixed seed 20261105: a run of the gaps of an earlier run (--gaps-of)`,
     `random seed: a run of the gaps of an earlier run (--gaps-of)`,
+    `determinism: constructed history: a recheck after a comment-only edit of every source and oracle file`,
+    `fixed seed 20261105: a recheck after a comment-only edit of every source and oracle file`,
+    `random seed: a recheck after a comment-only edit of every source and oracle file`,
   ],
 }
 
