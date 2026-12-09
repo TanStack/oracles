@@ -26,6 +26,8 @@
  * invalid argument at a time. Native-addon discovery has its own oracle.
  * Default output spelling is not prescribed; namespace/uniqueness have a
  * separate existing law. Repeated non-source options are not changed.
+ * --no-store with --daemon is refused (D2, 2026-12-04), so it is not a valid
+ * invocation for the settings law; the refusal law judges it.
  */
 import {
   mkdirSync,
@@ -68,24 +70,29 @@ vi.mock('node:child_process', async (load) => ({
 }))
 
 const optional = (arbitrary) => fc.option(arbitrary, { nil: undefined })
-const settings = fc.record({
-  commit: fc.constant(host.commit),
-  cores: fc.integer({ min: 1, max: 20 }),
-  values: fc.tuple(
-    ...numeric.map(() => optional(fc.integer({ min: 1, max: 40 }))),
-  ),
-  prefix: optional(fc.constantFrom('ORACLE', 'APP_2', '_ZERO')),
-  seedValue: optional(fc.integer({ min: -20, max: 20 })),
-  pool: optional(fc.constantFrom('threads', 'forks')),
-  diff: fc.boolean(),
-  config: fc.boolean(),
-  mutants: fc.boolean(),
-  out: fc.boolean(),
-  inline: fc.boolean(),
-  defaultCwd: fc.boolean(),
-  daemon: fc.boolean(),
-  ordinary: fc.boolean(),
-})
+const settings = fc
+  .record({
+    commit: fc.constant(host.commit),
+    cores: fc.integer({ min: 1, max: 20 }),
+    values: fc.tuple(
+      ...numeric.map(() => optional(fc.integer({ min: 1, max: 40 }))),
+    ),
+    prefix: optional(fc.constantFrom('ORACLE', 'APP_2', '_ZERO')),
+    seedValue: optional(fc.integer({ min: -20, max: 20 })),
+    pool: optional(fc.constantFrom('threads', 'forks')),
+    diff: fc.boolean(),
+    config: fc.boolean(),
+    mutants: fc.boolean(),
+    out: fc.boolean(),
+    inline: fc.boolean(),
+    defaultCwd: fc.boolean(),
+    daemon: fc.boolean(),
+    noStore: fc.boolean(),
+    tsconfig: fc.boolean(),
+    ordinary: fc.boolean(),
+  })
+  // --no-store with --daemon is refused, not a valid invocation (D2, 2026-12-04).
+  .filter((h) => !(h.daemon && h.noStore))
 const allDefaults = (h) => ({
   ...h,
   values: numeric.map(() => undefined),
@@ -97,6 +104,8 @@ const allDefaults = (h) => ({
   mutants: false,
   out: false,
   daemon: false,
+  noStore: false,
+  tsconfig: false,
   ordinary: false,
 })
 const allExplicit = (h) => ({
@@ -110,6 +119,8 @@ const allExplicit = (h) => ({
   mutants: true,
   out: true,
   daemon: true,
+  noStore: false,
+  tsconfig: true,
   ordinary: true,
 })
 const faults = [
@@ -125,12 +136,15 @@ const faults = [
   'config directory',
   'mutants absent',
   'mutants file',
+  'tsconfig absent',
+  'tsconfig directory',
   'authored JSON',
   'authored fields',
   'authored duplicate',
   'authored null',
   'unknown option',
   'missing value',
+  'no-store with daemon',
 ]
 const invalids = fc.record({
   fault: fc.constantFrom(...faults),
@@ -144,6 +158,7 @@ function expectedSettings(h) {
   return {
     envPrefix: h.prefix ?? 'ORACLE',
     daemon: h.daemon,
+    noStore: h.noStore,
     ordinary: h.ordinary,
     ...Object.fromEntries(
       numeric.map(([, field, fallback], i) => [
@@ -161,6 +176,7 @@ function expectedSettings(h) {
     pool: h.pool ?? 'threads',
     hasConfig: h.config,
     hasMutants: h.mutants,
+    hasTsconfig: h.tsconfig,
   }
 }
 const option = (inline, name, value) =>
@@ -176,6 +192,7 @@ function fixture() {
   writeFileSync(join(pkg, 'package.json'), '{}')
   writeFileSync(join(pkg, 'source.mjs'), 'export const value = 1\n')
   writeFileSync(join(pkg, 'vitest.config.mjs'), 'export default {}\n')
+  writeFileSync(join(pkg, 'tsconfig.json'), '{}\n')
   return { root, pkg }
 }
 function settingsDriver(h, observe) {
@@ -199,6 +216,8 @@ function settingsDriver(h, observe) {
       ...(h.mutants ? add('mutants', join(pkg, 'authored')) : []),
       ...(h.out ? add('out', join(root, 'chosen')) : []),
       ...(h.daemon ? ['--daemon'] : []),
+      ...(h.noStore ? ['--no-store'] : []),
+      ...(h.tsconfig ? add('tsconfig', './tsconfig.json') : []),
       ...(h.ordinary ? ['--ordinary'] : []),
     ]
     const result = h.defaultCwd ? parseArgs(argv) : parseArgs(argv, root)
@@ -209,12 +228,14 @@ function settingsDriver(h, observe) {
       pkg: actualPkg,
       sources,
       only,
+      tsconfig,
       ...rest
     } = result
     observe('settings', {
       ...rest,
       hasConfig: config === 'vitest.config.mjs',
       hasMutants: mutants === join(pkg, 'authored'),
+      hasTsconfig: tsconfig === 'tsconfig.json',
     })
     observe('paths', {
       pkg: typeof actualPkg === 'string' && relative(actualPkg, pkg) === '',
@@ -271,6 +292,12 @@ function refusalDriver(h, observe) {
       case 'mutants file':
         add('mutants', join(pkg, 'source.mjs'))
         break
+      case 'tsconfig absent':
+        add('tsconfig', 'missing.json')
+        break
+      case 'tsconfig directory':
+        add('tsconfig', 'authored')
+        break
       case 'authored JSON':
         writeFileSync(join(pkg, 'authored/bad.json'), '{')
         add('mutants', join(pkg, 'authored'))
@@ -323,6 +350,9 @@ function refusalDriver(h, observe) {
       case 'missing value':
         args.push('--seed')
         break
+      case 'no-store with daemon':
+        args.push('--daemon', '--no-store')
+        break
       default:
         add(h.fault, h.bad)
         break
@@ -348,7 +378,13 @@ const historyOptions = {
   runs: 100,
   bases: 1,
   fixedSeeds: [20261201],
-  states: ['defaults', 'explicit settings', 'inline settings', 'implicit cwd'],
+  states: [
+    'defaults',
+    'explicit settings',
+    'inline settings',
+    'implicit cwd',
+    'no store',
+  ],
   constructed: [
     { name: 'defaults', enters: ['defaults'], build: allDefaults },
     {
@@ -365,6 +401,11 @@ const historyOptions = {
       name: 'implicit cwd',
       enters: ['implicit cwd'],
       build: (h) => ({ ...allExplicit(h), defaultCwd: true }),
+    },
+    {
+      name: 'no store',
+      enters: ['no store'],
+      build: (h) => ({ ...allExplicit(h), daemon: false, noStore: true }),
     },
   ],
 }
@@ -391,6 +432,8 @@ oracleProperty({
     !h.mutants &&
     !h.out &&
     !h.daemon &&
+    !h.noStore &&
+    !h.tsconfig &&
     !h.ordinary
       ? ['defaults']
       : []),
@@ -403,11 +446,13 @@ oracleProperty({
     h.mutants &&
     h.out &&
     h.daemon &&
+    h.tsconfig &&
     h.ordinary
       ? ['explicit settings']
       : []),
     ...(h.inline ? ['inline settings'] : []),
     ...(h.defaultCwd ? ['implicit cwd'] : []),
+    ...(h.noStore ? ['no store'] : []),
   ],
   model: expectedSettings,
   driver: settingsDriver,
@@ -436,6 +481,17 @@ oracleProperty({
             : row,
         ),
     },
+    {
+      name: 'no-store setting lost',
+      history: { constructed: 'no store' },
+      law: 'effective settings',
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === 'settings'
+            ? { ...row, value: { ...row.value, noStore: false } }
+            : row,
+        ),
+    },
   ],
 })
 oracleProperty({
@@ -443,9 +499,9 @@ oracleProperty({
   owns: ['oracle-gaps/args.mjs#parseArgs'],
   law: {
     statement:
-      'For every invocation with one malformed required argument, option value or authored input, parsing refuses with a cause and recovery action, and leaves report output unresolved.',
+      'For every invocation with one malformed required argument, option value or authored input, or with --no-store together with --daemon, parsing refuses with a cause and recovery action, and leaves report output unresolved.',
     authority:
-      'Existing argument validation contract; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: malformed commands need a clear error, without report-file recovery.',
+      'Existing argument validation contract; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: malformed commands need a clear error, without report-file recovery. D2 (2026-12-04): --no-store with --daemon is refused. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-09: this law owns that refusal.',
     limits:
       'One fault at a time; bounded invalid strings. Process exit and printed refusal blocks remain CLI wiring controls.',
   },
