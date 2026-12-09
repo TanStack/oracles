@@ -83,6 +83,8 @@
 //     [--env-prefix <name>]   (the framework's variable prefix; default ORACLE)
 //     [--daemon]              (check through the package's daemon)
 //     [--ordinary]            (also run ordinary test files, for information)
+//     [--tsconfig <file>]     (the TypeScript config, relative to <dir>;
+//                              default tsconfig.json when present)
 //     [--seed <n>] [--mutants <dir>] [--out <dir>] [--only <id,id>]
 //     [--diff-base <rev>]     (judge only the mutants on lines changed since
 //                              <rev>, every line of an untracked source
@@ -464,9 +466,15 @@ function superviseRun(out, pkg) {
       // An abort or a kill of the child skips its own cleanup, and the CLI
       // outlives it, so a supervised run leaves no session directory.
       if (child) removeSession(pkg, child.pid)
+      // The relay can still hold the end of what the run wrote: a line longer
+      // than the pipe's buffer waits for a slow reader, and an exit drops it,
+      // while the stream log, written at once, keeps it whole. So the CLI
+      // exits once its stderr has taken all of it (#208).
       if (written)
-        return process.exit(
-          ended?.code ?? 128 + constants.signals[ended?.signal ?? stopped],
+        return process.stderr.write(``, () =>
+          process.exit(
+            ended?.code ?? 128 + constants.signals[ended?.signal ?? stopped],
+          ),
         )
       const how = ended?.signal ?? (ended ? `code ${ended.code}` : `no exit`)
       const line = stopped
@@ -659,7 +667,7 @@ function asksForCheck(argv) {
 /** The summary of a check run in this process. */
 async function checkCold(options) {
   const { openSession } = await import(`./check.mjs`)
-  const { memoryStore } = await import(`./evidence.mjs`)
+  const { coldStore, memoryStore, stateDirOf } = await import(`./evidence.mjs`)
   const session = await openSession(options.pkg)
   // A test-only abort (ORACLE_GAPS_TEST_ABORT_AT=check, inert unless set), after
   // the session has begun, where a V8 out-of-memory abort would strike. The
@@ -672,11 +680,24 @@ async function checkCold(options) {
     if (process.platform === `win32`) process.abort()
     else process.kill(process.pid, `SIGABRT`)
   }
+  // A cold run uses the store the daemon uses, in the package's state
+  // directory (D1, 2026-12-04), unless --no-store names a run that computes
+  // every unit (the reference of incremental equals cold, D2). A corrupt store
+  // is started again only under the package's lock, which a live daemon
+  // holds, so a daemon's store is never removed under it (D-B).
+  const { takeResetLock } = await import(`./daemon.mjs`)
+  const store = options.noStore
+    ? memoryStore()
+    : await coldStore(stateDirOf(options.pkg), {
+        resetGrant: () => takeResetLock(options.pkg),
+        note: (text) => writeStream(`${streamLine(`note`, text)}\n`),
+      })
   try {
-    return await session.check(options, memoryStore(), (line) =>
+    return await session.check(options, store, (line) =>
       writeStream(`${line}\n`),
     )
   } finally {
+    await store.close()
     await session.close()
   }
 }

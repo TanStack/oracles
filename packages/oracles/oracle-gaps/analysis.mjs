@@ -5,13 +5,36 @@
 // function each mutant belongs to. It reads only files, so the CLI's own
 // oracle checks it in-process.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import {
+  existsSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { packagePath } from './args.mjs'
 import { isWithin, posix, relativeWithin } from './paths.mjs'
 import { Refusal } from './ending.mjs'
 import { ownership, readOwns, splitEntry } from './owners.mjs'
 import { instrument } from './schemata.mjs'
+
+/**
+ * The TypeScript the analysis reads with: the compiler and standard libraries
+ * copied into dist by the build, without executable metadata or a runtime
+ * dependency. An unbuilt source checkout uses the development alias. Neither
+ * path resolves the target package's TypeScript. check.mjs refuses a copy
+ * with no compiler API before starting the analysis worker.
+ */
+export const cliTypeScript = () =>
+  createRequire(import.meta.url)(
+    existsSync(
+      new URL(`../dist/typescript/lib/typescript.cjs`, import.meta.url),
+    )
+      ? `../dist/typescript/lib/typescript.cjs`
+      : `typescript-for-tanstack-oracles`,
+  )
 
 /**
  * Whether a path is a runner copy of a test file (check.mjs, runBatch), this
@@ -32,8 +55,8 @@ export const isRunnerCopy = (path) => basename(path).startsWith(`.oracle-gaps-`)
 // ownership closes over, and the ownership read from it, with the key of
 // what it was read from: the `owns` declarations, the text of every file in
 // the program, and the package's manifest and lockfile. Resolving the reference trees through the
-// type checker is the analysis's cost (27 s on TanStack DB's `db` package,
-// where the program itself builds in 0.3 s), and an edit to a test file
+// type checker is the analysis's cost (3.3 s on TanStack DB's `db` package,
+// where the program itself builds in 0.24 s and binds in 0.11 s), and an edit to a test file
 // changes none of those inputs. The ownership closes over its program, so
 // one program stays in memory: the last package's, never two, and a process
 // that analyzes many packages in turn keeps only the latest.
@@ -53,10 +76,13 @@ function hostFor(ts) {
   if (!hosts.has(ts)) {
     const base = ts.createCompilerHost(compilerOptions(ts))
     const kept = new Map()
-    hosts.set(ts, {
+    const host = {
       ...base,
       kept,
       getSourceFile(name, language, onError, fresh) {
+        // Each file read for a program is the analysis moving on, so a
+        // program over many files beats as it builds (issue #173).
+        host.progress()
         // A file is parsed again only when its text changed, a dependency's
         // declaration file too: an edit under node_modules with no lockfile
         // change is an input as any other (review of #314, F7).
@@ -71,7 +97,8 @@ function hostFor(ts) {
         kept.set(name, { text: file?.text ?? text, file, hash: undefined })
         return file
       },
-    })
+    }
+    hosts.set(ts, host)
   }
   return hosts.get(ts)
 }
@@ -114,8 +141,10 @@ function manifestsOf(pkg, file) {
  * build itself costs little (0.3 s on TanStack DB's `db` package) once the
  * host has the parsed files.
  */
-function analysisOf(ts, pkg, roots, declarations) {
+function analysisOf(ts, pkg, roots, declarations, progress) {
   const host = hostFor(ts)
+  // The host serves this analysis: the files it reads are its progress.
+  host.progress = progress
   // One package's analysis: a daemon serves one package, and a process that
   // analyzes many (the CLI's own oracle) must not keep a program for each.
   const last = analyses.get(ts)?.pkg === pkg ? analyses.get(ts) : undefined
@@ -182,9 +211,57 @@ function analysisOf(ts, pkg, roots, declarations) {
   }
   const key = hash.digest(`hex`)
   const owned =
-    last?.key === key ? last.owned : ownership(ts, program, pkg, declarations)
+    last?.key === key
+      ? last.owned
+      : ownership(ts, program, pkg, declarations, progress)
   analyses.set(ts, { pkg, program, owned, key, dependencies: resolution })
   return owned
+}
+
+/**
+ * Test-only (README "Test hooks"): the analysis's pause point. With
+ * ORACLE_GAPS_TEST_PAUSE_AT=daemon-analysis, the first analysis after the
+ * arm file (ORACLE_GAPS_TEST_PAUSE_ARM) exists writes its process id to the
+ * mark (ORACLE_GAPS_TEST_PAUSE_MARK), whole, and holds its thread,
+ * synchronously, as a large package's type checking does (issue #173),
+ * until the release file (ORACLE_GAPS_TEST_PAUSE_RELEASE) exists: released
+ * by the test, never by time. While it holds it moves on, as a long healthy
+ * analysis does (`progress`); at `daemon-analysis-stuck` it does not, as an
+ * analysis stuck in one step would. At `daemon-analysis-exit` the thread
+ * exits with code 7 once it has written the mark, as a thread that dies of
+ * something other than memory would. The mark keeps it from holding again.
+ * A hold that no test releases within 120 s throws, so a test that forgets
+ * fails rather than hangs.
+ */
+function holdAnalysis(progress) {
+  const {
+    ORACLE_GAPS_TEST_PAUSE_AT: at,
+    ORACLE_GAPS_TEST_PAUSE_MARK: mark,
+    ORACLE_GAPS_TEST_PAUSE_RELEASE: release,
+    ORACLE_GAPS_TEST_PAUSE_ARM: arm,
+  } = process.env
+  if (
+    ![
+      `daemon-analysis`,
+      `daemon-analysis-stuck`,
+      `daemon-analysis-exit`,
+    ].includes(at) ||
+    mark === undefined ||
+    release === undefined ||
+    (arm !== undefined && !existsSync(arm)) ||
+    existsSync(mark)
+  )
+    return
+  writeFileSync(`${mark}.tmp`, `${process.pid}`)
+  renameSync(`${mark}.tmp`, mark)
+  if (at === `daemon-analysis-exit`) process.exit(7)
+  const wait = new Int32Array(new SharedArrayBuffer(4))
+  for (const began = Date.now(); !existsSync(release);) {
+    if (Date.now() - began > 120_000)
+      throw new Error(`the analysis's test-only hold was never released`)
+    Atomics.wait(wait, 0, 0, 50)
+    if (at === `daemon-analysis`) progress()
+  }
 }
 
 /**
@@ -194,15 +271,30 @@ function analysisOf(ts, pkg, roots, declarations) {
  * declaration that names nothing, a list that is not a literal, or an entry
  * that names a missing file or function throws, because it would hide gaps.
  * A run with no oracle file, or in which no function of a selected source
- * has an owner through the call trees, throws too.
+ * has an owner through the call trees, throws too. `progress` is called each
+ * time the analysis moves on: a test file read, a source instrumented, a
+ * file parsed for the program, a function walked for its owners
+ * (analysis-thread.mjs beats on it). A `holdable` analysis may hold at the
+ * test-only pause point (holdAnalysis); the session's analysis thread is
+ * holdable only in the daemon, so the cold check of a CLI that fell back
+ * never takes the hold.
  */
-export function analyze(ts, pkg, sources, testFiles) {
+export function analyze(
+  ts,
+  pkg,
+  sources,
+  testFiles,
+  progress = () => {},
+  { holdable = false } = {},
+) {
+  if (holdable) holdAnalysis(progress)
   const relative = (file) => relativeWithin(pkg, file) ?? posix(file)
   // An oracle file is a test file that calls `oracleProperty`, or passes a
   // literal `owns` list to any call, such as a wrapper's (owners.mjs).
   const declarations = new Map()
   for (const file of testFiles) {
     const declared = readOwns(ts, file, readFileSync(file, `utf8`))
+    progress()
     if (!declared.declares) continue
     if (declared.problem)
       throw new Refusal(
@@ -250,6 +342,7 @@ export function analyze(ts, pkg, sources, testFiles) {
     )
     instrumented.set(path, result.code)
     mutants.push(...result.mutants)
+    progress()
   }
   // A function's owners are the oracle files whose `owns` reference trees
   // contain it; only their tests judge its mutants. The type checker reads
@@ -266,6 +359,7 @@ export function analyze(ts, pkg, sources, testFiles) {
       ]),
     ].map((source) => posix(join(pkg, source))),
     declarations,
+    progress,
   )
   // A bad entry is named before the run's lack of an owner, which it can
   // cause: the entry is what the author must fix.

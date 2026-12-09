@@ -1,6 +1,6 @@
 ---
 name: oracles-setup
-description: Finish setting up a repository for oracles with @tanstack/oracles. Pin the packages, add the lint preset and the Vitest config, write the agent instructions, make the oracle skills findable by coding agents, and run the oracle through the gap check. Use when the developer wants to keep the work of a first session (a commit, or a pull request), when a repository adopts @tanstack/oracles, or when it upgrades its pinned commit. Its install and file-placement sections also cover the minimal setup that a first session needs.
+description: Finish setting up a repository for oracles with @tanstack/oracles. Install the latest releases, add the lint preset and the Vitest config, write the agent instructions, make the oracle skills findable by coding agents, and run the oracle through the gap check. Use when the developer wants to keep the work of a first session (a commit, or a pull request), when a repository adopts @tanstack/oracles, or when it upgrades the installed release. Its install and file-placement sections also cover the minimal setup that a first session needs.
 ---
 
 # Finish setting up a repository for oracles
@@ -46,19 +46,15 @@ Find out, and tell the developer:
 - Which coding agents the developer works with. Look for `.claude/`, `.agents/`,
   `.codex/`, `AGENTS.md`, and `CLAUDE.md`, and ask.
 
-## 2. Install two pinned packages
+## 2. Install the latest releases
 
-The packages are not on npm yet. Install both from pkg.pr.new, pinned to the
-same commit of TanStack/oracles. If you were not given one, use the current
-commit on main (if its preview is missing, use the fallback below): the first
-7 characters of the hash that
-`git ls-remote https://github.com/TanStack/oracles refs/heads/main` prints.
-Tell the developer which commit you pinned.
+Install the latest npm releases of both packages. Tell the developer the
+exact versions installed.
 
 ```sh
 pnpm add -D \
-  https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@<sha> \
-  https://pkg.pr.new/TanStack/oracles/@tanstack/eslint-plugin-oracles@<sha> \
+  @tanstack/oracles@latest \
+  @tanstack/eslint-plugin-oracles@latest \
   fast-check@^4 vitest@^4.1
 ```
 
@@ -73,28 +69,16 @@ included), install every package here with `--legacy-peer-deps` (npm), and see
 the fallback in step 3. With that flag, npm skips peers, so check that
 Vitest's own peer `vite` is installed, and add it if it is not.
 
-If `pkg.pr.new` returns HTTP 404 for the tip of `main`, its preview has not
-published. `Publish preview` runs only after the jobs in its `needs` list pass
-(`.github/workflows/pr.yml`), so one red blocking job on the tip leaves no
-preview. For example, on `7b6bae16` the blocking `Gap report end-to-end
-oracle (random seed)` job failed, and the preview was skipped. Check recent
-commits on `main` for the latest one whose `Publish preview` check succeeded
-(or whose `https://pkg.pr.new/TanStack/oracles/@tanstack/oracles@<sha>`
-returns HTTP 200 with `curl -sI`), pin both packages to that commit, and tell
-the developer which commit you pinned.
-
 Never add, upgrade, or downgrade the repository's `typescript` for oracles.
-The gap check uses its own TypeScript and never reads the project's, from
-commit `d8adfee` on. Pin a commit at or after `d8adfee`. Oracle files need
+The gap check uses its own TypeScript and never reads the project's. Oracle files need
 TypeScript 5 or newer. If the repository's `tsc` is older, keep the oracle
 files and the Vitest config out of its run (its `include` or `exclude`).
 Report any typecheck errors that existed before setup as pre-existing.
 
-The gap check's own TypeScript installs as `typescript-for-tanstack-oracles`,
-so it does not replace the repository's. In a repository with no TypeScript,
-or after an incremental npm install, npm can still link its `tsc` into
-`node_modules/.bin` until the next `npm ci`. Do not treat that `tsc` as the
-repository's TypeScript, and do not add a typecheck that uses it.
+The gap check ships a private copy of the TypeScript compiler API. It adds no
+`tsc` or `tsserver` command and does not replace the repository's TypeScript.
+After upgrading from Oracles 0.0.3 or earlier, run `npm ci` if an earlier npm
+install redirected the repository's `tsc` to `typescript-for-tanstack-oracles`.
 
 Use the repository's own package manager. With pnpm 11, an install that skips
 a dependency's build script stops every later pnpm command
@@ -105,11 +89,11 @@ pnpm 12.18 or later, installing `@tanstack/oracles` prints `Agent skills awaitin
 and does not block installs; the developer can run `pnpm approve` if they use
 pnpm's built-in skill approval, or leave it and use step 5's pointer files.
 
-A run that installs from a local tarball has no commit to pin or check. Say
-which tarball you installed, and note that `package.json` now points at a
-local path that must be replaced before anything is committed.
+For a development install from a local tarball, say which tarball you
+installed, and note that `package.json` now points at a local path that must
+be replaced before anything is committed.
 
-To upgrade, change both URLs to the new commit at once. Then do step 4 and
+To upgrade, install both packages with `@latest` again. Then do step 4 and
 step 5 again (copy each pointer's `name` and `description` again, since they
 can change), and rerun the gap check (step 7).
 
@@ -240,9 +224,7 @@ export default [
   `settings.oracles.testPackages` to the framework it wraps
   (`{ '@acme/test-utils': 'vitest' }`) or to a table of its exports and
   their roles (`{ authTest: 'test', group: 'suite' }`). List a library that
-  only looks like one in `settings.oracles.nonTestPackages`. The root
-  README of TanStack/oracles, "Where a test function comes from", has the
-  details.
+  only looks like one in `settings.oracles.nonTestPackages`.
 - Do not add an exemption. There is none.
 
 **An older ESLint (7 or 8, `.eslintrc`).** Do not upgrade the repository's
@@ -604,7 +586,7 @@ glob and the gap check command you ran.
 
 Tell the developer:
 
-- what was installed (both pinned URLs) and where configuration changed
+- what was installed (both package versions) and where configuration changed
 - which pointers were written, and where
 - the first oracle's law and its result
 - the gap check's totals, and every gap left, grouped as:

@@ -1,9 +1,41 @@
-import { readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config'
 import packageJson from './package.json'
 import type { Plugin } from 'vite'
+
+/** Ship the compiler API and its libraries as files, without npm executables. */
+function privateTypescript(): Plugin {
+  return {
+    name: `oracles:private-typescript`,
+    apply: `build`,
+    closeBundle() {
+      const require = createRequire(import.meta.url)
+      const source = dirname(
+        require.resolve(`typescript-for-tanstack-oracles/package.json`),
+      )
+      const destination = fileURLToPath(
+        new URL(`./dist/typescript`, import.meta.url),
+      )
+      rmSync(destination, { recursive: true, force: true })
+      mkdirSync(join(destination, `lib`), { recursive: true })
+      copyFileSync(
+        join(source, `lib/typescript.js`),
+        join(destination, `lib/typescript.cjs`),
+      )
+      for (const file of readdirSync(join(source, `lib`)))
+        if (/^lib(?:\..*)?\.d\.ts$/.test(file))
+          copyFileSync(
+            join(source, `lib`, file),
+            join(destination, `lib`, file),
+          )
+      for (const file of [`LICENSE.txt`, `ThirdPartyNoticeText.txt`])
+        copyFileSync(join(source, file), join(destination, file))
+    },
+  }
+}
 
 /**
  * Only the browser-safe `./route` entry has a CommonJS build. The main
@@ -51,7 +83,7 @@ export function commonJsForRouteOnly(): Plugin {
 
 /** The settings a test run uses; the self-oracle's config extends them. */
 export const testConfig = defineConfig({
-  plugins: [commonJsForRouteOnly()],
+  plugins: [commonJsForRouteOnly(), privateTypescript()],
   test: {
     name: packageJson.name,
     dir: `./tests`,

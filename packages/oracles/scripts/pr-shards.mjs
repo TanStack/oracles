@@ -28,18 +28,109 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { packedShards } from './ci-packed-shards.mjs'
 
+// The constructed histories of the edits of each kind of daemon input
+// (gap-report-oracle.property.test.mjs).
+const daemonInputUnits = [
+  'an edit to a file in the package that keeps its size and modification time',
+  'an edit to a file outside the package that a test reads',
+  'an edit to a file under node_modules that a test reads',
+  'an edit to an environment variable that a test reads',
+  "an edit to a file the config's plugin reads when the config resolves",
+  "an edit to a file the config's plugin reads when it transforms a test",
+  'an edit to a directory listing that a test reads',
+  'an edit to a directory a test reads through opendir',
+  'an edit to a file a test reads through a stream',
+  "an edit to the tsconfig that Vite's own plugin reads",
+  'an edit to a directory the config lists when it loads',
+  "a hand edit of a file the config's plugin writes",
+  // A file the test's child process wrote (own writes of the process tree).
+  'a test that reads a file its child process wrote, rechecked through the daemon',
+  'an edit to a file the test stats for its size, by statSync',
+  'an edit to a file the test stats for its size, by fs/promises stat',
+  'an edit to a file the test stats for its size, by the callback stat',
+  'an edit to a file a test appends to, then reads',
+  'an edit to a file a test appends to with flag a, then reads',
+  'an edit to a file a test requires as JSON',
+  'an edit to a file that a test child process reads',
+  'a test that writes to the console, rechecked through the daemon',
+  'an edit to a file a test reads inside a worker thread',
+  'an edit to the package.json main that a test requires',
+  'an edit to the package.json type that a test requires',
+]
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
 const anyOf = (names) => `(?:${names.map(escape).join(`|`)})`
 const rest = Symbol(`rest`)
 // A partition's shards as packed from CI's measured durations
 // (scripts/pack-shards-from-ci.mjs writes ci-packed-shards.mjs).
-const packed = (partition) =>
-  Object.fromEntries(
-    Object.entries(packedShards[partition]).map(([shard, names]) => [
+// The constructed histories that this branch adds, which no CI run has
+// measured yet. `pack` (scripts/pack-shards-from-ci.mjs) places a test only
+// once `fetch` has its duration, so until the next measured run these are
+// dealt out over each packed partition's shards in turn, each under the
+// partition's prefix. Once a run measures them, `pack` places them, and this
+// list is emptied.
+const unmeasuredHistories = [
+  'an edit to a file in the package that keeps its size and modification time',
+  'an edit to a file outside the package that a test reads',
+  'an edit to a file under node_modules that a test reads',
+  'an edit to an environment variable that a test reads',
+  "an edit to a file the config's plugin reads when the config resolves",
+  "an edit to a file the config's plugin reads when it transforms a test",
+  'an edit to a directory listing that a test reads',
+  'an edit to a directory a test reads through opendir',
+  'an edit to a file a test reads through a stream',
+  "an edit to the tsconfig that Vite's own plugin reads",
+  'an edit to a directory the config lists when it loads',
+  "a hand edit of a file the config's plugin writes",
+  'a test that reads a file its child process wrote, rechecked through the daemon',
+  'an edit to a file the test stats for its size, by statSync',
+  'an edit to a file the test stats for its size, by fs/promises stat',
+  'an edit to a file the test stats for its size, by the callback stat',
+  'an edit to a file a test appends to, then reads',
+  'an edit to a file a test appends to with flag a, then reads',
+  'an edit to a file a test requires as JSON',
+  'an edit to a file that a test child process reads',
+  'a test that writes to the console, rechecked through the daemon',
+  'an edit to a file a test reads inside a worker thread',
+  'an edit to the package.json main that a test requires',
+  'an edit to the package.json type that a test requires',
+  'an edit to a gate that a test reads, during a check through the daemon',
+  'an edit to a file a test reads inside a worker started by a worker',
+  'an edit to a file a test tries to create exclusively, then reads',
+  'an edit to a file a test opens for update, then reads',
+  'an edit to a file that a child process reads when its own log fails',
+  'an edit to a file a test reads through a link and dot-dot',
+  'an edit to a file a test reads in a worker with strict mode',
+  "an unchanged check through the daemon while a config's plugin writes, stats and removes a scratch file",
+  'a check through the daemon of a config whose plugin object is frozen',
+  'an unchanged check through the daemon while a test made the files it reads: a file its child process makes after the test checks for it',
+  'an unchanged check through the daemon while a test made the files it reads: a copy its child process reads, in a directory it removes',
+  'an unchanged check through the daemon while a test made the files it reads: a directory it lists before it writes a file into it',
+  'an unchanged check through the daemon while a test made the files it reads: a directory its child process makes, checks for, and removes',
+  'repeated cold runs through an edit sequence',
+  'daemon and store-backed cold checks interleave on one store',
+  'a check through the daemon whose analysis outlasts the bound',
+  'a check through the daemon whose analysis is stuck past the bound',
+  'a recheck after every file was written again with its own text',
+  'a gate a test judges by its modification time, edited to a text of the same size',
+]
+const unmeasuredPrefix = {
+  'oracle-gaps-determinism': 'constructed history: ',
+}
+const packed = (partition) => {
+  const entries = Object.entries(packedShards[partition])
+  const dealt = entries.map(() => [])
+  unmeasuredHistories.forEach((name, index) =>
+    dealt[index % entries.length].push(
+      (unmeasuredPrefix[partition] ?? '') + name,
+    ),
+  )
+  return Object.fromEntries(
+    entries.map(([shard, names], index) => [
       shard,
-      anyOf(names),
+      anyOf([...names, ...dealt[index]]),
     ]),
   )
+}
 
 // The self-oracle's test names, split by the start of the name after its
 // kind (`determinism: fixed history: `, `fixed history: `, `calibration: `):
@@ -486,8 +577,19 @@ export const partitions = {
       ]),
     },
   },
+  // The gap report's TypeScript oracle (gap-report-typecheck-oracle.property.test.mjs):
+  // each history runs the CLI on a small package, about 2 to 5 s a history, in
+  // one job of its own. One shard, so every test runs in the job.
+  'oracle-gaps-typecheck': {
+    args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-typecheck`],
+    suite: `oracle-gaps.report-typecheck`,
+    select: ``,
+    shards: {
+      1: rest,
+    },
+  },
   // The end-to-end gap oracle's fixed-seed units, which a pull request runs
-  // (`-t "fixed seed"`), in five jobs packed longest-first from the durations
+  // (`-t "fixed seed"`), in jobs packed longest-first from the durations
   // CI measured (the job runs with the verbose reporter, so its log prints
   // each test's time), against the maintainer's decision "Pack CI jobs to
   // about 9 min" (2026-11-17; P12: never over 10).
@@ -512,7 +614,7 @@ export const partitions = {
   // each job is predicted under the maintainer's decision "Pack CI jobs to
   // about 9 min" (2026-11-17; P12: never over 10). A unit's cost follows its
   // seed, so each unit takes its longest time across the runs. CI's random
-  // units do not shrink (GAP_E2E_SHRINKS=0, pr.yml).
+  // units do not shrink (GAP_E2E_SHRINKS=0, gap-e2e-weekly.yml).
   'oracle-gaps-random': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-oracle`],
     suite: `oracle-gaps.report`,
@@ -882,7 +984,76 @@ function listed({ args }) {
   }
 }
 
-const [command, ...operands] = process.argv.slice(2)
+/**
+ * The workflow's errors against the partitions. Each job that runs a
+ * partition's shard (`pr-shards.mjs pattern <partition> "$SHARD"`) must list
+ * every shard of it in its matrix: a missing shard would leave its tests out
+ * of CI with no error. The matrix may hold more entries, such as a job that
+ * runs other suites (test-oracle-gaps-fast), and an entry that is no shard
+ * fails when its job asks for the pattern. A job name that counts its jobs
+ * (`${{ matrix.shard }}/<n>`) must give the matrix's length.
+ */
+export function workflowErrors(text) {
+  // A Windows checkout ends the workflow's lines with CRLF.
+  const workflow = text.replaceAll(`\r\n`, `\n`)
+  const errors = []
+  for (const job of workflow.split(/\n(?= {2}[\w-]+:\n)/)) {
+    const id = job.match(/^ {2}([\w-]+):$/m)?.[1]
+    // A flow list, on the key's line or wrapped onto the next lines.
+    const matrix =
+      job
+        .match(/^ +shard:\s*\[([^\]]*)\]/m)?.[1]
+        .split(/[\s,]+/)
+        .filter((entry) => entry !== ``) ?? []
+    const counted = job.match(/\$\{\{ matrix\.shard \}\}\/(\d+)\)/)?.[1]
+    if (counted !== undefined && counted !== String(matrix.length))
+      errors.push(
+        `${id}: its name counts ${counted} jobs, and its matrix has ${matrix.length}`,
+      )
+    const used = job.matchAll(/pr-shards\.mjs pattern (\S+) "\$SHARD"/g)
+    for (const name of new Set([...used].map((match) => match[1]))) {
+      const shards = Object.keys(partitions[name]?.shards ?? {})
+      if (shards.length === 0) errors.push(`${id}: ${name} is no partition`)
+      const missing = shards.filter((shard) => !matrix.includes(shard))
+      if (missing.length > 0)
+        errors.push(
+          `${id}: its matrix does not run shards ${missing.join(`, `)} of ${name}`,
+        )
+    }
+  }
+  return errors
+}
+
+// The workflows whose jobs run the shards: the PR workflow, and the weekly
+// workflow of the end-to-end gap oracle, whose mutant runs are too slow for a
+// pull request (#420).
+const workflowFiles = [`pr.yml`, `gap-e2e-weekly.yml`].map((name) => ({
+  name,
+  path: join(
+    dirname(fileURLToPath(import.meta.url)),
+    `../../../.github/workflows`,
+    name,
+  ),
+}))
+
+/**
+ * The partitions that no job of the workflows runs: a partition that no job
+ * asks for (`pr-shards.mjs pattern <partition> ...`) leaves its tests out of
+ * CI with no error.
+ */
+export function unrunPartitions(texts) {
+  const used = new Set(
+    texts.flatMap((text) =>
+      [...text.matchAll(/pr-shards\.mjs pattern (\S+) /g)].map(
+        (match) => match[1],
+      ),
+    ),
+  )
+  return Object.keys(partitions).filter((name) => !used.has(name))
+}
+
+const main = process.argv[1] === fileURLToPath(import.meta.url)
+const [command, ...operands] = main ? process.argv.slice(2) : []
 if (command === `pattern`)
   process.stdout.write(`${patternOf(operands[0], operands[1])}\n`)
 else if (command === `check`) {
@@ -897,8 +1068,26 @@ else if (command === `check`) {
     )
     process.exit(1)
   }
+  const texts = workflowFiles.map((file) => ({
+    ...file,
+    text: readFileSync(file.path, `utf8`),
+  }))
+  const unrun = [
+    ...texts.flatMap(({ name, text }) =>
+      workflowErrors(text).map((error) => `${name}: ${error}`),
+    ),
+    ...unrunPartitions(texts.map(({ text }) => text)).map(
+      (name) => `no job runs the partition ${name}`,
+    ),
+  ]
+  if (unrun.length > 0) {
+    process.stderr.write(
+      `The CI jobs do not run every shard:\n${unrun.map((error) => `- ${error}`).join(`\n`)}\nEdit the job's matrix and name in .github/workflows/ to the partition's shards.\n`,
+    )
+    process.exit(1)
+  }
   process.stdout.write(
-    `${Object.keys(partitions).length} partitions split their tests exactly\n`,
+    `${Object.keys(partitions).length} partitions split their tests exactly, and ${workflowFiles.map(({ name }) => name).join(` and `)} run every shard\n`,
   )
 } else if (command !== undefined) {
   process.stderr.write(
