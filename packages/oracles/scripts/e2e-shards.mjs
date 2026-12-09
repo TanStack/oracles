@@ -811,6 +811,15 @@ export const shards = {
     `determinism: constructed history: a gate a test judges by its modification time, edited to a text of the same size`,
     `fixed seed 20261105: a gate a test judges by its modification time, edited to a text of the same size`,
     `random seed: a gate a test judges by its modification time, edited to a text of the same size`,
+    `determinism: constructed history: a partial run that names its mutants by their keys`,
+    `fixed seed 20261105: a partial run that names its mutants by their keys`,
+    `random seed: a partial run that names its mutants by their keys`,
+    `determinism: constructed history: a partial run that names each mutant in an --only of its own`,
+    `fixed seed 20261105: a partial run that names each mutant in an --only of its own`,
+    `random seed: a partial run that names each mutant in an --only of its own`,
+    `determinism: constructed history: a run of the gaps of an earlier run (--gaps-of)`,
+    `fixed seed 20261105: a run of the gaps of an earlier run (--gaps-of)`,
+    `random seed: a run of the gaps of an earlier run (--gaps-of)`,
   ],
 }
 

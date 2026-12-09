@@ -385,8 +385,14 @@
  *    is `blocked`, a gap; the rest are judged, and the report is
  *    provisional (a RED baseline gives a provisional report). With `--only`, the baseline
  *    runs only the selected mutants' owners (and the ordinary files with
- *    `--ordinary`), and each selected mutant is judged as the full run
- *    judges it. The last stdout line is the run's done line (law 15),
+ *    `--ordinary`), the run judges exactly the selected mutants, and each
+ *    one is judged as the full run judges it. `--only` names mutants by a
+ *    comma list of ids or by one key (a key's statement text can hold a
+ *    comma), and a repeated `--only` adds its values to the selection
+ *    (#353). `--gaps-of <dir>` selects the gaps of the run whose output
+ *    directory it names, by their keys, so an agent reruns only the gaps it
+ *    is closing (maintainer request, 2026-12-09). The last stdout line is
+ *    the run's done line (law 15),
  *    `oracle-gaps: done completed, <n> gaps, report <path>` (G6): exit 0
  *    means the check ran to its end, not that it found no gaps.
  * 15. **The stream's lines are greppable** (the maintainer's request of
@@ -824,6 +830,10 @@ function cliArgs(
     config,
     contexts = 4,
     only,
+    // The ids of `--only`, one flag each (#353: every value is the run's).
+    onlyEach,
+    // The output directory whose run's gaps `--gaps-of` selects.
+    gapsOf,
     pool,
     diffBase,
     // A cold run that computes every unit and keeps no store (--no-store,
@@ -874,6 +884,8 @@ function cliArgs(
   ]
   if (out !== undefined) args.push(`--out`, path(out))
   if (only !== undefined) args.push(`--only`, only.join(`,`))
+  for (const id of onlyEach ?? []) args.push(`--only`, id)
+  if (gapsOf !== undefined) args.push(`--gaps-of`, path(gapsOf))
   if (diffBase !== undefined) args.push(`--diff-base`, diffBase)
   if (pool !== undefined) args.push(`--pool`, pool)
   if (ordinary) args.push(`--ordinary`)
@@ -1121,15 +1133,22 @@ function runCli(dir, files, how = {}) {
     .split(`\n`)
     .find((line) => line.startsWith(label))
     ?.slice(label.length)
-  return {
-    ...run,
-    strayWrites: strays(dir, before, out && relative(dir, out)),
-    replay,
-    retention,
-    checkPid,
-    // Whether this run named its stream log to the slow kill's hold.
-    beatHeld: out !== undefined && how.daemon !== true,
-  }
+  // The run's output directory, for a later run that reads it (`--gaps-of`).
+  // It is not enumerable, so no trace holds it: its path is the scratch
+  // directory's own.
+  return Object.defineProperty(
+    {
+      ...run,
+      strayWrites: strays(dir, before, out && relative(dir, out)),
+      replay,
+      retention,
+      checkPid,
+      // Whether this run named its stream log to the slow kill's hold.
+      beatHeld: out !== undefined && how.daemon !== true,
+    },
+    `ranIn`,
+    { value: ranIn, enumerable: false },
+  )
 }
 
 const signalIsAlive = (pid) => {
@@ -4540,18 +4559,23 @@ async function driver(plan, observe) {
     const overlapping = plan.overlap
       ? await overlappingRuns(dir, files, how)
       : undefined
-    const { replay, retention, checkPid, ...cli } =
-      overlapping?.cli ??
-      runCli(
-        dir,
-        files,
-        plan.tornRows
-          ? {
-              ...how,
-              env: { ...how.env, ORACLE_GAPS_TEST_TORN_ROWS: tornPolls },
-            }
-          : how,
-      )
+    const {
+      replay,
+      retention,
+      checkPid,
+      ranIn: cliOut,
+      ...cli
+    } = overlapping?.cli ??
+    runCli(
+      dir,
+      files,
+      plan.tornRows
+        ? {
+            ...how,
+            env: { ...how.env, ORACLE_GAPS_TEST_TORN_ROWS: tornPolls },
+          }
+        : how,
+    )
     if (overlapping) observe(`overlap`, overlapping.overlap)
     const idleBesideRunnerWrite = pendingIo(`runner`)
       ? readdirSync(runnerWrites).length
@@ -5015,13 +5039,33 @@ async function driver(plan, observe) {
     const chosen = cli.mutants.find(
       (m) => !m.authored && !m.probe && m.outcome !== `unowned`,
     )
-    if (cli.exit === 0 && plan.onlyRun && chosen) {
-      const ids = cli.mutants
-        .filter((m) => !m.authored && m.function === chosen.function)
-        .map((m) => m.id)
+    // The selection takes one of four forms (`onlySelect`): the function's
+    // mutants by their ids in one list, by their keys, or by their ids one
+    // per `--only` flag, or the full run's gaps, read from its output
+    // directory (`--gaps-of`). A full run with no output directory of its own
+    // (the default one is removed once read) has none to read.
+    const gapsOf = plan.onlySelect === `gapsOf`
+    // The partial run's selection, which the run with --diff-base and --only
+    // repeats (law 16, below).
+    let selection
+    if (cli.exit === 0 && plan.onlyRun && chosen && (!gapsOf || cliOut)) {
+      const named = cli.mutants.filter(
+        (m) => !m.authored && m.function === chosen.function,
+      )
+      const ids = named.map((m) => m.id)
+      // A key's statement text can hold a comma, so each key is an `--only`
+      // of its own.
+      selection =
+        plan.onlySelect === `keys`
+          ? { onlyEach: named.map((m) => m.key) }
+          : plan.onlySelect === `repeated`
+            ? { onlyEach: ids }
+            : gapsOf
+              ? { gapsOf: cliOut }
+              : { only: ids }
       const partial = runCli(dir, files, {
         ...how,
-        only: ids,
+        ...selection,
         outName: `out-only`,
       })
       observe(
@@ -5033,8 +5077,10 @@ async function driver(plan, observe) {
         }),
       )
       observe(`partial`, {
-        function: chosen.function,
-        source: chosen.source,
+        // The full run's gaps (`--gaps-of`) name no one function.
+        form: plan.onlySelect,
+        function: gapsOf ? undefined : chosen.function,
+        source: gapsOf ? undefined : chosen.source,
         exit: partial.exit,
         baselineFiles: partial.baselineFiles,
         mutants: partial.mutants.map((m) => ({
@@ -5045,9 +5091,22 @@ async function driver(plan, observe) {
         // exits 3), for the violation's message. Only then, as for `cold`.
         stderr: partial.exit === 3 ? partial.stderr : undefined,
       })
-      if (partial.exit === 0) states.add(`a partial run of one function`)
+      if (partial.exit === 0 && !gapsOf)
+        states.add(`a partial run of one function`)
       if (partial.exit === 0 && plan.fault === `brokenOwner`)
         states.add(`a partial run beside a failing owner`)
+      // Each other form of the selection, with more than one mutant, so a
+      // run that kept one value of a repeated flag (#353) runs fewer.
+      if (partial.exit === 0 && ids.length > 1) {
+        if (plan.onlySelect === `keys`)
+          states.add(`a partial run that names its mutants by their keys`)
+        if (plan.onlySelect === `repeated`)
+          states.add(
+            `a partial run that names each mutant in an --only of its own`,
+          )
+      }
+      if (partial.exit === 0 && gapsOf && cli.gaps.length > 1)
+        states.add(`a run of the gaps of an earlier run (--gaps-of)`)
     }
     // Law 16: a run with `--diff-base HEAD`, once the package is a git
     // repository of its own whose one commit holds the sources with some
@@ -5116,15 +5175,12 @@ async function driver(plan, observe) {
             { cwd: repo, encoding: `utf8`, timeout: 60_000, env: cleanEnv() },
           )
         }
-        // Law 16 with --only (292-4): the same function's mutants as the
-        // partial run, judged with the commit's lines; its note counts that run.
-        if (plan.onlyRun && chosen) {
-          const onlyIds = cli.mutants
-            .filter((m) => !m.authored && m.function === chosen.function)
-            .map((m) => m.id)
+        // Law 16 with --only (292-4): the partial run's selection, judged
+        // with the commit's lines; its note counts that run.
+        if (plan.onlyRun && chosen && selection) {
           const diffOnly = runCli(dir, files, {
             ...how,
-            only: onlyIds,
+            ...selection,
             diffBase: `HEAD`,
             psMissing: false,
             outName: `out-diff-only`,
@@ -7667,8 +7723,9 @@ function endsBreach(run, { checked = true } = {}) {
  * an oracle file failed, the provisional status with how many mutants are
  * blocked. Its last line says the check completed, with its gap count. A
  * failing owner's replay runs exactly its failing test. A partial run
- * (`--only`) runs the baseline of the selected mutants' owners alone, and
- * judges each selected mutant as the full run does.
+ * (`--only`, or `--gaps-of`) runs the baseline of the selected mutants'
+ * owners alone, judges exactly the selected mutants, and judges each as the
+ * full run does.
  */
 function leadBreach(plan, cli, observations, expected) {
   const span = (text) => `\` ${text} \``
@@ -7807,12 +7864,41 @@ function leadBreach(plan, cli, observations, expected) {
         `completion`,
       )
     const owners = ownersOf(plan)
+    // The mutants the run was asked for, in the model: the function's
+    // operator mutants, however they were named, or the full run's gaps,
+    // operator and authored (`--gaps-of`).
+    const gapsOf = partial.form === `gapsOf`
+    const selected = gapsOf
+      ? [...expected.gaps]
+      : expected.mutants
+          .filter(
+            (m) =>
+              m.function === partial.function && m.source === partial.source,
+          )
+          .map((m) => m.key)
+    const what = gapsOf
+      ? `the partial run of the full run's gaps`
+      : `the partial run of ${partial.function}`
+    const ran = partial.mutants.map((m) => m.key).sort()
+    if (JSON.stringify(ran) !== JSON.stringify([...selected].sort()))
+      return violation(
+        `partial`,
+        `${what} judged ${JSON.stringify(ran)}, owed ${JSON.stringify([...selected].sort())}`,
+        `baseline lead`,
+        { actual: ran, expected: [...selected].sort() },
+      )
+    // Each selected mutant's owners: an operator mutant's function's, and an
+    // authored one's function's when its edit applies (one that does not
+    // apply runs nothing).
     const fnIds = new Set(
-      expected.mutants
-        .filter(
-          (m) => m.function === partial.function && m.source === partial.source,
-        )
-        .map((m) => m.fnId),
+      selected.flatMap((key) => {
+        const site = expected.mutants.find((m) => m.key === key)
+        if (site) return [site.fnId]
+        const made = expected.authoredAll.find((a) => a.key === key)
+        if (!made || made.kind === `does-not-apply`) return []
+        const fn = plan.authoredList.find((a) => a.id === made.id)?.fn
+        return fn === undefined ? [] : [fn]
+      }),
     )
     const files = [...new Set([...fnIds].flatMap((id) => [...owners(id)]))]
       .filter((file) => file !== `c`)
@@ -7824,7 +7910,7 @@ function leadBreach(plan, cli, observations, expected) {
     )
       return violation(
         `partial`,
-        `the partial run of ${partial.function} ran the baseline of ${JSON.stringify(partial.baselineFiles)}, owed its owners ${JSON.stringify(files)}`,
+        `${what} ran the baseline of ${JSON.stringify(partial.baselineFiles)}, owed its owners ${JSON.stringify(files)}`,
         `baseline lead`,
         { actual: partial.baselineFiles, expected: files },
       )
@@ -7833,7 +7919,7 @@ function leadBreach(plan, cli, observations, expected) {
     if (differs)
       return violation(
         `partial`,
-        `the partial run judged ${differs.key} ${differs.kind}, and the full run ${full.get(differs.key)}`,
+        `${what} judged ${differs.key} ${differs.kind}, and the full run ${full.get(differs.key)}`,
         `baseline lead`,
       )
   }
@@ -9445,6 +9531,9 @@ const required = [
   `blocked by setupThrows`,
   `a partial run of one function`,
   `a partial run beside a failing owner`,
+  `a partial run that names its mutants by their keys`,
+  `a partial run that names each mutant in an --only of its own`,
+  `a run of the gaps of an earlier run (--gaps-of)`,
   ...diffBaseStates,
   `edit fixSession changed the cold result`,
   `a check after the session's failure was fixed`,
@@ -9592,6 +9681,10 @@ const separate = [
   `the failing owner's passing pair judged module data beside its failing law`,
   `a partial run of one function`,
   `a partial run beside a failing owner`,
+  // Each its own constructed history (`onlySelect`, a selection's form).
+  `a partial run that names its mutants by their keys`,
+  `a partial run that names each mutant in an --only of its own`,
+  `a run of the gaps of an earlier run (--gaps-of)`,
   ...diffBaseStates,
   ...analyzedFaults.map((fault) => `analyzed ${fault}`),
   `edit fixSession changed the cold result`,
@@ -17589,6 +17682,62 @@ oracleProperty({
           gateByTime: true,
         }),
       },
+      // The partial run's other forms of selection (`onlySelect`), on two
+      // functions of two statements each, that file a and file b own, each
+      // called by a test that judges nothing, so every mutant of both is a
+      // gap (survived). Nothing else is owned (no library, module data,
+      // unnamed export or `..gen` owners), so the partial run's function is
+      // file a's, with more than one mutant, whatever the seed draws. A run
+      // that drops a form's names judges other mutants than the ones named:
+      // keys it cannot read select none, a repeated `--only` that keeps its
+      // last value selects one (#353), and `--gaps-of` it ignores runs all.
+      ...[
+        [`keys`, `a partial run that names its mutants by their keys`],
+        [
+          `repeated`,
+          `a partial run that names each mutant in an --only of its own`,
+        ],
+        [`gapsOf`, `a run of the gaps of an earlier run (--gaps-of)`],
+      ].map(([onlySelect, state]) => ({
+        name: state,
+        enters: [state],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [
+              { kind: `push`, quote: `'` },
+              { kind: `push`, quote: '`' },
+            ],
+            [
+              { kind: `push`, quote: `'` },
+              { kind: `push`, quote: '`' },
+            ],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          library: [],
+          libraryOwners: [],
+          wholeFile: `none`,
+          witness: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1, { judges: false }), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1, { judges: false }), fn: 1 },
+          ],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          cliPath: `plain`,
+          // `--gaps-of` reads the full run's own output directory.
+          outMode: `explicit`,
+          onlyRun: true,
+          onlySelect,
+        }),
+      })),
       {
         // File a asserts in its file-level hooks and its `afterAll`'s
         // assertion is false: the file fails outside its tests, after every

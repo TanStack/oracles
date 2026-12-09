@@ -680,6 +680,16 @@ approved, and run the oracle again on the unchanged code:
   evidence, so the framework can fix it, and go on. Do not rewrite
   production or weaken the oracle to make it go away.
 
+**Rerun only the gaps you are closing.** A full gap check judges every
+mutant again, so do not run one after each change. Pass `--gaps-of <dir>`,
+the output directory of the last full check (its report's directory): the
+run judges only that check's gaps, by their keys, and runs the baseline of
+only their owners. Add `--only <id>` for any other mutant. A gap that this
+run reports killed is closed. When you have closed a group of gaps, run the
+full check once without `--gaps-of`. It shows whether your changes to the
+oracle opened a new gap, and the gap count you show the developer comes
+from it.
+
 Group the gaps by function, and tell the developer what you are doing as
 you go. After each answer, keep closing gaps: stop only for the developer's
 decisions. A gap is never "outside the oracle's scope": the oracle owns

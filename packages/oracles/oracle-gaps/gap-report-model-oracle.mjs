@@ -1586,6 +1586,13 @@ const drawn = fc.record({
   // gate a test judges by its modification time, edited to a text of the
   // same size" sets it. A constant, appended after every drawn field.
   gateByTime: fc.constant(false),
+  // How the partial run (`onlyRun`) names its mutants: by their ids in one
+  // `--only` list (`ids`), by their keys (`keys`), by their ids one per
+  // repeated `--only` flag (`repeated`), or as the full run's gaps
+  // (`gapsOf`, `--gaps-of` with the full run's output directory). Each other
+  // form has its own constructed history. A constant, appended after every
+  // drawn field.
+  onlySelect: fc.constant(`ids`),
   // The oracle file whose file-level `beforeAll` and `afterAll` each assert,
   // outside any test, as an oracle that checks its fixture before and after
   // its laws does (issue #188): `a`, `b`, or none. The hooks call nothing of
@@ -1706,6 +1713,7 @@ const constructedNeutral = {
   slowAnalysis: false,
   rewriteFiles: false,
   gateByTime: false,
+  onlySelect: `ids`,
   // A failing law that hangs where its output differs (constructed only).
   failingLawHangs: false,
 }
@@ -4096,6 +4104,7 @@ function resolveHistory(history) {
     slowAnalysis: history.slowAnalysis ?? false,
     rewriteFiles: history.rewriteFiles === true,
     gateByTime: history.gateByTime === true,
+    onlySelect: history.onlySelect ?? `ids`,
     childWrite: history.childWrite === true,
     ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev
