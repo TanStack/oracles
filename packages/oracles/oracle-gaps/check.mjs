@@ -2842,7 +2842,10 @@ export default async (env) => {
     // its patched copy, or none where its edit does not apply.
     let chosen = authored
       .filter(
-        (mutant) => !options.only || options.only.has(`authored:${mutant.id}`),
+        (mutant) =>
+          !options.only ||
+          options.only.has(`authored:${mutant.id}`) ||
+          options.only.has(authoredKey(mutant.source, mutant.id)),
       )
       .map((mutant) => {
         const path = realpathSync(join(pkg, mutant.source))
@@ -2866,6 +2869,39 @@ export default async (env) => {
       for (let at = line; at <= endLine; at += 1)
         if (changed.has(at)) return true
       return false
+    }
+    // A selection says what it selected: `--gaps-of` the earlier check's
+    // gaps, and any name that is no mutant of this run (a mistyped key, or a
+    // gap whose code the fix removed), so a run that judges fewer than were
+    // named says so.
+    if (options.gapsOf)
+      log(
+        streamLine(
+          `note`,
+          `--gaps-of ${escapeControls(options.gapsOf.dir)}: that check reported ${options.gapsOf.count} gaps, and this run selects them by their keys`,
+        ),
+      )
+    if (options.only) {
+      const known = new Set([
+        ...mutants.flatMap((mutant) => [mutant.id, mutant.key]),
+        ...authored.flatMap((mutant) => [
+          `authored:${mutant.id}`,
+          authoredKey(mutant.source, mutant.id),
+        ]),
+      ])
+      const unknown = [...options.only].filter((name) => !known.has(name))
+      if (unknown.length > 0)
+        log(
+          streamLine(
+            `note`,
+            `${unknown.length} of the selected names are no mutant of this run, so it does not judge them: ${unknown
+              .slice(0, 10)
+              .map((name) => escapeControls(name))
+              .join(
+                `, `,
+              )}${unknown.length > 10 ? `, and ${unknown.length - 10} more` : ``}`,
+          ),
+        )
     }
     const selectedMutants = queue
     const selectedAuthored = chosen
@@ -3690,7 +3726,9 @@ function identityOf(options, authored, testFiles, oracleCount) {
   // The store's choice (`noStore`, D2) changes how a result is produced, never
   // the result, so it is not part of the identity (law 9: a run's identity is
   // the same for a cold run and its reference).
-  const { out, daemon, noStore, pkg, mutants, ...decisive } = options
+  // `--gaps-of` names where its selection came from; the selection itself is
+  // `only`.
+  const { out, daemon, noStore, pkg, mutants, gapsOf, ...decisive } = options
   hash.update(JSON.stringify({ ...decisive, only: [...(options.only ?? [])] }))
   return {
     id: hash.digest(`hex`).slice(0, 12),

@@ -102,7 +102,10 @@ For npm releases, see [the release instructions](RELEASING.md).
   broken file by its path), `results.json` lists each failing file's
   `laws`, and the report says it is provisional. With
   `--only <id,...>`, the baseline runs only the owners of the selected
-  mutants. A `crashed` gap is not a kill: production threw where no law
+  mutants. `--only` takes a comma list of ids or one mutant's key, and each
+  `--only` adds its values; `--gaps-of <dir>` selects the gaps of the check whose output
+  directory is `<dir>`, by their keys, so a rerun after closing gaps judges
+  only those. A `crashed` gap is not a kill: production threw where no law
   judged it, and the error is on the gap's Detail line in `summary.md` and
   in its `detail` in `results.json`. Record the error in the driver, and
   state the law that decides that input's outcome.

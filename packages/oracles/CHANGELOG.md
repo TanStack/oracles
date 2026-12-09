@@ -1,5 +1,17 @@
 # @tanstack/oracles
 
+## 0.0.5
+
+### Patch Changes
+
+- gap CLI: a test's `stat` of a file is now an input by the file's size, mode, and content, not by its times or inode. A checkout, a branch switch, or `touch` that leaves a file's content unchanged no longer reruns the tests that stat it. A test whose result depends on a file's times or inode is no longer rerun when only those change. On TanStack DB, reverting an edit took 20 s instead of 215 s. ([#399](https://github.com/TanStack/oracles/pull/399))
+
+- The `oracle-gaps` CLI now checks the TypeScript oracle files of a package that has a `tsconfig.json`, and reports what it finds in the output. An oracle file that no config covers (following `projectReferences`) is named as uncovered, and each TypeScript error in a covered oracle file is named with its file, line, column, and TypeScript code. The findings are greppable `oracle-gaps: note typecheck: ...` lines, printed after the baseline lines on both streams and in `stream.log`, a `Typecheck notes` section in `summary.md`, and a `typecheck` field in `results.json`. They never refuse or fail a run: the exit status and the done line are the same whether or not the oracle files type-check. A package without a `tsconfig.json` gets no typecheck output. ([#198](https://github.com/TanStack/oracles/pull/198))
+
+  Use `--tsconfig <file>` to name a config other than `tsconfig.json`. A path that is not a file of the package is an argument refusal, as `--config` is.
+
+- Keep the project's `tsc` and `tsserver` commands unchanged when npm installs Oracles by shipping a private TypeScript compiler and its standard libraries. Preserve gap analysis in projects without TypeScript and in TypeScript 7 projects. After upgrading from an affected release, run `npm ci` to restore compiler commands that an earlier npm install redirected. ([#411](https://github.com/TanStack/oracles/pull/411))
+
 ## 0.0.4
 
 ### Patch Changes

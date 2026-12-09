@@ -80,7 +80,10 @@ export const diffNote = (diffBase, judged, all) =>
  */
 export function keyAndSelect(mutants, { only, sample, sources }) {
   assignKeys(mutants)
-  const queue = mutants.filter((m) => !only || only.has(m.id))
+  // A mutant is named by its id or by its key (`--only`, `--gaps-of`).
+  const queue = mutants.filter(
+    (m) => !only || only.has(m.id) || only.has(m.key),
+  )
   if (sample === undefined) return queue
   // A fixed-seed shuffle, so a survey samples the same mutants every run.
   let seed = 20251102
@@ -366,7 +369,7 @@ export function renderReport({
     `3. Re-plan the oracle around that law: its grammar or domain, model, observations, or comparison. Do not patch the line, except dead code, whose gap says to remove the code.`,
     `4. Run the check again.`,
     ``,
-    `Rerun one mutant with \`--only <id>\`.`,
+    `Rerun one mutant with \`--only <id>\`, or every gap of this report with \`--gaps-of <this report's directory>\`.`,
     ``,
     `## Gaps`,
     ``,
