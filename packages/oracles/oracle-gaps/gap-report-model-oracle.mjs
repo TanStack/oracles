@@ -6151,10 +6151,10 @@ function blockingOf(plan) {
             ? HOOK_ERROR
             : undefined,
         ...(first === undefined
-          ? // A describe's failing hook fails the file outside its tests:
-            // its owner replays the whole file (law 3), which runs every test
-            // of the file that ran.
-            law && ownsAnyFunction(plan, file)
+          ? // A describe's failing hook, or a failing file-level hook, fails
+            // the file outside its tests: its owner replays the whole file
+            // (law 3), which runs every test of the file that ran.
+            (law || hookBroken) && ownsAnyFunction(plan, file)
             ? { replayedFile: true }
             : {}
           : first === failingLawName(plan)

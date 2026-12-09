@@ -4676,9 +4676,10 @@ async function driver(plan, observe) {
       })
     }
     // A failing owner's replay, run as the author would run it (law 3). It is
-    // observed for every plan with a failing law, so that a replay the
-    // baseline prints where none is owed is seen too.
-    if (plan.fault === `brokenOwner` || failsALaw(plan))
+    // observed for every plan with a failing law or a failing file-level hook,
+    // so that a replay the baseline prints where none is owed is seen too, and
+    // one it omits where one is owed.
+    if (plan.fault === `brokenOwner` || failsALaw(plan) || failsAHook(plan))
       observe(`replay`, { command: replay, ran: replayed(dir, replay) })
     // Reach comes from what the CLI reported, mapped onto the plan.
     const states = new Set()
@@ -5612,6 +5613,15 @@ async function driver(plan, observe) {
       )
     )
       states.add(`an all-skipped file's failing hook ran nothing`)
+    // The whole-file replay of a file whose file-level hook failed (law 3):
+    // the baseline's first replay names that file and no test.
+    if (
+      cli.exit === 0 &&
+      failsAHook(plan) &&
+      replay?.includes(`tests/${plan.hookAsserts}.test.ts`) &&
+      !replay.includes(` -t `)
+    )
+      states.add(`a file whose file-level hook failed replayed whole`)
     // A failing law that spins under a mutant still runs, before the passing
     // law that would kill it, so the count cut it causes is a gap ("An
     // excluded test still runs", 2026-11-23): the mutant is blocked by that
@@ -7836,7 +7846,7 @@ function leadBreach(plan, cli, observations, expected) {
   // a file that failed outside its tests, the whole file, which runs every
   // test that ran in the baseline. A replay is owed only where the model names
   // one: none is printed otherwise.
-  if (plan.fault === `brokenOwner` || failsALaw(plan)) {
+  if (plan.fault === `brokenOwner` || failsALaw(plan) || failsAHook(plan)) {
     const replay = observations.find((o) => o.checkpoint === `replay`)?.value
     const whole = expected.replayedFile !== undefined
     const kept = whole
@@ -8159,6 +8169,30 @@ const calibrations = [
 // only law 9's comparison with the cold run rejects it. A flip that makes
 // or unmakes a gap, as this one would if unowned became a gap, leaves
 // stdout's gap lines out of step, and law 15, judged first, rejects it.
+calibrations.push({
+  name: `the baseline omits the whole-file replay of a file whose hook failed`,
+  law: `ownership`,
+  difference: `owed the whole file`,
+  history: {
+    constructed: `a file-level hook that fails beside another owner`,
+  },
+  // A CLI that prints no replay for a file that failed outside its tests,
+  // as one that replayed only a failing test would: law 3 owes the whole
+  // file's replay.
+  corrupt: (trace) => {
+    const index = trace.findIndex(
+      (o) =>
+        o.checkpoint === `replay` &&
+        o.value.command !== undefined &&
+        !o.value.command.includes(` -t `),
+    )
+    if (index < 0) return undefined
+    return trace.map((o, i) =>
+      i === index ? { ...o, value: { command: undefined, ran: undefined } } : o,
+    )
+  },
+})
+
 calibrations.push({
   name: `the daemon reports another outcome than the cold run`,
   law: `incremental equals cold`,
@@ -9267,6 +9301,9 @@ const failsALaw = (plan) =>
   [`a`, `b`].some(
     (file) => plan.failingLaw === file || plan.failingLaw === `both`,
   )
+// Whether a plan gives a file a failing file-level hook (`hookFails`), which
+// fails that file outside its tests where the hook runs.
+const failsAHook = (plan) => plan.hookFails && plan.hookAsserts !== `none`
 // Law 16's states: a run with --diff-base whose operator mutants sit on
 // changed and unchanged lines, and one whose source under test git does not
 // track. Each has a constructed history of its own.
@@ -9398,6 +9435,7 @@ const required = [
   `blocked by a failing file-level hook`,
   `a broken owner file left its mutants to another owner`,
   `an all-skipped file's failing hook ran nothing`,
+  `a file whose file-level hook failed replayed whole`,
   // A failing law still runs ("An excluded test still runs", 2026-11-23).
   `a failing law that spins under a mutant cut its copy`,
   // #204's census under per-law blocking (#186).
@@ -9677,6 +9715,7 @@ const separate = [
   `blocked by a failing file-level hook`,
   `a broken owner file left its mutants to another owner`,
   `an all-skipped file's failing hook ran nothing`,
+  `a file whose file-level hook failed replayed whole`,
   `a failing law that spins under a mutant cut its copy`,
   `the failing owner's passing pair judged module data beside its failing law`,
   `a partial run of one function`,
@@ -17754,6 +17793,7 @@ oracleProperty({
         enters: [
           `blocked by a failing file-level hook`,
           `a broken owner file left its mutants to another owner`,
+          `a file whose file-level hook failed replayed whole`,
         ],
         build: (generated) =>
           oneOwnerHistory(generated, {
@@ -17791,6 +17831,31 @@ oracleProperty({
             hookAsserts: `b`,
             hookFails: true,
             failingLaw: `none`,
+            laterSteps: NO_LATER_STEPS,
+          }),
+      },
+      {
+        // File a's file-level `afterAll` fails, and file b holds a failing
+        // law; each owns a function. Both files fail, and the baseline prints
+        // each one's replay in path order: file a's first, which runs the
+        // whole file, since a file that fails outside its tests replays whole
+        // (law 3). A model that owed file b's failing-law replay instead would
+        // reject it (CodeRabbit's finding on #322). Appended at the end of the
+        // list.
+        name: `a file-level hook that fails beside a failing law in another owner`,
+        enters: [`a file whose file-level hook failed replayed whole`],
+        build: (generated) =>
+          oneOwnerHistory(generated, {
+            functions: [[kill], [kill]],
+            owners: [`a`, `b`],
+            tests: [
+              { ...judging(`a`, `fixed seed`, 7), fn: 0 },
+              { ...judging(`b`, `fixed seed`, 7), fn: 1 },
+            ],
+            hookAsserts: `a`,
+            hookFails: true,
+            failingLaw: `b`,
+            spinData: false,
             laterSteps: NO_LATER_STEPS,
           }),
       },
