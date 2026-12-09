@@ -83,7 +83,7 @@ TMPDIR yields `connect EINVAL` instead of a usable daemon. Its error log remains
 preserved, and cold runs verify the return-validity repair independently.
 
 Evidence root:
-`/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk`.
+`<research>/2026-12-01-framework-return-validity-kmy26jjk`.
 It retains RED, the failed daemon attempt, cold GREEN, the authored restoration
 regression, the compatibility run, the full inventory, source snapshots, the
 design parts and the append-only ledger. The initial test draft preceded the

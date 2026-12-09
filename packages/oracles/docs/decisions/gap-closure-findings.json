@@ -31,8 +31,8 @@
     "packages/oracles/vitest.only-selection.config.mjs": "0bca7dd44912170e35564944f5243bec095ae2121d52d1b73ed16bf83eefffb6",
     "packages/oracles/vitest.source-args.config.mjs": "723178df60dfa461d64cbd38defae728649e7b0a4fe9fcebf9502d8ca47bf88d"
   },
-  "evidenceRoot": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy",
-  "report": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/report-inventory/summary.md",
+  "evidenceRoot": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy",
+  "report": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/report-inventory/summary.md",
   "command": {
     "argv": [
       "node",
@@ -48,9 +48,9 @@
       "--contexts",
       "4",
       "--out",
-      "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/report-inventory",
+      "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/report-inventory",
       "--mutants",
-      "/Users/kyle.mathews/oracle-research/2026-12-01-close-cli-gaps-nv_1dzsu/authored",
+      "<research>/2026-12-01-close-cli-gaps-nv_1dzsu/authored",
       "--first-limit",
       "500",
       "--hang-limit",
@@ -59,9 +59,9 @@
       "5000"
     ],
     "environment": {
-      "TMPDIR": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/tmp",
-      "TMP": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/tmp",
-      "TEMP": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/tmp"
+      "TMPDIR": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/tmp",
+      "TMP": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/tmp",
+      "TEMP": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/tmp"
     }
   },
   "counts": {
@@ -689,27 +689,27 @@
     {
       "check": "build",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/build.log"
+      "log": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/logs/build.log"
     },
     {
       "check": "typecheck",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/typecheck.log"
+      "log": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/logs/typecheck.log"
     },
     {
       "check": "lint",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/lint.log"
+      "log": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/logs/lint.log"
     },
     {
       "check": "format",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/format.log"
+      "log": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/logs/format.log"
     },
     {
       "check": "diff",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy/logs/diff.log"
+      "log": "<research>/2026-12-01-more-cli-gaps-8mf8jpgy/logs/diff.log"
     },
     {
       "check": "verified-byte-identities",
@@ -750,8 +750,8 @@
     }
   ],
   "previousVerification": {
-    "evidenceRoot": "/Users/kyle.mathews/oracle-research/2026-12-01-close-cli-gaps-nv_1dzsu",
-    "report": "/Users/kyle.mathews/oracle-research/2026-12-01-close-cli-gaps-nv_1dzsu/verified-inventory/summary.md",
+    "evidenceRoot": "<research>/2026-12-01-close-cli-gaps-nv_1dzsu",
+    "report": "<research>/2026-12-01-close-cli-gaps-nv_1dzsu/verified-inventory/summary.md",
     "counts": {
       "killed": 606,
       "survived": 31,

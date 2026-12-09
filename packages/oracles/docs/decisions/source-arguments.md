@@ -62,7 +62,7 @@ than inventing unrelated promises to force this source-selection report to zero.
 ## Verification
 
 The evidence directory is
-`/Users/kyle.mathews/oracle-research/oracles-source-args/2026-12-01-_i00y7jj`.
+`<research>/oracles-source-args/2026-12-01-_i00y7jj`.
 Commands below run from the worktree root. `TMPDIR` was set to that directory's
 `tmp/` so that the temporary parser fixtures stayed with the evidence.
 

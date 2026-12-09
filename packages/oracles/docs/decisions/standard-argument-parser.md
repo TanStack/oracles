@@ -33,7 +33,7 @@ runtime failures retain their internal-error category.
 ## Oracle-first evidence
 
 Evidence is in
-`/Users/kyle.mathews/oracle-research/2026-12-01-close-cli-gaps-nv_1dzsu`.
+`<research>/2026-12-01-close-cli-gaps-nv_1dzsu`.
 The base is `0175017bf0fbae54441bbf58474ebe2e330768d7`; these are uncommitted
 working-tree changes. The earlier gap ledger and parser snapshots are retained.
 

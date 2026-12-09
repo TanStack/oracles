@@ -17,7 +17,7 @@ Controls expose the value by returning it, comparing it with `false` or returnin
 the helper itself. Each control distinguishes the change on eight of 17 bounded
 JavaScript inputs. The Boolean-only consumer changes no public return or effect
 on those inputs. These probes are preserved under
-`/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy`.
+`<research>/2026-12-01-more-cli-gaps-8mf8jpgy`.
 
 The repair belongs to framework mutation validity. Its new oracle went RED on
 unchanged generation, then GREEN after the validity analysis was repaired. The
@@ -31,5 +31,5 @@ inventory still has open findings; neither their labels nor this correction
 closes them.
 
 The withdrawn proposal and the original raw findings are preserved in
-`/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/before`.
+`<research>/2026-12-01-framework-return-validity-kmy26jjk/before`.
 No finding is closed by this reclassification.

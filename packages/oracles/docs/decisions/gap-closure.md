@@ -124,7 +124,7 @@ evidence`; all 606 previously killed keys remain killed. Bound calibrations
 exercise early enclosure closure, false zero claims and misplaced warnings.
 
 The raw before/after records, probes and reach data are in
-`/Users/kyle.mathews/oracle-research/2026-12-01-more-cli-gaps-8mf8jpgy`.
+`<research>/2026-12-01-more-cli-gaps-8mf8jpgy`.
 The private-return exception proposal is withdrawn. The case is a
 [framework validity bug](../../../../docs/cli-mutant-validity-bug.md) under the
 existing prohibition on undetectable generated mutants. No finding is closed by
@@ -183,7 +183,7 @@ matrix, deployment, publication, push or merge is claimed by this record.
 ## Evidence location
 
 Scratch receipts are under
-`/Users/kyle.mathews/oracle-research/2026-12-01-close-cli-gaps-nv_1dzsu`:
+`<research>/2026-12-01-close-cli-gaps-nv_1dzsu`:
 
 - `standard-parser/red`, `standard-parser/green` and `standard-parser/static-arguments`;
 - `standard-parser/cli-syntax`, `standard-parser/cli-preservation.json` and `cli/standard`;

@@ -19,7 +19,7 @@
     "packages/oracles/skills/oracles-design/SKILL.md": "0d0b2db43a381b5bea0f08e69ab01c00fcca974a4529a13c8c31a14062351204",
     "packages/oracles/docs/instruments/mutant-gap-search.md": "a318c3c4d8dc34542314929d7bdb933d446c73e8f5b921b7a56004845ddbc4cb"
   },
-  "evidenceRoot": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk",
+  "evidenceRoot": "<research>/2026-12-01-framework-return-validity-kmy26jjk",
   "red": {
     "baseline": [
       {
@@ -60,7 +60,7 @@
         "skipped": 0
       }
     ],
-    "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/red.log"
+    "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/red.log"
   },
   "fullInventory": {
     "phase": "before final history strengthening; 91-test return-validity oracle",
@@ -151,8 +151,8 @@
       "unowned": 2157,
       "unreached": 753
     },
-    "report": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/full-inventory/summary.md",
-    "rawResults": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/full-inventory/results.json"
+    "report": "<research>/2026-12-01-framework-return-validity-kmy26jjk/full-inventory/summary.md",
+    "rawResults": "<research>/2026-12-01-framework-return-validity-kmy26jjk/full-inventory/results.json"
   },
   "latestValidityModule": {
     "sources": 1,
@@ -241,7 +241,7 @@
       "survived": 26,
       "unreached": 3
     },
-    "report": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/validity-module-inventory/summary.md",
+    "report": "<research>/2026-12-01-framework-return-validity-kmy26jjk/validity-module-inventory/summary.md",
     "remaining": [
       {
         "id": "oracle-gaps/return-validity.mjs:M60",
@@ -704,13 +704,13 @@
       "id": "FV002",
       "status": "open",
       "problem": "Daemon connect EINVAL for a long temporary-directory Unix socket path",
-      "evidence": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/green/error.log"
+      "evidence": "<research>/2026-12-01-framework-return-validity-kmy26jjk/green/error.log"
     },
     {
       "id": "FV003",
       "status": "open",
       "problem": "Compatibility repeated instrumented baseline exceeded ten minutes; stopped by recorded PID after initial baseline passed",
-      "evidence": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/compatibility.log",
+      "evidence": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/compatibility.log",
       "initialBaselinePassed": {
         "existingValidityTests": 33395,
         "newValidityTests": 91
@@ -730,42 +730,42 @@
     {
       "check": "build",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/build.log"
+      "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/build.log"
     },
     {
       "check": "typecheck",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/typecheck.log"
+      "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/typecheck.log"
     },
     {
       "check": "lint",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/lint.log"
+      "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/lint.log"
     },
     {
       "check": "format",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/format.log"
+      "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/format.log"
     },
     {
       "check": "diff",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/diff.log"
+      "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/diff.log"
     },
     {
       "check": "ci-paths",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/ci-paths.log"
+      "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/ci-paths.log"
     },
     {
       "check": "pr-shards",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/pr-shards.log"
+      "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/pr-shards.log"
     },
     {
       "check": "e2e-shards",
       "exit": 0,
-      "log": "/Users/kyle.mathews/oracle-research/2026-12-01-framework-return-validity-kmy26jjk/logs/e2e-shards.log"
+      "log": "<research>/2026-12-01-framework-return-validity-kmy26jjk/logs/e2e-shards.log"
     },
     {
       "check": "verified-byte-identities",

@@ -29,7 +29,7 @@ This change covers the existing single-option comma-list syntax. Repeated
 
 The working tree is based on `0175017bf0fbae54441bbf58474ebe2e330768d7`.
 Evidence is under
-`/Users/kyle.mathews/oracle-research/2026-12-01-only-selection-uz9cr3zf`.
+`<research>/2026-12-01-only-selection-uz9cr3zf`.
 `verification-summary.json` pins the exact uncommitted production, oracle and
 config bytes, command artifacts and report hashes. A final-commit review remains
 necessary; this is self-review, not an independent review verdict.

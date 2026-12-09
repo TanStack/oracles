@@ -39,7 +39,7 @@ adopted by this change.
 ## Oracle-first evidence
 
 Artifacts are under
-`/Users/kyle.mathews/oracle-research/oracles-workflow-evals/rounds/2026-12-01-cli-extra-work-r08-zj5gkmm0`.
+`<evals>/rounds/2026-12-01-cli-extra-work-r08-zj5gkmm0`.
 The original renderer and classification oracle were saved before editing.
 
 - The revised oracle ran against unchanged production through the gap checker.
