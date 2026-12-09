@@ -575,6 +575,17 @@ export const partitions = {
       ]),
     },
   },
+  // The gap report's TypeScript oracle (gap-report-typecheck-oracle.property.test.mjs):
+  // each history runs the CLI on a small package, about 2 to 5 s a history, in
+  // one job of its own. One shard, so every test runs in the job.
+  'oracle-gaps-typecheck': {
+    args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-typecheck`],
+    suite: `oracle-gaps.report-typecheck`,
+    select: ``,
+    shards: {
+      1: rest,
+    },
+  },
   // The end-to-end gap oracle's fixed-seed units, which a pull request runs
   // (`-t "fixed seed"`), in jobs packed longest-first from the durations
   // CI measured (the job runs with the verbose reporter, so its log prints
