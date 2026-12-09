@@ -109,7 +109,13 @@ import {
   specifierOf,
 } from './paths.mjs'
 import { stateDirOf } from './evidence.mjs'
-import { envHash, fileSha1, inputHash, watchReads } from './inputs.mjs'
+import {
+  envHash,
+  fileSha1,
+  inputHash,
+  metadataHash,
+  watchReads,
+} from './inputs.mjs'
 
 /**
  * The URL a resolved module is imported from: its real path. Under Node's
@@ -353,12 +359,12 @@ function hookPlugin(option, reading, unrecorded) {
 }
 
 /**
- * Hashes of files by content, memoized by size and modification time for
- * one check (`forget`, which each check calls first): an edit between two
+ * Hashes of files by content, memoized by size, modification time, change
+ * time and inode for one check (`forget`, which each check calls first): an edit between two
  * checks that keeps a file's size and modification time, as `cp -p` leaves
  * it, is still seen (D10; the TLA model's weakened-stamp run).
  */
-function fileHashes() {
+export function fileHashes() {
   const memo = new Map()
   const hashOf = (path) => {
     let stat
@@ -370,7 +376,10 @@ function fileHashes() {
     // A test can stat or test for a directory (a fixtures folder): its input
     // is that a directory is there, not its content (review of #55).
     if (!stat.isFile()) return `not a file`
-    const stamp = `${stat.size}:${stat.mtimeMs}`
+    // The change time and the inode too: an edit within one check that keeps
+    // the size and puts the modification time back still moves them (review
+    // of #399). The digest is the text's, so the same text hashes the same.
+    const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`
     const known = memo.get(path)
     if (known?.stamp === stamp) return known.hash
     let hash
@@ -871,7 +880,9 @@ export default async (env) => {
       return logHolds(id, Number(n)) >= Number(n) ? `held` : `changed`
     }
     if (path.startsWith(`shared:`)) return sharedHolds(path, index)
-    if (/^(dir|dirs|stat|statx):/.test(path)) return inputHash(path)
+    // A stat input's text through this check's memo, as a read's (`fs:`).
+    if (path.startsWith(`statx:`)) return metadataHash(path.slice(6), hashOf)
+    if (/^(dir|dirs|stat):/.test(path)) return inputHash(path)
     const text =
       globalThis.__oracleGapsServe[index]?.get(path) ??
       globalThis.__oracleGapsSchemata.get(path)
