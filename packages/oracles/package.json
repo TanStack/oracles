@@ -1,6 +1,6 @@
 {
   "name": "@tanstack/oracles",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "description": "Oracle-based testing: laws, generated histories, independent models, and gap reports",
   "author": "Kyle Mathews",
   "license": "MIT",
