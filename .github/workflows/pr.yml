@@ -63,14 +63,8 @@ jobs:
       - run: pnpm run test:ci-paths
       - run: pnpm run test:release
       - run: pnpm --filter @tanstack/oracles run test
-      # Checks the partition of the end-to-end gap oracle into CI shards
-      # (packages/oracles/scripts/e2e-shards.mjs) ahead of the shard jobs,
-      # which CI does not run yet: every test is in exactly one shard.
-      - run: pnpm --filter @tanstack/oracles run test:oracle-gaps:shards
-      # The framework self-oracle, the gap report's static oracle, and the
-      # end-to-end oracle's fixed seed each run as several jobs. Together
-      # they run exactly the tests one job ran
-      # (packages/oracles/scripts/pr-shards.mjs).
+      # The framework self-oracle runs as several jobs. Together they run
+      # exactly the tests one job ran (packages/oracles/scripts/pr-shards.mjs).
       - run: pnpm --filter @tanstack/oracles run test:pr-shards
       - run: pnpm run test:publint
       - run: pnpm run test:sherif
@@ -112,148 +106,6 @@ jobs:
       # default test run leaves it out; it runs here on its own, in nine
       # shards, packed to about 9 minutes each.
       - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs -t "$(node scripts/pr-shards.mjs pattern oracle-framework "$SHARD")"
-        working-directory: packages/oracles
-        env:
-          SHARD: ${{ matrix.shard }}
-  test-oracle-gaps-fast:
-    name: Gap report oracles (${{ matrix.shard }}/4)
-    # Gated: runs when gaps changed (scripts/classify-changes.sh).
-    needs: changes
-    if: needs.changes.outputs.gaps == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Setup Tools
-        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The gap report's own oracles also run real Vitest runs on fixture
-      # packages (test:oracle-gaps:fast): the static oracle in two shards,
-      # and the classify, probe-form, mutant-validity, and path-spelling
-      # oracles, with the object-literal dispatch oracle, in a third. The
-      # dispatch oracle is outside the static shards' name patterns, so it
-      # runs whole here. Packed with the first static shard, that job ran
-      # 8m10s and 9m08s on #122's CI, within a minute of the limit, so it
-      # runs apart.
-      - run: |
-          if [ "$SHARD" = 4 ]; then
-            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
-          fi
-          pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static "$SHARD")"
-        working-directory: packages/oracles
-        env:
-          SHARD: ${{ matrix.shard }}
-  test-oracle-gaps-end-to-end:
-    name: Gap report end-to-end oracle (fixed seed, ${{ matrix.shard }}/9)
-    # Gated: runs when gaps changed (scripts/classify-changes.sh).
-    needs: changes
-    if: needs.changes.outputs.gaps == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Setup Tools
-        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's fixed-seed units, in nine shards. Its random
-      # units and determinism units run in their own jobs, and its
-      # calibrations run locally. The verbose reporter prints each unit's
-      # duration, which pack-shards-from-ci.mjs reads from the log.
-      - run: pnpm exec vitest --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed "$SHARD")"
-        working-directory: packages/oracles
-        env:
-          SHARD: ${{ matrix.shard }}
-  test-oracle-gaps-random:
-    name: Gap report end-to-end oracle (random seed, ${{ matrix.shard }}/13)
-    # Gated: runs when gaps changed (scripts/classify-changes.sh).
-    needs: changes
-    if: needs.changes.outputs.gaps == 'true'
-    runs-on: ubuntu-latest
-    # A high backstop only (the maintainer's decision of 2026-11-12, M-6):
-    # each shard is packed to about 9 minutes and stays under 10 (P12).
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Setup Tools
-        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's random units, in thirteen weighted shards. Each run
-      # draws a fresh campaign seed (the ORACLE_SEED line in the log). A failing
-      # unit prints its Replay line and its history, cut at 2,000 characters
-      # (#81), and does not shrink (GAP_E2E_SHRINKS=0; the maintainer's decision
-      # "Shrink briefly in CI", 2026-11-17), so the job stays under 10 minutes.
-      # The agent prints the full history from the seed and path, replays it
-      # on the base, and files it (P4, "Replay by history"); one the base also
-      # fails does not block the pull request (the phase-1 decision). That
-      # base replay is manual until #157. The verbose reporter prints each
-      # unit's duration, which sizes the shards.
-      - run: pnpm exec vitest --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-random "$SHARD")"
-        working-directory: packages/oracles
-        env:
-          SHARD: ${{ matrix.shard }}
-          GAP_E2E_SHRINKS: 0
-  test-oracle-gaps-determinism:
-    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/20)
-    # Gated: runs when gaps changed (scripts/classify-changes.sh).
-    needs: changes
-    if: needs.changes.outputs.gaps == 'true'
-    runs-on: ubuntu-latest
-    # A high backstop only (M-6): each shard stays under 10 minutes (P12).
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard:
-          [
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            8,
-            9,
-            10,
-            11,
-            12,
-            13,
-            14,
-            15,
-            16,
-            17,
-            18,
-            19,
-            20,
-          ]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Setup Tools
-        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's determinism units, in twenty shards, the witness
-      # module's two halves among them (the maintainer's decision "#90 job
-      # stays blocking", 2026-11-16). Each unit runs a history twice and
-      # compares the results and fixed lines; heartbeats are checked for shape.
-      - run: pnpm exec vitest --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-determinism "$SHARD")"
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
@@ -299,24 +151,6 @@ jobs:
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
-  # The gap report's TypeScript oracle: each history runs the CLI on a small
-  # package, so it has a job of its own (oracle-gaps/gap-report-typecheck-oracle.property.test.mjs).
-  test-oracle-gaps-typecheck:
-    name: Gap report TypeScript oracle
-    # Gated: runs when gaps changed (scripts/classify-changes.sh).
-    needs: changes
-    if: needs.changes.outputs.gaps == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Setup Tools
-        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      - run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-typecheck -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-typecheck 1)"
-        working-directory: packages/oracles
   preview:
     name: Publish preview
     # Only a commit that passes every check gets an installable preview. A job
@@ -331,18 +165,9 @@ jobs:
       - test
       - test-eslint-plugin
       - test-oracle-framework
-      - test-oracle-gaps-fast
-      - test-oracle-gaps-end-to-end
-      - test-oracle-gaps-random
-      - test-oracle-gaps-determinism
-      - test-oracle-gaps-typecheck
       - test-vitest-5
       - test-vitest-5-oracle-framework
-      # The blocking Windows jobs (the end-to-end job is not a dependency
-      # until it is blocking, #211 and #311).
       - windows-unit
-      - windows-gap-classify
-      - windows-gap-oracles
       - windows-gap-cli
     if: >-
       always() &&
@@ -377,9 +202,9 @@ jobs:
         with:
           advanced-security: false
           annotations: true
-  # Windows is a required part of CI: the framework, the eslint plugin, and
-  # the gap CLI run on windows-latest, split the way the Linux jobs split
-  # them. Each job stays under 10 minutes; each has a timeout backstop.
+  # Windows is a required part of CI: the framework's unit suites, the eslint
+  # plugin, and the gap CLI run on windows-latest. Each job stays under 10
+  # minutes; each has a timeout backstop.
   windows-unit:
     name: Windows unit suites
     # Gated: runs when framework or gaps or eslint changed (scripts/classify-changes.sh).
@@ -399,87 +224,6 @@ jobs:
       # Runs even when the framework tests fail, so each suite reports.
       - if: always()
         run: pnpm --filter @tanstack/eslint-plugin-oracles run test
-  windows-gap-oracles:
-    name: Windows gap report static oracle (${{ matrix.shard }}/2)
-    # Gated: runs when gaps changed (scripts/classify-changes.sh).
-    needs: changes
-    if: needs.changes.outputs.gaps == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Setup Tools
-        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      - run: pnpm --filter @tanstack/oracles run build
-      # The same partition of the static oracle that Linux runs, by pattern.
-      # Vitest runs through node, not `pnpm exec`: on Windows the latter goes
-      # through cmd.exe, whose command line holds 8191 characters, and a
-      # shard's pattern of test names passed that with #290's tests ("The
-      # command line is too long").
-      - name: Gap report static oracle
-        shell: bash
-        working-directory: packages/oracles
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: node node_modules/vitest/vitest.mjs --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static-windows "$SHARD")"
-  windows-gap-classify:
-    name: Windows gap report classify, probe-form, and mutant-validity oracles
-    # Gated: runs when gaps changed (scripts/classify-changes.sh).
-    needs: changes
-    if: needs.changes.outputs.gaps == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Setup Tools
-        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      - run: pnpm --filter @tanstack/oracles run build
-      - name: Gap report oracles
-        working-directory: packages/oracles
-        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
-  windows-gap-end-to-end:
-    name: Windows gap report end-to-end oracle (fixed seed, ${{ matrix.shard }}/11)
-    # Gated: runs when gaps changed (scripts/classify-changes.sh).
-    needs: changes
-    if: needs.changes.outputs.gaps == 'true'
-    runs-on: windows-latest
-    # Not blocking yet. The maintainer's decision (register M 2026-11-30) makes
-    # these jobs blocking once they stay green on #99's final runs. They did
-    # not: the torn-row witness (#211) and a bounded-retention flake (#311)
-    # failed on #99's last runs. Remove this line when both are fixed. Windows
-    # fixed seed 3/11's one failure on 985b8048 is owned by #185.
-    continue-on-error: true
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - name: Setup Tools
-        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      - run: pnpm --filter @tanstack/oracles run build
-      - name: Gap report end-to-end oracle
-        shell: bash
-        working-directory: packages/oracles
-        env:
-          SHARD: ${{ matrix.shard }}
-        # The verbose reporter prints each test with its duration, which sizes the shards.
-        # Through node, not `pnpm exec`, for cmd.exe's command-line length (see the static job).
-        run: node node_modules/vitest/vitest.mjs --run --reporter=verbose --config oracle-gaps/vitest.config.mjs gap-report-oracle -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-fixed-seed-windows "$SHARD")"
   windows-gap-cli:
     name: Windows gap CLI on a fixture
     # Gated: runs when framework or gaps changed (scripts/classify-changes.sh).

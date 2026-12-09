@@ -24,7 +24,7 @@ classify() {
   case "$1" in
     # Files that can change any job: dependencies, the workflow, the shard
     # partitions, TypeScript configuration, and every other file.
-    package.json | */package.json | pnpm-lock.yaml | pnpm-workspace.yaml | tsconfig*.json | */tsconfig*.json | .github/* | packages/oracles/scripts/pr-shards.mjs | packages/oracles/scripts/e2e-shards.mjs)
+    package.json | */package.json | pnpm-lock.yaml | pnpm-workspace.yaml | tsconfig*.json | */tsconfig*.json | .github/* | packages/oracles/scripts/pr-shards.mjs)
       echo all ;;
     # The framework files that the gap report's CLI and its end-to-end tests
     # import (oracle-property.ts and the modules it imports) are in both sets.

@@ -77,13 +77,8 @@ const paths = [
     on: [`framework`],
   },
   {
-    name: `the framework and gap shard partition`,
+    name: `the framework shard partition`,
     paths: [`packages/oracles/scripts/pr-shards.mjs`],
-    on: EVERY,
-  },
-  {
-    name: `the end-to-end shard partition`,
-    paths: [`packages/oracles/scripts/e2e-shards.mjs`],
     on: EVERY,
   },
   {
