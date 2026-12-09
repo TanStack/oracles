@@ -1577,6 +1577,15 @@ const drawn = fc.record({
   // constructed history "a recheck after every file was written again with
   // its own text" sets it. A constant, appended after every drawn field.
   rewriteFiles: fc.constant(false),
+  // Whether file b's test judges its gate by the gate file's modification
+  // time (statSync's mtimeMs) rather than its size, with an edit that keeps
+  // the size and changes the text and the time (`TIME_GATE_READ`). A stat
+  // input judges a file by its size, mode and text (maintainer decision,
+  // 2026-12-08): the text is what sees this edit, so a key of size and mode
+  // alone would reuse the stale verdict. Only the constructed history "a
+  // gate a test judges by its modification time, edited to a text of the
+  // same size" sets it. A constant, appended after every drawn field.
+  gateByTime: fc.constant(false),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1683,6 +1692,7 @@ const constructedNeutral = {
   shortWait: false,
   slowAnalysis: false,
   rewriteFiles: false,
+  gateByTime: false,
   // A failing law that hangs where its output differs (constructed only).
   failingLawHangs: false,
 }
@@ -4060,6 +4070,7 @@ function resolveHistory(history) {
     shortWait: history.shortWait === true,
     slowAnalysis: history.slowAnalysis ?? false,
     rewriteFiles: history.rewriteFiles === true,
+    gateByTime: history.gateByTime === true,
     childWrite: history.childWrite === true,
     ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev
@@ -6743,6 +6754,11 @@ const GATE_STAMP = 1_700_000_000
 // `open`, so the size tells the two apart, and an edit changes the size. The
 // size of `open` is the reader's constant.
 const SIZE_GATES = [`stat`, `statAsync`, `statCallback`]
+// The modification time, in seconds, of a shut gate that a test judges by its
+// time (`gateByTime`); an open one has `GATE_STAMP`. Its text is `gateText`,
+// one length for both words, so an edit keeps the size and changes the text
+// and the time, as a hand edit of a file does.
+const SHUT_STAMP = GATE_STAMP + 100
 const OPEN_SIZE = gateText(true).length
 const gateTextFor = (kind, open) =>
   kind === `requireMain`
@@ -6807,6 +6823,12 @@ const inputGated = (plan, file, t) =>
 // that the config's plugin wrote in place of `__GAP_INPUT_GATE__`.
 const readGateFile = (path) =>
   `const readInput = async () => ({ open: JSON.parse(readGate(${path}, 'utf8')).gate === 'open' })`
+// File b's read of a gate that it judges by its modification time
+// (`gateByTime`): a cache keyed by a file's time is such a test.
+const TIME_GATE_READ = [
+  `import { statSync as statGate } from 'node:fs'`,
+  `const readInput = async () => ({ open: Math.floor(statGate(new URL('./gate.json', import.meta.url)).mtimeMs / 1000) === ${GATE_STAMP} })`,
+]
 const inputReads = {
   inside: [
     `import { readFileSync as readGate } from 'node:fs'`,
@@ -7218,7 +7240,9 @@ function oracleTestFile(plan, file, state = undefined) {
     ...(file === `b` ? [`import { strict } from './strict'`] : []),
     ...(file === `b` && plan.fsRead !== `none` ? dataReads[plan.fsRead] : []),
     ...(file === `b` && plan.inputRead !== `none`
-      ? inputReads[plan.inputRead]
+      ? plan.gateByTime
+        ? TIME_GATE_READ
+        : inputReads[plan.inputRead]
       : []),
     ...(file === `b` && plan.childWrite ? childWriteRead : []),
     ...(file === `b` && plan.ownOutput !== `none`
@@ -8238,12 +8262,17 @@ function fixtureFiles(plan, state = initialState(plan)) {
     ...(gateFiles[plan.inputRead] === undefined
       ? {}
       : {
-          [gateFiles[plan.inputRead]]: plan.keepStamp
+          [gateFiles[plan.inputRead]]: plan.gateByTime
             ? {
-                text: gateTextFor(plan.inputRead, state.inputOpen),
-                mtime: GATE_STAMP,
+                text: gateText(state.inputOpen),
+                mtime: state.inputOpen ? GATE_STAMP : SHUT_STAMP,
               }
-            : gateTextFor(plan.inputRead, state.inputOpen),
+            : plan.keepStamp
+              ? {
+                  text: gateTextFor(plan.inputRead, state.inputOpen),
+                  mtime: GATE_STAMP,
+                }
+              : gateTextFor(plan.inputRead, state.inputOpen),
         }),
     // A workspace dependency with module state, linked through node_modules.
     'deps/state-dep/package.json': manifest({

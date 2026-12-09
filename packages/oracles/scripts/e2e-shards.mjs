@@ -802,6 +802,9 @@ export const shards = {
     `determinism: constructed history: a recheck after every file was written again with its own text`,
     `fixed seed 20261105: a recheck after every file was written again with its own text`,
     `random seed: a recheck after every file was written again with its own text`,
+    `determinism: constructed history: a gate a test judges by its modification time, edited to a text of the same size`,
+    `fixed seed 20261105: a gate a test judges by its modification time, edited to a text of the same size`,
+    `random seed: a gate a test judges by its modification time, edited to a text of the same size`,
   ],
 }
 

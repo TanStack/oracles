@@ -105,6 +105,7 @@
     ["coldRepeat", "b9da09305c15d3ca"],
     ["slowAnalysis", "ed6866229ecc4969"],
     ["rewriteFiles", "ed6866229ecc4969"],
+    ["gateByTime", "ed6866229ecc4969"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ],
   "histories": [
@@ -213,6 +214,7 @@
     ["coldRepeat", "b9da09305c15d3ca"],
     ["slowAnalysis", "ed6866229ecc4969"],
     ["rewriteFiles", "ed6866229ecc4969"],
+    ["gateByTime", "ed6866229ecc4969"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ]
 }

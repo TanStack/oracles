@@ -3730,6 +3730,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         states.add(
           `an edit to the ${plan.inputRead} gate input changed the cold result`,
         )
+        // A gate judged by its modification time, whose edit kept its size:
+        // only the gate file's text tells the stat input that it changed.
+        if (plan.gateByTime)
+          states.add(
+            `an edit to a gate that a test judges by its modification time, which kept its size, changed the cold result`,
+          )
         // Only a gate file keeps its stamp; a listing's edit renames a file.
         if (
           plan.keepStamp &&
@@ -9394,6 +9400,7 @@ const required = [
   `an unchanged check through the daemon computed nothing while a test made the files it reads`,
   `an unchanged check through the daemon computed nothing while a test wrote to the console`,
   `an unchanged check after every file was written again with its own text computed nothing`,
+  `an edit to a gate that a test judges by its modification time, which kept its size, changed the cold result`,
 ]
 // The faults the CLI analyzes anyway: a package's TypeScript is no input.
 const analyzedFaults = [`noTypescript`, `apiLessTypescript`]
@@ -9582,6 +9589,8 @@ const separate = [
   `an unchanged check through the daemon computed nothing while a test wrote to the console`,
   // Its own constructed history (`rewriteFiles`, a checkout's rewrite).
   `an unchanged check after every file was written again with its own text computed nothing`,
+  // Its own constructed history (`gateByTime`, a gate judged by its time).
+  `an edit to a gate that a test judges by its modification time, which kept its size, changed the cold result`,
 ]
 // A stop by SIGTERM exists only where Node can deliver it: on win32 kill is
 // TerminateProcess, so there the stop law is judged by SIGINT (the test stop
@@ -17454,6 +17463,26 @@ oracleProperty({
         build: (generated) => ({
           ...gateKindHistory([``, `stat`, false]).build(generated),
           rewriteFiles: true,
+        }),
+      },
+      {
+        // File b's test judges its gate by the gate file's modification time
+        // (a cache keyed by a file's time), and the edit writes the other
+        // word, of the same length, with the other time. A stat input judges
+        // a file by its size, mode and text, never by its times (maintainer
+        // decision, 2026-12-08): the size and mode are unchanged, so only the
+        // text sees the edit. A key of size and mode alone reuses file b's
+        // stale verdicts, and the incremental report differs from the cold.
+        name: `a gate a test judges by its modification time, edited to a text of the same size`,
+        enters: [
+          `edit inputGate changed the cold result`,
+          `an edit to the stat gate input changed the cold result`,
+          `an unchanged check through the daemon computed nothing`,
+          `an edit to a gate that a test judges by its modification time, which kept its size, changed the cold result`,
+        ],
+        build: (generated) => ({
+          ...gateKindHistory([``, `stat`, false]).build(generated),
+          gateByTime: true,
         }),
       },
     ]),
