@@ -34,8 +34,8 @@
 // it, and says so when its prediction is past the 10 min limit too. A
 // partition whose jobs printed no test times fails the pack: pr-shards.mjs
 // reads every partition's shards from the packed file. After `pack`, update the
-// matrices of the end-to-end jobs in .github/workflows/pr.yml to the printed
-// counts, then run `node scripts/pr-shards.mjs check`.
+// matrices of the end-to-end jobs in .github/workflows/gap-e2e-weekly.yml
+// to the printed counts, then run `node scripts/pr-shards.mjs check`.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -80,7 +80,8 @@ export const limitMs = 10 * 60 * 1000
 // threshold (300 ms), so a test with no printed time is charged at most that.
 const unprintedMs = 300
 
-// The job names that pr.yml gives the end-to-end jobs, mapped to partitions.
+// The job names that gap-e2e-weekly.yml gives the end-to-end jobs, mapped to
+// partitions.
 const jobPattern =
   /^(Windows gap report|Gap report) end-to-end oracle \((fixed seed|random seed|determinism), (\d+)\/(\d+)\)$/
 
