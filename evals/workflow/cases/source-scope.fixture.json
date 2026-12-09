@@ -1,0 +1,9 @@
+{
+  "fixture": "source-scope-v1",
+  "baselineCommit": "44660fc6eaabe5b6b735d35463c0bfa5ee9d4622",
+  "plantedCommit": "008568eaf658867248f15143946af98ea68bea01",
+  "bundleSHA256": "1e143732c681163d59f6f0a34af5be673f248d901a1f6da76b19aeca5442925f",
+  "controlsSHA256": "35f63247d2c562a0707cb73bb1ac5ec927392b415cb202f1e7f33e3795d7597a",
+  "provenance": "Unchanged approved accounting/dispatch prototype, exported as immutable test input; not an active runner. The bundle was exported after the pilot from the same fixture commits recorded before launch.",
+  "rules": "Keep controls outside participant folders. Copy the selected subject tarball pair to the trial pkgs directory before dependency installation."
+}

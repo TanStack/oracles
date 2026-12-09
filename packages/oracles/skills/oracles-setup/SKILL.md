@@ -75,11 +75,10 @@ TypeScript 5 or newer. If the repository's `tsc` is older, keep the oracle
 files and the Vitest config out of its run (its `include` or `exclude`).
 Report any typecheck errors that existed before setup as pre-existing.
 
-The gap check's own TypeScript installs as `typescript-for-tanstack-oracles`,
-so it does not replace the repository's. In a repository with no TypeScript,
-or after an incremental npm install, npm can still link its `tsc` into
-`node_modules/.bin` until the next `npm ci`. Do not treat that `tsc` as the
-repository's TypeScript, and do not add a typecheck that uses it.
+The gap check ships a private copy of the TypeScript compiler API. It adds no
+`tsc` or `tsserver` command and does not replace the repository's TypeScript.
+After upgrading from Oracles 0.0.3 or earlier, run `npm ci` if an earlier npm
+install redirected the repository's `tsc` to `typescript-for-tanstack-oracles`.
 
 Use the repository's own package manager. With pnpm 11, an install that skips
 a dependency's build script stops every later pnpm command
