@@ -17745,8 +17745,11 @@ oracleProperty({
         // broken owner file judges nothing", 2026-11-19). The first function,
         // which only file a owns, is blocked by it; the second, which file b
         // owns too, is killed by file b. File a also writes to the console,
-        // so the run captures a broken file's output. Appended at the end of
-        // the list.
+        // so the run captures a broken file's output. A drawn failing law
+        // (`failingLaw`) in file b, a drawn `spinData`, which makes file b's
+        // verdict spin where it would judge, or a drawn mid-run step would
+        // keep file b from killing, so the history pins them. Appended at the
+        // end of the list.
         name: `a file-level hook that fails beside another owner`,
         enters: [
           `blocked by a failing file-level hook`,
@@ -17764,6 +17767,9 @@ oracleProperty({
             hookAsserts: `a`,
             hookFails: true,
             consoleOutput: true,
+            failingLaw: `none`,
+            spinData: false,
+            laterSteps: NO_LATER_STEPS,
           }),
       },
       {
@@ -17771,8 +17777,10 @@ oracleProperty({
         // test is the fixture's skipped placeholder. Vitest runs no hook of
         // such a file, so file b's failing `afterAll` fails nothing and the
         // file passes (CodeRabbit's finding on #322). A model that predicted
-        // a broken owner file here would reject the baseline. Appended at
-        // the end of the list.
+        // a broken owner file here would reject the baseline. A drawn failing
+        // law (`failingLaw`) or mid-run step in file b would run a test there,
+        // and its hooks with it, so the history pins them. Appended at the
+        // end of the list.
         name: `an all-skipped file whose failing hook does not run`,
         enters: [`an all-skipped file's failing hook ran nothing`],
         build: (generated) =>
@@ -17782,6 +17790,8 @@ oracleProperty({
             tests: [{ ...judging(`a`, `fixed seed`, 7), fn: 0 }],
             hookAsserts: `b`,
             hookFails: true,
+            failingLaw: `none`,
+            laterSteps: NO_LATER_STEPS,
           }),
       },
     ]),
