@@ -615,7 +615,7 @@ export const partitions = {
   // each job is predicted under the maintainer's decision "Pack CI jobs to
   // about 9 min" (2026-11-17; P12: never over 10). A unit's cost follows its
   // seed, so each unit takes its longest time across the runs. CI's random
-  // units do not shrink (GAP_E2E_SHRINKS=0, pr.yml).
+  // units do not shrink (GAP_E2E_SHRINKS=0, gap-e2e-weekly.yml).
   'oracle-gaps-random': {
     args: [`--config`, `oracle-gaps/vitest.config.mjs`, `gap-report-oracle`],
     suite: `oracle-gaps.report`,
@@ -1025,10 +1025,33 @@ export function workflowErrors(text) {
   return errors
 }
 
-const workflowFile = join(
-  dirname(fileURLToPath(import.meta.url)),
-  `../../../.github/workflows/pr.yml`,
-)
+// The workflows whose jobs run the shards: the PR workflow, and the weekly
+// workflow of the end-to-end gap oracle, whose mutant runs are too slow for a
+// pull request (#420).
+const workflowFiles = [`pr.yml`, `gap-e2e-weekly.yml`].map((name) => ({
+  name,
+  path: join(
+    dirname(fileURLToPath(import.meta.url)),
+    `../../../.github/workflows`,
+    name,
+  ),
+}))
+
+/**
+ * The partitions that no job of the workflows runs: a partition that no job
+ * asks for (`pr-shards.mjs pattern <partition> ...`) leaves its tests out of
+ * CI with no error.
+ */
+export function unrunPartitions(texts) {
+  const used = new Set(
+    texts.flatMap((text) =>
+      [...text.matchAll(/pr-shards\.mjs pattern (\S+) /g)].map(
+        (match) => match[1],
+      ),
+    ),
+  )
+  return Object.keys(partitions).filter((name) => !used.has(name))
+}
 
 const main = process.argv[1] === fileURLToPath(import.meta.url)
 const [command, ...operands] = main ? process.argv.slice(2) : []
@@ -1046,15 +1069,26 @@ else if (command === `check`) {
     )
     process.exit(1)
   }
-  const unrun = workflowErrors(readFileSync(workflowFile, `utf8`))
+  const texts = workflowFiles.map((file) => ({
+    ...file,
+    text: readFileSync(file.path, `utf8`),
+  }))
+  const unrun = [
+    ...texts.flatMap(({ name, text }) =>
+      workflowErrors(text).map((error) => `${name}: ${error}`),
+    ),
+    ...unrunPartitions(texts.map(({ text }) => text)).map(
+      (name) => `no job runs the partition ${name}`,
+    ),
+  ]
   if (unrun.length > 0) {
     process.stderr.write(
-      `The CI jobs do not run every shard:\n${unrun.map((error) => `- ${error}`).join(`\n`)}\nEdit the job's matrix and name in .github/workflows/pr.yml to the partition's shards.\n`,
+      `The CI jobs do not run every shard:\n${unrun.map((error) => `- ${error}`).join(`\n`)}\nEdit the job's matrix and name in .github/workflows/ to the partition's shards.\n`,
     )
     process.exit(1)
   }
   process.stdout.write(
-    `${Object.keys(partitions).length} partitions split their tests exactly, and pr.yml runs every shard\n`,
+    `${Object.keys(partitions).length} partitions split their tests exactly, and ${workflowFiles.map(({ name }) => name).join(` and `)} run every shard\n`,
   )
 } else if (command !== undefined) {
   process.stderr.write(
