@@ -21,12 +21,20 @@ import { ownership, readOwns, splitEntry } from './owners.mjs'
 import { instrument } from './schemata.mjs'
 
 /**
- * The TypeScript the analysis reads with: this CLI's own dependency, never
- * the package's (check.mjs, openSession, refuses a copy with no compiler
- * API).
+ * The TypeScript the analysis reads with: the compiler and standard libraries
+ * copied into dist by the build, without executable metadata or a runtime
+ * dependency. An unbuilt source checkout uses the development alias. Neither
+ * path resolves the target package's TypeScript. check.mjs refuses a copy
+ * with no compiler API before starting the analysis worker.
  */
 export const cliTypeScript = () =>
-  createRequire(import.meta.url)(`typescript-for-tanstack-oracles`)
+  createRequire(import.meta.url)(
+    existsSync(
+      new URL(`../dist/typescript/lib/typescript.cjs`, import.meta.url),
+    )
+      ? `../dist/typescript/lib/typescript.cjs`
+      : `typescript-for-tanstack-oracles`,
+  )
 
 /**
  * Whether a path is a runner copy of a test file (check.mjs, runBatch), this

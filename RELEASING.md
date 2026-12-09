@@ -65,6 +65,8 @@ pnpm add -D @tanstack/eslint-plugin-oracles eslint
 
 1. Run `pnpm changeset` with each user-facing change and select the affected
    packages and bump types. Commit the generated Markdown file with the change.
+   Before 1.0, every change is a `patch`, new features included. Do not use
+   `minor` or `major`.
 2. Merge the change to `main`. Changesets updates the version pull request
    with versions, changelogs, and the lockfile before main validation starts.
 3. Review and merge the `changeset-release/main` version pull request. That

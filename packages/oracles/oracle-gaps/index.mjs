@@ -83,6 +83,8 @@
 //     [--env-prefix <name>]   (the framework's variable prefix; default ORACLE)
 //     [--daemon]              (check through the package's daemon)
 //     [--ordinary]            (also run ordinary test files, for information)
+//     [--tsconfig <file>]     (the TypeScript config, relative to <dir>;
+//                              default tsconfig.json when present)
 //     [--seed <n>] [--mutants <dir>] [--out <dir>] [--only <id,id>]
 //     [--diff-base <rev>]     (judge only the mutants on lines changed since
 //                              <rev>, every line of an untracked source
@@ -463,9 +465,15 @@ function superviseRun(out, pkg) {
       // An abort or a kill of the child skips its own cleanup, and the CLI
       // outlives it, so a supervised run leaves no session directory.
       if (child) removeSession(pkg, child.pid)
+      // The relay can still hold the end of what the run wrote: a line longer
+      // than the pipe's buffer waits for a slow reader, and an exit drops it,
+      // while the stream log, written at once, keeps it whole. So the CLI
+      // exits once its stderr has taken all of it (#208).
       if (written)
-        return process.exit(
-          ended?.code ?? 128 + constants.signals[ended?.signal ?? stopped],
+        return process.stderr.write(``, () =>
+          process.exit(
+            ended?.code ?? 128 + constants.signals[ended?.signal ?? stopped],
+          ),
         )
       const how = ended?.signal ?? (ended ? `code ${ended.code}` : `no exit`)
       const line = stopped

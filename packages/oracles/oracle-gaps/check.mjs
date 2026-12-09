@@ -96,6 +96,7 @@ import { cliTypeScript, isRunnerCopy } from './analysis.mjs'
 import { analysisThread } from './analysis-thread.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
+import { typecheckOracleFiles } from './typecheck.mjs'
 import {
   baseOf,
   isWithin,
@@ -109,7 +110,13 @@ import {
   specifierOf,
 } from './paths.mjs'
 import { stateDirOf } from './evidence.mjs'
-import { envHash, fileSha1, inputHash, watchReads } from './inputs.mjs'
+import {
+  envHash,
+  fileSha1,
+  inputHash,
+  metadataHash,
+  watchReads,
+} from './inputs.mjs'
 
 /**
  * The URL a resolved module is imported from: its real path. Under Node's
@@ -250,6 +257,7 @@ const ownFiles = [
   `evidence.mjs`,
   `daemon.mjs`,
   `ending.mjs`,
+  `typecheck.mjs`,
   `../src/oracle-property.ts`,
 ].map((file) => join(here, file))
 
@@ -352,12 +360,12 @@ function hookPlugin(option, reading, unrecorded) {
 }
 
 /**
- * Hashes of files by content, memoized by size and modification time for
- * one check (`forget`, which each check calls first): an edit between two
+ * Hashes of files by content, memoized by size, modification time, change
+ * time and inode for one check (`forget`, which each check calls first): an edit between two
  * checks that keeps a file's size and modification time, as `cp -p` leaves
  * it, is still seen (D10; the TLA model's weakened-stamp run).
  */
-function fileHashes() {
+export function fileHashes() {
   const memo = new Map()
   const hashOf = (path) => {
     let stat
@@ -369,7 +377,10 @@ function fileHashes() {
     // A test can stat or test for a directory (a fixtures folder): its input
     // is that a directory is there, not its content (review of #55).
     if (!stat.isFile()) return `not a file`
-    const stamp = `${stat.size}:${stat.mtimeMs}`
+    // The change time and the inode too: an edit within one check that keeps
+    // the size and puts the modification time back still moves them (review
+    // of #399). The digest is the text's, so the same text hashes the same.
+    const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`
     const known = memo.get(path)
     if (known?.stamp === stamp) return known.hash
     let hash
@@ -576,14 +587,14 @@ const noPause = async () => {}
 export async function openSession(pkg, pause = noPause) {
   // The analysis reads with this CLI's own TypeScript, never the package's: a
   // TypeScript 7 package exposes its version and no compiler API. The CLI's
-  // dependency is TypeScript 5, so a copy without the API is a broken install,
-  // refused before any work. The dependency is an npm alias, so installing
-  // this package puts no `typescript` where an adopter's tools resolve it.
+  // private copy is TypeScript 5, so a copy without the API is a broken
+  // install, refused before any work. Both this session and its analysis
+  // worker load the same private compiler through cliTypeScript().
   const ts = cliTypeScript()
   if (typeof ts.createSourceFile !== `function`)
     throw new Refusal(
       `the TypeScript this CLI depends on (${ts.version}) has no compiler API`,
-      `Reinstall @tanstack/oracles, which depends on TypeScript 5.`,
+      `Reinstall @tanstack/oracles, which ships its own TypeScript 5.`,
     )
   // The analysis runs on a thread of its own (analysis-thread.mjs), so this
   // thread stays free to beat while it runs (issue #173).
@@ -870,7 +881,9 @@ export default async (env) => {
       return logHolds(id, Number(n)) >= Number(n) ? `held` : `changed`
     }
     if (path.startsWith(`shared:`)) return sharedHolds(path, index)
-    if (/^(dir|dirs|stat|statx):/.test(path)) return inputHash(path)
+    // A stat input's text through this check's memo, as a read's (`fs:`).
+    if (path.startsWith(`statx:`)) return metadataHash(path.slice(6), hashOf)
+    if (/^(dir|dirs|stat):/.test(path)) return inputHash(path)
     const text =
       globalThis.__oracleGapsServe[index]?.get(path) ??
       globalThis.__oracleGapsSchemata.get(path)
@@ -2262,6 +2275,19 @@ export default async (env) => {
     )
     endPhase(`static analysis`, { mutants: mutants.length })
 
+    // TypeScript coverage and semantic check for TypeScript oracle files
+    // (typecheck.mjs). Its findings are reported as notes, the summary, and
+    // results.json; they never refuse or fail the run. Its notes are logged
+    // after the baseline lines (below), so the baseline is the first result line.
+    const typecheck = typecheckOracleFiles(ts, pkg, [...declarations.keys()], {
+      config: options.tsconfig,
+    })
+    endPhase(`typecheck`, {
+      checked: typecheck.checked.length,
+      uncovered: typecheck.uncovered.length,
+      diagnostics: typecheck.diagnostics.length,
+    })
+
     // The global inputs of every unit.
     const lockfile = lockfileOf(pkg)
     const globalKey = sha1(
@@ -2926,6 +2952,7 @@ export default async (env) => {
       ...blockedLines(baselineFiles),
     ])
       log(line)
+    for (const line of typecheck.notes) log(line)
     // A failing law judges nothing, so it is left out per test, as a
     // nondeterministic test is, and its file's passing tests still judge the
     // mutants the file owns; a mutant with no passing owner test is blocked,
@@ -3533,6 +3560,17 @@ export default async (env) => {
           })),
           excluded,
           nondeterministic: [...nondeterministic],
+          ...(typecheck.found
+            ? {
+                typecheck: {
+                  config: typecheck.config,
+                  checked: typecheck.checked,
+                  uncovered: typecheck.uncovered,
+                  skipped: typecheck.skipped,
+                  diagnostics: typecheck.diagnostics,
+                },
+              }
+            : {}),
           mutantSeconds,
           // How the result was produced: units reused from the evidence
           // store and units run in this check, runs cut off at their time
@@ -3553,6 +3591,7 @@ export default async (env) => {
         excluded: excluded.map(relative),
         baseline: baselineFiles,
         config: options.config,
+        typecheck,
         judgedOnly,
       }),
     )
@@ -3570,6 +3609,7 @@ export default async (env) => {
       pkg,
       baseline: baselineFiles,
       config: options.config,
+      typecheck,
       paths: {
         report: escapeControls(posix(join(options.out, `summary.md`))),
         results: join(options.out, `results.json`),

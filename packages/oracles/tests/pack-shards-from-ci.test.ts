@@ -6,7 +6,7 @@ import {
   packPartition,
   targetMs,
 } from '../scripts/pack-shards-from-ci.mjs'
-import { workflowErrors } from '../scripts/pr-shards.mjs'
+import { unrunPartitions, workflowErrors } from '../scripts/pr-shards.mjs'
 
 const select = `random seed: `
 const minutes = (count: number) => count * 60 * 1000
@@ -147,19 +147,32 @@ describe(`the CI shard packer`, () => {
 })
 
 describe(`the workflow's shard matrices`, () => {
-  const workflow = readFileSync(
-    new URL(`../../../.github/workflows/pr.yml`, import.meta.url),
-    `utf8`,
-  )
+  const read = (name: string) =>
+    readFileSync(
+      new URL(`../../../.github/workflows/${name}`, import.meta.url),
+      `utf8`,
+    )
+  // The PR workflow, and the weekly workflow of the end-to-end gap oracle.
+  const workflows = [read(`pr.yml`), read(`gap-e2e-weekly.yml`)]
 
-  test(`pr.yml runs every shard of every partition`, () => {
-    expect(workflowErrors(workflow)).toEqual([])
+  test(`each workflow runs every shard of each partition it runs`, () => {
+    for (const workflow of workflows)
+      expect(workflowErrors(workflow)).toEqual([])
+  })
+
+  test(`the workflows together run every partition`, () => {
+    expect(unrunPartitions(workflows)).toEqual([])
+    // A partition that only the weekly workflow runs is reported once that
+    // workflow is gone.
+    expect(unrunPartitions([workflows[0]])).toContain(`oracle-gaps-random`)
   })
 
   test(`a checkout with CRLF line ends reads the same jobs`, () => {
-    // Windows checks pr.yml out with CRLF: its jobs must still split apart.
-    const crlf = workflow.replaceAll(`\r\n`, `\n`).replaceAll(`\n`, `\r\n`)
-    expect(workflowErrors(crlf)).toEqual([])
+    // Windows checks the workflows out with CRLF: their jobs must still split apart.
+    for (const workflow of workflows) {
+      const crlf = workflow.replaceAll(`\r\n`, `\n`).replaceAll(`\n`, `\r\n`)
+      expect(workflowErrors(crlf)).toEqual([])
+    }
   })
 
   test(`a matrix that misses shards, or a name that miscounts it, is an error`, () => {
