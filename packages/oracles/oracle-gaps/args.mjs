@@ -151,7 +151,18 @@ function gapsIn(dir, named, pkg) {
       `--gaps-of ${named} holds no completed check's results`,
       `Pass --gaps-of the output directory of a check that completed, not one that was refused or stopped.`,
     )
-  if (report.options?.pkg !== undefined && report.options.pkg !== pkg)
+  // The report names its package as its run resolved it. The two are compared
+  // by their real paths, so two spellings of one directory (on win32, a short
+  // 8.3 name and its long one) are one package; a path that no longer exists
+  // is another.
+  const theirs = report.options?.pkg
+  let same = theirs === undefined
+  try {
+    same ||= realPathOf(theirs) === pkg
+  } catch {
+    // No such directory now: not this package.
+  }
+  if (!same)
     throw new Refusal(
       `--gaps-of ${named} is a check of ${report.options.pkg}, not of ${pkg}`,
       `Pass --gaps-of the output directory of a check of this --package.`,

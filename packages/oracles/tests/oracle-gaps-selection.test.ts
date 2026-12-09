@@ -150,9 +150,14 @@ describe(`a run's selection`, () => {
       refusalOf(() => parseArgs([...base, `--gaps-of`, join(dir, `refused`)])),
     ).toMatch(/holds no completed check's results$/)
     const other = report(join(dir, `other`), join(dir, `elsewhere`), [])
+    // The run names its own package by its real path (paths.mjs).
+    const resolved = parseArgs(base).pkg
     expect(refusalOf(() => parseArgs([...base, `--gaps-of`, other]))).toBe(
-      `--gaps-of ${other} is a check of ${join(dir, `elsewhere`)}, not of ${pkg}`,
+      `--gaps-of ${other} is a check of ${join(dir, `elsewhere`)}, not of ${resolved}`,
     )
+    // Another spelling of this package's directory is this package.
+    const spelled = report(join(dir, `spelled`), `${pkg}/.`, [])
+    expect(parseArgs([...base, `--gaps-of`, spelled]).gapsOf?.count).toBe(0)
   })
 
   test(`selects a mutant by its id or by its key`, () => {
