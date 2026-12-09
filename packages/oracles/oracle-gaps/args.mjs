@@ -9,6 +9,7 @@ import { loadAuthored } from './authored.mjs'
 import { stateDirOf } from './evidence.mjs'
 import { posix, realPathOf } from './paths.mjs'
 import { Refusal } from './ending.mjs'
+import { gapsOf } from './report.mjs'
 
 const flags = new Set([`daemon`, `stop-daemon`, `ordinary`, `help`, `no-store`])
 // The backstop base of a copy, in ms: the production default, and the e2e
@@ -34,6 +35,7 @@ const valued = new Set([
   `mutants`,
   `out`,
   `only`,
+  `gaps-of`,
   `diff-base`,
   `pool`,
   `config`,
@@ -42,7 +44,8 @@ const valued = new Set([
 // The usage text `--help` prints (index.mjs).
 export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts,...>
   [--env-prefix <name>] [--daemon] [--no-store] [--ordinary] [--seed <n>] [--mutants <dir>]
-  [--out <dir>] [--only <id,id>] [--diff-base <rev>] [--test-timeout <ms>]
+  [--out <dir>] [--only <id,id>] [--gaps-of <dir>] [--diff-base <rev>]
+  [--test-timeout <ms>]
   [--sample <n>] [--contexts <n>] [--pool threads|forks] [--config <file>]
   [--tsconfig <file>] [--hang-limit <ms>] [--first-limit <ms>]
   [--mutant-limit <ms>]
@@ -55,7 +58,12 @@ test should raise it); --hang-limit 60000 (the base of each copy's backstop, in
 ms, plus three times the most time a legal copy can take, from the file's
 unmutated time and its call budget); --contexts the machine's parallelism
 minus 2, at most 16; --pool threads (forks when a package has a native
-addon); --sample and --only off; --out a directory under the package's state.
+addon); --sample, --only and --gaps-of off; --out a directory under the
+package's state.
+--only names mutants by a comma list of ids (x.ts:M3, authored:<id>) or by
+one key (the report's Key); a repeated --only adds its values. --gaps-of <dir> runs
+the gaps of the completed check whose output directory is <dir>, by their
+keys, with any --only; each is a partial run, like --sample and --diff-base.
 Retired: --first-limit and --mutant-limit are checked and print a note, and
 change nothing. A copy has no first budget, and a mutant's work budget bounds it.
 
@@ -77,6 +85,9 @@ error of oracle-gaps (\`oracle-gaps: done error, log <path>\`); 130 or 143
 stopped by SIGINT or SIGTERM (\`oracle-gaps: done stopped (<signal>)\`),
 once every process the run started has ended.`
 const help = `as \`oracle-gaps --help\` shows`
+// The mutants one `--only` value names: one key (it holds `#`, and a key's
+// statement text can hold a comma), or a comma list of ids.
+const namesIn = (value) => (value.includes(`#`) ? [value] : value.split(`,`))
 /**
  * The options in `argv`. Paths are resolved against `cwd`, the caller's
  * working directory, which the daemon receives with each request. Arguments
@@ -93,7 +104,14 @@ export function parseArgs(argv, cwd = process.cwd()) {
     const [key, inline] = argv[i].replace(/^--/, ``).split(`=`)
     if (!flags.has(key) && !valued.has(key))
       problem ??= [`unknown option ${argv[i]}`, `Use only the options ${help}.`]
-    else args[key] = flags.has(key) ? true : (inline ?? argv[++i])
+    else if (key === `only`) {
+      // Each `--only` adds its values (#353): a repeated flag is the common
+      // form, and keeping only the last would judge fewer mutants unnoticed.
+      const value = inline ?? argv[++i]
+      if (value === undefined)
+        problem ??= [`--only has no value`, `Give --only a value, ${help}.`]
+      else (args.only ??= []).push(...namesIn(value))
+    } else args[key] = flags.has(key) ? true : (inline ?? argv[++i])
     if (valued.has(key) && args[key] === undefined)
       problem ??= [`--${key} has no value`, `Give --${key} a value, ${help}.`]
   }
@@ -111,6 +129,34 @@ export function parseArgs(argv, cwd = process.cwd()) {
     if (error instanceof Refusal) error.out = outDirOf(args, cwd)
     throw error
   }
+}
+
+/**
+ * The keys of the gaps that the completed check in `dir` reported (its
+ * results.json), for `--gaps-of`. A directory with no report, a refused run's
+ * report, or a report of another package refuses the run.
+ */
+function gapsIn(dir, named, pkg) {
+  let report
+  try {
+    report = JSON.parse(readFileSync(join(dir, `results.json`), `utf8`))
+  } catch {
+    throw new Refusal(
+      `--gaps-of ${named} has no readable results.json`,
+      `Pass --gaps-of the output directory of a completed check, which holds its results.json.`,
+    )
+  }
+  if (!Array.isArray(report?.results))
+    throw new Refusal(
+      `--gaps-of ${named} holds no completed check's results`,
+      `Pass --gaps-of the output directory of a check that completed, not one that was refused or stopped.`,
+    )
+  if (report.options?.pkg !== undefined && report.options.pkg !== pkg)
+    throw new Refusal(
+      `--gaps-of ${named} is a check of ${report.options.pkg}, not of ${pkg}`,
+      `Pass --gaps-of the output directory of a check of this --package.`,
+    )
+  return { dir, keys: gapsOf(report.results).map((result) => result.key) }
 }
 
 /**
@@ -235,6 +281,12 @@ function optionsOf(args, cwd) {
       )
     return named
   })
+  // The gaps of an earlier check (`--gaps-of`), by their keys, which do not
+  // move when a mutant before them is added or removed, as ids do.
+  const gaps =
+    args[`gaps-of`] === undefined
+      ? undefined
+      : gapsIn(resolve(cwd, args[`gaps-of`]), args[`gaps-of`], pkg)
   return {
     pkg,
     envPrefix,
@@ -260,7 +312,12 @@ function optionsOf(args, cwd) {
     // two packages never collide (maintainer decision, 2026-11-10:
     // namespacing), and nothing is left in the repository (2026-11-11).
     out: resolve(cwd, args.out ?? join(stateDirOf(pkg), `out`, runName())),
-    only: args.only ? new Set(args.only.split(`,`)) : undefined,
+    only:
+      args.only || gaps
+        ? new Set([...(args.only ?? []), ...(gaps?.keys ?? [])])
+        : undefined,
+    // The earlier check whose gaps the run selects, for its note.
+    gapsOf: gaps && { dir: gaps.dir, count: gaps.keys.length },
     // A fixed-seed random sample of this many mutants per source file, for
     // surveys across many modules.
     sample: args.sample ? Number(args.sample) : undefined,
