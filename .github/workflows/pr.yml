@@ -2,13 +2,12 @@ name: PR
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
-  # Only a newer push to the same pull request cancels a run. Every commit on
-  # main keeps its run, so every commit gets a preview.
+  # Cancel superseded PR checks. version.yml calls this on main pushes;
+  # release.yml calls it after a Changesets version PR is merged.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -62,6 +61,7 @@ jobs:
       - run: pnpm run typecheck
       # The classifier's unit check: sample changes and the sets they must turn on.
       - run: pnpm run test:ci-paths
+      - run: pnpm run test:release
       - run: pnpm --filter @tanstack/oracles run test
       # Checks the partition of the end-to-end gap oracle into CI shards
       # (packages/oracles/scripts/e2e-shards.mjs) ahead of the shard jobs,
@@ -149,7 +149,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
   test-oracle-gaps-end-to-end:
-    name: Gap report end-to-end oracle (fixed seed, ${{ matrix.shard }}/6)
+    name: Gap report end-to-end oracle (fixed seed, ${{ matrix.shard }}/9)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
@@ -157,7 +157,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -165,7 +165,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's fixed-seed units, in six shards. Its random
+      # The end-to-end oracle's fixed-seed units, in nine shards. Its random
       # units and determinism units run in their own jobs, and its
       # calibrations run locally. The verbose reporter prints each unit's
       # duration, which pack-shards-from-ci.mjs reads from the log.
@@ -174,7 +174,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
   test-oracle-gaps-random:
-    name: Gap report end-to-end oracle (random seed, ${{ matrix.shard }}/7)
+    name: Gap report end-to-end oracle (random seed, ${{ matrix.shard }}/13)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -193,7 +193,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's random units, in seven weighted shards. Each run
+      # The end-to-end oracle's random units, in thirteen weighted shards. Each run
       # draws a fresh campaign seed (the ORACLE_SEED line in the log). A failing
       # unit prints its Replay line and its history, cut at 2,000 characters
       # (#81), and does not shrink (GAP_E2E_SHRINKS=0; the maintainer's decision
@@ -209,7 +209,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           GAP_E2E_SHRINKS: 0
   test-oracle-gaps-determinism:
-    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/14)
+    name: Gap report end-to-end oracle (determinism, ${{ matrix.shard }}/20)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
@@ -219,7 +219,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        shard:
+          [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+          ]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -227,7 +249,7 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The end-to-end oracle's determinism units, in fourteen shards, the witness
+      # The end-to-end oracle's determinism units, in twenty shards, the witness
       # module's two halves among them (the maintainer's decision "#90 job
       # stays blocking", 2026-11-16). Each unit runs a history twice and
       # compares the results and fixed lines; heartbeats are checked for shape.
@@ -277,12 +299,33 @@ jobs:
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
+  # The gap report's TypeScript oracle: each history runs the CLI on a small
+  # package, so it has a job of its own (oracle-gaps/gap-report-typecheck-oracle.property.test.mjs).
+  test-oracle-gaps-typecheck:
+    name: Gap report TypeScript oracle
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
+    needs: changes
+    if: needs.changes.outputs.gaps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Setup Tools
+        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
+      - run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-typecheck -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-typecheck 1)"
+        working-directory: packages/oracles
   preview:
     name: Publish preview
     # Only a commit that passes every check gets an installable preview. A job
     # that a path gate skipped counts as passed. `always()` keeps a skipped
     # need from skipping this job, and the condition blocks the preview only
-    # on a failed or cancelled need.
+    # on a failed or cancelled need. release.yml calls this workflow when a
+    # Changesets version PR is merged (a closed pull_request event); that run
+    # publishes to npm, so it gets no preview, and a pkg.pr.new failure there
+    # must not block the release.
     needs:
       - changes
       - test
@@ -292,6 +335,7 @@ jobs:
       - test-oracle-gaps-end-to-end
       - test-oracle-gaps-random
       - test-oracle-gaps-determinism
+      - test-oracle-gaps-typecheck
       - test-vitest-5
       - test-vitest-5-oracle-framework
       # The blocking Windows jobs (the end-to-end job is not a dependency
@@ -302,6 +346,7 @@ jobs:
       - windows-gap-cli
     if: >-
       always() &&
+      !(github.event_name == 'pull_request' && github.event.action == 'closed') &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest

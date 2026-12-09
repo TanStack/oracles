@@ -303,9 +303,10 @@ export function functionsIn(ts, file) {
 /**
  * Owners by source and function. `oracles` maps each oracle file to its
  * `owns` entries; `program` is a TypeScript program over the package's
- * sources and `pkg` the package's directory.
+ * sources and `pkg` the package's directory. `progress` is called for each
+ * function walked and after each entry.
  */
-export function ownership(ts, program, pkg, oracles) {
+export function ownership(ts, program, pkg, oracles, progress = () => {}) {
   const checker = program.getTypeChecker()
   const inPackage = (fileName) => {
     const path = relative(pkg, fileName)
@@ -463,42 +464,136 @@ export function ownership(ts, program, pkg, oracles) {
     if (text) visit(text)
     return found
   }
+  // What each function refers to, resolved once: a function's references
+  // depend on its text alone, not on the entry whose tree reaches it, and
+  // the trees of a package's entries overlap. Resolving them again for each
+  // entry was the analysis's cost: 110 s on TanStack DB's `db` package (122
+  // oracle files, 1,985 entries), 3.3 s with each resolved once, with every
+  // owner the same (issue #173).
   // Owners by function, and a whole file's owners by its source.
   const owners = new Map()
   const add = (key, oracle) =>
     owners.set(key, new Set([...(owners.get(key) ?? []), oracle]))
-  for (const [oracle, entries] of oracles)
-    for (const entry of entries) {
-      const [source, entryFunction] = splitEntry(entry)
-      if (entryFunction === undefined) {
-        add(source, oracle)
-        continue
-      }
-      const seen = new Set()
-      // Owning a function owns its whole text, every function defined in it
-      // whether or not anything calls it (a gap there often marks dead
-      // code), and what its text refers to outside it (maintainer
-      // decision, 2026-11-08).
-      const walk = (fn) => {
-        if (seen.has(fn)) return
-        seen.add(fn)
-        add(fn, oracle)
-        // The functions in a function's text follow it in document order.
-        // Module data owns only its own sites, not the functions it holds.
-        const functions = ts.isVariableDeclaration(fn.node)
-          ? []
-          : functionsOf(posix(relative(pkg, fn.node.getSourceFile().fileName)))
-        for (
-          let at = functions.indexOf(fn) + 1;
-          at < functions.length && functions[at].start < fn.end;
-          at += 1
-        )
-          walk(functions[at])
-        for (const next of referencesOf(fn.node)) walk(next)
-      }
-      for (const fn of functionsOf(source))
-        if (fn.name === entryFunction) walk(fn)
+  // The references live in this block only: the walk needs them, and the
+  // ownership that a memo keeps does not (review of #383).
+  {
+    const references = new Map()
+    const referencesFrom = (fn) => {
+      if (!references.has(fn)) references.set(fn, referencesOf(fn.node))
+      return references.get(fn)
     }
+    for (const [oracle, entries] of oracles)
+      for (const entry of entries) {
+        const [source, entryFunction] = splitEntry(entry)
+        if (entryFunction === undefined) {
+          add(source, oracle)
+          continue
+        }
+        const seen = new Set()
+        // Owning a function owns its whole text, every function defined in it
+        // whether or not anything calls it (a gap there often marks dead
+        // code), and what its text refers to outside it (maintainer
+        // decision, 2026-11-08).
+        const walk = (fn) => {
+          if (seen.has(fn)) return
+          seen.add(fn)
+          add(fn, oracle)
+          progress()
+          // The functions in a function's text follow it in document order.
+          // Module data owns only its own sites, not the functions it holds.
+          const functions = ts.isVariableDeclaration(fn.node)
+            ? []
+            : functionsOf(
+                posix(relative(pkg, fn.node.getSourceFile().fileName)),
+              )
+          for (
+            let at = functions.indexOf(fn) + 1;
+            at < functions.length && functions[at].start < fn.end;
+            at += 1
+          )
+            walk(functions[at])
+          for (const next of referencesFrom(fn)) walk(next)
+        }
+        for (const fn of functionsOf(source))
+          if (fn.name === entryFunction) walk(fn)
+        progress()
+      }
+  }
+  return {
+    ...queries(functionsOf, owners),
+    /**
+     * The ownership's answers for `sources` and the oracle files `files`, as
+     * plain data that crosses a thread (analysis-thread.mjs): each source's
+     * units, by name and span, with their owners, the whole source's owners,
+     * and the files of `files` that own a function. `ownershipView` answers
+     * from it as this ownership does, for those sources and files.
+     */
+    snapshot: (sources, files) => ({
+      sources: sources.map((source) => [
+        source,
+        functionsOf(source).map((fn) => ({
+          name: fn.name,
+          start: fn.start,
+          end: fn.end,
+          owners: [...(owners.get(fn) ?? [])],
+        })),
+        [...(owners.get(source) ?? [])],
+      ]),
+      owning: owningFiles(functionsOf, owners, files),
+    }),
+  }
+}
+
+/**
+ * An ownership's answers rebuilt from its `snapshot`: the same queries, for
+ * the sources and oracle files the snapshot holds.
+ */
+export function ownershipView(snapshot) {
+  const functions = new Map()
+  const owners = new Map()
+  for (const [source, units, sourceOwners] of snapshot.sources) {
+    functions.set(
+      source,
+      units.map(({ owners: unitOwners, ...fn }) => {
+        if (unitOwners.length > 0) owners.set(fn, new Set(unitOwners))
+        return fn
+      }),
+    )
+    if (sourceOwners.length > 0) owners.set(source, new Set(sourceOwners))
+  }
+  const owning = new Set(snapshot.owning)
+  return {
+    ...queries((source) => {
+      // A query of a source the snapshot does not hold has no answer here:
+      // it would read as unowned, so it throws (oracles-review of #383).
+      if (!functions.has(source))
+        throw new Error(`the ownership snapshot holds no source ${source}`)
+      return functions.get(source)
+    }, owners),
+    // The snapshot holds the units of its sources only, and an oracle file
+    // may own a function elsewhere, so it answers from the files it was
+    // given.
+    ownsFunction: (file) => owning.has(file),
+  }
+}
+
+/**
+ * The files of `files` that own a function, in one pass over the owners: a
+ * function, or a whole source that has functions (queries, ownsFunction).
+ */
+function owningFiles(functionsOf, owners, files) {
+  const owning = new Set()
+  for (const [unit, unitOwners] of owners)
+    if (typeof unit !== `string` || functionsOf(unit).length > 0)
+      for (const file of unitOwners) owning.add(file)
+  return files.filter((file) => owning.has(file))
+}
+
+/**
+ * The ownership's queries over `functionsOf` (a source's units, in document
+ * order) and `owners` (by unit, and a whole file's by its source).
+ */
+function queries(functionsOf, owners) {
   return {
     has: (source, name) => functionsOf(source).some((fn) => fn.name === name),
     /** Whether a function of the source, or the whole source, has an owner. */
