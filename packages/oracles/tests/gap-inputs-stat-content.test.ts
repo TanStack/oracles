@@ -97,9 +97,16 @@ describe(`a stat input's hash`, () => {
     writeFileSync(file, `open\n`)
     utimesSync(file, stamp, stamp)
     const before = metadataHash(file, hashOf)
+    const { ctimeMs } = statSync(file)
+    // A file system keeps the change time to its clock's tick (about 15.6 ms
+    // on Windows), so the edit waits for a later tick; within one tick an
+    // edit that keeps the size and the modification time keeps all four of
+    // the memo's stamp, which is the memo's limit.
+    await new Promise((resolve) => setTimeout(resolve, 100))
     writeFileSync(file, `shut\n`)
     utimesSync(file, stamp, stamp)
     expect(statSync(file).mtimeMs).toBe(stamp * 1000)
+    expect(statSync(file).ctimeMs).not.toBe(ctimeMs)
     // The write moved the change time, which the memo's stamp holds.
     expect(metadataHash(file, hashOf)).toBe(metadataHash(file))
     expect(metadataHash(file, hashOf)).not.toBe(before)
