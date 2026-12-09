@@ -63,8 +63,9 @@ jobs:
       - run: pnpm run test:ci-paths
       - run: pnpm run test:release
       - run: pnpm --filter @tanstack/oracles run test
-      # The framework self-oracle runs as several jobs. Together they run
-      # exactly the tests one job ran (packages/oracles/scripts/pr-shards.mjs).
+      # The framework self-oracle and the gap report's static oracle each run
+      # as several jobs. Together they run exactly the tests one job ran
+      # (packages/oracles/scripts/pr-shards.mjs).
       - run: pnpm --filter @tanstack/oracles run test:pr-shards
       - run: pnpm run test:publint
       - run: pnpm run test:sherif
@@ -106,6 +107,39 @@ jobs:
       # default test run leaves it out; it runs here on its own, in nine
       # shards, packed to about 9 minutes each.
       - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs -t "$(node scripts/pr-shards.mjs pattern oracle-framework "$SHARD")"
+        working-directory: packages/oracles
+        env:
+          SHARD: ${{ matrix.shard }}
+  test-oracle-gaps-fast:
+    name: Gap report oracles (${{ matrix.shard }}/4)
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
+    needs: changes
+    if: needs.changes.outputs.gaps == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Setup Tools
+        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
+      # The gap report's own oracles also run real Vitest runs on fixture
+      # packages (test:oracle-gaps:fast): the static oracle in two shards,
+      # and the classify, probe-form, mutant-validity, and path-spelling
+      # oracles, with the object-literal dispatch oracle, in a third. The
+      # dispatch oracle is outside the static shards' name patterns, so it
+      # runs whole here. Packed with the first static shard, that job ran
+      # 8m10s and 9m08s on #122's CI, within a minute of the limit, so it
+      # runs apart.
+      - run: |
+          if [ "$SHARD" = 4 ]; then
+            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
+          fi
+          pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static "$SHARD")"
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
@@ -165,9 +199,12 @@ jobs:
       - test
       - test-eslint-plugin
       - test-oracle-framework
+      - test-oracle-gaps-fast
       - test-vitest-5
       - test-vitest-5-oracle-framework
       - windows-unit
+      - windows-gap-classify
+      - windows-gap-oracles
       - windows-gap-cli
     if: >-
       always() &&
@@ -203,8 +240,9 @@ jobs:
           advanced-security: false
           annotations: true
   # Windows is a required part of CI: the framework's unit suites, the eslint
-  # plugin, and the gap CLI run on windows-latest. Each job stays under 10
-  # minutes; each has a timeout backstop.
+  # plugin, and the gap report's oracles that run no mutant run on
+  # windows-latest. Each job stays under 10 minutes; each has a timeout
+  # backstop.
   windows-unit:
     name: Windows unit suites
     # Gated: runs when framework or gaps or eslint changed (scripts/classify-changes.sh).
@@ -224,8 +262,59 @@ jobs:
       # Runs even when the framework tests fail, so each suite reports.
       - if: always()
         run: pnpm --filter @tanstack/eslint-plugin-oracles run test
+  windows-gap-oracles:
+    name: Windows gap report static oracle (${{ matrix.shard }}/2)
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
+    needs: changes
+    if: needs.changes.outputs.gaps == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Setup Tools
+        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
+      - run: pnpm --filter @tanstack/oracles run build
+      # The same partition of the static oracle that Linux runs, by pattern.
+      # Vitest runs through node, not `pnpm exec`: on Windows the latter goes
+      # through cmd.exe, whose command line holds 8191 characters, and a
+      # shard's pattern of test names passed that with #290's tests ("The
+      # command line is too long").
+      - name: Gap report static oracle
+        shell: bash
+        working-directory: packages/oracles
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: node node_modules/vitest/vitest.mjs --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static-windows "$SHARD")"
+  windows-gap-classify:
+    name: Windows gap report classify, probe-form, and mutant-validity oracles
+    # Gated: runs when gaps changed (scripts/classify-changes.sh).
+    needs: changes
+    if: needs.changes.outputs.gaps == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Setup Tools
+        uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
+      - run: pnpm --filter @tanstack/oracles run build
+      - name: Gap report oracles
+        working-directory: packages/oracles
+        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
+  # The gap CLI's mutant runs are not in CI: they are too slow for a pull
+  # request (#420). This job keeps the Windows checks that run no mutant: the
+  # CLI's refusal of a package with no package.json, and the replay lines.
   windows-gap-cli:
-    name: Windows gap CLI on a fixture
+    name: Windows gap CLI refusal and replay lines
     # Gated: runs when framework or gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.framework == 'true' || needs.changes.outputs.gaps == 'true'
@@ -239,56 +328,6 @@ jobs:
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles run build
-      - name: Write gap CLI fixture
-        shell: bash
-        run: |
-          set -euo pipefail
-          dir="$GITHUB_WORKSPACE/.ci-fixture"
-          mkdir -p "$dir/src" "$dir/tests"
-          cat > "$dir/package.json" <<'EOT'
-          {"name": "ci-fixture", "private": true, "type": "module"}
-          EOT
-          cat > "$dir/src/clamp.ts" <<'EOT'
-          export function clamp(x: number): number {
-            return x < 0 ? 0 : x > 10 ? 10 : x
-          }
-          EOT
-          cat > "$dir/tests/clamp.property.test.ts" <<'EOT'
-          import fc from 'fast-check'
-          import { differs, oracleProperty, pass } from '../../packages/oracles/dist/esm/index.js'
-          import { clamp } from '../src/clamp'
-
-          oracleProperty({
-            owns: ['src/clamp.ts#clamp'],
-            id: `fixture.clamp`,
-            law: {
-              statement: `clamp returns its argument within 0 and 10.`,
-              authority: `the CI fixture for the Windows gap-CLI run`,
-              limits: `integers from -20 to 20`,
-            },
-            histories: {
-              arbitrary: fc.integer({ min: -20, max: 20 }),
-              runs: 50,
-              fixedSeeds: [1],
-              states: [],
-              measured: [],
-            },
-            timeout: 5_000,
-            model: (x: number) => (x < 0 ? 0 : x > 10 ? 10 : x),
-            driver: (x: number, observe: (checkpoint: string, value: unknown) => void) => {
-              observe(`result`, clamp(x))
-            },
-            check: (_x: number, trace: ReadonlyArray<{ checkpoint: string; value: unknown }>, expected: number) => {
-              const seen = trace.find(({ checkpoint }) => checkpoint === `result`)?.value
-              return differs(`result`, `clamp`, seen, expected) ?? pass
-            },
-          })
-          EOT
-          cat > "$dir/vitest.config.mjs" <<'EOT'
-          export default {
-            test: { include: ['tests/**/*.test.ts'], environment: 'node', coverage: { enabled: false } },
-          }
-          EOT
       # A failing property for the replay witness: every history fails, so a
       # random unit prints its replay lines. Written in bash, as the fixture is.
       - name: Write replay fixture
@@ -379,31 +418,6 @@ jobs:
           })
           EOT
           printf '%s\n' "export default { test: { include: ['tests/**/*.test.ts'], environment: 'node', coverage: { enabled: false } } }" > "$dir/vitest.config.mjs"
-      # The user-facing path: PowerShell, the default shell, as a user runs it.
-      # Each run's stdout and stderr are kept apart, and the done line is
-      # checked on both streams against the exit code (P10).
-      - name: Gap CLI on the fixture
-        run: |
-          node packages/oracles/oracle-gaps/index.mjs --package .ci-fixture --source src/clamp.ts --config vitest.config.mjs > cli-out.txt 2> cli-err.txt
-          $code = $LASTEXITCODE
-          node packages/oracles/scripts/windows-witness.mjs done cli-out.txt cli-err.txt $code
-          if ($LASTEXITCODE -ne 0) { throw "the done line failed" }
-      - name: Gap CLI on the fixture, discovered config
-        run: |
-          node packages/oracles/oracle-gaps/index.mjs --package .ci-fixture --source src/clamp.ts > cli-out2.txt 2> cli-err2.txt
-          $code = $LASTEXITCODE
-          node packages/oracles/scripts/windows-witness.mjs done cli-out2.txt cli-err2.txt $code
-          if ($LASTEXITCODE -ne 0) { throw "the done line failed" }
-      # The daemon path: start it, check through it, then stop it.
-      - name: Gap CLI through the daemon
-        run: |
-          node packages/oracles/oracle-gaps/index.mjs --package .ci-fixture --source src/clamp.ts --config vitest.config.mjs --daemon > cli-out3.txt 2> cli-err3.txt
-          $code = $LASTEXITCODE
-          node packages/oracles/scripts/windows-witness.mjs done cli-out3.txt cli-err3.txt $code
-          if ($LASTEXITCODE -ne 0) { throw "the done line failed" }
-      - name: Stop the gap CLI daemon
-        if: always()
-        run: node packages/oracles/oracle-gaps/index.mjs --stop-daemon --package .ci-fixture
       # A package with no package.json is refused, with exit 2 and a done line
       # that says so.
       - name: Gap CLI refuses a package with no package.json
@@ -415,11 +429,6 @@ jobs:
           if (-not (Select-String -Path nm-out.txt, nm-err.txt -Pattern 'has no package.json' -Quiet)) { throw "the refusal does not name package.json" }
           node packages/oracles/scripts/windows-witness.mjs done nm-out.txt nm-err.txt $code
           if ($LASTEXITCODE -ne 0) { throw "the done line failed" }
-      # One early stop: SIGINT once the CLI has printed its first line. The
-      # run must end with the stop's done line on both streams, or with no
-      # output at all (the all-or-nothing law, #57).
-      - name: Early stop of the gap CLI
-        run: node packages/oracles/scripts/windows-witness.mjs stop .ci-fixture --package . --source src/clamp.ts --config vitest.config.mjs
       # The per-shell replay lines: a failing property's PowerShell and cmd
       # lines each reproduce its failure in their own shell (RED: the POSIX
       # line does not, in PowerShell).
