@@ -205,7 +205,8 @@ export function backstopOf(history) {
 // that does not exist yet reads as 0. A file the sampler replaced (its id
 // changed: a rename onto it) or one the child cannot stat ends the child
 // without its write, so the read never ends and the witness fails loudly.
-const SAMPLE_HOLD = `let id; const read = () => { let stat; try { stat = require('fs').statSync(process.argv[1]) } catch (error) { if (error.code === 'ENOENT') return 0; process.exit(3) } if (id === undefined) id = stat.ino; else if (stat.ino !== id) process.exit(2); return stat.size }; const from = read(); setInterval(() => { if (read() >= from + Number(process.argv[2])) process.stdout.write('go', () => process.exit(0)) }, 10); setTimeout(() => process.exit(1), 60000)`
+// Its stat is a bigint one, so every 64-bit win32 file id compares exactly.
+const SAMPLE_HOLD = `let id; const read = () => { let stat; try { stat = require('fs').statSync(process.argv[1], { bigint: true }) } catch (error) { if (error.code === 'ENOENT') return 0; process.exit(3) } if (id === undefined) id = stat.ino; else if (stat.ino !== id) process.exit(2); return Number(stat.size) }; const from = read(); setInterval(() => { if (read() >= from + Number(process.argv[2])) process.stdout.write('go', () => process.exit(0)) }, 10); setTimeout(() => process.exit(1), 60000)`
 // How many of the sampler's samples each pipe read holds: the `test` witness's
 // read waits past the 500 ms idle window, and a `short` read only two samples,
 // so the sampler sees it once or twice.

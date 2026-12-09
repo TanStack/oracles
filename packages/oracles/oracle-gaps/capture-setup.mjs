@@ -54,13 +54,7 @@ import {
   patchWorkerThreads,
   watchReads,
 } from './inputs.mjs'
-import {
-  countIdOf,
-  countOf,
-  raiseCount,
-  realPathOf,
-  writeWhole,
-} from './paths.mjs'
+import { raiseCount, realPathOf, waitForCount, writeWhole } from './paths.mjs'
 
 const run =
   inject(`oracleGaps`) ??
@@ -248,25 +242,9 @@ function appendClosingRow(row) {
   // rewrote it by a rename, which win32 refuses beside this read, marks the
   // hold `replaced` on every platform, and a count this read cannot take marks
   // it `unreadable`. Either fails the witness, as `unreached` does.
-  const polls = `${hold}.polls`
-  const pause = new Int32Array(new SharedArrayBuffer(4))
   let marker
   try {
-    const seen = countOf(polls)
-    let id = countIdOf(polls)
-    // The bound only keeps a broken watchdog from holding the worker forever.
-    let waited = 0
-    while (marker === undefined && countOf(polls) < seen + 2) {
-      if (waited >= 60_000) marker = `unreached`
-      else {
-        Atomics.wait(pause, 0, 0, 10)
-        waited += 10
-        const now = countIdOf(polls)
-        if (id === undefined) id = now
-        else if (now !== id) marker = `replaced`
-      }
-    }
-    marker ??= `reached`
+    marker = waitForCount(`${hold}.polls`, 2)
   } catch {
     marker = `unreadable`
   }

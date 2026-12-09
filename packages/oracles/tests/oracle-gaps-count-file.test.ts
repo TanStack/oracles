@@ -9,7 +9,13 @@ import { closeSync, fstatSync, mkdtempSync, openSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
-import { countOf, raiseCount } from '../oracle-gaps/paths.mjs'
+import {
+  countOf,
+  countReadOf,
+  raiseCount,
+  waitForCount,
+  writeWhole,
+} from '../oracle-gaps/paths.mjs'
 
 const dirs: Array<string> = []
 afterEach(() => {
@@ -102,4 +108,76 @@ describe(`a count that one process raises while another reads it`, () => {
       await exited
     }
   }, 30_000)
+})
+
+// The hold waits for a count by its reads alone (v21.2 R57). Each read takes
+// the count and its file's identity from one stat, and the identity is read
+// first: a rename that replaced the file is `replaced` even when the new
+// file's size is already past the count the hold waits for.
+describe(`a hold that waits for a count`, () => {
+  type Read = { count: number; id: bigint | undefined }
+  const scripted = (reads: Array<Read>) => {
+    let at = 0
+    return () => reads[Math.min(at++, reads.length - 1)]!
+  }
+  const noSleep = () => {}
+  test(`is reached when the count rises by its number in one file`, () => {
+    const read = scripted([
+      { count: 1, id: 7n },
+      { count: 2, id: 7n },
+      { count: 3, id: 7n },
+    ])
+    expect(waitForCount(`unused`, 2, { read, sleep: noSleep })).toBe(`reached`)
+  })
+  test(`is replaced when the file changes, even past the count`, () => {
+    const read = scripted([
+      { count: 1, id: 7n },
+      { count: 4, id: 8n },
+    ])
+    expect(waitForCount(`unused`, 2, { read, sleep: noSleep })).toBe(`replaced`)
+  })
+  test(`is replaced when the file disappears`, () => {
+    const read = scripted([
+      { count: 1, id: 7n },
+      { count: 0, id: undefined },
+    ])
+    expect(waitForCount(`unused`, 2, { read, sleep: noSleep })).toBe(`replaced`)
+  })
+  test(`takes its file from the first read that finds one`, () => {
+    const read = scripted([
+      { count: 0, id: undefined },
+      { count: 1, id: 7n },
+      { count: 2, id: 7n },
+    ])
+    expect(waitForCount(`unused`, 2, { read, sleep: noSleep })).toBe(`reached`)
+  })
+  test(`is unreached once its bound passes with no rise`, () => {
+    let slept = 0
+    const read = scripted([{ count: 1, id: 7n }])
+    const marker = waitForCount(`unused`, 2, {
+      read,
+      sleep: (ms: number) => {
+        slept += ms
+      },
+      boundMs: 100,
+    })
+    expect(marker).toBe(`unreached`)
+    expect(slept).toBe(100)
+  })
+  // Default `statSync` reads `ino` as a number, which cannot hold every
+  // 64-bit win32 file id: two files could read as one. A bigint stat keeps it
+  // exact.
+  test(`reads a count file's identity exactly, and a rename changes it`, () => {
+    const file = fresh()
+    raiseCount(file)
+    const first = countReadOf(file)
+    expect(typeof first.id).toBe(`bigint`)
+    raiseCount(file)
+    expect(countReadOf(file)).toEqual({ count: 2, id: first.id })
+    writeWhole(file, `...`)
+    const replaced = countReadOf(file)
+    expect(replaced.count).toBe(3)
+    expect(replaced.id).not.toBe(first.id)
+    expect(countReadOf(`${file}.absent`)).toEqual({ count: 0, id: undefined })
+  })
 })

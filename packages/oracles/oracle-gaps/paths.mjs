@@ -56,27 +56,62 @@ export const raiseCount = (file) => appendFileSync(file, `.`)
  * exist yet. Any other error throws: a count misread as 0 would release a
  * hold by raises it never waited for (v21.2 R57).
  */
-export function countOf(file) {
-  return countStatOf(file)?.size ?? 0
-}
+export const countOf = (file) => countReadOf(file).count
 
 /**
- * The identity of the count file `file` (its inode, a file id on win32), or
- * undefined if it does not exist yet. A reader that waits on a count compares
- * it across its reads: raises keep one file, so a changed identity means the
- * count was rewritten by a rename, the write that win32 refuses beside an open
- * reader (#211, #311), and the reader fails loudly rather than pass.
+ * The count in `file` and its file's identity (the inode, a file id on
+ * win32), from one stat: `{ count: 0, id: undefined }` if the file does not
+ * exist yet. Raises keep one file, so a reader that waits on a count compares
+ * the identity across its reads: a changed identity means the count was
+ * rewritten by a rename, the write that win32 refuses beside an open reader
+ * (#211, #311). The stat is a bigint one, because a number cannot hold every
+ * 64-bit win32 file id, and two files could then read as one.
  */
-export function countIdOf(file) {
-  return countStatOf(file)?.ino
+export function countReadOf(file) {
+  let stat
+  try {
+    stat = statSync(file, { bigint: true })
+  } catch (error) {
+    if (error?.code === `ENOENT`) return { count: 0, id: undefined }
+    throw error
+  }
+  return { count: Number(stat.size), id: stat.ino }
 }
 
-function countStatOf(file) {
-  try {
-    return statSync(file)
-  } catch (error) {
-    if (error?.code === `ENOENT`) return undefined
-    throw error
+const pause = new Int32Array(new SharedArrayBuffer(4))
+
+/**
+ * Waits, polling `file`, until its count has risen by `more` from its first
+ * read in one file. Returns `reached`, `replaced` once the file's identity
+ * changes (it is read before the count, so a replacement already past the
+ * count is still `replaced`), or `unreached` once `boundMs` passes with
+ * neither: the bound only keeps a broken raiser from holding the reader
+ * forever, and it fails loudly (v21.2 R57). An unreadable count throws.
+ * `read` and `sleep` are the polls' own seams, for its test.
+ */
+export function waitForCount(
+  file,
+  more,
+  {
+    read = countReadOf,
+    sleep = (ms) => {
+      Atomics.wait(pause, 0, 0, ms)
+    },
+    boundMs = 60_000,
+    stepMs = 10,
+  } = {},
+) {
+  const first = read(file)
+  let id = first.id
+  let waited = 0
+  for (;;) {
+    const now = read(file)
+    if (id === undefined) id = now.id
+    else if (now.id !== id) return `replaced`
+    if (now.count >= first.count + more) return `reached`
+    if (waited >= boundMs) return `unreached`
+    sleep(stepMs)
+    waited += stepMs
   }
 }
 
