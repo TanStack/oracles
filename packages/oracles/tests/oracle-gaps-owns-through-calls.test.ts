@@ -254,4 +254,67 @@ describe(`gap report ownership through the call trees`, () => {
       rmSync(pkg, { recursive: true, force: true })
     }
   })
+
+  // Owning a function owns its whole text: every function defined in it,
+  // whether or not anything calls it (owners.mjs, maintainer decision
+  // 2026-11-08), and not a function that only starts where it ends. A
+  // recursive or mutually recursive tree ends, and owns each function once.
+  // The mutation pass of #383 found no test of these: a walk that skipped
+  // the functions defined inside an entry, or that had no `seen` set,
+  // passed every owner.
+  test(`an owned function owns every function defined in it, called or not, and a recursive tree ends`, () => {
+    const pkg = makePackage({
+      'src/n.ts': [
+        `export function outer(): number {`,
+        `  function unused(): number {`,
+        `    return 11`,
+        `  }`,
+        `  const arrow = (): number => 12`,
+        `  void { handler: (): number => 15 }`,
+        `  return 0`,
+        `}export function after(): number {`,
+        `  return 13`,
+        `}`,
+        `export function even(n: number): boolean {`,
+        `  return n === 0 ? true : odd(n - 1)`,
+        `}`,
+        `export function odd(n: number): boolean {`,
+        `  return n === 0 ? false : even(n - 1)`,
+        `}`,
+        `export function self(n: number): number {`,
+        `  return n > 0 ? self(n - 1) : 14`,
+        `}`,
+        ``,
+      ].join(`\n`),
+      'tests/n.test.ts': `oracleProperty({ owns: ['src/n.ts#outer', 'src/n.ts#even', 'src/n.ts#self'] })\n`,
+    })
+    try {
+      const testFile = join(pkg, `tests`, `n.test.ts`)
+      const at = (snippet: string) =>
+        ownersAt(pkg, [`src/n.ts`], testFile, `src/n.ts`, snippet)
+      // Each nested function is a unit of its own, so its owners are its
+      // own, not only the entry's around it.
+      const { owned } = analyze(ts, pkg, [`src/n.ts`], [testFile])
+      const text = readFileSync(join(pkg, `src/n.ts`), `utf8`)
+      const nameAt = (snippet: string) =>
+        owned.at(`src/n.ts`, text.indexOf(snippet)).name
+      expect([`return 11`, `=> 12`, `=> 15`].map(nameAt)).toEqual([
+        `unused`,
+        `arrow`,
+        `handler`,
+      ])
+      const owner = new Set([testFile])
+      expect(at(`return 11`)).toEqual(owner)
+      expect(at(`=> 12`)).toEqual(owner)
+      // A function in its text that no name refers to: a property of an
+      // object that nothing names.
+      expect(at(`=> 15`)).toEqual(owner)
+      // `after` starts where `outer` ends, with no space between them.
+      expect(at(`return 13`)).toEqual(new Set())
+      expect(at(`false : even`)).toEqual(owner)
+      expect(at(`: 14`)).toEqual(owner)
+    } finally {
+      rmSync(pkg, { recursive: true, force: true })
+    }
+  })
 })

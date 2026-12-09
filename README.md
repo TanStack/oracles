@@ -1,17 +1,41 @@
 # TanStack Oracles
 
-Oracle-based testing for TypeScript: state a law, generate the histories where
-it matters, and check production against an independent model.
+TanStack Oracles helps you define how software should behave and check real
+implementations against those requirements. Use it with a coding agent to find
+bugs, tackle difficult changes and build more ambitious software.
 
-This package is under construction while it is extracted from TanStack DB's
-oracle suite. It is not published to npm yet; previews are published from
-every commit with [pkg.pr.new](https://pkg.pr.new).
+It combines property-based testing, model-based testing, fuzzing and mutation
+testing. You decide the rules; the agent builds checks that explore generated
+inputs and sequences of operations. Independent models judge the behavior, and
+deliberately introduced faults test whether the checks notice failures. The
+decisions you capture become executable memory for the next agent.
+
+Start with one function, feature or troublesome interaction. Keep the oracle
+alongside your existing tests, or ask the agent to port the tests into your
+unit-test suite.
+
+## Try it
+
+Open a coding agent in a project you know well and paste this prompt:
+
+```text
+Show me what oracle testing with @tanstack/oracles can find in this repository.
+
+Download https://raw.githubusercontent.com/TanStack/oracles/main/packages/oracles/skills/oracles-explore/SKILL.md
+
+Read it in full and follow it to explore this repository with Oracles.
+```
+
+The skill installs the latest npm release of `@tanstack/oracles`. JavaScript
+and TypeScript have the strongest integration today. Oracles can already be
+used with other languages, and porting the full toolkit to them is a top priority.
+
+<details>
+<summary>Tooling and contributor reference</summary>
+
+For npm releases, see [the release instructions](RELEASING.md).
 
 ## Packages
-
-To try it, paste the prompt in
-[`packages/oracles/README.md`](packages/oracles/README.md) into your coding
-agent.
 
 - `packages/oracles` (`@tanstack/oracles`): the oracle framework, its skills
   and docs, and the `oracle-gaps` CLI. The CLI lists the production behavior that a
@@ -35,15 +59,31 @@ agent.
   While one copy of a test file runs for 30 s or more, the CLI prints
   `oracle-gaps: busy <mutant id> in <test file> for <n>s` every 30 s. A run of many fast
   copies prints none, and a check through `--daemon` prints its heartbeats
-  only when the check ends. The runs that confirm a mutant's cut-off copies
-  share one budget: the larger of `--mutant-limit` (30 s by default) and ten
-  times the owner files' unmutated time. They run in the owner files'
-  order, each with at most what its mutant's earlier confirmations left. A
-  mutant whose confirmations pass the budget is a `timeout` gap. With the
-  default limits one owner's confirmation always fits; the budget binds
-  when several owners need long confirmations, or when `--hang-limit` is
-  above it, which the run notes. To give one copy more time with
-  `--hang-limit`, raise `--mutant-limit` too.
+  only when the check ends. No wall-clock limit decides an outcome. A copy
+  is cut in one of three ways: by its call count, when it runs past its
+  call budget (`spin`); by its state, when it makes no progress (`no progress`:
+  none of its test's own timers is due before its backstop, and none of its
+  test's own I/O is pending, while timers and I/O the runner keeps for itself,
+  such as Vitest's task-update timer or a write that forwards the test's
+  console output, do not count); or by the backstop, when it runs past `--hang-limit` (60 s by default) plus
+  300 times its file's unmutated time (`backstop`). A spin and no
+  progress are kills, except as below: the built-in law `bounded work` or `no progress` fails
+  on the route of the test that was running, so on a reproducible route the
+  mutant is `killed`, and on another route the next owner's copy still runs.
+  The copies of one mutant share a work budget, counted in site evaluations
+  and not in time: the larger of 100,000 and ten times their owner files'
+  unmutated work. The copy whose work passes it fails `bounded work` on the
+  routes of its tests that did that work, and no later copy runs. A spin that
+  the clock can reach (its test read the clock, waited on a timer, or did I/O
+  of its own before the spin), or a spin or no-progress cut whose cut test is
+  flaky, kills nothing: the mutant is `indeterminate`, a gap. The backstop is the
+  other gap: the mutant is a `timeout`, with `(cause: backstop)` on
+  its gap line and `detail` in `results.json`, and no later copy of an operator
+  mutant runs (an authored mutant runs the copy of every owner). These gap
+  cuts never kill, but a verdict that a copy recorded before the cut, on a
+  reproducible route, still kills the mutant, and a kill in an earlier owner
+  still decides. `--first-limit` and `--mutant-limit` are retired: they are
+  checked and noted, and change nothing.
 
   The report, on stdout and in `summary.md`, leads with the baseline: each
   test file's result with its test counts (ordinary files too), and for a
@@ -117,7 +157,7 @@ agent.
   | `baseline`                               | `oracle-gaps: baseline pass tests/a.test.ts: 3 tests`, `oracle-gaps: baseline fail tests/b.test.ts: 1 of 2 tests failed`                                                                                                                                    |
   | `baseline` (decisive, before any mutant) | `oracle-gaps: baseline all 4 oracle files pass`, or `oracle-gaps: baseline 1 of 4 oracle files failed (provisional)`                                                                                                                                        |
   | `blocked`                                | `oracle-gaps: blocked <file> > <test> fails with no mutant active, so it judges nothing: …`, one per failing law                                                                                                                                            |
-  | `gap`                                    | `oracle-gaps: gap <kind> L<line> <id> <change>`                                                                                                                                                                                                             |
+  | `gap`                                    | `oracle-gaps: gap <kind> L<line> <id> <change>`, and for a `timeout` ` (cause: <cause>)`                                                                                                                                                                    |
   | `progress`                               | `oracle-gaps: progress judged 25 of 120 mutants: 7 gaps so far, 18 not gaps`                                                                                                                                                                                |
   | `busy`                                   | `oracle-gaps: busy <mutant id or baseline> in <test file> for <n>s`                                                                                                                                                                                         |
   | `note`                                   | `oracle-gaps: note …`: the `--hang-limit` note, Vite's own messages (`note vite: …`), ordinary files left out, the provisional count, unowned counts, the results' path, and where the tests' console output went (`note test output in <path>`)            |
@@ -208,6 +248,19 @@ agent.
     watchdog has polled twice. The directory holds a `.begun` marker per batch and
     a `.reached` or `.unreached` marker per hold (`.unreached` after 60 s with no
     two polls).
+  - `ORACLE_GAPS_TEST_SAMPLES` names a directory where each worker's idle
+    sampler writes, to `<pid>-<threadId>`, how many times it has judged the
+    running test. A witness holds its own I/O open until that count rises, so
+    the hold is a count and not a time.
+  - `ORACLE_GAPS_TEST_RUNNER_WRITE` names a directory. Through each test, the
+    runner itself holds one write pending on a local pipe whose reader never
+    reads, as a write that forwards a test's output can stay pending on
+    win32. A copy that goes idle while that write is pending writes an
+    `idle-<pid>-<threadId>` marker there.
+  - `ORACLE_GAPS_TEST_RUNNER_TIMER` names a directory. Through each test, the
+    runner itself keeps one 100 ms interval running, made through the global
+    `setInterval` as Vitest's task-update timer is. A copy that goes idle while
+    it runs writes an `idle-<pid>-<threadId>` marker there.
 
   A few endings print no done line, or one more line: a SIGKILL of the CLI,
   or a signal that comes while Node is still starting the CLI, before its
@@ -217,7 +270,10 @@ agent.
   SIGABRT), the CLI writes `oracle-gaps: done error, the run's process
 exited with <signal or code>` and exits 3; after an out-of-memory crash
   the line says to give Node more memory (`NODE_OPTIONS=--max-old-space-size=<MB>`)
-  or to run fewer `--contexts`. An internal error prints one
+  or to run fewer `--contexts`. The static analysis runs on a thread of its
+  own, with a heap of its own that may grow to the same limit as the
+  process's main heap, on top of it; when it runs out of memory, the run
+  ends the same way. An internal error prints one
   `oracle-gaps: error` line with its message, its line breaks escaped,
   and its stack goes to `error.log`. A config's syntax error
   is refused with its first error; a syntax error in a module the config
@@ -234,7 +290,9 @@ exited with <signal or code>` and exits 3; after an out-of-memory crash
   signals the whole group, kills what is left 2 s later, and exits 130 or 143.
   A check through the daemon (`--daemon`) runs in the daemon's process; stop
   it with `oracle-gaps --stop-daemon --package <dir>`. While a check waits or
-  runs there, the daemon tells the CLI whenever a running copy is polled. A
+  runs there, the daemon tells the CLI whenever a running copy is polled, and
+  whenever the check's static analysis, on a thread of its own, moves on, at
+  most once every 200 ms. A
   daemon that sends nothing for 60 s has stopped answering: the CLI prints
   `oracle-gaps: note the package's daemon sent nothing for 60 s; this check
 runs cold` and runs the check in its own process, which reports what the
@@ -243,62 +301,89 @@ runs cold` and runs the check in its own process, which reports what the
   run's output directory, and serves the next check. On Windows, which has no process groups, the run is not
   supervised.
 
-  A check through the daemon reuses a run while its inputs are unchanged:
-  the modules the run loaded, and the files in the package that its tests
-  read through `fs` (`readFileSync`, `readFile`, `existsSync`, `statSync`,
-  and `fs/promises` `readFile` and `stat`), each by the content that the
-  run read. A run that an edit overlapped, because a file changed after the
-  run read it, is not reused. A directory that a test stats or tests for is
-  an input as a directory, not by its content.
+  A check through the daemon reuses a run while its inputs are unchanged.
+  Every read is an input (maintainer decision, 2026-11-16): the modules the
+  run loaded; the files its tests read through `fs` on any path, inside the
+  package or outside it, `node_modules` included (`readFileSync`,
+  `readFile`, `createReadStream`, and `fs/promises` `readFile`), each by the
+  content that the run read; the files its tests stat, by their existence
+  and kind (`existsSync`), or by their size, mode, and content
+  (`statSync`, `stat` with or without a callback, and `fs/promises` `stat`),
+  never by their times or identity: a checkout, a branch switch, or `touch`
+  gives a file new times and often a new inode with the same content, so a
+  stat of it is unchanged (maintainer decision, 2026-12-08). A test whose
+  result depends on a file's times or inode while its size, mode, and
+  content stay the same is not seen (a limit). A
+  directory's stat is an input by its kind alone, so a directory's own size
+  or times are not (a limit, CR-13); the directories its tests list
+  (`readdir`, `readdirSync`, `opendir`,
+  `opendirSync`, and `fs/promises` `readdir` and `opendir`), each by its
+  entries' names and kinds; the environment variables its tests read, by
+  value, or all of them when a test lists them; and what Vitest, Vite, and
+  the config read in the CLI's process, while Vitest loads and the contexts
+  warm, and in each hook of every plugin, Vite's own (such as the
+  `tsconfig.json` that its esbuild plugin reads) and the config's alike. A
+  file that a reader wrote earlier in the check, before it read it or tested
+  whether it exists, is its own output and no input (maintainer decision,
+  2026-11-17). For a test, that includes a file that a Node process it
+  started wrote, at any depth: each such process preloads the runner's
+  write log through `NODE_OPTIONS` (maintainer decision, 2026-11-19). A
+  child started with an environment that drops `NODE_OPTIONS`, or a writer
+  that is not Node, is not seen, so its file stays an input. A file the
+  session wrote that is edited by hand afterwards is seen. Each check hashes
+  every file input from its content, so an edit that keeps a file's size and
+  modification time (`cp -p`, `rsync -t`, `touch -r`) is seen. A run that an
+  edit overlapped, because a file changed after the run read it, is not
+  reused. A directory that a test stats or tests for is an input as a
+  directory, not by its content.
 
-  Two kinds of input are not tracked yet. A Vite plugin whose output depends
-  on anything but a module's text, such as a sidecar file that it reads, can
-  make the daemon serve a run that read the plugin's old output. And the
-  daemon's environment is fixed when it starts, so an environment variable
-  that a later check sets does not reach the daemon's runs. After such a
-  change, run the check cold (without `--daemon`), or stop the daemon with
-  `oracle-gaps --stop-daemon --package <dir>`. The maintainer decided on
-  2026-11-13 that the daemon tracks both and restarts when they change; a
-  later release does that.
+  A path that a run's own process tree wrote, created or copied before the
+  read, is no input, and a directory the run added entries to is no input;
+  mkdir and mkdtemp count as writes (accepted 2026-12-02, maintainer). A path
+  the run read present and then changed, which the tree did not write first,
+  is an input that moved. Limit, accepted 2026-12-02 (maintainer): a later run
+  that finds a leftover of an earlier run at such a path reuses the stored run,
+  so a test whose outcome depends on that leftover is not hermetic.
 
-  These reads are no input, so an edit to the file alone does not rerun the
-  tests that read it: a read outside the package or under `node_modules`; a
-  read from a worker thread or child process that the test starts; and a
-  read through any `fs` or `fs/promises` function other than the six above,
-  or through one of those six given a file descriptor. That catch-all
-  includes, for example, `readdir`, `opendir`, `glob`, `globSync`,
-  `createReadStream`, `realpath`, `lstat`, `access`, `open`, `read`,
-  `readSync`, `readv`, `fstat`, `fstatSync`, `copyFile`, `copyFileSync`, `cp`,
-  `cpSync`, `openAsBlob`, `statfs`, `readlink`, the callback `stat`,
-  `exists`, `watch`, and `watchFile`, and the `fs/promises` `readdir`,
-  `opendir`, `glob`, `lstat`, `realpath`, `readlink`, `access`, `open`,
-  `copyFile`, `cp`, `statfs`, and `watch`. Run the check cold (without
-  `--daemon`) after an edit to a file read that way. A later release records
-  all of them except `watch` and `watchFile`, which wait for future changes
-  and stay no input (maintainer decision, 2026-11-13, with `watchFile` in the
+  The CLI sends its environment with each request, so it sends it only to a
+  daemon socket that this user owns; a socket another user made in the
+  shared temporary directory is refused, and no request goes to it. On
+  Windows, a named pipe has no owner check here.
+
+  The daemon runs every check in the environment that the CLI asking for it
+  has. While a context warms, Vitest and Vite read every environment
+  variable by value, so a check from an environment that differs in any
+  variable, even one no test reads (`OLDPWD`, `SHLVL`, a terminal's session
+  id), starts a new daemon and runs every unit again, as a cold run does.
+  So does a check after a file that Vitest, the config, or a plugin read or
+  wrote has changed.
+
+  The harness gives each worker thread and each child process that a test
+  starts its preload, at any depth (a worker started by a worker included),
+  so their reads are inputs too. A `require` in a test
+  consults the `package.json` files that decide a package's `main` and
+  `type`; Node reads them itself, so the harness records them through a
+  wrapper on `Module._resolveFilename`, a private Node API (check.mjs says
+  what changes if a Node version alters it). A child process that
+  the test starts with an environment that drops `NODE_OPTIONS` is not
+  watched (#143). A file that the runner created for the run (its capture
+  rows and its `test-output.log`) is the runner's output: an append to one
+  of them reads nothing first, and a plain read of either is still an input.
+
+  These reads are no input yet, so an edit to the file alone does not rerun
+  the tests that read it: a read through a file descriptor, after `open`,
+  `openSync`, or the `fs/promises` `open` (#141); a link's target, or the
+  rest of the stat family, `lstat`, `readlink`, `realpath`, `access`, and
+  `exists` (#142); `glob`, `globSync`, `copyFile`,
+  `copyFileSync`, `cp`, `cpSync`, `openAsBlob`, `statfs`, and the
+  `fs/promises` `glob`, `copyFile`, `cp`, and `statfs` (#152); the
+  module-level reads of a test file whose tests are all skipped (#153); and
+  the earlier content of a file that a test partly writes or fails to write,
+  then reads. Run the check cold (without `--daemon`)
+  after an edit to a file read that way. A later release records all of
+  them except `watch` and `watchFile`, which wait for future changes and
+  stay no input (maintainer decision, 2026-11-13, with `watchFile` in the
   family of `watch`).
-
-- `packages/eslint-plugin-oracles` (`@tanstack/eslint-plugin-oracles`): the
-  `oracle/*` lint rules. The rules recognize the framework by its package
-  specifier and by a relative module with its file name. A project names its
-  variable prefix and its replay-selection modules in `settings.oracles`.
-
-The `recommended` and `production` configs leave out tool config files: the
-configs of ESLint, Vite, and Vitest (`vite.config.ts`, `vitest.unit.config.mjs`)
-and any config named for oracles (`*.oracle.config.*`, such as
-`eslint.oracle.config.mjs`). A config file is never an oracle file or
-production source. A companion oracle module, such as `foo-oracle.ts`, keeps
-the oracle rules, and so does a source module named `src/foo.config.ts`.
-
-A config that spreads a preset and sets its own `ignores` replaces the
-preset's, so merge them:
-
-```js
-{
-  ...oracles.configs.production,
-  ignores: [...oracles.configs.production.ignores, 'packages/x/src/machinery/**'],
-}
-```
 
 ## Bind calibrations to histories
 
@@ -373,288 +458,4 @@ stay silent and do not consume that warning. Bind both probe controls together w
 `probeHistories`. Search will be removed after consumers migrate, before the
 first npm release.
 
-## The `oracle/no-unit-test` rule
-
-An oracle file registers its tests only through `oracleProperty`. Its
-histories hold its fixed regressions and enumerated cases, its calibrations
-show that the check rejects wrong answers, and its declared states hold its
-reach. The rule reports every other test registration in an oracle file as a
-unit test, whatever its body calls. Move such a test to an ordinary test file.
-
-A registration is a call of a test function, with members such as `.each`,
-`.skip`, or `.concurrent`. A call to an imported helper that registers its
-caller's body is a registration too. `oracle/no-unit-test`,
-`oracle/no-disabled`, and `oracle/oracle-property-only` share one account of
-a test function, so they agree on every call. A callee's root is a test
-function when its binding resolves to a test framework's test function or
-suite, or to a fixture of one (`test.extend(fixtures)`). Where the binding
-comes from decides, not its name alone: see
-[Where a test function comes from](#where-a-test-function-comes-from). The
-rules follow these bindings:
-
-- a named, default, or namespace import (`vitest.it`), a member of
-  `require('<specifier>')`, and an unbound name that a test environment
-  declares as a global;
-- a variable's initializer, a destructuring (`const { it: t } = vitest`),
-  and each plain assignment (`let t; t = it`);
-- a cast (`as`, `!`, `satisfies`), and either branch of a conditional or
-  logical expression (`flag ? it.skip : it`), so a callee that may be a
-  test function is reported;
-- a fixture, a tagged-template `.each`, `oracleReplayTest(it)`, and a
-  framework's factory call (`mergeTests(a, b)`, uvu's `suite('S')`,
-  `jest-each`'s `each(table)`, Lab's `script()`);
-- an export of a project's test module (a relative module, a `#` import,
-  or a workspace package): a constant, a re-export, `export * as`, a
-  default export, and a relay of an imported binding, through star
-  exports. A cycle of modules or of variables resolves to nothing, and each
-  export is resolved once per lint.
-
-A binding that resolves to anything else is no test function, whatever its
-name: a local function named `bench`, a namespace of an ordinary relative
-module (`patterns.test(...)`), or Ramda's `test`. A member that is no
-registration, such as Playwright's `test.step`, registers nothing, bound or
-not. A `describe` or `suite` is exempt by the function that it resolves to,
-not by its local name. In a cycle of modules, the answer does not depend on
-which binding the lint reads first.
-
-The rules do not recognize these forms:
-
-- a test function passed as a parameter to a local helper
-  (`function reg(t) { t('n', fn) }`). `oracle/no-disabled` reports the
-  `reg(it)` call instead;
-- a call through a package that the rules cannot classify that passes no
-  string title before its function (`fixture(fn)`, `fixture(fn, 'n')`),
-  because a library's `pMap(xs, fn)` and `effect(fn)` look the same (see
-  [Where a test function comes from](#where-a-test-function-comes-from));
-- a test function that a body receives as a parameter (`t.test(...)` in
-  tap, `it.layer(L)(name, (it) => ...)` in `@effect/vitest`), QUnit's
-  `test.if(name, condition, fn)`, Japa's chain after the call
-  (`test('n').skip(true)`), and an options object that disables a test
-  (`{ skip: true }`);
-- a computed member whose name is not a string literal, and a variable that
-  a destructuring assignment (not a declaration) writes;
-- a modifier call, such as `.skipIf(flag)`, that another module binds and
-  exports. A relayed `.skip` is counted at the call.
-  A call to an imported helper that registers a test of its own is reported
-  too, because that test would appear under the oracle file. An
-  `oracleProperty` call whose options are not an object literal with a `check`
-  is reported, because the rule cannot see its check.
-
-A test whose body is empty, such as `it('x', () => {})`, `test('x', async
-() => {})`, or a skipped placeholder `it.skip('x', () => {})`, checks
-nothing. The rule reports it: remove it, or use `it.todo`.
-
-## Where a test function comes from
-
-The rules cannot read a package, and they never read one under
-`node_modules`. They classify a binding by its source, in this order:
-
-1. `settings.oracles.testPackages` maps a specifier, or a prefix that ends
-   in `*`, to a framework's specifier (`'@playwright/test'`) or to a table
-   of its exports and their roles (`{ authTest: 'test', group: 'suite' }`).
-   `settings.oracles.nonTestPackages` lists specifiers, or prefixes, whose
-   exports are no test functions.
-2. The known test frameworks, with their default, named, and namespace
-   exports, the modifiers that an export carries (Jest's `xit` is skipped,
-   node:test's `only` is focused), and their factories: `vitest`,
-   `@vitest/runner`, `vite-plus/test`, `@fast-check/vitest`,
-   `@fast-check/jest`, `@fast-check/ava`, `@effect/vitest`,
-   `@playwright/test`, `playwright/test`, `@playwright/experimental-ct-*`,
-   `@jest/globals`, `jest-each`, `mocha`, `mocha-steps`, `node:test`, `test`
-   (node:test as an npm package), `ava`, `tap`, `tape`, `zora`, `brittle`,
-   `uvu`, `bun:test`, `@std/testing/bdd`, `jsr:@std/testing...`, `qunit`,
-   `@japa/runner`, and `@hapi/lab`. The members that keep a registration
-   are each framework's, such as Playwright's `.fail`, Jest's `.failing`,
-   node:test's `.expectFailure`, Deno's `.ignore`, and Bun's `.if` and
-   `.todoIf`.
-3. The known packages that export other functions under these names:
-   Ramda, Rambda, remeda, lodash, mitata, `@thi.ng/*`, benny, tinybench,
-   `@tensorflow/*`, `step`, chai, `@vitest/expect`, `vitest/*`, Vitest's
-   browser packages, `@testing-library/*`, Storybook, Cypress's module API,
-   `@wdio/globals`, and iter-tools. Their exports are never reported.
-4. A project's own modules: a relative module, a `#` import through the
-   nearest package.json's `imports`, and a workspace package, whose
-   `node_modules` entry resolves to a real path outside every
-   `node_modules` directory (a pnpm, npm, or Yarn workspace link). The rules
-   read its `exports` target for the `import` or `default` condition, never
-   its `types`, so a fixtures package that re-exports Playwright's `test`,
-   or exports `base.extend(...)` or `base.skip`, is followed. A published
-   package's `src/` is production, which no rule reads.
-5. Any other source is unknown: a package that no setting or table names,
-   and that is not a project module. Every import from it, named, default,
-   or namespace, under any local name, is a source the rules cannot
-   classify. `settings.oracles.unknownSources` decides:
-   - `'report'` (the default): a title-shaped call through it, with a
-     string or template title first and a function after it as every
-     framework's registration has, gets one `unknownTestSource` report from
-     `oracle/no-unit-test`, at its import, and no other report. So does a
-     call to a relative helper that makes such a call. A call with no title
-     before its function, such as `pMap(xs, fn)`, `debounce(fn, 10)`, or
-     `effect(fn)`, gets none. The report is owed in an `oracle-` machinery
-     file too, where `oracle/no-disabled` alone guards the tests.
-   - `'test'`: an export whose name some framework uses for a test function
-     (`it`, `test`, `xit`, `skip`, `step`, and the rest) is read as that
-     framework's, as the rules read any package's `it`, `test`, `describe`,
-     `suite`, and `bench` before 2026-11-12. Any other export is none.
-
-   There is no `'ignore'` mode (maintainer decision, 2026-11-12). A
-   configuration that still says `'ignore'` is malformed, and the rules read
-   it as `'report'`. To silence a package, list it in
-   `settings.oracles.nonTestPackages`.
-
-   A `#` import whose `imports` target is a package (`"#vitest":
-"vitest"`) is classified as that package.
-
-An unbound name is a test function when a test environment declares it as
-a global: Vitest's `globals`, and Jest's, Mocha's, and Jasmine's (`it`,
-`test`, `specify`, `xit`, `fit`, `describe`, `suite`, `context`,
-`xdescribe`, `fdescribe`, and the rest), and `Deno.test` and `QUnit.test`.
-`module`, `run`, `step`, and `fail` are left out, because other
-environments declare them for other things.
-
-A registration's body follows its first argument, a title. Only a
-framework whose title is optional takes a function first as the body:
-node:test (and the `test` package), tap, tape, brittle, and `Deno.test`
-(`test(fn)`, `test(options, fn)`). Elsewhere a function first is no body.
-Playwright's `test.skip`, `test.fixme`, `test.fail`, and `test.slow` with
-no arguments, a reason only, a boolean condition, or a condition callback
-(`test.skip(({ browserName }) => ..., 'reason')`) are annotations, at file,
-describe, or test scope: they register nothing, so `oracle/no-unit-test`
-reports nothing for them, and `oracle/no-disabled` reports the `skip` and
-`fixme` ones, which switch tests off. For Playwright, `test.skip('reason')`
-is such an annotation; for other frameworks, `it.skip('name')` with no body
-disables nothing.
-
-A setting that the rules cannot use is reported at line 1 as
-`malformedSetting`, and it is read as unset, all of it: a
-`settings.oracles` that is not an object (`null`, a string, a number, an
-array), a `testPackages` that is not an object or that maps a specifier to
-anything but a known framework's specifier or a table of `'test'` and
-`'suite'` roles (`'constructor'` is no framework), a `nonTestPackages` that
-is not an array of strings, and an `unknownSources` that is not `'report'` or
-`'test'`. That includes `'ignore'`, which is no mode: its message names
-`settings.oracles.nonTestPackages` as the replacement.
-
-```js
-{
-  settings: {
-    oracles: {
-      testPackages: {
-        'pw-fixtures': '@playwright/test',
-        '@acme/legacy-fixtures': { authTest: 'test' },
-      },
-      nonTestPackages: ['@acme/regex'],
-    },
-  },
-}
-```
-
-## Decisions
-
-The decisions that the rules and their oracles cite:
-
-- **2026-11-12, maintainer: recognize test functions precisely.** "agree
-  with reversed decision -- false positives are annoying and we should be
-  able to be precise". It reverses the coordinator decision of 2026-11-11
-  that failed closed on any package's `it`, `test`, `describe`, `suite`, or
-  `bench`. The rules classify a binding by its source
-  ([Where a test function comes from](#where-a-test-function-comes-from)),
-  and `settings.oracles.unknownSources` defaults to `'report'`.
-- **2026-11-12, coordinator, under that decision: an unknown source is
-  reported by the call's shape, not its name.** A title-shaped call through
-  any import of an unknown source gets `unknownTestSource`, whatever its
-  local name; a call with no title before its function stays silent.
-- **2026-11-12, coordinator: where a registration's body may be is each
-  framework's grammar.** A function first is a body only where the
-  framework's title is optional (node:test, tap, tape, brittle,
-  `Deno.test`). Playwright's `test.skip(condition, description)` and its
-  other annotation forms register nothing: `oracle/no-disabled` reports the
-  disabling ones and `oracle/no-unit-test` reports nothing, and that is how
-  the rules agree on them. This replaces the same day's earlier instruction
-  that every rule find a body in any argument position, which made
-  `oracle/no-unit-test` report an annotation as a unit test.
-- **Maintainer approval of the v21 cleanup plan, 2026-11-12: remove the
-  `unknownSources: 'ignore'` mode.** A global ignore mode would let an unknown
-  source pass silently. Silence for a package comes only from
-  `settings.oracles.nonTestPackages`, an explicit entry that a reviewer can
-  read. The modes are `'report'` (the default) and `'test'`. A configuration
-  that still says `'ignore'` gets `malformedSetting`, with a message that
-  names `nonTestPackages`, and the rules read the setting as unset. They never
-  throw.
-- **Maintainer approval of the v21 cleanup plan, 2026-11-12: one id for a
-  malformed setting, `malformedSetting`.** `oracle/no-unit-test` and `oracle/oracle-property-only`
-  report every malformed `settings.oracles` entry under this id, at line 1,
-  and read it as unset (or as an empty list). It replaces the id
-  `malformedSourceSetting`, and the two rules no longer use separate ids.
-
-The limits that these decisions accept, which the oracles
-(`lint.test-source-recognition`, `lint.test-function-agreement`) state:
-
-- **Maintainer approval of the v21 cleanup plan, 2026-11-12: the
-  identifier-title limit is accepted as a recorded limit.** An unknown source's call that passes no title before its
-  function is silent, whatever it does (`fixture(fn)`). So is one whose title
-  is a binding or a call (`it(name, fn)`, `it(String(n), fn)`, and a helper's
-  `t(name, fn)` with a parameter `name`), because such a call cannot be told
-  apart from `pMap(items, fn)`; only a string or template title makes it
-  title-shaped. Name the package in `settings.oracles.testPackages` to have
-  it judged. A known framework's registration counts whatever its title
-  expression is.
-- An unknown source's title-shaped call is reported even when it is no
-  test, such as a library's `step('install', fn)`, `module('m', fn)`, or
-  Pinia's `defineStore('main', () => ...)`. Name the package in
-  `settings.oracles.nonTestPackages`.
-- The rules never read a package under `node_modules`, a published
-  package's `src/`, a TypeScript `paths` alias, a dynamic `import()`, or a
-  nested `exports` condition other than `import` and `default` (such as
-  `{ node: { import: ... } }`).
-- A test function that a body receives as a parameter, QUnit's
-  `test.if(name, condition, fn)`, Japa's chain after the call, and an
-  options object that disables a test are not recognized.
-- Each lint parses the project modules that an oracle file imports. A
-  long-lived ESLint process reuses a parse while the module is unchanged;
-  a fresh process, such as an agent's post-edit hook, parses each module
-  again (about half a second for a 6000-line module). The lint selection
-  helper `resolveImportedTestModule` keeps one session for its process, so
-  a long-lived caller sees the paths of its first answers.
-
-## The `oracle/no-oracle-disable` rule
-
-An ESLint directive that would silence an `oracle/*` rule is reported: a
-directive whose rule list names an oracle rule, a directive with no rule list
-(it silences every rule), and an inline config comment that names an oracle
-rule. Rule names may be quoted. The forms are the line, next-line, and block
-forms, with or without a `-- description`. Oracle rules cannot be disabled
-inline, so the directive is the report.
-
-A report sits on the directive's own line. A directive that names this rule or
-has no rule list can hide its own report, and so can a directive under an
-earlier block directive. Those reports sit at line 1, column 0 instead.
-
-Residuals the rule cannot close:
-
-- A directive on line 1 that names this rule or has no rule list covers the
-  file's start, so no report can sit there.
-- In production source, a config comment that turns this rule off
-  (`eslint oracle/no-oracle-disable: "off"`) switches the rule off for the file.
-  ESLint then runs no rule, and none reports it.
-- `noInlineConfig` in the `recommended` config makes ESLint ignore every
-  directive of every rule in an oracle file, not only the oracle rules. A
-  directive for another rule in an oracle file has no effect.
-
-## The `oracle/oracle-property-only` rule
-
-In an oracle file, a generated-history campaign must run through
-`oracleProperty`, whose constructed histories make each declared state's reach
-required. The rule reports:
-
-- a raw campaign: `fc.assert` or `fc.check` on a fast-check binding, from
-  `fast-check` or `@fast-check/vitest`, and a `.prop` registration of a test
-  root;
-- an import of `createOracleReach` or `runOracleCampaign`, from any module.
-
-A framework implementation module is exempt.
-
-No configuration exempts any other file.
-
-A non-array `settings.oracles.implementationModules` or `replayWitnessModules` is
-reported at line 1 as `malformedSetting`, and it is read as an empty list.
+</details>

@@ -23,13 +23,38 @@
 //
 // In a mutant run, fast-check stops a property at its first failure instead
 // of shrinking it: a kill needs one failing history, not the smallest one.
+import { createHook } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import fs, { appendFileSync, readFileSync } from 'node:fs'
+import fs, {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from 'node:fs'
+import { once } from 'node:events'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
-import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { connect, createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  resolve as resolvePath,
+} from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { threadId } from 'node:worker_threads'
 import { afterAll, beforeEach, chai, expect, inject, vi } from 'vitest'
-import { posix, writeWhole } from './paths.mjs'
+import {
+  inputHash,
+  keepProperties,
+  patchWorkerThreads,
+  watchReads,
+} from './inputs.mjs'
+import { realPathOf, writeWhole } from './paths.mjs'
 
 const run =
   inject(`oracleGaps`) ??
@@ -50,7 +75,6 @@ const run =
 const real = (globalThis.__oracleGapsReal ??= {
   setInterval: globalThis.setInterval,
   now: Date.now.bind(Date),
-  use: performance.eventLoopUtilization.bind(performance),
   keys: Object.keys,
   getPrototypeOf: Object.getPrototypeOf,
   getOwnPropertyDescriptor: Object.getOwnPropertyDescriptor,
@@ -64,61 +88,17 @@ const real = (globalThis.__oracleGapsReal ??= {
 })
 const realInterval = real.setInterval
 const realNow = real.now
-const realUse = real.use
 
 // A wrapper keeps every own property of the function it wraps, such as
 // `util.promisify.custom`, so `util.promisify(setTimeout)` still resolves
-// with its value under the capture (law 3: a test that passes alone passes
-// under the CLI).
-function keepProperties(from, to) {
-  for (const key of Reflect.ownKeys(from))
-    if (key !== `prototype`)
-      Object.defineProperty(to, key, Object.getOwnPropertyDescriptor(from, key))
-  return to
-}
+// with its value under the capture (inputs.mjs, keepProperties).
 
-// The timers that code in this worker has pending, counted where they are
-// made, each with when it is next due: Node's resource list does not
-// reliably show one entry per timer.
-// The wrappers are installed once per worker, before any test file loads, so
-// a timer a module makes when it loads is counted too. Vitest's own timers
-// are not: it took the real functions before this file ran. Fake timers
-// install over the wrappers and give them back.
-const pending = (globalThis.__oracleGapsPendingTimers ??= (() => {
-  const handles = new Map()
-  const wrap = (make, clear, once, timed) => {
-    globalThis[make.name] = keepProperties(make, function (callback, ...rest) {
-      if (typeof callback !== `function`) return make(callback, ...rest)
-      // An immediate is due at once; a timer or interval after its delay.
-      const delay = make === globalThis.setImmediate ? 0 : Number(rest[0]) || 0
-      const handle = make(
-        function (...args) {
-          if (once) handles.delete(handle)
-          else handles.set(handle, real.now() + delay)
-          return callback.apply(this, args)
-        },
-        ...rest,
-      )
-      handles.set(handle, real.now() + delay)
-      // The copy now running hears of a timer or an interval: a test that
-      // made one can do work that follows the clock, as a polling or a
-      // deadline loop does (classify.mjs). An immediate waits a turn, not a
-      // time, as the framework's `withinTurns` does.
-      if (timed) globalThis.__oracleGapsClock?.()
-      return handle
-    })
-    globalThis[clear.name] = function (handle) {
-      handles.delete(handle)
-      return clear(handle)
-    }
-  }
-  wrap(globalThis.setTimeout, globalThis.clearTimeout, true, true)
-  wrap(globalThis.setInterval, globalThis.clearInterval, false, true)
-  wrap(globalThis.setImmediate, globalThis.clearImmediate, true, false)
-  return handles
-})())
-// The other paths to the clock, wrapped once per worker as the timers are,
-// each telling the copy now running (`__oracleGapsClock`): a read of
+// The paths to the clock, wrapped once per worker, before any test file
+// loads, each telling the copy now running (`__oracleGapsClock`): a timer or
+// an interval of the global functions (a test that made one can do work that
+// follows the clock, as a polling or a deadline loop does, classify.mjs; an
+// immediate waits a turn, not a time, as the framework's `withinTurns` does,
+// so it is not told); a read of
 // `Date.now`, `new Date()` or `Date()` with no argument, `performance.now`,
 // `performance.eventLoopUtilization`, `process.hrtime`, `process.uptime`,
 // `os.uptime`, and `Temporal.Now`; a timer of `node:timers` or
@@ -135,6 +115,8 @@ if (!globalThis.__oracleGapsClocks) {
       globalThis.__oracleGapsClock?.()
       return read.apply(this, args)
     })
+  globalThis.setTimeout = told(globalThis.setTimeout)
+  globalThis.setInterval = told(globalThis.setInterval)
   const RealDate = Date
   RealDate.now = told(RealDate.now)
   const TrackedDate = new Proxy(RealDate, {
@@ -274,69 +256,195 @@ function appendClosingRow(row) {
   writeWhole(`${hold}.${marker}`, ``)
   appendFileSync(state.capture, row.slice(half))
 }
-// The files this copy reads through fs inside the package: by a sync, a
-// promise, or a callback read, or a check of whether a file exists or what
-// it is. The daemon stores the run under them as it does the modules the
-// copy evaluated (the closing row's `loaded`), so an edit of only such a
-// file runs it again, as a cold run sees the edit (law 9). Reads under
-// node_modules and of the runner's own files are left out. Each path keeps
-// its hash from the copy's first read of it, taken as the runner hashes an
-// input (check.mjs, fileHashes), so the run is stored under the text it
-// read and not under an edit that lands later in the run (review of #55,
-// F1).
+// What this copy reads: each file through fs, on any path, node_modules
+// included, by a sync, a promise, or a callback read, or a check of whether
+// a file exists or what it is; and each environment variable, or the set of
+// names when the copy lists them (inputs.mjs). Every read is a daemon input
+// (maintainer decision, 2026-11-16): the daemon stores the run under them as
+// it does the modules the copy evaluated (the closing row's `loaded`), so an
+// edit of only such an input runs it again, as a cold run sees the edit
+// (law 9). A file keeps its hash from the copy's first read of it, so the
+// run is stored under the text it read and not under an edit that lands
+// later in the run (review of #55, F1). A variable's hash is the runner's,
+// from the environment it gives the check (check.mjs, servedHash). A file
+// that the copy, or a process it started at any depth, wrote before the copy
+// read it is its own output, no input, whether the copy reads its text or
+// tests whether it exists (`stat:`).
 globalThis.__oracleGapsReads = new Map()
-if (!globalThis.__oracleGapsReading) {
-  globalThis.__oracleGapsReading = true
-  // A read's key follows the gap CLI's path rule (paths.mjs, copied beside
-  // this file with it). The file system gets the native path.
-  const root = `${posix(process.cwd()).replace(/\/+$/, ``)}/`
-  const { readFileSync: readNow, statSync: statNow } = fs
-  const hashNow = (path) => {
-    try {
-      return statNow(path).isFile()
-        ? createHash(`sha1`).update(readNow(path)).digest(`hex`)
-        : `not a file`
-    } catch {
-      return `missing`
-    }
+const wrote = new Set()
+// The child processes' writes: every Node process a test starts preloads
+// child-writes.mjs, which each of its own children inherits through
+// NODE_OPTIONS, and appends the key of each file it writes to this copy's
+// log, in the session directory beside this file.
+// The session directory, from this file's path. Not `new URL(<literal>,
+// import.meta.url)`: a client-transform environment (jsdom) rewrites that
+// form to a URL of Vite's dev server.
+const home = dirname(fileURLToPath(import.meta.url))
+const childLog = join(
+  home,
+  `child-writes-${process.pid}-${threadId}-${(globalThis.__oracleGapsCopies = (globalThis.__oracleGapsCopies ?? 0) + 1)}.log`,
+)
+let childRead = 0
+/**
+ * Folds the log lines that the copy's process tree wrote since the last fold,
+ * in the order they were written (child-writes.mjs). A child's read of a file
+ * that the tree had not written is an input of the copy, with the hash the
+ * child took at that read; a child's write makes the file the tree's own
+ * output. A line still being written waits for the next fold (133-2).
+ */
+function foldChildren() {
+  // Only the bytes after the last fold (`childRead`), so a check's folds cost
+  // what the tree wrote since the last one, not the whole log (review of #133,
+  // 133-15).
+  let text
+  let fd
+  try {
+    fd = openSync(childLog, `r`)
+    const size = fstatSync(fd).size
+    if (size <= childRead) return
+    const chunk = Buffer.alloc(size - childRead)
+    readSync(fd, chunk, 0, chunk.length, childRead)
+    text = chunk.toString(`utf8`)
+  } catch {
+    return
+  } finally {
+    if (fd !== undefined) closeSync(fd)
   }
-  const record = (target) => {
-    let path
-    try {
-      if (target instanceof URL) path = fileURLToPath(target)
-      else if (typeof target === `string`) path = resolvePath(target)
-      else if (Buffer.isBuffer(target)) path = resolvePath(target.toString())
-    } catch {
-      return
-    }
-    if (path === undefined) return
-    const key = posix(path)
-    const reads = globalThis.__oracleGapsReads
-    if (
-      key.startsWith(root) &&
-      !key.includes(`/node_modules/`) &&
-      !key.includes(`/.oracle-gaps`) &&
-      !reads.has(key)
-    )
-      reads.set(key, hashNow(path))
+  const end = text.lastIndexOf(`\n`)
+  if (end < 0) return
+  const reads = globalThis.__oracleGapsReads
+  for (const line of text.slice(0, end).split(`\n`)) {
+    if (line === ``) continue
+    const [op, key, hash] = JSON.parse(line)
+    if (op === `W`) wrote.add(key)
+    // A child's stat or listing of a path the tree wrote before it is the
+    // tree's own output too: its key names the file, as ownOutput maps it.
+    else if (!wrote.has(ownKeyOf(key)) && !reads.has(key)) reads.set(key, hash)
   }
-  // A wrapper keeps the function's own properties (its name and length,
-  // which code that dispatches on arity reads), so a test that passes alone
-  // passes under the capture (law 3; review of #55).
-  for (const [owner, names] of [
-    [fs, [`readFileSync`, `readFile`, `existsSync`, `statSync`]],
-    [fs.promises, [`readFile`, `stat`]],
-  ])
-    for (const name of names) {
-      const original = owner[name]
-      owner[name] = keepProperties(original, function (target, ...rest) {
-        record(target)
-        return original.call(this, target, ...rest)
-      })
-    }
-  // An ES module's `import { readFileSync } from 'node:fs'` (and from
-  // 'node:fs/promises') reads these from now on.
-  syncBuiltinESMExports()
+  childRead += Buffer.byteLength(text.slice(0, end + 1))
+}
+/**
+ * Whether the copy or a process it started wrote the file that `key` names:
+ * a stat of a file is a read of the file (`stat:` and `statx:`).
+ */
+function ownOutput(key) {
+  foldChildren()
+  return wrote.has(ownKeyOf(key))
+}
+// The write log's key for a read's key: a stat, metadata, or listing of a path
+// names the path, which the log keys as `fs:` (the tree's writes and makes).
+function ownKeyOf(key) {
+  return key.replace(/^(stat|statx|dirs?):/, `fs:`)
+}
+// Rule: an append to the run's own capture rows or test-output.log reads
+// nothing first, since the runner created that file for this run, so its
+// text is the run's own output and not an input. The reuse miss of #133: the
+// log's first pre-read was recorded as missing, the log grew while the run
+// settled, so the unit was never stored. A plain read of either file is
+// still an input.
+const posixOf = (path) =>
+  process.platform === `win32` ? path.replaceAll(`\\`, `/`) : path
+function isRunnerOwnAppend(key, write) {
+  if (write !== `append` || !state.capture || key.startsWith(`env:`))
+    return false
+  const own = [state.capture, join(dirname(state.capture), `test-output.log`)]
+  const path = canonicalOf(key.slice(key.indexOf(`:`) + 1))
+  return own.some((file) => path === canonicalOf(file))
+}
+// A file's path with its directory's real path, so one file has one spelling
+// whatever name it was given: win32's 8.3 short name of the temporary
+// directory (`RUNNER~1`) is expanded, as the keys' paths are. The directory
+// of a missing file's path is kept as it is named.
+function canonicalOf(file) {
+  const path = posixOf(file)
+  try {
+    return `${realPathOf(dirname(path))}/${basename(path)}`
+  } catch {
+    return path
+  }
+}
+watchReads((key, write) => {
+  // The child reads that came before this event fold first, so each is
+  // judged, in its order, before this read tests the tree's writes and the
+  // reads (CR-16: a child's earlier hash must not be overwritten here).
+  foldChildren()
+  const reads = globalThis.__oracleGapsReads
+  // A read, or the read that a write which keeps its bytes makes before the
+  // write (`append`, 133-3, CR-21), is an input unless the copy or its process
+  // tree wrote the file first, or the append is the runner's own
+  // (isRunnerOwnAppend). A write marks the file once it has succeeded (`true`).
+  if (
+    write !== true &&
+    !isRunnerOwnAppend(key, write) &&
+    !reads.has(key) &&
+    !wrote.has(key) &&
+    !ownOutput(key)
+  )
+    reads.set(key, key.startsWith(`env:`) ? null : inputHash(key))
+  if (write === true) wrote.add(key)
+})
+if (!globalThis.__oracleGapsChildren) {
+  globalThis.__oracleGapsChildren = true
+  process.env.NODE_OPTIONS =
+    `${process.env.NODE_OPTIONS ?? ``} --import=${pathToFileURL(join(home, `child-writes.mjs`)).href}`.trim()
+}
+process.env.ORACLE_GAPS_CHILD_WRITES = childLog
+// Node resolves a require without fs: the package.json files that decide a
+// request's main (its directory's) and type (the resolved file's package
+// scope) are read by Node itself, so the fs wrapper never sees them (probed:
+// editing a sub's main changed the module, and no fs read showed it). This
+// wraps Module._resolveFilename, Node's private resolver, in this realm. Each
+// resolution records the package.json files it consults, from the request's
+// candidate and from the resolved file's directory, up to the first that
+// exists (a missing one is recorded too), as inputs. The check (check.mjs,
+// the header) says what the oracle shows if a Node version renames it.
+const { Module } = createRequire(import.meta.url)(`node:module`)
+if (typeof Module?._resolveFilename !== `function`)
+  throw new Error(
+    `oracle-gaps: this Node has no Module._resolveFilename, so a require's package.json inputs cannot be recorded (capture-setup.mjs)`,
+  )
+const resolveFilename = Module._resolveFilename
+// The package.json keys from `dir` upward, through the first that exists.
+function scopeKeysOf(dir) {
+  const keys = []
+  for (let at = dir; ; at = dirname(at)) {
+    const key = `fs:${posixOf(join(at, `package.json`))}`
+    keys.push(key)
+    if (inputHash(key) !== `missing` || dirname(at) === at) break
+  }
+  return keys
+}
+function recordScope(dir) {
+  // The child reads that came first fold before these reads are tested (CR-26).
+  foldChildren()
+  const reads = globalThis.__oracleGapsReads
+  for (const key of scopeKeysOf(dir))
+    if (!reads.has(key) && !wrote.has(key) && !ownOutput(key))
+      reads.set(key, inputHash(key))
+}
+Module._resolveFilename = function (request, parent, ...rest) {
+  const from = parent?.filename
+  const relative =
+    typeof request === `string` &&
+    from !== undefined &&
+    (request.startsWith(`.`) || isAbsolute(request))
+  if (relative) recordScope(join(dirname(from), request))
+  const result = resolveFilename.call(this, request, parent, ...rest)
+  if (typeof result === `string` && isAbsolute(result))
+    recordScope(dirname(result))
+  return result
+}
+// Worker threads (#143): a worker starts with the NODE_OPTIONS its process
+// had at start, not later ones, so the copy's preload (child-writes.mjs) is
+// given to each worker in its execArgv, as each child process gets it. The
+// class is replaced in this realm only, and the builtin's ESM exports are
+// synced, so a test's `import { Worker }` gets the wrapper. A worker whose
+// `env` is an object gets the log's name too.
+if (!globalThis.__oracleGapsWorkers) {
+  globalThis.__oracleGapsWorkers = true
+  // The patch (inputs.mjs) is the same one each preloaded process applies, so
+  // a worker started from a worker is covered too (CR-25).
+  patchWorkerThreads(join(home, `child-writes.mjs`))
 }
 // A test's own writes to the process's stdout and stderr (a debugging
 // `process.stdout.write`) go to the run's test-output.log, beside its
@@ -459,7 +567,8 @@ const active = state.mutant
 // copy's budget (`callBudget`, from check.mjs: a hundred times the most calls
 // any unmutated test of the file made, and at least 100,000), the copy throws
 // from every helper call and writes a spin row, and the batch reports it as a
-// timeout. A count, unlike a clock, does not depend on load. It is also the
+// spin, which fails bounded work when its count cannot follow the clock
+// (check.mjs `countOnly`). A count, unlike a clock, does not depend on load. It is also the
 // test's work, which a work bound judges (classify.mjs): each site
 // evaluation counts once, so a call statement, a call whose value is used, a
 // comparison, a logical operator, an `if`, and each pass of a loop's
@@ -476,6 +585,18 @@ const hit = (id) => {
   if (inTest && !probeOnly.has(id)) calls += 1
   if (spun || (state.callBudget && calls > state.callBudget)) spin()
 }
+// The test a cut ends, the route it registered, and whether its count could
+// have followed the clock by then: a spin or no progress is a verdict of a
+// built-in law on that route (M, 2026-11-16, "Spin, no progress and the work
+// budget are kills"), and a spin only when its count could not (M, 2026-11-16,
+// "Count-only kills").
+function cutTest() {
+  return {
+    key: currentTask && testKey(currentTask),
+    route,
+    ...(clocked || ioDone.value ? { clocked: true } : {}),
+  }
+}
 function spin() {
   if (!spun) {
     spun = true
@@ -483,7 +604,7 @@ function spin() {
       state.capture,
       // The test that ran past the budget: a failing law's cut blocks its
       // mutant by that law (classify.mjs blockersOf).
-      `${JSON.stringify({ file: thisFile, spin: true, key: currentTask && testKey(currentTask) })}\n`,
+      `${JSON.stringify({ file: thisFile, spin: true, ...cutTest() })}\n`,
     )
   }
   throw new Error(
@@ -883,12 +1004,26 @@ if (!proto[WRAPPED]) {
 // oracles judge (transitional; check.mjs), with the route active when it
 // failed.
 function recordAssertion() {
-  verdicts.set(`(unnamed)\u0000${route}`, {
+  recordVerdict(`(unnamed)\u0000${route}`, {
     property: currentFile,
     law: `(unnamed)`,
     checkpoint: `assertion`,
     route,
   })
+}
+// A verdict is kept on its test's row, written at the test's end, and also
+// written at once as an `early` row. A cut copy may never end its test (a
+// backstop, or a loop whose budget throw the test's own code swallows), and
+// then its row is never written. The early row keeps the verdict, which is a
+// kill when its route is reproducible: a later cut never erases it (register C
+// 2026-11-24, "A verdict before a cut still kills"; check.mjs `earlyOf`).
+function recordVerdict(key, value) {
+  verdicts.set(key, value)
+  if (state.capture && inTest)
+    appendFileSync(
+      state.capture,
+      `${JSON.stringify({ file: thisFile, early: true, key: testKey(currentTask), verdict: value })}\n`,
+    )
 }
 
 // A mutant run may stop at its first kill (maintainer decision,
@@ -914,7 +1049,7 @@ globalThis.__oracleVerdict = ({ property, law, checkpoint }) => {
   // A verdict carries the route active when it fired, so a test that runs
   // several campaigns is attributed per campaign.
   const key = `${property}\u0000${law}\u0000${checkpoint}\u0000${route}`
-  verdicts.set(key, { property, law, checkpoint, route })
+  recordVerdict(key, { property, law, checkpoint, route })
 }
 // The route the framework registered for the current test (index.mjs routeOf).
 let route
@@ -930,23 +1065,23 @@ globalThis.__oracleWorkBound = (ratio) => {
 // Whether the current test's count could follow the clock (maintainer
 // decision, 2026-11-12, under P3: a kill must replay on an idle machine):
 // it made a real timer or interval by any path, or read the clock (the
-// wrappers above), or held I/O open (`sawIo`). A read counts when any frame
+// wrappers above), or its own I/O completed while it ran (`ioDone`, by state:
+// the async_hooks hook below, never a sample). A read counts when any frame
 // of its stack is the test's or production's: a read whose every frame is
-// the test runner's, fast-check's, the oracle framework's (its shrink
+// the test runner's (Vitest's, or Vite's module runner, which evaluates this
+// file and the test files), fast-check's, the oracle framework's (its shrink
 // budget), Node's, or this file's does not, while a user's read through a
 // spy (tinyspy's frame first) still does.
 let clocked = false
 // A backslash separates only on win32 (on POSIX it is a name's character).
 const SEP = process.platform === `win32` ? `[\\\\/]` : `/`
 const machinery = new RegExp(
-  `${SEP}node_modules${SEP}(?:vitest|@vitest|fast-check|@fast-check|tinypool|tinyspy|chai|@tanstack${SEP}oracles)${SEP}|${SEP}packages${SEP}oracles${SEP}src${SEP}`,
+  `${SEP}node_modules${SEP}(?:vitest|@vitest|vite|fast-check|@fast-check|tinypool|tinyspy|chai|@tanstack${SEP}oracles)${SEP}|${SEP}packages${SEP}oracles${SEP}src${SEP}`,
 )
-function fromTest() {
-  const limit = Error.stackTraceLimit
-  Error.stackTraceLimit = 50
-  const stack = String(new Error().stack)
-  Error.stackTraceLimit = limit
-  return stack
+// Whether a stack names the test's or production's code: a frame outside
+// Node, this file, and the machinery.
+const namesTest = (stack) =>
+  String(stack)
     .split(`\n`)
     .slice(1)
     .some((frame) => {
@@ -960,6 +1095,12 @@ function fromTest() {
         !machinery.test(file)
       )
     })
+function fromTest() {
+  const limit = Error.stackTraceLimit
+  Error.stackTraceLimit = 50
+  const stack = new Error().stack
+  Error.stackTraceLimit = limit
+  return namesTest(stack)
 }
 globalThis.__oracleGapsClock = () => {
   if (inTest && !clocked && fromTest()) clocked = true
@@ -1049,8 +1190,7 @@ function finishTest(context) {
       calls,
       infected: [...infected],
       operands: [...operands],
-      ...(sawIo ? { io: true } : {}),
-      ...(clocked || sawIo ? { clocked: true } : {}),
+      ...(clocked || ioDone.value ? { clocked: true } : {}),
       outcomes: [...outcomes],
       verdicts: [...verdicts.values()],
       route,
@@ -1079,64 +1219,175 @@ function finishTest(context) {
 
 const thisFile = globalThis.__vitest_worker__?.filepath
 
-// I/O and idleness (maintainer decision, 2026-11-07). Each test's row says
-// whether the test ever had an I/O handle open: anything but the runner's
-// own channel, stdio, and timers. A copy given `idleMs` (a file whose
-// unmutated tests did no I/O) is idle when no counted timer is pending, no
-// more timers are listed than when its test began (which covers timers made
-// outside the wrappers, such as `node:timers/promises`), nothing but the
-// channel and stdio is open, and its event loop is under 5% busy. After
-// `idleMs` of that it writes an idle row, and the batch's watchdog cuts it
-// off as a hang. A late sample means the thread was busy.
-const quiet = new Set([
-  `MessagePort`,
-  `PipeWrap`,
-  `TTYWrap`,
-  `Timeout`,
-  `Immediate`,
-])
-const timersListed = (kinds) =>
-  kinds.filter((kind) => kind === `Timeout` || kind === `Immediate`).length
-let sawIo = false
+// I/O and idleness (maintainer decision, 2026-11-07; state only, 2026-11-15;
+// only the test's I/O, 2026-11-15). A test's I/O is a handle or request that
+// the test's or production's code started, never one the runner made for
+// itself (its channel, stdio, a write that forwards the test's console
+// output); a test that had some active is clocked (its count could follow
+// the time). A copy given `idleMs` (every mutant copy, per copy, v21.2 R51) is
+// idle, by state alone, when none of its test's timers is due within its
+// horizon and none of its test's I/O is active (C, timers by ownership,
+// 2026-11-16): a timer the
+// runner keeps (Vitest's task-update or test-limit timer) never counts, and
+// one the test made counts by any path (the globals, `node:timers`,
+// `node:timers/promises`), ref'd or not. A
+// busy synchronous or microtask loop blocks this sampler, so it cannot look
+// idle; it ends by its call budget or the backstop. After `idleMs` of that
+// state it writes an idle row, and the batch's watchdog cuts it off as no
+// progress.
+//
+// Who started each timer, handle and request is recorded once per worker, when Node
+// makes it: the test, when the test's or production's code is on the stack
+// then (`namesTest`), or when the resource that triggered it is the test's.
+// Node triggers a write by the stream it writes to, so the runner's write on
+// its own channel is the runner's even when a test's console.log led to it.
+// The stack is read only when the sampler meets the resource, or when the
+// resource triggers another. Promises are not recorded.
+// Each live timer and immediate, with its record.
+const liveTimers = (globalThis.__oracleGapsTimers ??= new Map())
+// Whether an I/O handle or request of the running test's ran its callback
+// (a read completed, data arrived) since the test began: by state, so a
+// short read that no sample sees still counts (C, 2026-11-17).
+const ioDone = (globalThis.__oracleGapsIoDone ??= { value: false })
+const startedBy = (globalThis.__oracleGapsStartedBy ??= (() => {
+  const records = new WeakMap()
+  const live = new Map()
+  createHook({
+    init(id, type, trigger, resource) {
+      if (type === `PROMISE`) return
+      const parent = live.get(trigger)
+      const record = {}
+      if (parent !== undefined && owned(parent)) record.test = true
+      else {
+        const limit = Error.stackTraceLimit
+        Error.stackTraceLimit = 50
+        Error.captureStackTrace(record)
+        Error.stackTraceLimit = limit
+      }
+      live.set(id, record)
+      records.set(resource, record)
+      if (type === `Timeout` || type === `Immediate`)
+        liveTimers.set(id, [resource, record])
+      else record.io = true
+    },
+    before(id) {
+      const record = live.get(id)
+      if (record?.io && !ioDone.value && owned(record)) ioDone.value = true
+    },
+    destroy(id) {
+      live.delete(id)
+      liveTimers.delete(id)
+    },
+    trackPromises: false,
+  }).enable()
+  return records
+})())
+function owned(record) {
+  return (record.test ??= namesTest(record.stack))
+}
+// Node lists a handle by its owner (a socket, a child process), and records
+// the handle itself.
+const testsIo = () =>
+  [...process._getActiveRequests(), ...process._getActiveHandles()].some(
+    (resource) => {
+      const record = startedBy.get(resource) ?? startedBy.get(resource?._handle)
+      return record !== undefined && owned(record)
+    },
+  )
+// Whether a timer of the test's is due within `horizon` ms of `now`, both in
+// the timers' own clock: an immediate is due at once, and a timer at its
+// start plus its delay (its next run, for an interval).
+const testsTimerDue = (now, horizon) =>
+  [...liveTimers.values()].some(
+    ([timer, record]) =>
+      owned(record) &&
+      (timer._idleStart === undefined ||
+        timer._idleStart + timer._idleTimeout - now <= horizon),
+  )
+// Test-only hooks for the CLI's own oracle, not for users. With
+// ORACLE_GAPS_TEST_SAMPLES (a directory), the sampler writes how many times
+// it has judged the running test to `<pid>-<threadId>` there, so a witness
+// can hold its own I/O open for a count of samples rather than for a time.
+// With ORACLE_GAPS_TEST_RUNNER_WRITE (a directory), the runner itself holds
+// one write pending through each test, on a local pipe whose reader never
+// reads, as a write that forwards output can stay pending on win32; a copy
+// that goes idle while it is pending marks the directory. With
+// ORACLE_GAPS_TEST_RUNNER_TIMER (a directory), the runner itself keeps one
+// 100 ms interval through each test, made through the global setInterval as
+// Vitest's task-update timer is; a copy that goes idle while it runs marks the
+// directory.
+const samplesAt = process.env.ORACLE_GAPS_TEST_SAMPLES
+const runnerWrites = process.env.ORACLE_GAPS_TEST_RUNNER_WRITE
+const runnerTimers = process.env.ORACLE_GAPS_TEST_RUNNER_TIMER
+let held
+let heldTimer
 if (state.capture) {
-  let baseTimers
+  let testing = false
   let since
-  let last
-  let use = realUse()
   let reported = false
+  let samples = 0
   beforeEach(() => {
     if (continuing) return
-    baseTimers = timersListed(process.getActiveResourcesInfo())
+    testing = true
     since = undefined
-    sawIo = false
+    ioDone.value = false
+    samples = 0
   })
   beforeEach((context) => {
     if (continuing) return
     context.onTestFinished(() => {
-      baseTimers = undefined
+      testing = false
     })
   })
-  realInterval(() => {
+  if (runnerWrites)
+    beforeEach(async (context) => {
+      if (continuing) return
+      const name = `oracle-gaps-${process.pid}-${threadId}-${(globalThis.__oracleGapsHolds = (globalThis.__oracleGapsHolds ?? 0) + 1)}`
+      const server = createServer({ pauseOnConnect: true }).listen(
+        process.platform === `win32`
+          ? `\\\\.\\pipe\\${name}`
+          : join(tmpdir(), `${name}.sock`),
+      )
+      await once(server, `listening`)
+      const accepted = once(server, `connection`)
+      const client = connect(server.address())
+      await once(client, `connect`)
+      const [peer] = await accepted
+      client.write(Buffer.alloc(1 << 22))
+      held = client
+      context.onTestFinished(() => {
+        held = undefined
+        client.destroy()
+        peer.destroy()
+        server.close()
+      })
+    })
+  if (runnerTimers)
+    beforeEach((context) => {
+      if (continuing) return
+      const timer = setInterval(() => {}, 100)
+      heldTimer = timer
+      context.onTestFinished(() => {
+        heldTimer = undefined
+        clearInterval(timer)
+      })
+    })
+  realInterval(function () {
     const now = realNow()
-    const late = last !== undefined && now - last > 150
-    last = now
-    const used = realUse(use)
-    use = realUse()
-    if (baseTimers === undefined || reported) return
-    const kinds = process.getActiveResourcesInfo()
-    const io = kinds.some((kind) => !quiet.has(kind))
-    sawIo ||= io
+    if (!testing || reported) return
+    if (samplesAt)
+      writeWhole(join(samplesAt, `${process.pid}-${threadId}`), `${++samples}`)
+    const io = testsIo()
     // A timer due after the copy's full time limit cannot end its wait in
     // time, so it does not keep the copy busy: a test waiting on it would be
     // a timeout at the limit anyway (a collection's five-minute GC timer).
-    const horizon = now + (state.idleHorizonMs ?? Infinity)
-    const timerDue = [...pending.values()].some((due) => due <= horizon)
+    // The timers' clock now is this interval's own due time.
     if (
-      late ||
       io ||
-      used.utilization > 0.05 ||
-      timerDue ||
-      timersListed(kinds) > baseTimers
+      testsTimerDue(
+        this._idleStart + this._idleTimeout,
+        state.idleHorizonMs ?? Infinity,
+      )
     ) {
       since = undefined
       return
@@ -1144,9 +1395,13 @@ if (state.capture) {
     since ??= now
     if (!state.idleMs || now - since < state.idleMs) return
     reported = true
+    if (held?.writableLength)
+      writeWhole(join(runnerWrites, `idle-${process.pid}-${threadId}`), ``)
+    if (heldTimer)
+      writeWhole(join(runnerTimers, `idle-${process.pid}-${threadId}`), ``)
     appendFileSync(
       state.capture,
-      `${JSON.stringify({ file: thisFile, idle: true })}\n`,
+      `${JSON.stringify({ file: thisFile, idle: true, ...cutTest() })}\n`,
     )
   }, 50).unref()
 }
@@ -1172,14 +1427,20 @@ afterAll(() => {
   // The hash of each file the copy read, from its first read, under its own
   // key (`fs:<path>`): a test's read of a file is another input than the
   // module that its context serves from that file, which can differ from
-  // the file's text (fourth review of #55, F-A2).
-  const readAt = Object.fromEntries(
-    [...globalThis.__oracleGapsReads].map(([path, hash]) => [
-      `fs:${path}`,
-      hash,
-    ]),
-  )
+  // the file's text (fourth review of #55, F-A2). A variable it read has no
+  // hash here (`env:<name>`, null).
+  // The child processes' reads after the copy's last own read or write.
+  foldChildren()
+  const readAt = Object.fromEntries(globalThis.__oracleGapsReads)
+  // The files the copy or its process tree wrote or copied (`own`): the run's
+  // own output, which no input of the run is (check.mjs, settleIn).
+  const own = [...wrote]
+    .filter((key) => key.startsWith(`fs:`))
+    .map((key) => key.slice(`fs:`.length))
+  // A child process that lost a line of its log (child-writes.mjs) left the
+  // marker, so the run's reads are not all here (CR-19).
+  const childLost = existsSync(`${childLog}.lost`)
   appendClosingRow(
-    `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
+    `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, own, childLost, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
   )
 })

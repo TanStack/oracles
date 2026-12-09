@@ -1,0 +1,73 @@
+{
+  "$schema": "https://raw.githubusercontent.com/TanStack/tanstack.com/main/tanstack-docs-config.schema.json",
+  "sections": [
+    {
+      "label": "Oracles",
+      "tab": "home",
+      "children": [
+        {
+          "label": "Overview",
+          "to": "overview"
+        }
+      ]
+    },
+    {
+      "label": "Get Started",
+      "tab": "get-started",
+      "children": [
+        {
+          "label": "Try Oracles",
+          "to": "try-oracles"
+        }
+      ]
+    },
+    {
+      "label": "Guides",
+      "tab": "guides",
+      "children": [
+        {
+          "label": "Adopt Oracles in your codebase",
+          "to": "guides/adopt-oracles"
+        }
+      ]
+    },
+    {
+      "label": "Concepts",
+      "tab": "guides",
+      "children": [
+        {
+          "label": "Understanding Oracles",
+          "to": "concepts/understanding-oracles"
+        }
+      ]
+    },
+    {
+      "label": "Reference",
+      "tab": "api",
+      "children": [
+        {
+          "label": "Writing an oracle",
+          "to": "reference/writing-an-oracle"
+        },
+        {
+          "label": "Gap check and replay",
+          "to": "reference/gap-check-and-replay"
+        }
+      ]
+    },
+    {
+      "label": "Project",
+      "tab": "home",
+      "children": [
+        {
+          "label": "Roadmap",
+          "to": "project/roadmap"
+        },
+        {
+          "label": "Contribute and participate",
+          "to": "project/contribute"
+        }
+      ]
+    }
+  ]
+}

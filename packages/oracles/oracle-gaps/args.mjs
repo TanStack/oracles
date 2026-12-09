@@ -10,7 +10,10 @@ import { stateDirOf } from './evidence.mjs'
 import { posix, realPathOf } from './paths.mjs'
 import { Refusal } from './ending.mjs'
 
-const flags = new Set([`daemon`, `stop-daemon`, `ordinary`, `help`])
+const flags = new Set([`daemon`, `stop-daemon`, `ordinary`, `help`, `no-store`])
+// The backstop base of a copy, in ms: the production default, and the e2e
+// driver's base. Its derivation is at check.mjs `limitFor` (B2, M 2026-11-23).
+const BACKSTOP_BASE_MS = 60000
 // The options that take a positive whole number.
 const counts = [
   `contexts`,
@@ -34,19 +37,31 @@ const valued = new Set([
   `diff-base`,
   `pool`,
   `config`,
+  `tsconfig`,
 ])
 // The usage text `--help` prints (index.mjs).
 export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts,...>
-  [--env-prefix <name>] [--daemon] [--ordinary] [--seed <n>] [--mutants <dir>]
+  [--env-prefix <name>] [--daemon] [--no-store] [--ordinary] [--seed <n>] [--mutants <dir>]
   [--out <dir>] [--only <id,id>] [--diff-base <rev>] [--test-timeout <ms>]
   [--sample <n>] [--contexts <n>] [--pool threads|forks] [--config <file>]
-  [--first-limit <ms>] [--hang-limit <ms>] [--mutant-limit <ms>]
+  [--tsconfig <file>] [--hang-limit <ms>] [--first-limit <ms>]
+  [--mutant-limit <ms>]
   oracle-gaps --stop-daemon --package <dir>
   oracle-gaps --help
 
-The paths in --source and --config are relative to --package. Without
---config, the run loads the Vitest config that Vitest discovers for the
-package: in its directory, or else in the nearest parent directory that
+Defaults: --env-prefix ORACLE; --test-timeout 65000 (Vitest's per-test limit,
+in ms; a mutant copy whose test runs past it is a gap, never a kill, so a heavy
+test should raise it); --hang-limit 60000 (the base of each copy's backstop, in
+ms, plus three times the most time a legal copy can take, from the file's
+unmutated time and its call budget); --contexts the machine's parallelism
+minus 2, at most 16; --pool threads (forks when a package has a native
+addon); --sample and --only off; --out a directory under the package's state.
+Retired: --first-limit and --mutant-limit are checked and print a note, and
+change nothing. A copy has no first budget, and a mutant's work budget bounds it.
+
+The paths in --source, --config, and --tsconfig are relative to --package.
+Without --config, the run loads the Vitest config that Vitest discovers for
+the package: in its directory, or else in the nearest parent directory that
 has one. Run the CLI from any directory.
 Every line the CLI writes for a check starts with \`oracle-gaps: \` and its
 kind (config, note, baseline, blocked, progress, gap, busy, done), on
@@ -82,6 +97,11 @@ export function parseArgs(argv, cwd = process.cwd()) {
     if (valued.has(key) && args[key] === undefined)
       problem ??= [`--${key} has no value`, `Give --${key} a value, ${help}.`]
   }
+  if (args.daemon === true && args[`no-store`] === true)
+    problem ??= [
+      `--no-store with --daemon: the daemon keeps the evidence store it reads and writes`,
+      `Drop --no-store, or drop --daemon.`,
+    ]
   try {
     if (problem) throw new Refusal(...problem)
     return optionsOf(args, cwd)
@@ -177,6 +197,18 @@ function optionsOf(args, cwd) {
       `--config ${args.config} is not a file of the package`,
       `Pass --config the package's Vitest config file, relative to --package.`,
     )
+  // The TypeScript config used to check oracle files (`--tsconfig`); by
+  // default tsconfig.json in the package when present (typecheck.mjs).
+  const tsconfig =
+    args.tsconfig === undefined ? undefined : packagePath(pkg, args.tsconfig)
+  if (
+    tsconfig !== undefined &&
+    !statSync(join(pkg, tsconfig), { throwIfNoEntry: false })?.isFile()
+  )
+    throw new Refusal(
+      `--tsconfig ${args.tsconfig} is not a file of the package`,
+      `Pass --tsconfig the package's TypeScript config file, relative to --package.`,
+    )
   const mutants = args.mutants && resolve(cwd, args.mutants)
   if (mutants && !statSync(mutants, { throwIfNoEntry: false })?.isDirectory())
     throw new Refusal(
@@ -207,6 +239,10 @@ function optionsOf(args, cwd) {
     pkg,
     envPrefix,
     daemon: args.daemon === true,
+    // A cold run that computes every unit and keeps no store (D2, 2026-12-04):
+    // the reference of incremental equals cold. Refused with --daemon, whose
+    // store is its purpose (parseArgs).
+    noStore: args[`no-store`] === true,
     // Ordinary (non-oracle) test files run only when asked: they never close
     // a gap, and only report whether they would have caught a survivor.
     ordinary: args.ordinary === true,
@@ -230,23 +266,27 @@ function optionsOf(args, cwd) {
     sample: args.sample ? Number(args.sample) : undefined,
     // A mutant can make a test hang. Oracles that run in milliseconds do not
     // need Vitest's default limits, which would make each hang cost seconds.
-    testTimeout: Number(args[`test-timeout`] ?? 15000),
-    // The base of each mutant run's time limit, in milliseconds; the limit
-    // adds three times the file's unmutated duration (see limitFor).
-    hangLimit: Number(args[`hang-limit`] ?? 10000),
-    // The base of a mutant run's first, short budget; a copy past it runs
-    // again alone with the full limit before it can be a timeout.
-    firstLimit: Number(args[`first-limit`] ?? 2000),
-    // The floor of a mutant's budget, which the runs that confirm its
-    // cut-off copies share (check.mjs, `budgetOf`): 30 s by default, room
-    // for three confirmations at the default hang limit.
-    mutantLimit: Number(args[`mutant-limit`] ?? 30000),
+    // Vitest's per-test limit stays at its default (M 2026-11-30): a copy whose
+    // test runs past it is cut by Vitest and is a gap, never a kill.
+    testTimeout: Number(args[`test-timeout`] ?? 65_000),
+    // The base of each mutant run's backstop time limit, in milliseconds; the
+    // limit adds three times the file's unmutated duration (see limitFor). A
+    // backstop reports a gap and never decides a kill (deterministic cuts,
+    // option A, 2026-11-14).
+    hangLimit: Number(args[`hang-limit`] ?? BACKSTOP_BASE_MS),
+    // The `--first-limit` option is retired (option A): it is validated and
+    // noted, and changes nothing.
+    retiredFirstLimit: args[`first-limit`] !== undefined,
+    // `--mutant-limit` is retired too (deterministic cuts, option A): the work
+    // budget bounds a mutant, so it is validated and noted, and changes nothing.
+    retiredMutantLimit: args[`mutant-limit`] !== undefined,
     // Vitest's worker pool. Threads start much faster than child processes;
     // a package with a native addon in its tree runs with `forks`.
     pool: args.pool ?? defaultPool(pkg),
     // A directory of authored mutants (see loadAuthored).
     mutants,
     config,
+    tsconfig,
   }
 }
 

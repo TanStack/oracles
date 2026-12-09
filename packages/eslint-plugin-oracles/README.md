@@ -5,8 +5,9 @@ shortcuts that make an oracle pass without enforcing its law, wherever a
 syntactic check can see them. They need no type information, so an agent's
 post-edit hook can run them on one file quickly.
 
-Install it at the same pkg.pr.new commit as `@tanstack/oracles`. The
-`oracles-setup` skill in that package configures it.
+Install `@tanstack/eslint-plugin-oracles@latest` alongside
+`@tanstack/oracles@latest` from npm. The `oracles-setup` skill in that package
+configures it.
 
 ## Configs
 
