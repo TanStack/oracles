@@ -116,7 +116,7 @@ describe(`@tanstack/oracles`, () => {
   })
 
   // The tarball is what a consumer installs, so every runtime module in it
-  // must load under its own module system (an ES module by import, a
+  // library module must load under its own module system (an ES module by import, a
   // CommonJS module by require()), every CommonJS module must be reachable
   // from a `require` export, and every path the exports map names must ship.
   // The package builds first, so the check reads this commit's build.
@@ -147,6 +147,25 @@ describe(`@tanstack/oracles`, () => {
       { files: Array<{ path: string }> },
     ]
     const packed = files.map(({ path }) => path)
+    // A generated package.json would be discovered by the workspace's
+    // packages/** glob. The private compiler uses .cjs without a manifest.
+    expect(packed).not.toContain(`dist/typescript/package.json`)
+    expect(packed).toContain(`dist/typescript/lib/typescript.cjs`)
+    const compilerDirectory = dirname(
+      local.resolve(`typescript-for-tanstack-oracles/package.json`),
+    )
+    const libraries = readdirSync(join(compilerDirectory, `lib`)).filter(
+      (file) => file.startsWith(`lib`) && file.endsWith(`.d.ts`),
+    )
+    expect(
+      packed
+        .filter(
+          (file) =>
+            file.startsWith(`dist/typescript/lib/`) && file.endsWith(`.d.ts`),
+        )
+        .map((file) => file.slice(`dist/typescript/lib/`.length))
+        .sort(),
+    ).toEqual(libraries.sort())
     // The browser-safe entry's ES module graph imports no Node built-in.
     const builtins: Array<string> = []
     const visit = (file: string, seen = new Set<string>()) => {
@@ -175,7 +194,10 @@ describe(`@tanstack/oracles`, () => {
           !packed.includes(path.replace(/\.d\.cts$/, `.cjs`)),
       ),
     ).toEqual([])
-    const modules = packed.filter((path) => /^dist\/.*\.c?js$/.test(path))
+    // The CLI's private compiler is loaded by the installed-tarball test below.
+    const modules = packed.filter((path) =>
+      /^dist\/(?:esm|cjs)\/.*\.c?js$/.test(path),
+    )
     const required = targets.filter((target) => target.endsWith(`.cjs`))
     // One Node process loads every module, then requires the `require`
     // targets alone, and prints the modules that failed and the CommonJS
@@ -211,20 +233,9 @@ console.log(JSON.stringify({ failed, unreached }))`,
     expect(JSON.parse(load.stdout)).toEqual({ failed: [], unreached: [] })
   }, 60_000)
 
-  // The gap CLI analyzes with its own TypeScript, which the package depends
-  // on under the npm alias `typescript-for-tanstack-oracles`. With a plain
-  // `typescript` dependency, npm hoisted it to a project without TypeScript,
-  // and an incremental install into a project with `typescript@^5.4.5`
-  // deduped the project's root TypeScript up to 5.9. Under the alias, the
-  // project's `typescript` is its own. npm links the bins of every package at
-  // the root, so the alias's `tsc` remains a known residue, asserted below as
-  // documented behavior: in a project without TypeScript, and after an
-  // incremental install into one with TypeScript, until a clean install
-  // (`npm ci`). The alias name sorts after `typescript`, so on a clean
-  // install the project's own `typescript` claims `tsc` first. The tarball
-  // installs with npm's cache first; npm fetches only what the cache lacks,
-  // from the configured registry.
-  it(`installs with npm without a typescript the project resolves, and its gap CLI analyzes there`, () => {
+  // Test the installed tarball: npm must neither add compiler commands nor
+  // replace an existing project's commands, including incremental installs.
+  it(`installs with npm without exposing a compiler, preserving project commands`, () => {
     const packageDirectory = dirname(dirname(fileURLToPath(import.meta.url)))
     const local = createRequire(import.meta.url)
     const versionOf = (name: string) =>
@@ -241,8 +252,9 @@ console.log(JSON.stringify({ failed, unreached }))`,
         cwd,
         encoding: `utf8`,
         env,
-        // npm is an npm.cmd shim on Windows, which only a shell runs.
-        shell: command === `npm` && process.platform === `win32`,
+        // npm and pnpm use command shims on Windows.
+        shell:
+          [`npm`, `pnpm`].includes(command) && process.platform === `win32`,
       })
       expect(ran.status, `${ran.stdout}\n${ran.stderr}`).toBe(0)
       return ran
@@ -292,24 +304,15 @@ console.log(JSON.stringify({ failed, unreached }))`,
         npm(directory, `install`, ...specs)
         return directory
       }
-      // Where the project's `tsc` command links. npm makes a symlink on POSIX
-      // and, on Windows, a shell shim that names the same target.
-      const tscOf = (directory: string) => {
-        const bin = join(directory, `node_modules/.bin/tsc`)
+      // npm makes symlinks on POSIX and shell shims on Windows.
+      const binOf = (directory: string, command: string) => {
+        const bin = join(directory, `node_modules/.bin`, command)
         if (process.platform !== `win32`) return readlinkSync(bin)
-        const target = /\.\.\/(.+?)\/bin\/tsc/.exec(
-          readFileSync(bin, `utf8`),
-        )?.[1]
-        if (target === undefined) throw new Error(`no tsc target in ${bin}`)
-        return join(`..`, target, `bin`, `tsc`)
+        const target = /\.\.\/(.+?)\/bin\//.exec(readFileSync(bin, `utf8`))?.[1]
+        if (target === undefined)
+          throw new Error(`no compiler target in ${bin}`)
+        return join(`..`, target, `bin`, command)
       }
-      const aliasTsc = join(
-        `..`,
-        `typescript-for-tanstack-oracles`,
-        `bin`,
-        `tsc`,
-      )
-      const ownTsc = join(`..`, `typescript`, `bin`, `tsc`)
       const typescriptOf = (directory: string) =>
         (
           JSON.parse(
@@ -328,65 +331,185 @@ console.log(JSON.stringify({ failed, unreached }))`,
         `fast-check@${versionOf(`fast-check`)}`,
       )
       expect(existsSync(join(bare, `node_modules/typescript`))).toBe(false)
-      // The known residue: no other package claims `tsc`.
-      expect(tscOf(bare)).toBe(aliasTsc)
-      mkdirSync(join(bare, `src`))
-      mkdirSync(join(bare, `tests`))
+      expect(
+        existsSync(join(bare, `node_modules/typescript-for-tanstack-oracles`)),
+      ).toBe(false)
+      for (const command of [`tsc`, `tsserver`])
+        expect(existsSync(join(bare, `node_modules/.bin`, command))).toBe(false)
+      const installed = join(bare, `node_modules/@tanstack/oracles`)
+      expect(existsSync(join(installed, `dist/typescript/package.json`))).toBe(
+        false,
+      )
+      for (const file of [
+        `LICENSE.txt`,
+        `ThirdPartyNoticeText.txt`,
+        `lib/typescript.cjs`,
+        `lib/lib.esnext.full.d.ts`,
+      ])
+        expect(existsSync(join(installed, `dist/typescript`, file)), file).toBe(
+          true,
+        )
+      const writeFixture = (directory: string) => {
+        mkdirSync(join(directory, `src`))
+        mkdirSync(join(directory, `tests`))
+        writeFileSync(
+          join(directory, `src/order.ts`),
+          `export function larger(a: number, b: number): number {\n  return a > b ? a : b\n}\n`,
+        )
+        writeFileSync(
+          join(directory, `tests/order-oracle.test.ts`),
+          [
+            `import fc from 'fast-check'`,
+            `import { differs, oracleProperty, pass } from '@tanstack/oracles'`,
+            `import { larger } from '../src/order'`,
+            `oracleProperty({`,
+            `  id: 'scratch.larger',`,
+            `  owns: ['src/order.ts'],`,
+            `  law: { statement: 'larger returns the larger argument.', authority: 'arithmetic', limits: 'small integers' },`,
+            `  histories: { arbitrary: fc.tuple(fc.integer({ min: -3, max: 3 }), fc.integer({ min: -3, max: 3 })), runs: 20, fixedSeeds: [1] },`,
+            `  model: ([a, b]: [number, number]) => Math.max(a, b),`,
+            `  driver: ([a, b]: [number, number], observe) => observe('larger', larger(a, b)),`,
+            `  check: (_plan, trace, expected) => differs('larger', 'larger', trace[0]?.value, expected) ?? pass,`,
+            `})`,
+            ``,
+          ].join(`\n`),
+        )
+      }
+      const analyze = (directory: string, name: string) => {
+        const out = join(scratch, name)
+        run(
+          process.execPath,
+          [
+            join(
+              directory,
+              `node_modules/@tanstack/oracles/oracle-gaps/index.mjs`,
+            ),
+            `--package`,
+            directory,
+            `--source`,
+            `src/order.ts`,
+            `--contexts`,
+            `1`,
+            `--out`,
+            out,
+          ],
+          directory,
+        )
+        const { results } = JSON.parse(
+          readFileSync(join(out, `results.json`), `utf8`),
+        ) as { results: Array<unknown> }
+        expect(results.length).toBeGreaterThan(0)
+      }
+      writeFixture(bare)
+      analyze(bare, `out`)
+
+      // TypeScript 7 exposes a version but no JavaScript compiler API. The
+      // installed CLI must still analyze with its private copy.
+      mkdirSync(join(bare, `node_modules/typescript`))
       writeFileSync(
-        join(bare, `src/order.ts`),
-        `export function larger(a: number, b: number): number {\n  return a > b ? a : b\n}\n`,
+        join(bare, `node_modules/typescript/package.json`),
+        JSON.stringify({
+          name: `typescript`,
+          version: `7.0.2`,
+          main: `index.js`,
+        }),
       )
       writeFileSync(
-        join(bare, `tests/order-oracle.test.ts`),
-        [
-          `import fc from 'fast-check'`,
-          `import { differs, oracleProperty, pass } from '@tanstack/oracles'`,
-          `import { larger } from '../src/order'`,
-          `oracleProperty({`,
-          `  id: 'scratch.larger',`,
-          `  owns: ['src/order.ts'],`,
-          `  law: { statement: 'larger returns the larger argument.', authority: 'arithmetic', limits: 'small integers' },`,
-          `  histories: { arbitrary: fc.tuple(fc.integer({ min: -3, max: 3 }), fc.integer({ min: -3, max: 3 })), runs: 20, fixedSeeds: [1] },`,
-          `  model: ([a, b]: [number, number]) => Math.max(a, b),`,
-          `  driver: ([a, b]: [number, number], observe) => observe('larger', larger(a, b)),`,
-          `  check: (_plan, trace, expected) => differs('larger', 'larger', trace[0]?.value, expected) ?? pass,`,
-          `})`,
-          ``,
-        ].join(`\n`),
+        join(bare, `node_modules/typescript/index.js`),
+        `module.exports = { version: '7.0.2', versionMajorMinor: '7.0' }\n`,
       )
-      run(
+      analyze(bare, `api-less-out`)
+
+      // The copied compiler needs its standard libraries, not only its parser.
+      // Resolve Map through the shipped declarations and ask the real checker.
+      writeFileSync(
+        join(bare, `library.ts`),
+        `export const values = new Map<string, number>()\n`,
+      )
+      writeFileSync(
+        join(bare, `default-library.ts`),
+        `export const values: Array<number> = [1]\n`,
+      )
+      const semantic = run(
         process.execPath,
         [
-          join(bare, `node_modules/@tanstack/oracles/oracle-gaps/index.mjs`),
-          `--package`,
-          bare,
-          `--source`,
-          `src/order.ts`,
-          `--contexts`,
-          `1`,
-          `--out`,
-          join(scratch, `out`),
+          `--input-type=commonjs`,
+          `-e`,
+          `
+const ts = require('./node_modules/@tanstack/oracles/dist/typescript/lib/typescript.cjs')
+for (const [filename, options] of [['library.ts', { target: ts.ScriptTarget.ESNext }], ['default-library.ts', {}]]) {
+const program = ts.createProgram([filename], { ...options, noEmit: true, types: [] })
+const diagnostics = ts.getPreEmitDiagnostics(program)
+if (diagnostics.length) throw new Error(ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+  getCanonicalFileName: f => f, getCurrentDirectory: () => process.cwd(), getNewLine: () => '\\n'
+}))
+const file = program.getSourceFile(filename)
+const declaration = file.statements[0].declarationList.declarations[0]
+console.log(program.getTypeChecker().typeToString(program.getTypeChecker().getTypeAtLocation(declaration.name)))
+}
+`,
         ],
         bare,
       )
-      // The analysis parsed the source with the CLI's TypeScript and found
-      // its mutants.
-      const { results } = JSON.parse(
-        readFileSync(join(scratch, `out/results.json`), `utf8`),
-      ) as { results: Array<unknown> }
-      expect(results.length).toBeGreaterThan(0)
+      expect(semantic.stdout.trim().split(/\r?\n/)).toEqual([
+        `Map<string, number>`,
+        `number[]`,
+      ])
 
-      // A project with its own TypeScript, of a version the alias's range
-      // excludes, then installs the package: npm saves `^5.4.5`, which a plain
-      // dependency deduped up to 5.9. The project keeps 5.4.5.
-      const owned = project(`owned`, `typescript@5.4.5`)
-      npm(owned, `install`, tarball)
-      expect(typescriptOf(owned)).toBe(`5.4.5`)
-      // The known residue of the incremental install, until a clean one.
-      expect(tscOf(owned)).toBe(aliasTsc)
-      npm(owned, `ci`)
-      expect(typescriptOf(owned)).toBe(`5.4.5`)
-      expect(tscOf(owned)).toBe(ownTsc)
+      // The alias used to change these commands after the incremental install,
+      // despite leaving the project's TypeScript package version alone.
+      for (const version of [`5.4.5`, `6.0.3`]) {
+        const owned = project(
+          `owned-${version.replaceAll(`.`, `-`)}`,
+          `typescript@${version}`,
+        )
+        const unchanged = () => {
+          expect(typescriptOf(owned)).toBe(version)
+          for (const command of [`tsc`, `tsserver`])
+            expect(binOf(owned, command)).toBe(
+              join(`..`, `typescript`, `bin`, command),
+            )
+          const compiler = run(
+            process.execPath,
+            [join(owned, `node_modules/typescript/bin/tsc`), `--version`],
+            owned,
+          )
+          expect(compiler.stdout.trim()).toBe(`Version ${version}`)
+        }
+        unchanged()
+        npm(owned, `install`, tarball)
+        unchanged()
+        npm(owned, `install`)
+        unchanged()
+        npm(owned, `ci`)
+        unchanged()
+        npm(owned, `uninstall`, `@tanstack/oracles`)
+        unchanged()
+      }
+
+      // Previews pack with pnpm, whereas the regression above packs with npm.
+      const pnpmTarball = join(scratch, `pnpm.tgz`)
+      run(`pnpm`, [`pack`, `--out`, pnpmTarball], packageDirectory)
+      const preview = project(
+        `preview`,
+        pnpmTarball,
+        `vitest@${versionOf(`vitest`)}`,
+        `fast-check@${versionOf(`fast-check`)}`,
+      )
+      for (const command of [`tsc`, `tsserver`])
+        expect(existsSync(join(preview, `node_modules/.bin`, command))).toBe(
+          false,
+        )
+      expect(
+        existsSync(
+          join(
+            preview,
+            `node_modules/@tanstack/oracles/dist/typescript/lib/typescript.cjs`,
+          ),
+        ),
+      ).toBe(true)
+      writeFixture(preview)
+      analyze(preview, `preview-out`)
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }

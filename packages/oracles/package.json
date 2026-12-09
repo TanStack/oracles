@@ -74,9 +74,6 @@
     "test:pr-shards": "node scripts/pr-shards.mjs check",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "typescript-for-tanstack-oracles": "npm:typescript@^5.9.2"
-  },
   "peerDependencies": {
     "fast-check": "^4.0.0",
     "vitest": "^4.1.0 || ^5.0.0"
@@ -84,6 +81,7 @@
   "devDependencies": {
     "@fast-check/vitest": "^0.5.0",
     "fast-check": "^4.10.2",
+    "typescript-for-tanstack-oracles": "npm:typescript@^5.9.2",
     "vitest": "^4.1.12"
   },
   "engines": {

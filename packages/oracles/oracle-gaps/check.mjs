@@ -586,14 +586,14 @@ const noPause = async () => {}
 export async function openSession(pkg, pause = noPause) {
   // The analysis reads with this CLI's own TypeScript, never the package's: a
   // TypeScript 7 package exposes its version and no compiler API. The CLI's
-  // dependency is TypeScript 5, so a copy without the API is a broken install,
-  // refused before any work. The dependency is an npm alias, so installing
-  // this package puts no `typescript` where an adopter's tools resolve it.
+  // private copy is TypeScript 5, so a copy without the API is a broken
+  // install, refused before any work. Both this session and its analysis
+  // worker load the same private compiler through cliTypeScript().
   const ts = cliTypeScript()
   if (typeof ts.createSourceFile !== `function`)
     throw new Refusal(
       `the TypeScript this CLI depends on (${ts.version}) has no compiler API`,
-      `Reinstall @tanstack/oracles, which depends on TypeScript 5.`,
+      `Reinstall @tanstack/oracles, which ships its own TypeScript 5.`,
     )
   // The analysis runs on a thread of its own (analysis-thread.mjs), so this
   // thread stays free to beat while it runs (issue #173).
