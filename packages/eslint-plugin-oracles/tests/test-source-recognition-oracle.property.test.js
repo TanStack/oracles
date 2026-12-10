@@ -7,7 +7,7 @@
  *
  * ```ts
  * eslint.lintText(`import { it } from 'vitest'; it('x', run)`) // → unitTest: a framework's export is a test function
- * eslint.lintText(`import { it } from 'p-map'; it('x', run)`) // → no report: a non-test library's export
+ * eslint.lintText(`import { it } from 'ramda'; it('x', run)`) // → no report: a known non-test library's export
  * ```
  *
  * - **A test framework's export is a test function, or a suite**, as that

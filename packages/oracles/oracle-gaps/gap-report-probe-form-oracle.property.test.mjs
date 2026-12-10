@@ -171,7 +171,6 @@ const states = [
 oracleProperty({
   owns: ['oracle-gaps/schemata.mjs#instrument'],
   id: `oracle-gaps.report-probe-form`,
-  owns: [`oracle-gaps/schemata.mjs#instrument`],
   law: {
     statement: `The gap report leaves out as probe-only code exactly the probe statements, and the guard declaration, that the lint rule's probe form accepts.`,
     authority: `The maintainer's probe-form decisions (2026-11-05; the function-local guard, 2026-11-08) and the round-2 review of PR #2 (R2b-5, R2b-7: one definition for the CLI and the rule).`,

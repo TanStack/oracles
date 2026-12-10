@@ -45,7 +45,9 @@
  *   outside an assertion's arguments (`expect`, a binding from Node's
  *   `assert`).
  * - `entries`: its entries are, with repeats, the strings of every list of
- *   such an `owns` key that the reader can read.
+ *   such an `owns` key that the reader can read, each list once however
+ *   many spreads reach it, so a chain of constants that spreads its
+ *   predecessor twice reads in linear time.
  * - `problem`: it names a problem exactly when one of those lists, or one
  *   of their entries, cannot be read, and the problem is one of theirs.
  * - `calls`: each `oracleProperty` call, in order and at its line, names
@@ -55,7 +57,8 @@
  *   an object that is not opaque and has none; and is `unknown` otherwise.
  *   Its span runs from `oracleProperty(` to the call's `)`.
  * - `compiler`: the reader parses with the TypeScript copy in `dist` when
- *   the build made one, and with the development alias otherwise.
+ *   the build made one, and with the development alias otherwise, and a
+ *   reading that names no TypeScript uses that compiler.
  * - `budget`: one reading of a rendered file finishes within 2000 ms. A
  *   reading takes milliseconds (about 32 ms for the repository's largest
  *   test file), so the budget rejects only a reader that grows with the
@@ -81,7 +84,8 @@
  * driver renders one call per line after a fixed header, with the
  * constants after the calls, and records what `declarationsOf` returns,
  * and how many parses a run of readings takes through a TypeScript that
- * counts them. The check compares them. Every state a law needs has
+ * counts them. Each law is its own property, with its own check and
+ * calibrations, over the same grammar, model, and driver. Every state a law needs has
  * a constructed history.
  *
  * When two lists cannot be read, either problem may be named: the gap check
@@ -171,7 +175,13 @@ const SPREADS = [
   `shadowed`,
   `cycle`,
   `destructured`,
+  `doubled`,
 ]
+// A doubled spread reaches its object through a chain of constants, each of
+// which spreads the one before it twice: the same list, reached 2^DEPTH ways.
+// The entries law reads it once, so a reader that walks every way shows as
+// thousands of entries, well within the time budget.
+const DOUBLED_DEPTH = 12
 // The calls: oracleProperty, a project's wrapper (imported by name or
 // through a namespace), and the assertions, whose arguments are data.
 const CALLEES = [`oracleProperty`, `wrapper`, `namespaceWrapper`]
@@ -182,6 +192,7 @@ const ASSERTIONS = [
   `nodeAssert`,
   `nodeDefault`,
   `nodeNamespace`,
+  `nodeBareStrict`,
 ]
 // The scope a call sits in. Each binding scope can bind the names that a
 // shadowed value uses; a passing scope binds none, so a lookup goes through
@@ -276,6 +287,7 @@ const HEADER = [
   `import { deepStrictEqual } from 'node:assert'`,
   `import assertDefault from 'node:assert'`,
   `import * as strict from 'node:assert/strict'`,
+  `import bareStrict from 'assert/strict'`,
   `import { registerOwned } from './register'`,
   `import * as shared from './register-all'`,
   `import fc from 'fast-check'`,
@@ -293,7 +305,10 @@ const entry = (element, suffix = ``) => `src/e${element.n}${suffix}.ts`
 
 /** Whether a value reached this way is read: `local` is inside the call's scope. */
 const readable = (via, local) =>
-  via === `inline` || via === `const` || (via === `shadowed` && !local)
+  via === `inline` ||
+  via === `const` ||
+  via === `doubled` ||
+  (via === `shadowed` && !local)
 
 /**
  * What the file declares, and the states the plan reaches. Each value's
@@ -608,7 +623,16 @@ function objectText(object, scope, declarations, lead = []) {
       )
     else {
       const base = `BASE_${prop.n}`
-      if (prop.via === `cycle`) {
+      if (prop.via === `doubled`) {
+        declarations.push(
+          `const ${base}_0 = ${objectText(prop.object, null, declarations)}`,
+        )
+        for (let k = 1; k <= DOUBLED_DEPTH; k++)
+          declarations.push(
+            `const ${base}_${k} = { ...${base}_${k - 1}, ...${base}_${k - 1} }`,
+          )
+        parts.push(`...${base}_${DOUBLED_DEPTH}`)
+      } else if (prop.via === `cycle`) {
         declarations.push(
           `const ${base} = ${objectText(prop.object, null, declarations, [`...${base}`])}`,
         )
@@ -661,6 +685,7 @@ function callLine(call, index, declarations) {
     nodeAssert: `deepStrictEqual(read(), ${options})`,
     nodeDefault: `assertDefault.deepEqual(read(), ${options})`,
     nodeNamespace: `strict.deepStrictEqual(read(), ${options})`,
+    nodeBareStrict: `bareStrict.deepEqual(read(), ${options})`,
   }[call.callee]
   const { shadows, locals } = scope
   const body = [...locals, text].join(` `)
@@ -783,6 +808,16 @@ const driver = (plan, observe) => {
     }),
   )
   const took = performance.now() - started
+  // A reading with the CLI's TypeScript given returns the kept reading only
+  // when the default reading above used that same TypeScript.
+  observe(
+    `default compiler`,
+    charged(() =>
+      declarationsOf(PATH, text, cliTypeScript()) === declarationsOf(PATH, text)
+        ? `cli`
+        : `another`,
+    ),
+  )
   observe(
     `parses`,
     charged(() => parsesOf(text)),
@@ -811,33 +846,92 @@ const problemOwed = (problem, problems) =>
           `the problem is none of the lists that cannot be read`,
         )
 
-const check = (_plan, trace, expected) => {
-  const at = (name) => trace.find((o) => o.checkpoint === name).value
-  const declared = at(`declarations`)
-  const compiler = at(`compiler`)
+const at = (trace, name) => trace.find((o) => o.checkpoint === name).value
+
+/** A check that first rejects a reading that threw, then runs `compare`. */
+const readingCheck = (law, compare) => (_plan, trace, expected) => {
+  const declared = at(trace, `declarations`)
   if (declared.threw !== undefined)
-    return differs(`declarations`, `oracle file`, declared, expected)
-  return (
+    return differs(`declarations`, law, declared, expected)
+  return compare(declared, expected, trace) ?? pass
+}
+
+const CHECKS = {
+  'oracle file': readingCheck(`oracle file`, (declared, expected) =>
     differs(
       `oracle file`,
       `oracle file`,
       declared.oracleFile,
       expected.oracleFile,
-    ) ??
-    differs(`entries`, `entries`, declared.entries, expected.entries) ??
-    problemOwed(declared.problem, expected.problems) ??
-    differs(`calls`, `calls`, declared.calls, expected.calls) ??
-    differs(
-      `compiler`,
-      `compiler`,
-      compiler.loaded,
-      compiler.dist ? `dist` : `alias`,
-    ) ??
-    differs(`budget`, `budget`, at(`budget`), expected.budget) ??
-    differs(`parses`, `parses`, at(`parses`), expected.parses) ??
-    pass
-  )
+    ),
+  ),
+  entries: readingCheck(`entries`, (declared, expected) =>
+    differs(`entries`, `entries`, declared.entries, expected.entries),
+  ),
+  problem: readingCheck(`problem`, (declared, expected) =>
+    problemOwed(declared.problem, expected.problems),
+  ),
+  calls: readingCheck(`calls`, (declared, expected) =>
+    differs(`calls`, `calls`, declared.calls, expected.calls),
+  ),
+  compiler: (_plan, trace) => {
+    const compiler = at(trace, `compiler`)
+    return (
+      differs(
+        `compiler`,
+        `compiler`,
+        compiler.loaded,
+        compiler.dist ? `dist` : `alias`,
+      ) ??
+      differs(
+        `default compiler`,
+        `compiler`,
+        at(trace, `default compiler`),
+        `cli`,
+      ) ??
+      pass
+    )
+  },
+  budget: (_plan, trace, expected) =>
+    differs(`budget`, `budget`, at(trace, `budget`), expected.budget) ?? pass,
+  parses: (_plan, trace, expected) =>
+    differs(`parses`, `parses`, at(trace, `parses`), expected.parses) ?? pass,
 }
+
+// How the reader reads a value, an object, and a key, for the laws that
+// read lists.
+const READING = `Values are read through parentheses, as, satisfies, !, <T>x, and each const in scope (a parameter, let, loop or catch binding, or earlier switch clause hides one; a destructured name is not read), objects through the objects they spread, and keys in any static spelling; a computed key is an ordinary key when its value is a literal other than the string owns, and makes the object opaque when it is not a literal.`
+
+const LAWS = [
+  {
+    law: `oracle file`,
+    statement: `For every test file, the reader that the gap check and lint share decides that it is an oracle file exactly when it calls oracleProperty or passes an object with an owns key to a call outside an assertion's arguments (expect, chai, or a binding from Node's assert, under any of its module names). ${READING}`,
+  },
+  {
+    law: `entries`,
+    statement: `For every test file, the reader's entries are the strings of every readable list of an owns key outside an assertion's arguments, each list once however many spreads reach it. ${READING}`,
+  },
+  {
+    law: `problem`,
+    statement: `For every test file, the reader names a problem exactly when one of the owns lists outside an assertion's arguments, or one of their entries, cannot be read, and the problem is one of theirs. ${READING}`,
+  },
+  {
+    law: `calls`,
+    statement: `For every oracleProperty call, at its line and spanning oracleProperty( to its ), the reader says it names owns; has only empty owns lists in options that are not opaque; is missing owns (no argument, or options that are not opaque and have no owns key); or is unknown. ${READING}`,
+  },
+  {
+    law: `compiler`,
+    statement: `For every reading, the reader parses with the TypeScript copy in dist when the build made one, and with the development alias otherwise, and a reading that names no TypeScript uses that compiler.`,
+  },
+  {
+    law: `budget`,
+    statement: `For every rendered test file, one reading finishes within 2000 ms.`,
+  },
+  {
+    law: `parses`,
+    statement: `For every reading, reading the path and text just read again, with the same TypeScript, parses nothing, and another path, text, or TypeScript parses again.`,
+  },
+]
 
 // -- 5. Histories -------------------------------------------------------------
 
@@ -978,144 +1072,156 @@ const firstCall = (first) => (generated) => ({
   calls: [first, ...generated.calls.slice(1)],
 })
 
-oracleProperty({
-  id: `oracle-gaps.declarations`,
-  owns: [`oracle-gaps/declarations.mjs`],
-  law: {
-    statement: `For every test file, the reader that the gap check and lint share decides that it is an oracle file exactly when it calls oracleProperty or passes an object with an owns key outside an assertion; its entries are the strings of every readable list of such a key; it names a problem exactly when one of those lists or entries cannot be read; and each oracleProperty call names owns, has only empty owns lists in options that are not opaque, is missing it (no argument, or options that are not opaque and have no owns key), or is unknown, at its line. Values are read through parentheses, as, satisfies, !, <T>x, and each const in scope, objects through the objects they spread, and keys in any static spelling; a computed key is an ordinary key when its value is a literal other than the string owns, and makes the object opaque when it is not a literal. The reader parses with the TypeScript copy in dist when the build made one, one reading of a file finishes within 2000 ms, and a reading of the path and text just read, with the same TypeScript, parses nothing.`,
-    authority: `The decisions by Kyle Mathews (GitHub KyleAMathews), 2026-12-10: one source of truth for lint and the gap check, and an owns list in any standard JavaScript form; on the review of this change, lint reports an empty owns list, a computed literal key is an ordinary key, the reader uses the dist compiler, and a 2000 ms budget per reading, as the lint budget law, the gap check reading through declarationsOf with no readOwns adapter, and one parse per file for the two lint rules; owners.mjs's ownership rules (maintainer decisions of 2026-11-10 and 2026-11-11).`,
-    limits: `When two lists cannot be read, either problem may be named. A var in a nested block, an enum, a namespace, an import alias, a function or class expression's name, a key or entry built by an operator, and an owns key in a nested object are not generated. Flow files are judged by oracle-gaps.flow.`,
+const AUTHORITY = `The decisions by Kyle Mathews (GitHub KyleAMathews), 2026-12-10: one source of truth for lint and the gap check, and an owns list in any standard JavaScript form; on the review of this change, lint reports an empty owns list, a computed literal key is an ordinary key, the reader uses the dist compiler, and a 2000 ms budget per reading, as the lint budget law, the gap check reading through declarationsOf with no readOwns adapter, and one parse per file for the two lint rules; owners.mjs's ownership rules (maintainer decisions of 2026-11-10 and 2026-11-11).`
+const LIMITS = `When two lists cannot be read, either problem may be named. A var in a nested block, an enum, a namespace, an import alias, a function or class expression's name, a key or entry built by an operator, and an owns key in a nested object are not generated. Flow files are judged by oracle-gaps.flow.`
+
+// Each law's wrong answers, which its check must reject.
+const CALIBRATIONS = [
+  {
+    name: `a default reading with another compiler`,
+    law: `compiler`,
+    history: { constructed: `a call named` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `default compiler` ? { ...o, value: `another` } : o,
+      ),
   },
-  histories: {
-    arbitrary: planArbitrary,
-    runs: 200,
-    fixedSeeds: [FIXED_SEED],
-    states: STATES,
-    constructed: [
-      ...Object.entries(FIRST_CALLS).map(([name, first]) => ({
-        name,
-        enters: [name],
-        build: firstCall(first),
-      })),
-      {
-        name: NO_ORACLE_FILE,
-        enters: [NO_ORACLE_FILE],
-        build: () => ({
-          calls: [call(options(object([{ kind: `other` }])), `wrapper`)],
-        }),
-      },
-    ],
+  {
+    name: `an oracle file read as none`,
+    law: `oracle file`,
+    history: { constructed: `an owns key spelled single` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `declarations`
+          ? { ...o, value: { ...o.value, oracleFile: false } }
+          : o,
+      ),
   },
-  reached,
-  model,
-  driver,
-  check,
-  calibrations: [
-    {
-      name: `an oracle file read as none`,
-      law: `oracle file`,
-      history: { constructed: `an owns key spelled single` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `declarations`
-            ? { ...o, value: { ...o.value, oracleFile: false } }
-            : o,
-        ),
+  {
+    name: `an entry dropped`,
+    law: `entries`,
+    history: { constructed: `an entry spreadConst` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `declarations`
+          ? { ...o, value: { ...o.value, entries: o.value.entries.slice(1) } }
+          : o,
+      ),
+  },
+  {
+    name: `a problem left out`,
+    law: `problem`,
+    history: { constructed: `a list call` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `declarations`
+          ? { ...o, value: { ...o.value, problem: undefined } }
+          : o,
+      ),
+  },
+  {
+    name: `the dev alias loaded when dist has a copy`,
+    law: `compiler`,
+    history: { constructed: `a call named` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `compiler`
+          ? {
+              ...o,
+              value: {
+                ...o.value,
+                loaded: o.value.loaded === `dist` ? `alias` : `dist`,
+              },
+            }
+          : o,
+      ),
+  },
+  {
+    name: `a reading parsed again`,
+    law: `parses`,
+    history: { constructed: `a call named` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `parses` ? { ...o, value: o.value + 1 } : o,
+      ),
+  },
+  {
+    name: `a reading over the budget`,
+    law: `budget`,
+    history: { constructed: `a call named` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `budget`
+          ? { ...o, value: `over ${BUDGET_MS} ms: ${BUDGET_MS + 1} ms` }
+          : o,
+      ),
+  },
+  {
+    name: `an empty call read as named`,
+    law: `calls`,
+    history: { constructed: `a call empty` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `declarations`
+          ? {
+              ...o,
+              value: {
+                ...o.value,
+                calls: o.value.calls.map((c, i) =>
+                  i === 0 ? { ...c, list: `named` } : c,
+                ),
+              },
+            }
+          : o,
+      ),
+  },
+  {
+    name: `a missing call read as unknown`,
+    law: `calls`,
+    history: { constructed: `a call missing` },
+    corrupt: (trace) =>
+      trace.map((o) =>
+        o.checkpoint === `declarations`
+          ? {
+              ...o,
+              value: {
+                ...o.value,
+                calls: o.value.calls.map((c) => ({ ...c, list: `unknown` })),
+              },
+            }
+          : o,
+      ),
+  },
+]
+
+for (const { law, statement } of LAWS)
+  oracleProperty({
+    id: `oracle-gaps.declarations.${law.replaceAll(` `, `-`)}`,
+    owns: [`oracle-gaps/declarations.mjs`],
+    law: { statement, authority: AUTHORITY, limits: LIMITS },
+    histories: {
+      arbitrary: planArbitrary,
+      runs: 200,
+      fixedSeeds: [FIXED_SEED],
+      states: STATES,
+      constructed: [
+        ...Object.entries(FIRST_CALLS).map(([name, first]) => ({
+          name,
+          enters: [name],
+          build: firstCall(first),
+        })),
+        {
+          name: NO_ORACLE_FILE,
+          enters: [NO_ORACLE_FILE],
+          build: () => ({
+            calls: [call(options(object([{ kind: `other` }])), `wrapper`)],
+          }),
+        },
+      ],
     },
-    {
-      name: `an entry dropped`,
-      law: `entries`,
-      history: { constructed: `an entry spreadConst` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `declarations`
-            ? { ...o, value: { ...o.value, entries: o.value.entries.slice(1) } }
-            : o,
-        ),
-    },
-    {
-      name: `a problem left out`,
-      law: `problem`,
-      history: { constructed: `a list call` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `declarations`
-            ? { ...o, value: { ...o.value, problem: undefined } }
-            : o,
-        ),
-    },
-    {
-      name: `the dev alias loaded when dist has a copy`,
-      law: `compiler`,
-      history: { constructed: `a call named` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `compiler`
-            ? {
-                ...o,
-                value: {
-                  ...o.value,
-                  loaded: o.value.loaded === `dist` ? `alias` : `dist`,
-                },
-              }
-            : o,
-        ),
-    },
-    {
-      name: `a reading parsed again`,
-      law: `parses`,
-      history: { constructed: `a call named` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `parses` ? { ...o, value: o.value + 1 } : o,
-        ),
-    },
-    {
-      name: `a reading over the budget`,
-      law: `budget`,
-      history: { constructed: `a call named` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `budget`
-            ? { ...o, value: `over ${BUDGET_MS} ms: ${BUDGET_MS + 1} ms` }
-            : o,
-        ),
-    },
-    {
-      name: `an empty call read as named`,
-      law: `calls`,
-      history: { constructed: `a call empty` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `declarations`
-            ? {
-                ...o,
-                value: {
-                  ...o.value,
-                  calls: o.value.calls.map((c, i) =>
-                    i === 0 ? { ...c, list: `named` } : c,
-                  ),
-                },
-              }
-            : o,
-        ),
-    },
-    {
-      name: `a missing call read as unknown`,
-      law: `calls`,
-      history: { constructed: `a call missing` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `declarations`
-            ? {
-                ...o,
-                value: {
-                  ...o.value,
-                  calls: o.value.calls.map((c) => ({ ...c, list: `unknown` })),
-                },
-              }
-            : o,
-        ),
-    },
-  ],
-})
+    reached,
+    model,
+    driver,
+    check: CHECKS[law],
+    calibrations: CALIBRATIONS.filter((c) => c.law === law),
+  })

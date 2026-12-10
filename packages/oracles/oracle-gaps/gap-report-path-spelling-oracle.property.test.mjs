@@ -286,10 +286,6 @@ const spellingConstructions = [
 oracleProperty({
   owns: ['oracle-gaps/paths.mjs', 'oracle-gaps/schemata.mjs#instrument'],
   id: `oracle-gaps.report-path-spelling`,
-  owns: [
-    `oracle-gaps/paths.mjs#relativeWithin`,
-    `oracle-gaps/schemata.mjs#instrument`,
-  ],
   law: {
     statement: `A path's separators change nothing the gap CLI decides: the mutants of a source are the same under any spelling of its path, and a path lies inside a directory exactly when its segments start with the directory's, a drive letter's case aside.`,
     authority: `The path rule of packages/oracles/oracle-gaps/paths.mjs (Windows support, 2026-11-13): paths are forward-slash at entry, and TypeScript and Vite compare them in that one spelling.`,

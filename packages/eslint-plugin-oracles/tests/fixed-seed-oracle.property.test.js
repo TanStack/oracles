@@ -6,7 +6,7 @@
  * ```ts
  * eslint.lintText(`return { seed: 2118, numRuns: 1 }`) // → no report: a literal seed is a witness
  * eslint.lintText(`return oracleFixedSeed(mutableSeed, { numRuns: 1 })`) // → no-disabled: singleRun
- * eslint.lintText(`return { seed: Date.now(), numRuns: 100 }`) // → replayable-seed: ambientSeed
+ * eslint.lintText(`return { seed: Date.now(), numRuns: 100 }`) // → replayable-seed: ambientSeed, and no-disabled: literalRuns
  * ```
  *
  *   { seed, numRuns }                                  the object form

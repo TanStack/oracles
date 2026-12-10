@@ -6,7 +6,8 @@
  *
  * ```sh
  * oracle-gaps --package pkg --source source.mjs // → a child's work-only mutant that reads Date.now: no kill
- * oracle-gaps --package pkg --source source.mjs // → a changed return value: a kill, before or after a child budget cut
+ * oracle-gaps --package pkg --source source.mjs // → a changed return value: a kill, kept when a child budget cut comes after it
+ * oracle-gaps --package pkg --source source.mjs // → a child budget cut before the verdict: no kill
  * ```
  *
  * A child reading Date.now can do the same public work while its site count

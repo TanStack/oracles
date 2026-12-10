@@ -8,7 +8,7 @@
  * ```ts
  * configureOracles({ envPrefix: `APP_ORACLE` }) // → every later read uses APP_ORACLE_SEED and the rest
  * readOracleRunConfig() // → the replay selection read when the configuration was set
- * configureOracles({ envPrefix: `OTHER` }) // → throws, when a read already happened
+ * configureOracles({ envPrefix: `OTHER` }) // → throws when it changes a replay or calibration selection that a read returned
  * ```
  *
  * - Every later read uses that configuration: replay selection, the registry

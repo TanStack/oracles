@@ -8,7 +8,7 @@
  * ```ts
  * eslint.lintText(`oracleProperty({ id, owns, check })`) // → no report: a complete oracleProperty call
  * eslint.lintText(`oracleProperty(options)`) // → incompleteProperty
- * eslint.lintText(`it('adds', () => {})`) // → unitTest
+ * eslint.lintText(`it('adds', () => expect(add(1, 2)).toBe(3))`) // → unitTest
  * ```
  *
  * - **A complete `oracleProperty` call.** The framework's `oracleProperty`,

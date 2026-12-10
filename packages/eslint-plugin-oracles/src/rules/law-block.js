@@ -10,13 +10,13 @@
  *   is a block comment after the first statement.
  * - `missingContract`, at the law block, when no fenced code block in it is
  *   a contract: a fence with an arrow line, whose comment (from its first
- *   `//` outside a string) starts with `→`.
+ *   `//` outside a string or a regular expression literal) starts with `→`.
  * - `contractNotPublic`, once per contract line whose call side (its text
- *   before that first `//`, with strings left out) uses `expect`, `assert`,
+ *   before that first `//`, with strings and literals left out) uses `expect`, `assert`,
  *   `differs`, `observe`, `fc.`, or the identifier `pass`. A contract shows
  *   the public API as a caller writes it, never an assertion or a test
  *   helper. A name as a property (`.pass`, `pass:`) or inside a longer name
- *   is no use.
+ *   (`expectations`, `$expect`) is no use.
  *
  * The law block is the first block comment before the first statement. An
  * oracle file is one that calls `oracleProperty`, or passes an object with
@@ -29,30 +29,44 @@
  * runs to the end of the block. In a plain block comment, a code line that
  * starts with `*` loses it, as a JSDoc line does. A string that spans lines,
  * and a template literal's substitutions, are read as string text. A helper
- * reached through another name is not seen.
+ * reached through another name is not seen. A `/` after a closing bracket,
+ * a name, or a number is a division; after an operator, opening
+ * punctuation, or nothing, it starts a regular expression literal, so a
+ * literal after a keyword such as `return` is read as a division.
  */
 import { declarationsOf } from '@tanstack/oracles/declarations'
 
 // The test helpers and assertions that a contract line must not call: each
-// pattern's first group is the name the report gives.
+// pattern's first group is the name the report gives. A name counts only as
+// a whole JavaScript identifier, so `$expect` and `πexpect` are other names.
 const HELPERS = [
-  /\b(expect|assert|differs|observe)\s*\(/,
-  /\b(assert)\s*\./,
-  /\b(fc)\s*\./,
-  /(?<![\w$.])(pass)(?![\w$])(?!\s*:)/,
+  /(?<![\p{ID_Continue}$])(expect|assert|differs|observe)\s*\(/u,
+  /(?<![\p{ID_Continue}$])(assert)\s*\./u,
+  /(?<![\p{ID_Continue}$])(fc)\s*\./u,
+  /(?<![\p{ID_Continue}$.])(pass)(?![\p{ID_Continue}$])(?!\s*:)/u,
 ]
 
+// The characters after which a `/` starts a regular expression literal, not
+// a division: the start of the line, or an operator or opening punctuation.
+const BEFORE_REGEX = new Set(`(,=:[!&|?{};+-*%<>~^`)
+
 /**
- * A line of code split at its first `//` outside a string: the code before it,
- * with each string's text left out, and the comment after it, or undefined.
+ * A line of code split at its first `//` outside a string or a regular
+ * expression literal: the code before it, with each string's and literal's
+ * text left out, and the comment after it, or undefined.
  */
 function splitLine(text) {
   let code = ``
+  // The closing delimiter while inside a string or a literal.
   let quote
+  // Inside a literal's character class, where `/` closes nothing.
+  let inClass = false
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i]
     if (quote !== undefined) {
       if (char === `\\`) i += 1
+      else if (quote === `/` && (inClass || char === `[`))
+        inClass = char !== `]`
       else if (char === quote) {
         quote = undefined
         code += char
@@ -61,6 +75,8 @@ function splitLine(text) {
       return { code, comment: text.slice(i + 2) }
     else {
       if (char === `'` || char === `"` || char === '`') quote = char
+      else if (char === `/` && BEFORE_REGEX.has(code.trimEnd().at(-1) ?? `(`))
+        quote = char
       code += char
     }
   }

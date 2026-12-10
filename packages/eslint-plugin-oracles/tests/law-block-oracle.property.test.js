@@ -43,7 +43,7 @@
  *   `differs`, `observe`, `fc.`, or the identifier `pass`. A name inside a
  *   string, after the `//`, as a property (`.pass`, `pass:`), or as part of
  *   a longer name is not a use.
- * * - `budget`, under each of the three: one lint of a rendered file finishes
+ * * - `budget`, its own property: one lint of a rendered file finishes
  *   within 2000 ms (decision by Kyle Mathews (GitHub KyleAMathews),
  *   2026-12-10, as test-source-recognition's budget law). A lint takes
  *   milliseconds, so the budget rejects only a rule that grows with the file.
@@ -118,6 +118,7 @@ const REPORTED = [
   `passAfterUrl`,
   `escaped`,
   `division`,
+  `regexThenPass`,
 ]
 const UNREPORTED = [
   `none`,
@@ -125,6 +126,10 @@ const UNREPORTED = [
   `template`,
   `property`,
   `lookalike`,
+  `dollarName`,
+  `unicodeName`,
+  `regex`,
+  `regexClass`,
   `inResult`,
 ]
 const HELPERS = [...REPORTED, ...UNREPORTED]
@@ -177,6 +182,7 @@ const NAME_OF = {
   passAfterUrl: `pass`,
   escaped: `pass`,
   division: `pass`,
+  regexThenPass: `pass`,
 }
 
 /**
@@ -233,6 +239,14 @@ const CALL_SIDE = {
   template: 'slugify(`assert(x) // → y`)',
   property: `login({ pass: 'x' }).pass`,
   lookalike: `expectations(observer(slugify('a')))`,
+  // Longer identifiers that end in a helper's name.
+  dollarName: `$expect(slugify('a'))`,
+  unicodeName: `πexpect(slugify('a'))`,
+  // A quote inside a regular expression literal opens no string.
+  regex: `String(/'/)`,
+  // In a character class, a `/` closes no literal.
+  regexClass: `String(/[/']/)`,
+  regexThenPass: `String(/'/) ?? pass`,
   inResult: `slugify('a')`,
 }
 
@@ -376,9 +390,7 @@ const checkOf = (law, messageId) => (_plan, trace, expected) => {
       law,
       keysOf(at(`reports`), messageId),
       keysOf(expected.reports, messageId),
-    ) ??
-    differs(`budget`, `budget`, at(`budget`), expected.budget) ??
-    pass
+    ) ?? pass
   )
 }
 
@@ -477,6 +489,22 @@ const CONTRACT_STATES = {
   'a fence without an arrow line': (p) =>
     inLawBlock(p) && p.fences.length > 0 && !p.fences.some(isContract),
   'a contract': (p) => inLawBlock(p) && p.fences.some(isContract),
+  'a contract whose only line has a quote in a regex': (p) =>
+    inLawBlock(p) &&
+    p.fences.some(
+      (f) =>
+        f.lines.length === 1 &&
+        f.lines[0].kind === `contract` &&
+        f.lines[0].helper === `regex`,
+    ),
+  'a contract whose only line has a slash in a regex class': (p) =>
+    inLawBlock(p) &&
+    p.fences.some(
+      (f) =>
+        f.lines.length === 1 &&
+        f.lines[0].kind === `contract` &&
+        f.lines[0].helper === `regexClass`,
+    ),
   'a contract whose arrows are on result lines alone': (p) =>
     inLawBlock(p) &&
     p.fences.some(
@@ -514,6 +542,12 @@ const CONTRACT_STATES = {
 }
 const CONTRACT_BUILDS = {
   'a law block without a fence': lawBlockFile([]),
+  'a contract whose only line has a quote in a regex': lawBlockFile([
+    fence({ kind: `contract`, helper: `regex` }),
+  ]),
+  'a contract whose only line has a slash in a regex class': lawBlockFile([
+    fence({ kind: `contract`, helper: `regexClass` }),
+  ]),
   'a fence without an arrow line': lawBlockFile([
     fence(
       { kind: `continuation`, helper: `expect` },
@@ -641,7 +675,7 @@ const LAWS = [
     id: `lint.law-block.law-block`,
     law: `law block`,
     messageId: `missingLawBlock`,
-    statement: `For every oracle file (one that calls oracleProperty, or passes an object literal with an owns key to a call outside an assertion), oracle/law-block reports missingLawBlock at line 1 exactly when no block comment comes before its first statement One lint of a rendered file finishes within 2000 ms.`,
+    statement: `For every oracle file (one that calls oracleProperty, or passes an object literal with an owns key to a call outside an assertion), oracle/law-block reports missingLawBlock at line 1 exactly when no block comment comes before its first statement`,
     states: LAW_BLOCK_STATES,
     builds: LAW_BLOCK_BUILDS,
     calibrated: `an oracle file without a block comment`,
@@ -650,7 +684,7 @@ const LAWS = [
     id: `lint.law-block.contract`,
     law: `contract`,
     messageId: `missingContract`,
-    statement: `For every oracle file with a law block (its first block comment before the first statement), oracle/law-block reports missingContract at the block's first line exactly when no fenced code block in it has an arrow line (a line whose comment, from its first // outside a string, starts with →) One lint of a rendered file finishes within 2000 ms.`,
+    statement: `For every oracle file with a law block (its first block comment before the first statement), oracle/law-block reports missingContract at the block's first line exactly when no fenced code block in it has an arrow line (a line whose comment, from its first // outside a string or a regular expression literal, starts with →)`,
     states: CONTRACT_STATES,
     builds: CONTRACT_BUILDS,
     calibrated: `a law block without a fence`,
@@ -659,14 +693,20 @@ const LAWS = [
     id: `lint.law-block.public-contract`,
     law: `public contract`,
     messageId: `contractNotPublic`,
-    statement: `For every line of a law block's contract, oracle/law-block reports contractNotPublic once, naming the helper, exactly when the line's call side (its text before the first // outside a string) uses expect, assert, differs, observe, fc., or the identifier pass; a name in a string, after the //, as a property, or inside a longer name is no use One lint of a rendered file finishes within 2000 ms.`,
+    statement: `For every line of a law block's contract, oracle/law-block reports contractNotPublic once, naming the helper, exactly when the line's call side (its text before the first // outside a string or a regular expression literal) uses expect, assert, differs, observe, fc., or the identifier pass; a name in a string, after the //, as a property, or inside a longer name is no use.`,
     states: PUBLIC_STATES,
     builds: PUBLIC_BUILDS,
     calibrated: `a contract line with expect`,
   },
 ]
 
-for (const law of LAWS)
+// The budget law, over the law-block law's histories.
+const budgetCheck = (_plan, trace, expected) => {
+  const budget = trace.find((o) => o.checkpoint === `budget`).value
+  return differs(`budget`, `budget`, budget, expected.budget) ?? pass
+}
+
+const register = (law, check, calibrations) =>
   oracleProperty({
     id: law.id,
     owns: [`src/rules/law-block.js`],
@@ -684,30 +724,46 @@ for (const law of LAWS)
       budget: `within ${BUDGET_MS} ms`,
     }),
     driver,
-    check: checkOf(law.law, law.messageId),
-    calibrations: [
-      {
-        name: `the ${law.law} reports dropped`,
-        law: law.law,
-        history: { constructed: law.calibrated },
-        corrupt: dropped(law.messageId),
-      },
-      {
-        name: `the ${law.law} reports a line late`,
-        law: law.law,
-        history: { constructed: law.calibrated },
-        corrupt: moved(law.messageId),
-      },
-      {
-        name: `the ${law.law} lint over the budget`,
-        law: `budget`,
-        history: { constructed: law.calibrated },
-        corrupt: (trace) =>
-          trace.map((o) =>
-            o.checkpoint === `budget`
-              ? { ...o, value: `over ${BUDGET_MS} ms: ${BUDGET_MS + 1} ms` }
-              : o,
-          ),
-      },
-    ],
+    check,
+    calibrations,
   })
+
+for (const law of LAWS)
+  register(law, checkOf(law.law, law.messageId), [
+    {
+      name: `the ${law.law} reports dropped`,
+      law: law.law,
+      history: { constructed: law.calibrated },
+      corrupt: dropped(law.messageId),
+    },
+    {
+      name: `the ${law.law} reports a line late`,
+      law: law.law,
+      history: { constructed: law.calibrated },
+      corrupt: moved(law.messageId),
+    },
+  ])
+
+register(
+  {
+    id: `lint.law-block.budget`,
+    law: `budget`,
+    statement: `For every rendered file, one lint with oracle/law-block alone finishes within 2000 ms.`,
+    states: LAW_BLOCK_STATES,
+    builds: LAW_BLOCK_BUILDS,
+  },
+  budgetCheck,
+  [
+    {
+      name: `a lint over the budget`,
+      law: `budget`,
+      history: { constructed: `an oracle file without a block comment` },
+      corrupt: (trace) =>
+        trace.map((o) =>
+          o.checkpoint === `budget`
+            ? { ...o, value: `over ${BUDGET_MS} ms: ${BUDGET_MS + 1} ms` }
+            : o,
+        ),
+    },
+  ],
+)

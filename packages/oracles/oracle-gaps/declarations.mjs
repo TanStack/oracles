@@ -22,8 +22,10 @@
 //   literal; a computed key whose value is another literal, such as `[0]`,
 //   is another key. A spread of a value that is not an object, or a
 //   computed key whose value is not a literal, may carry `owns` unseen, so
-//   the object is opaque: lint does not report it, and the gap check reads
-//   nothing from it, as for a wrapper's parameter.
+//   the object is opaque: lint does not report it as missing `owns`, and the
+//   gap check reads nothing from what it spreads, as for a wrapper's
+//   parameter. Its own `owns` lists are still read. An object that several
+//   spreads reach is read once, so each list counts once.
 // - An `owns` value is a list: an array whose elements are strings, plain
 //   template literals, or spreads of such lists. Any other value is a
 //   problem, which refuses the gap check's run, because an entry it cannot
@@ -53,6 +55,7 @@ const assertionNames = new Set([
 // them, named, default, or namespace, is an assertion.
 const assertionModules = new Set([
   `assert`,
+  `assert/strict`,
   `node:assert`,
   `node:assert/strict`,
 ])
@@ -230,17 +233,19 @@ function keyOf(ts, property, path) {
 
 /**
  * The `owns` properties of an object, through the objects it spreads, each
- * with the constants followed to reach it, and whether the object is
- * opaque: it spreads a value that is not an object, or has a computed key
- * whose value is not a literal.
+ * object once, with the constants followed to reach it, and whether the
+ * object is opaque: it spreads a value that is not an object, or has a
+ * computed key whose value is not a literal.
  */
-function ownsOf(ts, object, path, found = { owns: [] }) {
+function ownsOf(ts, object, path, found = { owns: [], seen: new Set() }) {
+  found.seen.add(object)
   for (const property of object.properties) {
     if (ts.isSpreadAssignment(property)) {
       const spread = valueOf(ts, property.expression, path)
-      if (ts.isObjectLiteralExpression(spread.node))
+      if (!ts.isObjectLiteralExpression(spread.node)) found.opaque = true
+      // An object that another spread already reached adds nothing new.
+      else if (!found.seen.has(spread.node))
         ownsOf(ts, spread.node, spread.path, found)
-      else found.opaque = true
     } else {
       const key = keyOf(ts, property, path)
       if (key === `owns`) found.owns.push({ property, path })

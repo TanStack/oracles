@@ -62,11 +62,8 @@ import { differs, oracleProperty, pass } from '@tanstack/oracles'
 import owns from '../src/rules/owns.js'
 import { lintWithRule } from './lint-observation.js'
 
-const LAW = {
-  statement: `For every call of oracleProperty, oracle/owns reports once, at the call: missingOwns exactly when it has no argument, or its options (read through a const, parentheses, as, and satisfies, with each object they spread) are an object with no owns key in any static spelling, no spread of a value that is not an object, and no computed key whose value is not a literal; emptyOwns exactly when its options are such an object whose every owns list reads as a list with no entries; a parameter hides a const of its name. One lint of a rendered file finishes within 2000 ms.`,
-  authority: `The decisions by Kyle Mathews (GitHub KyleAMathews): 2026-12-09, every oracle owns code, and lint reports an oracleProperty call without owns; 2026-12-10, an owns key in any standard JavaScript form, read by the one reader the gap check uses, and, on the review of this change, lint reports an empty owns list, a computed literal key is an ordinary key, and a 2000 ms budget per lint, as test-source-recognition's budget law.`,
-  limits: `oracleProperty under another local name is not generated; the reader's other forms are judged by oracle-gaps.declarations.`,
-}
+const AUTHORITY = `The decisions by Kyle Mathews (GitHub KyleAMathews): 2026-12-09, every oracle owns code, and lint reports an oracleProperty call without owns; 2026-12-10, an owns key in any standard JavaScript form, read by the one reader the gap check uses, and, on the review of this change, lint reports an empty owns list, a computed literal key is an ordinary key, and a 2000 ms budget per lint, as test-source-recognition's budget law.`
+const LIMITS = `oracleProperty under another local name is not generated; the reader's other forms are judged by oracle-gaps.declarations.`
 const FIXED_SEED = 20261209
 
 // -- 1. Grammar ---------------------------------------------------------------
@@ -253,19 +250,30 @@ const keysOf = (reports) =>
         .map((report) => `${report.line}:${report.messageId}:${report.text}`)
         .sort()
 
-const check = (_plan, trace, expected) => {
-  const at = (name) => trace.find((o) => o.checkpoint === name).value
-  return (
-    differs(
-      `reports`,
-      `owns`,
-      keysOf(at(`reports`)),
-      keysOf(expected.reports),
-    ) ??
-    differs(`budget`, `budget`, at(`budget`), expected.budget) ??
-    pass
-  )
-}
+const at = (trace, name) => trace.find((o) => o.checkpoint === name).value
+
+// Each law is its own property over the same grammar, model, and driver.
+const LAWS = [
+  {
+    id: `lint.owns`,
+    law: `owns`,
+    statement: `For every call of oracleProperty, oracle/owns reports once, at the call: missingOwns exactly when it has no argument, or its options (read through a const, parentheses, as, and satisfies, with each object they spread) are an object with no owns key in any static spelling, no spread of a value that is not an object, and no computed key whose value is not a literal; emptyOwns exactly when its options are such an object whose every owns list reads as a list with no entries; a parameter hides a const of its name.`,
+    check: (_plan, trace, expected) =>
+      differs(
+        `reports`,
+        `owns`,
+        keysOf(at(trace, `reports`)),
+        keysOf(expected.reports),
+      ) ?? pass,
+  },
+  {
+    id: `lint.owns.budget`,
+    law: `budget`,
+    statement: `For every rendered file, one lint with oracle/owns alone finishes within 2000 ms.`,
+    check: (_plan, trace, expected) =>
+      differs(`budget`, `budget`, at(trace, `budget`), expected.budget) ?? pass,
+  },
+]
 
 // -- 5. Histories -------------------------------------------------------------
 
@@ -352,97 +360,101 @@ const firstCall =
   (parts, place = `top`) =>
   (generated) => [{ ...parts, place }, ...generated.slice(1)]
 
-oracleProperty({
-  id: `lint.owns`,
-  owns: [`src/rules/owns.js`],
-  law: LAW,
-  histories: {
-    arbitrary: planArbitrary,
-    runs: 100,
-    fixedSeeds: [FIXED_SEED],
-    states: [...Object.keys(STATES), INSIDE],
-    constructed: [
-      ...Object.entries(STATES).map(([name, parts]) => ({
-        name,
-        enters: [name],
-        build: firstCall(parts),
-      })),
+for (const law of LAWS)
+  oracleProperty({
+    id: law.id,
+    owns: [`src/rules/owns.js`],
+    law: { statement: law.statement, authority: AUTHORITY, limits: LIMITS },
+    histories: {
+      arbitrary: planArbitrary,
+      runs: 100,
+      fixedSeeds: [FIXED_SEED],
+      states: [...Object.keys(STATES), INSIDE],
+      constructed: [
+        ...Object.entries(STATES).map(([name, parts]) => ({
+          name,
+          enters: [name],
+          build: firstCall(parts),
+        })),
+        {
+          name: INSIDE,
+          enters: [INSIDE],
+          build: firstCall(STATES[`a literal without owns`], `function`),
+        },
+      ],
+    },
+    reached,
+    model: predictReports,
+    driver,
+    check: law.check,
+    calibrations: [
       {
-        name: INSIDE,
-        enters: [INSIDE],
-        build: firstCall(STATES[`a literal without owns`], `function`),
+        name: `a missing report`,
+        law: `owns`,
+        history: { constructed: `a literal without owns` },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === `reports` ? { ...o, value: o.value.slice(1) } : o,
+          ),
       },
-    ],
-  },
-  reached,
-  model: predictReports,
-  driver,
-  check,
-  calibrations: [
-    {
-      name: `a missing report`,
-      law: `owns`,
-      history: { constructed: `a literal without owns` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `reports` ? { ...o, value: o.value.slice(1) } : o,
-        ),
-    },
-    {
-      name: `a report that ends before the call's \`)\``,
-      law: `owns`,
-      history: { constructed: `a literal without owns` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `reports`
-            ? {
-                ...o,
-                value: o.value.map((r) => ({
-                  ...r,
-                  text: r.text.slice(0, -1),
-                })),
-              }
-            : o,
-        ),
-    },
-    {
-      name: `an empty list reported as missing`,
-      law: `owns`,
-      history: { constructed: `an empty owns list` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `reports`
-            ? {
-                ...o,
-                value: o.value.map((r) => ({ ...r, messageId: `missingOwns` })),
-              }
-            : o,
-        ),
-    },
-    {
-      name: `a lint over the budget`,
-      law: `budget`,
-      history: { constructed: `an owns property` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `budget`
-            ? { ...o, value: `over ${BUDGET_MS} ms: ${BUDGET_MS + 1} ms` }
-            : o,
-        ),
-    },
-    {
-      name: `a report a line late`,
-      law: `owns`,
-      history: { constructed: `a const without owns` },
-      corrupt: (trace) =>
-        trace.map((o) =>
-          o.checkpoint === `reports`
-            ? {
-                ...o,
-                value: o.value.map((r) => ({ ...r, line: r.line + 1 })),
-              }
-            : o,
-        ),
-    },
-  ],
-})
+      {
+        name: `a report that ends before the call's \`)\``,
+        law: `owns`,
+        history: { constructed: `a literal without owns` },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === `reports`
+              ? {
+                  ...o,
+                  value: o.value.map((r) => ({
+                    ...r,
+                    text: r.text.slice(0, -1),
+                  })),
+                }
+              : o,
+          ),
+      },
+      {
+        name: `an empty list reported as missing`,
+        law: `owns`,
+        history: { constructed: `an empty owns list` },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === `reports`
+              ? {
+                  ...o,
+                  value: o.value.map((r) => ({
+                    ...r,
+                    messageId: `missingOwns`,
+                  })),
+                }
+              : o,
+          ),
+      },
+      {
+        name: `a lint over the budget`,
+        law: `budget`,
+        history: { constructed: `an owns property` },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === `budget`
+              ? { ...o, value: `over ${BUDGET_MS} ms: ${BUDGET_MS + 1} ms` }
+              : o,
+          ),
+      },
+      {
+        name: `a report a line late`,
+        law: `owns`,
+        history: { constructed: `a const without owns` },
+        corrupt: (trace) =>
+          trace.map((o) =>
+            o.checkpoint === `reports`
+              ? {
+                  ...o,
+                  value: o.value.map((r) => ({ ...r, line: r.line + 1 })),
+                }
+              : o,
+          ),
+      },
+    ].filter((calibration) => calibration.law === law.law),
+  })

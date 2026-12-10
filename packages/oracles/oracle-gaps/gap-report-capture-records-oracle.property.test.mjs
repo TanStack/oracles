@@ -11,7 +11,7 @@
  * ```
  *
  * An assertion such as `expect(value).equal(value)` records hashes that agree
- * for the same value and differ for different values.
+ * for the same value and differ for the different generated values below.
  *
  * The driver uses a warm real Vitest context and real copied setup files.
  * Conflicting injected/fallback states distinguish which input wins. A batch
