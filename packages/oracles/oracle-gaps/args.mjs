@@ -173,15 +173,12 @@ export function parseArgs(argv, cwd = process.cwd()) {
     )
       throw error
     // An unknown option is named as the command spells it, in the CLI's own
-    // words (oracle-gaps.report-typecheck), not in Node's.
+    // words (oracle-gaps.report-typecheck), not in Node's. The strict parse
+    // refused at the first option token with an unknown name, and a parse
+    // with no option table finds the same one.
     const unknown =
       error.code === `ERR_PARSE_ARGS_UNKNOWN_OPTION` &&
-      parseNodeArgs({
-        args: argv,
-        options,
-        strict: false,
-        tokens: true,
-      }).tokens.find(
+      parseNodeArgs({ args: argv, strict: false, tokens: true }).tokens.find(
         (token) =>
           token.kind === `option` && !Object.hasOwn(options, token.name),
       )
