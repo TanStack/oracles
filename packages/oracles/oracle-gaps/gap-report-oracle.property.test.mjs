@@ -7882,8 +7882,9 @@ function endsBreach(run, { checked = true } = {}) {
  * Law 14: the report leads with the baseline. The stdout opens with each
  * test file's result and its test counts, a failing file's failing test and
  * its error, and a line for each failing law of an oracle file (and each
- * oracle file that did not load) that names it, says that it judges
- * nothing, and gives the step that unblocks it; then, when
+ * oracle file that did not load, or whose file-level hook failed, in place
+ * of its laws' lines) that names it, says that it judges nothing, and gives
+ * the step that unblocks it; then, when
  * an oracle file failed, the provisional status with how many mutants are
  * blocked. Its last line says the check completed, with its gap count. A
  * failing owner's replay runs exactly its failing test. A partial run
@@ -7942,7 +7943,8 @@ function leadBreach(plan, cli, observations, expected) {
   )
   // One blocked line per failing law, named by its file and test names, and
   // one per oracle file that did not load, which has no law to name (Block
-  // per law, 2026-11-18).
+  // per law, 2026-11-18), or whose file-level hook failed, which is named in
+  // place of its failing laws (law 14, decision of 2026-12-10).
   const owedBlocked = expected.blocking.flatMap((f) =>
     f.laws === undefined
       ? [
@@ -10155,6 +10157,12 @@ const BRANCH_NEUTRAL = {
   scratchPlugin: false,
   frozenPlugin: false,
   ownOutput: `none`,
+  // A construction that does not name a file whose file-level hooks assert
+  // runs without one (review of #322): the `w_hooked` witness and the
+  // generated histories reach it. In this record, a literal that spreads no
+  // generated base, as the filed history of seed -880625410, gets them too.
+  hookAsserts: `none`,
+  hookFails: false,
 }
 const withDeclaration = (constructed) =>
   constructed.map((item, index) => ({
@@ -10186,11 +10194,6 @@ const withDeclaration = (constructed) =>
         failingLawCalls: `none`,
         failingLawHook: `none`,
         failingLawSpins: false,
-        // A construction that does not name a file whose file-level hooks
-        // assert runs without one (review of #322); the `w_hooked` witness
-        // and the generated histories reach it.
-        hookAsserts: `none`,
-        hookFails: false,
         // A frozen plugin stores no unit (CR-2), so a construction that does
         // not name it cannot reach a state of reuse: it runs with a plugin
         // that can be wrapped. The CR-2 history names it itself.
@@ -18322,8 +18325,6 @@ oracleProperty({
             diffBase: `none`,
             authoredSpan: false,
             failingLawHangs: false,
-            hookAsserts: `none`,
-            hookFails: false,
           }
         },
       },
