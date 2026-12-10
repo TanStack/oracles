@@ -5,6 +5,11 @@
  * the rules decide whether a callee is a test function by the source of its
  * binding, not by its name alone.
  *
+ * ```ts
+ * eslint.lintText(`import { it } from 'vitest'; it('x', run)`) // → unitTest: a framework's export is a test function
+ * eslint.lintText(`import { it } from 'p-map'; it('x', run)`) // → no report: a non-test library's export
+ * ```
+ *
  * - **A test framework's export is a test function, or a suite**, as that
  *   framework documents it. The export can be named, default, a member of a
  *   namespace import, a member of `require(...)`, a relay through a relative
@@ -2149,6 +2154,7 @@ function corruptFirst(trace, change) {
 
 oracleProperty({
   id: `lint.test-source-recognition`,
+  owns: [`src/sources.js`, `src/modules.js`],
   law: {
     statement: `A callee is a test function by the source of its binding: a framework's export (named, default, namespace, require, relay, or global, with the modifier it carries and the factories that return one) is one, a known non-test library's export of the same name is none, a project's relative, # and workspace modules are read and node_modules packages never are, testPackages and nonTestPackages decide first, and an unknown source's title-shaped call (a string title, then a function), under any import and local name, gets one unknownTestSource report per import (or per helper call) unless unknownSources is test, while its untitled calls get none; a function first is a body only where the framework's title is optional, and Playwright's annotations register nothing while no-disabled reports their skip and fixme; and a malformed source setting gets malformedSetting, is read as unset, and never throws.`,
     authority: `README "Decisions": the maintainer decision of 2026-11-12 ("agree with reversed decision -- false positives are annoying and we should be able to be precise"), which replaces the fail-closed decision of 2026-11-11 and makes unknownSources default to report; the maintainer approval of the v21 cleanup plan, 2026-11-12, that removes unknownSources 'ignore' (silence comes only from nonTestPackages), so 'ignore' is a malformed setting read as unset, and its message names nonTestPackages while no other malformed setting's message mentions 'ignore'; and the coordinator decisions under it (title shape for unknown sources; each framework's argument grammar, under which Playwright's annotations register nothing); each source row's citation (package exports, .d.ts, or the framework's documentation, read 2026-11-12); the D2 law of lint.registration-only and the no-disabled rule's header for what each rule owes a registration.`,

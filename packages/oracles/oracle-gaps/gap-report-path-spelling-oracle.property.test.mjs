@@ -12,6 +12,12 @@
  * whichever separator spells them, and a drive letter's case does not decide
  * it.
  *
+ * ```ts
+ * instrument(ts, 'C:\\pkg\\src\\x.ts', text, source) // → the mutant ids of instrument(ts, 'C:/pkg/src/x.ts', text, source)
+ * relativeWithin('C:\\pkg', 'c:/pkg/src/x.ts') // → 'src/x.ts'
+ * relativeWithin('C:/pkg', 'C:/other/x.ts') // → undefined
+ * ```
+ *
  * Law 1 (enumeration): for every source text and every spelling of its path,
  * the instrumenter yields the same mutant ids as for the forward-slash
  * spelling. Law 2 (relation): `relativeWithin(dir, file)` is the forward-slash
@@ -179,6 +185,10 @@ const check = (history, trace, expected) => {
 
 oracleProperty({
   id: `oracle-gaps.report-path-spelling`,
+  owns: [
+    `oracle-gaps/paths.mjs#relativeWithin`,
+    `oracle-gaps/schemata.mjs#instrument`,
+  ],
   law: {
     statement: `A path's separators change nothing the gap CLI decides: the mutants of a source are the same under any spelling of its path, and a path lies inside a directory exactly when its segments start with the directory's, a drive letter's case aside.`,
     authority: `The path rule of packages/oracles/oracle-gaps/paths.mjs (Windows support, 2026-11-13): paths are forward-slash at entry, and TypeScript and Vite compare them in that one spelling.`,

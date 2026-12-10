@@ -10,6 +10,11 @@
  * that the annotations exclude the input. An unsound type analysis now only
  * mislabels a survivor; it never hides one.
  *
+ * ```ts
+ * instrument(ts, path, source) // → each mutant not marked dead differs on an input JavaScript allows
+ * instrument(ts, path, `function f(n: number) { return n > 0 }`) // → no site skipped for its types
+ * ```
+ *
  * Law 1: every emitted mutant that is not marked dead code differs from the
  * original function on some input that JavaScript allows. Law 2: no site of
  * the operator contract is skipped (the contract's own syntactic exclusions,
@@ -3665,6 +3670,7 @@ const calibrations = [
 
 oracleProperty({
   id: `oracle-gaps.report-mutant-validity`,
+  owns: [`oracle-gaps/schemata.mjs#instrument`],
   law: {
     statement: `No mutant is skipped or marked dead code on the basis of types (maintainer decision, 2026-11-11). Over the inputs JavaScript allows (each declared type's values, and foreign ties: a string beside the number of its digits, null beside a zero, a number beside a bigint, -0 beside 0, and an object whose valueOf has an effect; with the free global g counting its reads), every emitted mutant that is not marked dead code differs from the program on some input (law 1), no site of the operator contract is skipped (law 2), and a site is marked dead code exactly when no input distinguishes it. A mutant carries the outside-annotation label exactly when an annotation excludes every input that distinguishes it, in the first family and the coerced programs, and carries none elsewhere. A return-undefined mutant's runs and reads equal the model's, which evaluates the returned expression and then returns undefined. Erasing a hostile program's types changes none of its sites and no dead-code mark, every dead-code mark there holds on its inputs, and a returned undefined that a declaration binds is a site. Every emitted mutant's run agrees with the model, and a boundary hint sits only on a site that a history of 0 and -0 distinguishes.`,
     authority: `The maintainer's decision of 2026-11-11, relayed by the coordinator after the fifth soundness review: the gap CLI never skips a mutant, and never marks it dead code, on the basis of types; a mutant the type analysis judges undetectable by inputs of the declared types is a survivor in its own class, whose directive names the distinguishing input; an argument typed any counts as an input the types allow. The frozen design v20's decision of 2026-11-10 that anything an oracle can't possibly detect is an invalid mutant (freeze.md, "Undetectable mutants are invalid"). The dead-code and boundary evidence follow the coordinator's revision and the review of PR #8. The F17 operators follow the coordinator's F17 brief (2026-11-10).`,

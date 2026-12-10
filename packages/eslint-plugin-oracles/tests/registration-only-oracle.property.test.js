@@ -5,6 +5,12 @@
  * whose name does not start with `oracle-`, every test registration is
  * reported, except a complete `oracleProperty` call. The forms are:
  *
+ * ```ts
+ * eslint.lintText(`oracleProperty({ id, owns, check })`) // → no report: a complete oracleProperty call
+ * eslint.lintText(`oracleProperty(options)`) // → incompleteProperty
+ * eslint.lintText(`it('adds', () => {})`) // → unitTest
+ * ```
+ *
  * - **A complete `oracleProperty` call.** The framework's `oracleProperty`,
  *   imported from `@tanstack/oracles` by name, by alias, or through a
  *   namespace, receives an object literal that has a `check`. It is the
@@ -588,6 +594,7 @@ function corruptFirst(trace, change) {
 
 oracleProperty({
   id: `lint.registration-only`,
+  owns: [`src/rules/no-unit-test.js`],
   law: {
     statement: `In an oracle file, every test registration is reported except a complete oracleProperty call: a plain registration or a caller-passed body is a unit test whatever it reaches, an empty body is an empty test (or an empty todo), an incomplete oracleProperty is reported as such, an imported helper that registers its own test is an imported registration, and a helper from an oracle-named module or a call that registers nothing is not reported. A registration's root is a test function (it, test, bench, fast-check's test) by name, alias, namespace member, a variable of any kind, a fixture, or an import from a test module that exports one, re-exported, relayed, or default-exported. Helpers are followed through re-exports, star exports, cycles, and default exports. Helper modules that import each other or themselves end the walk, and every lint ends within ${BUDGET_MS} ms, whatever the call graph of the helper modules. A file named oracle-* gets no report.`,
     authority: `AGENTS.md "Keep Unit Tests Out of Oracles"; the oracle-property-only decisions of 2026-11-09 and 2026-11-10; the maintainer decision of 2026-11-11 that deletes declareOracle and makes oracleProperty the only registration in an oracle file (D2); maintainer decision F21 of 2026-11-10 for empty bodies.`,
@@ -1278,6 +1285,10 @@ const agreeConstructed = [
 
 oracleProperty({
   id: `lint.test-function-agreement`,
+  owns: [
+    `src/registration.js#testFunctions`,
+    `src/registration.js#moduleTestFunctions`,
+  ],
   law: {
     statement: `oracle/no-unit-test, oracle/no-disabled, and oracle/oracle-property-only resolve a callee's root to the same test function: a test framework's it, test, describe, suite, or bench, or a fixture of one, through an alias, a namespace member, a variable's initializer or assignment, a destructuring, a cast, a branch of a conditional or logical expression, and a test module's constant, re-export, export * as, or default export. Any other binding, and a member that is no registration such as test.step, is no test function, whatever its name. An answer does not depend on the order of queries in a cycle of modules, and a conditional whose branches are both test functions is reported once. For a test root no-unit-test reports unitTest; no-disabled reports only, skip for .skip and a .todo with a body, and conditional for .skipIf(true), and aliasTest where a bare test function is passed as a value; oracle-property-only reports rawProperty for .prop. A call through a package that no table classifies, or an unmapped # import, reports no test, and no-unit-test reports unknownTestSource once per import specifier for a title-shaped call. A function passed before a string is no Vitest registration: no-unit-test reports nothing, and no-disabled reports the .skip of such a call, as of an annotation. A modifier that a module's binding carries counts at the call, and no-disabled reports alias where a modifier or a modifier call is passed as a value. Every lint ends within ${BUDGET_MS} ms.`,
     authority: `The D2 law of lint.registration-only; the no-disabled and oracle-property-only rules' contracts in their source headers; the review of remove/declare-oracle of 2026-11-11 (P1), which asks that the three rules share one root recognizer and that an unknown callee that may resolve to a test root is reported; the maintainer decision of 2026-11-12 ("agree with reversed decision -- false positives are annoying and we should be able to be precise"), under which an unclassified package's call is reported as an unknown source, not as a test.`,

@@ -7,6 +7,11 @@
  * probe-only code too. Both follow one definition (the rule's header in
  * packages/eslint-plugin-oracles/src/rules/probe-form.js):
  *
+ * ```ts
+ * instrument(ts, path, sourceWithAProbeTheRuleAccepts) // → the probe and its guard are probe-only code
+ * instrument(ts, path, sourceWithANearMissProbe) // → its mutants are kept
+ * ```
+ *
  *   const probing = typeof process === 'undefined' ? false : process.env.NODE_ENV !== 'production'
  *   probing && globalThis.__oracleProbe?.('package#name', condition)
  *
@@ -165,6 +170,7 @@ const states = [
 
 oracleProperty({
   id: `oracle-gaps.report-probe-form`,
+  owns: [`oracle-gaps/schemata.mjs#instrument`],
   law: {
     statement: `The gap report leaves out as probe-only code exactly the probe statements, and the guard declaration, that the lint rule's probe form accepts.`,
     authority: `The maintainer's probe-form decisions (2026-11-05; the function-local guard, 2026-11-08) and the round-2 review of PR #2 (R2b-5, R2b-7: one definition for the CLI and the rule).`,

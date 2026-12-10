@@ -170,7 +170,9 @@ authority, and limits go in that property's `law` option. Put prose beside the m
 the driver, and the check that says why each one predicts or tests the
 promised result.
 
-**Check the law block:**
+**Check the law block:** lint `oracle/law-block` checks that it exists, that
+it has a contract, and that no contract line calls an assertion or a test
+helper. Check the rest yourself:
 
 - From the prose alone, a reader can predict one observation of each law.
   For a no-throw law, the observation is that the call returns.
@@ -263,16 +265,18 @@ choose it later.
 
 **Banned patterns** (each is a finding):
 
-| Pattern                                                                         | Enforced by                        |
-| ------------------------------------------------------------------------------- | ---------------------------------- |
-| B1: expected values captured from production (`toMatchSnapshot` and similar)    | review (lint pending)              |
-| B2: a raw campaign (`fc.assert`, `fc.check`, `.prop`) in an oracle file         | lint `oracle/oracle-property-only` |
-| B3: `fc.pre` in an oracle file. Legality belongs in the grammar or `resolve`.   | review (lint pending)              |
-| B4: a model that imports runtime code from production                           | review (lint pending)              |
-| B6: a check whose only assertions are "does not throw", "defined", or "settles" | review (warning)                   |
-| B7: the same expression on both sides of a comparison                           | review (lint pending)              |
-| B8: a model that branches on a case name or a literal id from the grammar       | review (warning)                   |
-| Unit tests or fixed expected answers in an oracle file                          | lint `oracle/no-unit-test`         |
+| Pattern                                                                           | Enforced by                        |
+| --------------------------------------------------------------------------------- | ---------------------------------- |
+| B1: expected values captured from production (`toMatchSnapshot` and similar)      | review (lint pending)              |
+| B2: a raw campaign (`fc.assert`, `fc.check`, `.prop`) in an oracle file           | lint `oracle/oracle-property-only` |
+| B3: `fc.pre` in an oracle file. Legality belongs in the grammar or `resolve`.     | review (lint pending)              |
+| B4: a model that imports runtime code from production                             | review (lint pending)              |
+| B6: a check whose only assertions are "does not throw", "defined", or "settles"   | review (warning)                   |
+| B7: the same expression on both sides of a comparison                             | review (lint pending)              |
+| B8: a model that branches on a case name or a literal id from the grammar         | review (warning)                   |
+| Unit tests or fixed expected answers in an oracle file                            | lint `oracle/no-unit-test`         |
+| B9: an `oracleProperty` call with no `owns` list                                  | lint `oracle/owns`, registration   |
+| B10: no law block, a law block with no contract, or a contract line with a helper | lint `oracle/law-block`            |
 
 B1, B3, B4, and B7 are review checks until lint ships them.
 
@@ -420,7 +424,9 @@ Techniques: [guide § Histories](../../docs/guide.md#histories).
   instead, and registration warns about it; that search goes away before
   the first release. A state's forced-probe controls bind the same way,
   through the property's `probeHistories`.
-- **Ownership.** Put the owned code on the property's `owns` list. An entry is
+- **Ownership.** Put the owned code on the property's `owns` list. Every
+  oracle owns code, so the list is required: registration fails without it,
+  and lint `oracle/owns` reports a call that names none. An entry is
   a file (`src/x.ts`) or one function and its static call tree
   (`src/x.ts#run`, `src/x.ts#Class.method`). Own only what the laws cover. The
   gap check judges only owned code, and the gap check's `--source` selects

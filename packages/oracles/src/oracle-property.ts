@@ -756,13 +756,13 @@ export interface OraclePropertyOptions<THistory, TExpected, TPlan = THistory> {
   /**
    * The production code this oracle owns: a source path relative to the
    * package (`src/x.ts`), or one of its functions (`src/x.ts#run`,
-   * `src/x.ts#Class.method`), whose static call tree it then owns. The gap
-   * report reads this list statically, so it must be a non-empty literal
-   * list of literal strings; an empty list, or any other value, fails
-   * registration (maintainer decision, 2026-11-10: `oracleProperty` takes
-   * `owns`).
+   * `src/x.ts#Class.method`), whose static call tree it then owns. Every
+   * oracle owns code, so the list is required (Decision by Kyle Mathews
+   * (GitHub KyleAMathews), 2026-12-09). The gap report reads it statically,
+   * so it must be a non-empty literal list of literal strings; a missing or
+   * empty list, or any other value, fails registration.
    */
-  owns?: ReadonlyArray<string>
+  owns: ReadonlyArray<string>
   /**
    * A work bound (maintainer decision, 2026-11-12: a branch that exists only
    * for speed is owed a cost law). A test's work is the number of site
@@ -873,12 +873,9 @@ export function oracleProperty<const THistory, TExpected, TPlan = THistory>(
   assertRegisteredOracleProperty(options.id)
   const { id, histories, owns, work } = options
   if (
-    owns !== undefined &&
-    !(
-      Array.isArray(owns) &&
-      owns.length > 0 &&
-      owns.every((entry) => typeof entry === `string`)
-    )
+    !Array.isArray(owns) ||
+    owns.length === 0 ||
+    !owns.every((entry) => typeof entry === `string`)
   )
     throw new Error(
       `${id}: \`owns\` must be a non-empty literal list of strings, which the gap report reads statically.`,

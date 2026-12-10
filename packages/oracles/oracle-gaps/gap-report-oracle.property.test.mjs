@@ -8,6 +8,12 @@
  * file and the test files of its package, and checks the real CLI against a
  * small model.
  *
+ * ```sh
+ * oracle-gaps --package pkg --source src/x.ts // → each owned mutant judged by its owners' tests
+ * oracle-gaps --package pkg --source src/x.ts // → one gap line per mutant no law notices, then one done line
+ * oracle-gaps --package pkg --source src/missing.ts // → done refused, exit 2
+ * ```
+ *
  * Laws, checked in this order:
  *
  * 1. **Enumeration.** The report runs exactly the operator mutants that the
@@ -10507,6 +10513,7 @@ const CAPTURED_880625410 = {
 
 oracleProperty({
   id: `oracle-gaps.report`,
+  owns: [`oracle-gaps/index.mjs`, `oracle-gaps/check.mjs#openSession`],
   law: {
     statement: `The gap report enumerates the promised operator mutants, leaves out exactly the probe-only code, discovers every oracle that owns a function's call tree and refuses broken ownership, judges each mutant only by its owners' tests on their registered routes and counts only law verdicts on reproducible routes as kills, which outrank a run that never ends, anchors each mutant by its function and normalized statement, lists every gap and unowned mutant once with consistent counts, keeps keys stable under unrelated edits, reports through one daemon per package what a cold run reports at every state of a sequence of edits, and bounds a mutant's copies by one work budget per mutant (site evaluations, never time) and names in each heartbeat a mutant that is running, in a file that runs it, leaves nothing in the package and writes nothing where Vitest's include could find it while it runs, leaves no process running once it is stopped, runs the package as Vitest does from any install path and any --source spelling: one instance of each workspace dependency, no refusal over an unbuildable devDependency, child processes for a native addon anywhere in the tree, a capture that a test's builtin spies cannot see, and a refusal of test.projects; leads its report with every test file's baseline, blocks only the mutants a failing oracle file owns and judges the rest, prints every line of its stream with the prefix oracle-gaps: and its kind, one decisive baseline line before any mutant, and a done line last, and every run that does not complete ends, cold or through the daemon, with a refusal that exits 2, prints a refused: block and one fix: directive with no stack trace, and writes the refusal to the run's output directory. A run with --diff-base runs every test file's baseline, judges only the mutants on lines changed since that commit, every line of a source git does not track included, each marked inDiff and judged as the run without it judges it, and says on its stream, in summary.md, and in results.json that the run is partial.`,
     authority: `The maintainer's decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), not in this package's records, including that a kill by reach agreement alone is a gap and that an incremental run through the daemon equals a cold one (v19.3); the project's oracle guide on quiet exclusions; the oracle rubric's outcome kinds (ORC-006); the CLI's documented operator list in schemata.mjs; the maintainer's dispositions G1, G2, G4, G5, G6, and G13 of the framework papercut ledger (2026-11-11) and the v20 freeze's namespacing, one-loop, and provisional-report decisions (2026-11-10); the maintainer's request for a greppable stream (2026-11-12, relayed by the coordinator with its decisions of that day: the same prefixes on stdout and stderr, a done line for a stopped run, and no --max-gaps).`,

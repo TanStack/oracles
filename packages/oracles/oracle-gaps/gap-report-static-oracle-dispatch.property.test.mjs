@@ -17,6 +17,12 @@
  * function of that name is owned on its own account, and the property is owned
  * only through the rules above.
  *
+ * ```ts
+ * D[key]() // → in an owned function: every member of D owned
+ * f(D) // → in an owned function: every member of D owned
+ * D.a() // → in an owned function: D.a owned, D.b unowned
+ * ```
+ *
  * The rule is an application of the ownership law of owners.mjs (P6, R6, I10):
  * ownership is the static call tree of each `owns` entry, unioned over the
  * oracle files, and a reference is an edge. Which member a dynamic lookup calls
@@ -403,6 +409,7 @@ const check = (history, trace, expected) => {
 
 oracleProperty({
   id: `oracle-gaps.report-static-dispatch`,
+  owns: [`oracle-gaps/owners.mjs#ownership`],
   law: {
     statement: `A function defined in a module-level object literal is owned when the literal is used dynamically or as a whole value (passed, spread, or read with Object.values). A static property read owns only its own member, and an owns entry that names the literal owns no member. Whenever the literal is reached, by a read or by an owns entry, the module functions its initializer names by shorthand are owned too, as they are when written with a colon. A property name in the literal refers to no binding.`,
     authority: `The maintainer's ruling of 2026-11-23 (decisions register, "Object-literal functions used dynamically are owned") for dynamic and whole-value use; the module-data law of gap-report-oracle.property.test.mjs (lines 70-75) and owners.mjs (lines 56-60), under which what a module declaration's initializer refers to is in the declaration's tree, for the shorthand targets; the ownership law of owners.mjs (P6, R6, I10: the static call tree of owns, unioned over oracle files); and the class precedent ("a class passed as a value brings all its methods").`,

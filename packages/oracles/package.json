@@ -44,6 +44,7 @@
         "default": "./dist/cjs/route.cjs"
       }
     },
+    "./declarations": "./oracle-gaps/declarations.mjs",
     "./package.json": "./package.json"
   },
   "bin": {

@@ -12,6 +12,13 @@
  * history costs tens of milliseconds and a campaign a few seconds. The
  * end-to-end oracle keeps the laws that need real test runs.
  *
+ * ```ts
+ * analyze(ts, pkg, sources, testFiles) // → the operator mutants, the probe-only code, and each function's owners
+ * analyze(ts, pkg, sources, [fileWithANonLiteralOwnsList]) // → refuses the run
+ * keyAndSelect(mutants, { only, sample, sources }) // → each mutant's stable key
+ * parseArgs([`--package`, dir, `--source`, `src/x.ts`]) // → the run's options
+ * ```
+ *
  * Laws, checked in this order:
  *
  * - **Refusal.** An owns entry that names no function, an entry that names a
@@ -1518,6 +1525,11 @@ const required = [
 
 oracleProperty({
   id: `oracle-gaps.report-static`,
+  owns: [
+    `oracle-gaps/analysis.mjs#analyze`,
+    `oracle-gaps/args.mjs#parseArgs`,
+    `oracle-gaps/report.mjs#keyAndSelect`,
+  ],
   law: {
     statement: `The gap report's static half keeps every Svelte rune where Svelte allows it, gives each run's default output a directory of its own under its package's state, so runs of one package and of two packages never collide, enumerates the promised operator mutants, marks exactly the probe-only code, refuses broken owns declarations, reads no owns from an assertion's arguments (an expect chain, Vitest's assert or chai, or expectTypeOf), gives each function the owners whose call trees contain it, anchors each mutant's key, keeps keys, probe marks, and ownership stable under unrelated edits, and keeps each derived class's \`super(...)\` call unconditional. In a derived constructor, no mutant site lies before the first statement that calls super or inside that statement (an arrow inherits super, so an arrow's call counts), and statements after it keep their sites. So no mutant, when active, prevents or delays the super call. With no mutant active the instrumented class behaves as its source does, and under every mutant the constructor completes with its base class's tag unless an early return ends it first. Bad arguments (a missing --package or --source, a --package that does not exist, a source outside the package, a bad --env-prefix, --seed, count, or limit, an unknown --pool, a --mutants directory that does not exist, an option with no value, an unknown option, one long past a pipe's buffer included, a --source that is missing or is a directory, a --config that is missing or is a directory, a --mutants file that is not JSON, lacks a field, or repeats an id, and a --diff-base that names no commit of the git repository that holds the package) refuse the real CLI, cold or with --daemon, with exit 2 and a refused: block that names the cause, then one fix: directive that offers no way around the fix, and no stack trace, and a last line oracle-gaps: done refused, which names the refusal's summary.md with --out; with --out, the refusal replaces an earlier run's results.json there and removes its error.log.`,
     authority: `The maintainer's gap-check decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), as for oracle-gaps.report; the frozen design's plan for an oracle over the checker's pure core (v19 P10, F4); the maintainer's few-seconds budget for an incremental test run (2026-11-05); for rune placement, Svelte 5's placement rule for runes (state_invalid_placement, effect_invalid_placement) and the maintainer's report of svelte-db's useLiveQuery.svelte.ts failing to compile under instrumentation (2026-11-08); for derived classes, the gap report's contract that instrumentation with no mutant active does not change behavior and that a mutant is a legal program variant (the operator contract in schemata.mjs), ECMAScript's rule that a derived constructor calls \`super\` before it reads \`this\` and before it returns, the maintainer's report of TanStack DB's subscription.ts failing with no mutant active (G11, 2026-11-09), and the maintainer's decision of 2026-11-09 on the derived constructor's site region (every shape of super, including an early return before it, is covered by the one rule); for the report-shaped ending, the maintainer's decision of 2026-11-10 ("we should never just crash -- the cli should also return something sensible") and the usage text in args.mjs, the CLI's documented interface; for the done line, the maintainer's request for a greppable stream (2026-11-12, relayed by the coordinator).`,
@@ -1951,8 +1963,7 @@ oracleProperty({
 // the driver reports each kind the plan holds, and the per-line check that
 // a mutant was generated for each declaration is what ties that to production.
 // The `~n` suffix of a repeated anchor, the function part of a key, and
-// ownership are not judged here. The gap check cannot judge the gap CLI's own
-// sources: no owns entry names them, so the check refuses.
+// ownership are not judged here.
 
 const anchorKinds = [
   `parameter`,
@@ -2191,10 +2202,14 @@ const anchorCalibrations = [
 
 oracleProperty({
   id: `oracle-gaps.report-anchor-scope`,
+  owns: [
+    `oracle-gaps/schemata.mjs#instrument`,
+    `oracle-gaps/report.mjs#keyAndSelect`,
+  ],
   law: {
     statement: `No mutant outside a top-level statement anchors to the whole file: each mutant's anchor is the tokens of the innermost statement or declaration that holds its site, so a default parameter, a property declaration, an enum member, a decorator, or a heritage clause anchors to its own declaration, and a statement's mutant anchors to that statement.`,
     authority: `Decision by the maintainers on PR #196, 2026-11-23: a mutant outside a statement anchors to its nearest declaration (parameter, property, enum member, decorator, heritage clause), never the whole file; the one-time change of gap keys is accepted and disclosed in the changeset.`,
-    limits: `One declaration per line with no nested declarations; operators are > comparisons only. Static blocks and accessors are not generated (no site can anchor to them; their branches were removed). Computed names in object-literal properties are not generated. Constructed histories ignore their base, so their bases repeat one fixture. Reach is counted from the plan, and the per-line check ties it to production. The ~n suffix of a repeated anchor, the function part of a key, and ownership are not judged here, and the gap check refuses on the gap CLI's sources (no owns entry).`,
+    limits: `One declaration per line with no nested declarations; operators are > comparisons only. Static blocks and accessors are not generated (no site can anchor to them; their branches were removed). Computed names in object-literal properties are not generated. Constructed histories ignore their base, so their bases repeat one fixture. Reach is counted from the plan, and the per-line check ties it to production. The ~n suffix of a repeated anchor, the function part of a key, and ownership are not judged here.`,
   },
   histories: {
     arbitrary: anchorHistories,
