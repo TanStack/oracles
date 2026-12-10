@@ -765,9 +765,9 @@ oracleProperty({
   owns: ['oracle-gaps/args.mjs#parseArgs'],
   law: {
     statement:
-      'For every malformed option sequence, standard parsing refuses with a named cause and recovery action and no report destination; inline values preserve literal filenames beginning with dashes.',
+      "For every malformed option sequence, standard parsing refuses with a named cause and recovery action and no report destination, and an unknown option's cause is `unknown option <its name as typed>`; inline values preserve literal filenames beginning with dashes.",
     authority:
-      'Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: use Node built-in parsing; malformed commands need a clear exit-2 error, and --out applies after successful parsing.',
+      'Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: use Node built-in parsing; malformed commands need a clear exit-2 error, and --out applies after successful parsing. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-10: an unknown option keeps the CLI\'s own wording, which oracle-gaps.report-typecheck owes through the CLI ("refused: unknown option --typecheck").',
     limits:
       'The six syntax categories below; Node is the trusted tokenizer. Existing source collection and semantic validation laws remain separate.',
   },
@@ -794,6 +794,9 @@ oracleProperty({
       : {
           kind: 'refused',
           namesCause: true,
+          // The CLI's own words for an unknown option, not Node's.
+          cause:
+            h.kind === 'unknown option' ? 'unknown option --typo' : undefined,
           hasFix: true,
           noReport: true,
           applicableFix: true,
@@ -837,6 +840,7 @@ oracleProperty({
           kind: error instanceof Refusal ? 'refused' : 'error',
           namesCause:
             typeof named === 'string' && error.message.includes(named),
+          cause: h.kind === 'unknown option' ? error.message : undefined,
           hasFix: typeof error.fix === 'string' && error.fix.length > 0,
           noReport: error.out === undefined,
           fix: error.fix,
@@ -876,6 +880,16 @@ oracleProperty({
         trace.map((row) => ({
           ...row,
           value: { ...row.value, fix: 'Give each value option a value.' },
+        })),
+    },
+    {
+      name: "unknown option in Node's words",
+      history: { constructed: 'unknown option' },
+      law: 'standard option syntax',
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: { ...row.value, cause: "Unknown option '--typo'" },
         })),
     },
     {
