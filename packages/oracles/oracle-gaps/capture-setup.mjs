@@ -1107,6 +1107,9 @@ globalThis.__oracleGapsClock = () => {
 }
 
 globalThis.__oracleObserve = (checkpoint, value) => {
+  // An observation from work that outlived its test has no row, as an
+  // assertion outside a test has none (the matcher hook above).
+  if (!inTest) return
   observed.update(`${checkpoint}(${render(value)})\n`)
   observations += 1
 }
