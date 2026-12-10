@@ -698,6 +698,8 @@ import { isWithin, posix, realPathOf } from './paths.mjs'
 import { oracleProperty, pass, violation } from '../src/oracle-property.ts'
 
 import {
+  CALL_FLOOR,
+  sitesOf,
   SOURCE,
   LIB,
   quote,
@@ -5661,15 +5663,17 @@ async function driver(plan, observe) {
     // A flaky test's later part spins past the call budget: its calls count
     // toward the copy's budget (M, "An excluded test still runs"), so the cut
     // by count is a gap, `indeterminate` (register C 2026-11-24). Only a loop
-    // that stays under the budget in one part (19,999 calls, not the 30,000
-    // that pass it at once) with a later part (`then`) spins in that later
-    // part. No deterministic test loops and the witness module is absent, so
-    // the spin the run counts (`evidence.spin`) is the flaky test's: the
-    // witness module's own tests spin and are flaky. The flaky test's file
-    // owns the function it calls, so the test runs in the mutant's copies. An
-    // indeterminate mutant from flaky-only reach, with no spin, does not
-    // enter it (#185). `indeterminate` is a survived mutant's class: no
-    // mutant's outcome is `indeterminate`.
+    // that stays under the budget in one part, with a later part (`then`),
+    // spins in that later part: under 30,000 calls (which pass it at once), its
+    // function calling no other function, and its calls evaluating no more of
+    // its sites than the budget's floor (`onePartUnderFloor`). A budget is
+    // never under the floor, so one part cannot pass it. No deterministic test
+    // loops and the witness module is absent, so the spin the run counts
+    // (`evidence.spin`) is the flaky test's: the witness module's own tests
+    // spin and are flaky. The flaky test's file owns the function it calls, so
+    // the test runs in the mutant's copies. An indeterminate mutant from flaky-
+    // only reach, with no spin, does not enter it (#185). `indeterminate` is a
+    // survived mutant's class: no mutant's outcome is `indeterminate`.
     if (
       !plan.history.witness &&
       plan.history.tests.some(
@@ -5678,7 +5682,8 @@ async function driver(plan, observe) {
           t.loops > 0 &&
           t.loops < 30_000 &&
           t.then &&
-          [t.file, `both`].includes(plan.history.owners[t.fn]),
+          [t.file, `both`].includes(plan.history.owners[t.fn]) &&
+          onePartUnderFloor(plan, t),
       ) &&
       plan.history.tests.every((t) => t.flaky || !t.loops) &&
       cli.evidence?.spin > 0 &&
@@ -10093,6 +10098,24 @@ const soloKill = (generated, tests) => ({
   contexts: 1,
   steps: null,
 })
+// Whether a looping test's one part stays at or under the call budget's floor
+// (CALL_FLOOR, check.mjs): its function calls no other function, so a call
+// evaluates only that function's own sites, and its loop's calls evaluate at
+// most `loops` times those sites. A budget is never under the floor, so such a
+// part cannot pass one; only a later part's calls can.
+const onePartUnderFloor = (plan, t) => {
+  const fn = plan.functions.find((f) => f.id === `f${t.fn}`)
+  if (fn === undefined) return false
+  const callsOut = fn.body.some(
+    (stmt) =>
+      stmt.to !== undefined ||
+      stmt.target !== undefined ||
+      /call/i.test(stmt.kind ?? ``),
+  )
+  const own = sitesOf(plan).filter((site) => site.fnId === fn.id).length
+  return !callsOut && t.loops * own <= CALL_FLOOR
+}
+
 // The captured history of seed -880625410 (brokenOwner, random seed), as its
 // counterexample printed it on 2026-11-25 (e672d0e3). The fields added to the
 // grammar since then are pinned at their neutral values by its constructed
