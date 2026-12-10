@@ -2520,6 +2520,17 @@ const witness = [
     body: [push],
     tests: [judging(`a`, `fixed seed`, 1, { hookAsserts: true })],
   },
+  // A test that starts work it does not await, which observes after the test
+  // has ended, as a driver's unawaited continuation does: its file's
+  // `afterAll` lets it finish. The capture must leave the file passing, as
+  // it does alone, where no capture listens (review of #322, the observation
+  // twin of issue #188).
+  {
+    id: `w_outlived`,
+    owners: [`a`],
+    body: [push],
+    tests: [judging(`a`, `fixed seed`, 1, { outlives: true })],
+  },
   // Two tests that share state: the first, which calls another function,
   // sets it; the second calls this function only when it is set. A runner
   // that runs only the tests that reached a site must not change what the
@@ -2857,6 +2868,7 @@ const captureWitness = new Set([
   `w_getter`,
   `w_spy`,
   `w_hooked`,
+  `w_outlived`,
   `w_shared`,
   `w_caught`,
   `w_late`,
@@ -6752,7 +6764,8 @@ function model(plan) {
  * The names a test file imports from Vitest, each once: the hook that a
  * failing law's describe throws from, `afterEach` for a test whose cleanup
  * throws, `afterAll` and `beforeAll` for a file whose hooks assert
- * (`hookAsserts`), `describe`, `expect`, `test`, and `vi` for a test
+ * (`hookAsserts`), `afterAll` for a file with a test whose work outlives it
+ * (`outlives`), `describe`, `expect`, `test`, and `vi` for a test
  * that spies.
  */
 const vitestImports = (plan, file) => {
@@ -6764,6 +6777,7 @@ const vitestImports = (plan, file) => {
         : []),
       ...(tests.some((t) => t.cleanupThrows) ? [`afterEach`] : []),
       ...(holdsHookAssertion(plan, file) ? [`afterAll`, `beforeAll`] : []),
+      ...(tests.some((t) => t.outlives) ? [`afterAll`] : []),
       `describe`,
       `expect`,
       `test`,
@@ -7412,6 +7426,19 @@ function oracleTestFile(plan, file, state = undefined) {
         `})`,
       ]),
     )
+  // A file with a test whose work outlives it (`outlives`): the test starts
+  // an observation it does not await, and the file's `afterAll`, which runs
+  // after its last test has ended, lets it finish and awaits it. Alone, no
+  // capture listens, so the observation is no call at all; a capture that
+  // recorded it into a closed row throws, and the `afterAll` fails the file.
+  if (plan.tests.some((t) => t.file === file && t.outlives))
+    out.push(
+      `const outliving: Array<{ release: () => void; done: Promise<void> }> = []`,
+      `afterAll(async () => {`,
+      `  for (const work of outliving) work.release()`,
+      `  await Promise.all(outliving.map((work) => work.done))`,
+      `})`,
+    )
   if (plan.failingLawAt === `start`) out.push(...failingLawLines(plan, file))
   plan.tests.forEach((t, index) => {
     if (t.file !== file) return
@@ -7504,6 +7531,11 @@ function oracleTestFile(plan, file, state = undefined) {
         t.channel === `expect`
           ? `    expect(${out}).toBeDefined()`
           : `    g.__oracleObserve?.('trace', ${out})`,
+        ...(t.outlives
+          ? [
+              `    { let release = () => {}; const started = new Promise<void>((r) => { release = r }); outliving.push({ release, done: started.then(() => { g.__oracleObserve?.('outlived', ${out}) }) }) }`,
+            ]
+          : []),
         ...(t.flaky
           ? [`    g.__oracleObserve?.('clock', performance.now())`]
           : []),
