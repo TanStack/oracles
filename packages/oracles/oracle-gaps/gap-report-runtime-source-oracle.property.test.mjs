@@ -142,7 +142,7 @@ await import(${JSON.stringify(pathToFileURL(join(dir, `first`, `child-writes.mjs
     process.execPath,
     [
       `--import`,
-      join(here, `child-writes.mjs`),
+      pathToFileURL(join(here, `child-writes.mjs`)).href,
       `--input-type=module`,
       `-e`,
       setup + code,
@@ -169,7 +169,9 @@ await import(${JSON.stringify(pathToFileURL(join(dir, `first`, `child-writes.mjs
 async function copiedDriver(h, observe) {
   const delivery = await sourceAPI(observe)
   if (!delivery) return
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-runtime-delivery-`)))
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-runtime-delivery-`)),
+  )
   try {
     const text = sourceOf(h)
     const original = join(
@@ -220,7 +222,9 @@ async function copiedDriver(h, observe) {
 async function nestedDriver(h, observe) {
   const delivery = await sourceAPI(observe)
   if (!delivery) return
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-runtime-scopes-`)))
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-runtime-scopes-`)),
+  )
   try {
     const text = sourceOf({ ...h, format: `module` })
     const original = join(dir, `original.mjs`)
@@ -639,7 +643,9 @@ const bindingConstructed = [`explicit`, `ambient`, `deferred`].map((mode) => ({
 async function bindingDriver(h, observe) {
   const delivery = await sourceAPI(observe)
   if (!delivery) return
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-runtime-binding-`)))
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-runtime-binding-`)),
+  )
   try {
     const original = join(
       dir,

@@ -41,7 +41,8 @@ export function createCaptureReader(capture, { chunkSize = 64 * 1024 } = {}) {
         }
         if (!partial) {
           const tail = decoder.end()
-          if (fragments.length || tail)
+          if (tail) fragments.push(tail)
+          if (fragments.length)
             throw new Error(
               `the capture ${capture} ends in a row with no newline after its run finished`,
             )

@@ -126,7 +126,9 @@ async function closeLab() {
 afterAll(closeLab, 65_000)
 async function fixture() {
   if (lab) return lab
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-capture-records-`)))
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-capture-records-`)),
+  )
   let context
   try {
     mkdirSync(join(dir, `harness`))
@@ -730,6 +732,8 @@ oracleProperty({
 // Child display names are not execution identities. The host invokes the real
 // hooks, while scripted child-log appends control exactly when an old launch
 // completes. Pre-begin observations expose cleanup even after a final cut.
+// Ambient owner/log decoys also distinguish lexical local capture context
+// from a later shared environment before a descendant launch.
 const childHistories = fc.record({
   duplicate: fc.boolean(),
   late: fc.boolean(),
@@ -751,7 +755,7 @@ async function childDriver(h, observe) {
   const wrapper = join(dir, `harness`, `wrapper.mjs`)
   writeFileSync(
     wrapper,
-    `import {beforeEach} from 'vitest';globalThis.__childBefore=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});await import('./capture-setup.mjs');`,
+    `import {beforeEach} from 'vitest';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});await import('./capture-setup.mjs');`,
   )
   context.invalidateFile(posix(wrapper))
   context.getRootProject().provide(`oracleGaps`, {
@@ -767,10 +771,11 @@ async function childDriver(h, observe) {
   writeFileSync(
     file,
     `import {test,afterAll} from 'vitest';import {spawnSync} from 'node:child_process';import {appendFileSync,writeFileSync} from 'node:fs';let first;
+const localContext=()=>{const task=process.env.ORACLE_GAPS_CHILD_TEST,log=process.env.ORACLE_GAPS_CHILD_WRITES;let local;try{process.env.ORACLE_GAPS_CHILD_TEST='ambient-decoy';process.env.ORACLE_GAPS_CHILD_WRITES='ambient-decoy';local=globalThis.__oracleGapsLocalContext?.();}finally{process.env.ORACLE_GAPS_CHILD_TEST=task;process.env.ORACLE_GAPS_CHILD_WRITES=log;}globalThis.__childContexts.push(local?.ORACLE_GAPS_CHILD_TEST===task&&local?.ORACLE_GAPS_CHILD_WRITES===log);};
 const event=(owner,kind,id)=>appendFileSync(process.env.ORACLE_GAPS_CHILD_WRITES,JSON.stringify(['M',owner,kind,id])+'\\n');
-test('owner',(ctx)=>{first=process.env.ORACLE_GAPS_CHILD_TEST;event(first,'hit',${h.id});${h.cut ? `const log=process.env.ORACLE_GAPS_CHILD_WRITES;ctx.onTestFinished(()=>spawnSync(process.execPath,['-e',\`require('node:fs').appendFileSync(process.argv[1],JSON.stringify(['M',process.argv[2],'cut'])+'\\\\n')\`,log,first],{env:{NODE_OPTIONS:''}}));` : ``}});
-test(${JSON.stringify(h.duplicate ? `owner` : `other`)},()=>{${h.late ? `event(first,'hit',${h.id + 100});` : ``}event(process.env.ORACLE_GAPS_CHILD_TEST,'hit',${h.id + 200});});
-afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify(globalThis.__childBefore)));`,
+test('owner',(ctx)=>{localContext();first=process.env.ORACLE_GAPS_CHILD_TEST;event(first,'hit',${h.id});${h.cut ? `const log=process.env.ORACLE_GAPS_CHILD_WRITES;ctx.onTestFinished(()=>spawnSync(process.execPath,['-e',\`require('node:fs').appendFileSync(process.argv[1],JSON.stringify(['M',process.argv[2],'cut'])+'\\\\n')\`,log,first],{env:{NODE_OPTIONS:''}}));` : ``}});
+test(${JSON.stringify(h.duplicate ? `owner` : `other`)},()=>{localContext();${h.late ? `event(first,'hit',${h.id + 100});` : ``}event(process.env.ORACLE_GAPS_CHILD_TEST,'hit',${h.id + 200});});
+afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:globalThis.__childBefore,contexts:globalThis.__childContexts})));`,
   )
   context.invalidateFile(posix(file))
   try {
@@ -787,16 +792,34 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify(globalThis._
       .map(JSON.parse)
     observe(`children`, {
       hits: rows.filter((r) => r.state).map((r) => sorted(r.hits)),
-      before: JSON.parse(readFileSync(output, `utf8`)),
+      ...JSON.parse(readFileSync(output, `utf8`)),
       cuts: rows.filter((r) => r.spin).length,
     })
+  } catch (error) {
+    // A deadline only rejects the wait. Retire the still-running lab before
+    // another history can reuse its files or pending Vitest context.
+    try {
+      await closeLab()
+    } catch (cleanup) {
+      throw new AggregateError(
+        [error, cleanup],
+        `child capture and cleanup failed`,
+        {
+          cause: error,
+        },
+      )
+    }
+    throw error
   } finally {
-    // Restore the warm fixture's usual setup for the other properties.
-    writeFileSync(
-      wrapper,
-      `import {inject} from 'vitest';const c=inject('fixtureControl');if(c.disabled)delete process.env.ORACLE_GAPS_STATE;else process.env.ORACLE_GAPS_STATE=c.fallback;await import('./capture-setup.mjs');`,
-    )
-    context.invalidateFile(posix(wrapper))
+    // Only a successful run keeps this lab. A retired lab owns no wrapper
+    // for the next history to restore, even if closing it also failed.
+    if (lab === f) {
+      writeFileSync(
+        wrapper,
+        `import {inject} from 'vitest';const c=inject('fixtureControl');if(c.disabled)delete process.env.ORACLE_GAPS_STATE;else process.env.ORACLE_GAPS_STATE=c.fallback;await import('./capture-setup.mjs');`,
+      )
+      context.invalidateFile(posix(wrapper))
+    }
   }
 }
 oracleProperty({
@@ -838,6 +861,7 @@ oracleProperty({
   model: (h) => ({
     hits: [...(h.cut ? [] : [[h.id]]), [h.id + 200]],
     before: [false, false],
+    contexts: [true, true],
     cuts: h.cut ? 1 : 0,
   }),
   driver: childDriver,
@@ -850,6 +874,16 @@ oracleProperty({
   check: (_h, trace, expected) =>
     differs(`children`, `launch ownership`, trace[0]?.value, expected) ?? pass,
   calibrations: [
+    {
+      name: `ambient task replaces local capture`,
+      history: { constructed: `same name late completion` },
+      law: `launch ownership`,
+      corrupt: (trace) =>
+        trace.map((r) => ({
+          ...r,
+          value: { ...r.value, contexts: [false, false] },
+        })),
+    },
     {
       name: `late hit enters next execution`,
       history: { constructed: `same name late completion` },

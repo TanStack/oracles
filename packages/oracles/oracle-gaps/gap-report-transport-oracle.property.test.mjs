@@ -324,6 +324,14 @@ oracleProperty({
       differs(
         `report`,
         `native verdict certainty`,
+        !actual?.killed ||
+          (actual.results?.length === 1 &&
+            actual.results[0].id === actual.selectedId),
+        true,
+      ) ??
+      differs(
+        `report`,
+        `native verdict certainty`,
         history.scenario !== `work` ||
           (actual?.results?.length === 1 &&
             actual.results[0].id === actual.selectedId &&
@@ -352,6 +360,25 @@ oracleProperty({
     )
   },
   calibrations: [
+    ...[`value`, `verdict before cut`].map((scenario) => ({
+      name: `wrong selected result in ${scenario}`,
+      law: `native verdict certainty`,
+      history: {
+        enumerated: histories.findIndex((h) => h.scenario === scenario),
+      },
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `report`
+            ? {
+                ...row,
+                value: {
+                  ...row.value,
+                  results: [{ id: `unselected`, outcome: `killed` }],
+                },
+              }
+            : row,
+        ),
+    })),
     ...[`crashed`, `unreached`, `missing`, `wrong selection`].map(
       (outcome) => ({
         name: `incomplete work result: ${outcome}`,

@@ -466,7 +466,10 @@ export function patchWorkerThreads(preload) {
   const inheritedContext =
     !threads.isMainThread &&
     threads.getEnvironmentData(`@tanstack/oracles:runner-context`)
-  if (inheritedContext && !globalThis.__oracleGapsProcessPatch) {
+  if (
+    (inheritedContext || globalThis.__oracleGapsLocalContext) &&
+    !globalThis.__oracleGapsProcessPatch
+  ) {
     globalThis.__oracleGapsProcessPatch = true
     const children = createRequire(import.meta.url)(`node:child_process`)
     for (const name of [
@@ -483,15 +486,35 @@ export function patchWorkerThreads(preload) {
         const withArgs = name !== `exec` && name !== `execSync`
         const index =
           withArgs &&
-          (Array.isArray(args[1]) || (args[1] === undefined && args.length > 2))
+          (Array.isArray(args[1]) || args[1] === undefined || args[1] === null)
             ? 2
             : 1
         const options = args[index]
+        const shell = name === `exec` || name === `execSync`
+        const callback =
+          (name === `exec` || name === `execFile`) &&
+          typeof options === `function`
+        // Node accepts null options for execFile/fork, but spawn rejects
+        // them. Invalid values must reach Node unchanged for its validation.
+        if (
+          !shell &&
+          !callback &&
+          options !== undefined &&
+          !(options === null && name !== `spawn` && name !== `spawnSync`) &&
+          !(
+            options !== null &&
+            typeof options === `object` &&
+            !Array.isArray(options)
+          )
+        )
+          return args
+        const snapshot =
+          globalThis.__oracleGapsLocalContext?.() ?? inheritedContext
         const next = {
-          ...(options && typeof options === `object` ? options : {}),
-          env: runnerEnv(options?.env ?? process.env, inheritedContext),
+          ...(options ?? {}),
+          env: runnerEnv(options?.env || process.env, snapshot),
         }
-        if (typeof options === `function`) args.splice(index, 0, next)
+        if (callback) args.splice(index, 0, next)
         else args[index] = next
         return args
       }
@@ -521,10 +544,12 @@ export function patchWorkerThreads(preload) {
     constructor(file, options = {}) {
       globalThis.__oracleGapsNativeClock?.()
       const contextKey = `@tanstack/oracles:runner-context`
-      const inherited =
-        !threads.isMainThread && threads.getEnvironmentData(contextKey)
+      const inherited = threads.isMainThread
+        ? undefined
+        : threads.getEnvironmentData(contextKey)
       const snapshot =
-        inherited ||
+        globalThis.__oracleGapsLocalContext?.() ??
+        inherited ??
         Object.fromEntries(
           runnerKeys.flatMap((key) =>
             process.env[key] === undefined ? [] : [[key, process.env[key]]],

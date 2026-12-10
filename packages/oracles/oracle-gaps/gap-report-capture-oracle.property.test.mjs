@@ -1,7 +1,8 @@
 /**
  * Capture readers return complete, nonempty newline records in append order.
  * A partial poll retains unfinished bytes for the next poll; a finished read
- * rejects an unfinished row. The same reader resumes after an early iterator
+ * rejects an unfinished row on every strict read, including an undecoded UTF8
+ * tail. The same reader resumes after an early iterator
  * return. A fresh captureLines scan starts at byte zero.
  *
  * ```js
@@ -12,7 +13,7 @@
  * Issue #83 gives the framing rule: a cancelled writer may stop mid-row, but
  * an ordinary finished run cannot silently discard it. Re-reading an append
  * log on every watchdog poll also defeats the adopted shortcut cost law.
- * Each byte is read and each decoded character is searched at most once by a
+ * Each byte is read and each decoded UTF16 code unit is searched at most once by a
  * cursor; a long unfinished row must not rescan its prefix. Each native read is bounded
  * by its configured chunk size. The file itself can exceed one JS string.
  *
@@ -50,6 +51,21 @@ const force = (base, actions, finish = true) => ({
   finish,
 })
 const constructions = [
+  [
+    'multibyte empty polls',
+    (b) => ({
+      ...force(b, [
+        { bytes: [0xf0, 0x9f, 0x8c, 0x8d], take: 4 },
+        { bytes: [], take: 4 },
+        { bytes: [10], take: 4 },
+      ]),
+      chunkSize: 4,
+    }),
+  ],
+  ...[[0xc2], [0xe2, 0x82], [0xf0, 0x9f, 0x8c]].map((tail) => [
+    `strict UTF8 tail ${tail.length}`,
+    (b) => force(b, [{ bytes: tail, take: 4 }], false),
+  ]),
   [
     'long row',
     (b) => force(b, [{ bytes: Array(47).fill(97).concat(10), take: 4 }]),
@@ -110,6 +126,14 @@ const histories = {
   bases: 1,
   fixed: [
     {
+      name: 'a strict incomplete UTF8 tail stays invalid',
+      history: {
+        chunkSize: 1,
+        actions: [{ bytes: [0xf0], take: 4 }],
+        finish: false,
+      },
+    },
+    {
       name: 'an unfinished row crosses many chunks and polls',
       history: {
         chunkSize: 2,
@@ -156,6 +180,7 @@ const model = (h) => {
   return {
     reads,
     final: { lines: final.lines.slice(consumed), error: final.fragment },
+    repeat: { lines: [], error: final.fragment },
     scan: final,
   }
 }
@@ -259,6 +284,7 @@ function driver(h, observe) {
       searched,
       open: open.size,
     })
+    observe('repeat', take(reader.read(), Infinity))
     // A separate full scan must retain all rows, independent of the cursor.
     observe('scan', take(captureLines(file), Infinity))
     observe(
@@ -282,6 +308,23 @@ const reached = (h) => {
   const actions = h.actions,
     all = actions.flatMap((a) => a.bytes)
   return [
+    ...[[0xc2], [0xe2, 0x82], [0xf0, 0x9f, 0x8c]]
+      .filter(
+        (tail) =>
+          !h.finish &&
+          all.length === tail.length &&
+          tail.every((byte, i) => byte === all[i]),
+      )
+      .map((tail) => `strict UTF8 tail ${tail.length}`),
+    ...(actions.some(
+      (a, i) =>
+        a.bytes.length === 0 &&
+        Buffer.from(actions.slice(0, i).flatMap((p) => p.bytes))
+          .toString('utf8')
+          .includes('🌍'),
+    )
+      ? ['multibyte empty polls']
+      : []),
     ...(actions.some((a) => a.bytes.length === 0) ? ['empty polls'] : []),
     ...(all.some((b, i) => b === 10 && all[i + 1] === 10)
       ? ['empty rows']
@@ -332,6 +375,11 @@ function check(h, trace, expected) {
   }
   for (const [checkpoint, actual, owed] of [
     ['final', final, expected.final],
+    [
+      'repeat',
+      trace.find((r) => r.checkpoint === 'repeat')?.value,
+      expected.repeat,
+    ],
     ['scan', scan, expected.scan],
     [
       'partial scan',
@@ -359,10 +407,20 @@ function check(h, trace, expected) {
     )
     if (result) return result
   }
+  const allBytes = h.actions
+    .flatMap((a) => a.bytes)
+    .concat(h.finish ? [10] : [])
+  // TextDecoder supplies a separate streaming UTF8 formulation. The search
+  // primitive sees UTF16 code units, excluding bytes still held by decoding.
+  const decodedUnits = (readBytes) =>
+    new TextDecoder('utf-8', { ignoreBOM: true }).decode(
+      Buffer.from(allBytes.slice(0, readBytes)),
+      { stream: true },
+    ).length
   let available = 0
   for (const [i, action] of h.actions.entries()) {
     available += action.bytes.length
-    if (reads[i].searched > available)
+    if (reads[i].searched > decodedUnits(reads[i].readBytes))
       return violation(
         'read',
         'cursor rescanned previously searched characters',
@@ -380,7 +438,7 @@ function check(h, trace, expected) {
       )
   }
   available += Number(h.finish)
-  if (final?.searched > available)
+  if (final?.searched > decodedUnits(final.readBytes))
     return violation(
       'final',
       'cursor rescanned previously searched characters',
@@ -421,6 +479,23 @@ oracleProperty({
         trace.map((r) =>
           r.checkpoint === 'read'
             ? { ...r, value: { ...r.value, lines: [] } }
+            : r,
+        ),
+    },
+    {
+      name: 'rescan a decoded multibyte row on an empty poll',
+      history: { constructed: 'multibyte empty polls' },
+      law: 'bounded search',
+      corrupt: (trace) =>
+        trace.map((r) =>
+          r.checkpoint === 'read'
+            ? {
+                ...r,
+                value: {
+                  ...r.value,
+                  searched: r.value.searched + (r.value.readBytes ? 2 : 0),
+                },
+              }
             : r,
         ),
     },

@@ -467,6 +467,18 @@ process.env.ORACLE_GAPS_CHILD_BUDGET = String(
   state.callBudget ?? Number.MAX_SAFE_INTEGER,
 )
 delete process.env.ORACLE_GAPS_CHILD_TEST
+// This realm explicitly owns a capture. Its lexical context takes precedence
+// over an outer worker's launch snapshot without consulting shared env state.
+globalThis.__oracleGapsLocalContext = () => ({
+  ORACLE_GAPS_CHILD_WRITES: childLog,
+  ...(state.childSources
+    ? { ORACLE_GAPS_CHILD_SCHEMATA: state.childSources }
+    : {}),
+  ORACLE_GAPS_CHILD_MUTANT: JSON.stringify(state.mutant),
+  ORACLE_GAPS_CHILD_PROBES: JSON.stringify(state.probeSites ?? []),
+  ORACLE_GAPS_CHILD_BUDGET: String(state.callBudget ?? Number.MAX_SAFE_INTEGER),
+  ...(childOwner === undefined ? {} : { ORACLE_GAPS_CHILD_TEST: childOwner }),
+})
 // Node resolves a require without fs: the package.json files that decide a
 // request's main (its directory's) and type (the resolved file's package
 // scope) are read by Node itself, so the fs wrapper never sees them (probed:

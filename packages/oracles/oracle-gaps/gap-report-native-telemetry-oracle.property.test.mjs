@@ -31,7 +31,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 
@@ -454,6 +454,14 @@ const processApis = [
 const workerHistories = fc.record({
   api: fc.constantFrom(...processApis),
   undefinedArgs: fc.boolean(),
+  localCapture: fc.boolean(),
+  nestedWorker: fc.boolean(),
+  pathShape: fc.constantFrom(
+    `plain`,
+    `literal-$HOME`,
+    'literal-`pwd`',
+    `quote space'`,
+  ),
   descendant: fc.boolean(),
   selected: fc.boolean(),
   shared: fc.boolean(),
@@ -471,11 +479,11 @@ async function workerDriver(h, observe) {
       `const {workerData}=require('node:worker_threads');if(workerData?.gate)Atomics.wait(new Int32Array(workerData.gate),0,0);require(${JSON.stringify(join(here, `child-writes.mjs`))});`,
     )
     const read = `const {contextFor,environmentFor}=require(${JSON.stringify(join(here, `native-runtime.cjs`))});console.log(JSON.stringify({task:contextFor()?.task??null,snapshotTask:environmentFor().ORACLE_GAPS_CHILD_TEST,log:environmentFor().ORACLE_GAPS_CHILD_WRITES===${JSON.stringify(join(dir, `events.jsonl`))},user:process.env.OWNERSHIP_USER}));`
-    const leaf = join(dir, `leaf.cjs`)
+    const leaf = join(dir, `${h.pathShape}.cjs`)
     fs.writeFileSync(leaf, read)
     const args = h.undefinedArgs ? `undefined,` : ``
     const options = h.undefinedArgs ? `undefined` : `options`
-    const processScript = `const cp=require('node:child_process');const leaf=${JSON.stringify(leaf)};const command=JSON.stringify(process.execPath)+' '+JSON.stringify(leaf);const options={encoding:'utf8'};const collect=p=>new Promise((resolve,reject)=>{let text='';let err='';p.stdout.on('data',s=>text+=s);p.stderr.on('data',s=>err+=s);p.on('error',reject);p.on('close',code=>code===0?resolve(text):reject(new Error(err)));});`
+    const processScript = `const cp=require('node:child_process');const leaf=${JSON.stringify(leaf)};process.env.ORACLE_WORKER_NODE=process.execPath;process.env.ORACLE_WORKER_LEAF=leaf;const command=${JSON.stringify(process.platform === 'win32' ? '"%ORACLE_WORKER_NODE%" "%ORACLE_WORKER_LEAF%"' : '"$ORACLE_WORKER_NODE" "$ORACLE_WORKER_LEAF"')};const options={encoding:'utf8'};const collect=p=>new Promise((resolve,reject)=>{let text='';let err='';p.stdout.on('data',s=>text+=s);p.stderr.on('data',s=>err+=s);p.on('error',reject);p.on('close',code=>code===0?resolve(text):reject(new Error(err)));});`
     const launch = {
       spawn: `await collect(cp.spawn(process.execPath,[leaf],options))`,
       spawnSync: `(()=>{const p=cp.spawnSync(process.execPath,[leaf],options);if(p.status!==0)throw new Error(p.stderr);return p.stdout})()`,
@@ -487,7 +495,21 @@ async function workerDriver(h, observe) {
       promisifyExec: `(await require('node:util').promisify(cp.exec)(command,${options})).stdout`,
       promisifyExecFile: `(await require('node:util').promisify(cp.execFile)(process.execPath,[leaf],${options})).stdout`,
     }[h.api]
-    const code = `(async()=>{const {parentPort,workerData}=require('node:worker_threads');${h.descendant ? `${processScript}const result=JSON.parse(${launch});` : `let result;{const console={log:s=>result=JSON.parse(s)};${read}}`}parentPort.postMessage({...result,value:workerData.value});})();`
+    const local = h.localCapture
+      ? `globalThis.__oracleGapsLocalContext=()=>(${JSON.stringify({
+          ...(h.selected
+            ? { ORACLE_GAPS_CHILD_SCHEMATA: join(dir, `manifest.json`) }
+            : {}),
+          ORACLE_GAPS_CHILD_WRITES: join(dir, `events.jsonl`),
+          ORACLE_GAPS_CHILD_TEST: `inner`,
+          ORACLE_GAPS_CHILD_MUTANT: `null`,
+          ORACLE_GAPS_CHILD_PROBES: `[]`,
+          ORACLE_GAPS_CHILD_BUDGET: `999`,
+        })});`
+      : ``
+    const direct = `let result;{const console={log:s=>result=JSON.parse(s)};${read}}`
+    const nested = `const {Worker}=require('node:worker_threads');const result=await new Promise((resolve,reject)=>{const w=new Worker(${JSON.stringify(`${direct};require('node:worker_threads').parentPort.postMessage(result);`)},{eval:true,execArgv:[]});w.on('message',resolve);w.on('error',reject)});`
+    const code = `(async()=>{const {parentPort,workerData}=require('node:worker_threads');${local}${h.nestedWorker ? nested : h.descendant ? `${processScript}const result=JSON.parse(${launch});` : direct}parentPort.postMessage({...result,value:workerData.value});})();`
     fs.writeFileSync(worker, code)
     const manifest = join(dir, `manifest.json`)
     fs.writeFileSync(manifest, `[]`)
@@ -518,7 +540,7 @@ oracleProperty({
   law: {
     statement: `For every worker launch, native telemetry retains the launching task's runner context while preserving user workerData and Node's shared or copied user environment.`,
     authority: `README.md: child reach and work return to the test that started the process; inputs.mjs documents preload propagation for every Worker, including eval workers. Node worker_threads SHARE_ENV contract preserves sharing of process.env.`,
-    limits: `One eval or file worker with startup controlled by an Atomics gate, shared or default environment, scalar user workerData, one parent task transition, and an optional native process descendant.`,
+    limits: `One eval or file worker with startup controlled by an Atomics gate, shared or default environment, scalar user workerData, one parent task transition, an optional process or worker descendant, explicit inner capture installation, and shell fixture names containing literal metacharacters. The real capture-records oracle observes the lexical context factory; the nested CLI receiving test checks inner native mutation reach.`,
   },
   histories: {
     arbitrary: workerHistories,
@@ -526,6 +548,39 @@ oracleProperty({
     bases: 1,
     fixedSeeds: [20261210],
     constructed: [
+      {
+        name: `local capture process`,
+        enters: [`local capture`, `process descendant`],
+        build: (h) => ({
+          ...h,
+          localCapture: true,
+          nestedWorker: false,
+          descendant: true,
+          selected: true,
+          api: `spawnSync`,
+        }),
+      },
+      {
+        name: `local capture worker`,
+        enters: [`local capture`, `nested worker`],
+        build: (h) => ({
+          ...h,
+          localCapture: true,
+          nestedWorker: true,
+          selected: true,
+        }),
+      },
+      {
+        name: `special shell path`,
+        enters: [`special path`],
+        build: (h) => ({
+          ...h,
+          pathShape: `literal-$HOME`,
+          api: `exec`,
+          descendant: true,
+          nestedWorker: false,
+        }),
+      },
       {
         name: `shared eval launch`,
         enters: [`shared eval`],
@@ -539,7 +594,13 @@ oracleProperty({
       ...processApis.map((api) => ({
         name: `process API ${api}`,
         enters: [`process ${api}`],
-        build: (h) => ({ ...h, shared: true, descendant: true, api }),
+        build: (h) => ({
+          ...h,
+          shared: true,
+          descendant: true,
+          nestedWorker: false,
+          api,
+        }),
       })),
       {
         name: `worker process descendant`,
@@ -549,6 +610,7 @@ oracleProperty({
           shared: true,
           selected: true,
           descendant: true,
+          nestedWorker: false,
         }),
       },
       {
@@ -563,6 +625,9 @@ oracleProperty({
       },
     ],
     states: [
+      `local capture`,
+      `nested worker`,
+      `special path`,
       `shared eval`,
       `shared file`,
       `copied`,
@@ -572,8 +637,8 @@ oracleProperty({
     ],
   },
   model: (h) => ({
-    task: h.selected ? `launch` : null,
-    snapshotTask: `launch`,
+    task: h.selected ? (h.localCapture ? `inner` : `launch`) : null,
+    snapshotTask: h.localCapture ? `inner` : `launch`,
     log: true,
     user: h.shared ? `after` : `before`,
     value: h.value,
@@ -582,7 +647,12 @@ oracleProperty({
   reached: (h) => [
     h.shared ? (h.eval ? `shared eval` : `shared file`) : `copied`,
     ...(!h.selected ? [`unselected log`] : []),
-    ...(h.descendant ? [`process descendant`, `process ${h.api}`] : []),
+    ...(h.descendant && !h.nestedWorker
+      ? [`process descendant`, `process ${h.api}`]
+      : []),
+    ...(h.localCapture ? [`local capture`] : []),
+    ...(h.nestedWorker ? [`nested worker`] : []),
+    ...(h.pathShape !== `plain` ? [`special path`] : []),
   ],
   check: (_h, trace, expected) =>
     differs(`worker`, `launch context`, trace[0]?.value, expected) ?? pass,
@@ -593,6 +663,188 @@ oracleProperty({
       law: `launch context`,
       corrupt: (trace) =>
         trace.map((r) => ({ ...r, value: { ...r.value, task: `next` } })),
+    },
+  ],
+})
+
+// Node supplies the overload and validation control before this worker installs
+// the wrapper. The two calls receive the same argument list; only the wrapped
+// call may add runner-owned environment fields.
+const overloadApis = [
+  `spawn`,
+  `spawnSync`,
+  `execFile`,
+  `execFileSync`,
+  `fork`,
+  `promisifyExecFile`,
+]
+const overloadKinds = [
+  `valid`,
+  `undefined`,
+  `null`,
+  `boolean`,
+  `number`,
+  `string`,
+  `array`,
+]
+const overloadHistories = fc.record({
+  api: fc.constantFrom(...overloadApis),
+  args: fc.constantFrom(`array`, `null`, `undefined`, `omitted`),
+  options: fc.constantFrom(...overloadKinds),
+  env: fc.constantFrom(`object`, `false`, `zero`, `empty`, `null`, `undefined`),
+})
+async function overloadDriver(h, observe) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-launch-options-`)))
+  try {
+    const fs = await import(`node:fs`)
+    const cwd = join(dir, `cwd`)
+    fs.mkdirSync(cwd)
+    const leaf = join(dir, `leaf.cjs`)
+    fs.writeFileSync(
+      leaf,
+      `const value={cwd:process.cwd()===${JSON.stringify(cwd)},user:process.env.OVERLOAD_USER};if(process.send)process.send(value,()=>process.exit(0));else{console.log(JSON.stringify(value));process.exit(0)}`,
+    )
+    const env =
+      h.env === `object`
+        ? `{...process.env,OVERLOAD_USER:'options'}`
+        : {
+            false: `false`,
+            zero: `0`,
+            empty: `''`,
+            null: `null`,
+            undefined: `undefined`,
+          }[h.env]
+    const options =
+      h.options === `valid`
+        ? `{cwd:${JSON.stringify(cwd)},env:${env},encoding:'utf8',silent:true}`
+        : {
+            undefined: `undefined`,
+            null: `null`,
+            boolean: `false`,
+            number: `3`,
+            string: `'bad'`,
+            array: `[]`,
+          }[h.options]
+    const args =
+      h.args === `omitted`
+        ? `[file,options]`
+        : `[file,${h.args === `array` ? `[]` : h.args},options]`
+    const code = `const {parentPort}=require('node:worker_threads');(async()=>{const cp=require('node:child_process');const original=cp[${JSON.stringify(h.api === `promisifyExecFile` ? `execFile` : h.api)}];process.env.NODE_OPTIONS='--import='+${JSON.stringify(pathToFileURL(leaf).href)};process.env.OVERLOAD_USER='parent';const file=${JSON.stringify(h.api === `fork` ? leaf : process.execPath)};const options=${options};const args=${args};const collect=p=>new Promise(resolve=>{let text='';let value;p.stdout?.on('data',s=>text+=s);p.on('message',m=>value=m);p.on('error',e=>resolve({error:e.code??e.name}));p.stdin?.end();p.on('close',status=>{try{resolve({status,value:value??JSON.parse(text.trim())})}catch{resolve({status,text})}})});const call=async launch=>{try{${h.api === `promisifyExecFile` ? `const pending=require('node:util').promisify(launch)(...args);pending.child?.stdin?.end();const r=await pending;return{status:0,value:JSON.parse(r.stdout.toString().trim())};` : [`spawnSync`, `execFileSync`].includes(h.api) ? (h.api === `spawnSync` ? `const r=launch(...args);if(r.error)return{error:r.error.code??r.error.name};return{status:r.status,value:JSON.parse(r.stdout.toString().trim())};` : `const r=launch(...args);return{status:0,value:JSON.parse(r.toString().trim())};`) : `return await collect(launch(...args));`}}catch(e){return{error:e.code??e.name}}};const reference=await call(original);const {patchWorkerThreads}=await import(${JSON.stringify(new URL(`./inputs.mjs`, import.meta.url).href)});patchWorkerThreads(${JSON.stringify(join(dir, `unused-preload.mjs`))});const actual=await call(cp[${JSON.stringify(h.api === `promisifyExecFile` ? `execFile` : h.api)}]);parentPort.postMessage({reference,actual});})();`
+    const script = `const {Worker,setEnvironmentData}=require('node:worker_threads');setEnvironmentData('@tanstack/oracles:runner-context',{ORACLE_GAPS_CHILD_TEST:'owner'});const w=new Worker(${JSON.stringify(code)},{eval:true});w.on('message',m=>console.log(JSON.stringify(m)));w.on('error',e=>{console.error(e);process.exitCode=1});`
+    const child = spawnSync(process.execPath, [`-e`, script], {
+      encoding: `utf8`,
+      timeout: 15000,
+    })
+    observe(
+      `overload`,
+      child.status === 0
+        ? JSON.parse(child.stdout.trim())
+        : { error: child.stderr, status: child.status },
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+oracleProperty({
+  id: `oracle-gaps.native-launch-overloads`,
+  owns: [`oracle-gaps/inputs.mjs#patchWorkerThreads`],
+  law: {
+    statement: `Native launch wrappers preserve Node's argument-list overloads, user options and validation errors while adding only the runner context.`,
+    authority: `Node child_process spawn, spawnSync, execFile, execFileSync and fork API contracts; README native source delivery preserves original behavior.`,
+    limits: `Six argument-array or options-only API forms in a preloaded worker; null, undefined, array and omitted argument lists, with representative valid and invalid options. Node's unwrapped call supplies this host version's independent validation control.`,
+  },
+  histories: {
+    arbitrary: overloadHistories,
+    runs: 5,
+    bases: 1,
+    fixedSeeds: [20261210],
+    states: [
+      ...overloadApis.map((api) => `API ${api}`),
+      ...overloadKinds.map((kind) => `options ${kind}`),
+      `null arguments`,
+      `omitted arguments`,
+      `falsy env`,
+    ],
+    constructed: [
+      ...overloadApis.map((api) => ({
+        name: `API ${api} null arguments`,
+        enters: [`API ${api}`, `null arguments`],
+        build: (h) => ({
+          ...h,
+          api,
+          args: `null`,
+          options: `valid`,
+          env: `object`,
+        }),
+      })),
+      ...overloadKinds.map((options) => ({
+        name: `options ${options}`,
+        enters: [`options ${options}`],
+        build: (h) => ({ ...h, api: `spawnSync`, args: `array`, options }),
+      })),
+      {
+        name: `falsy env`,
+        enters: [`falsy env`],
+        build: (h) => ({
+          ...h,
+          api: `spawnSync`,
+          args: `array`,
+          options: `valid`,
+          env: `false`,
+        }),
+      },
+      {
+        name: `options only`,
+        enters: [`omitted arguments`],
+        build: (h) => ({
+          ...h,
+          args: `omitted`,
+          options: `valid`,
+          api: `fork`,
+        }),
+      },
+    ],
+  },
+  reached: (h) => [
+    `API ${h.api}`,
+    `options ${h.options}`,
+    ...(h.args === `null` ? [`null arguments`] : []),
+    ...(h.args === `omitted` ? [`omitted arguments`] : []),
+    ...(h.options === `valid` && h.env !== `object` ? [`falsy env`] : []),
+  ],
+  model: (_h, trace) =>
+    trace.find((r) => r.checkpoint === `overload`)?.value.reference,
+  driver: overloadDriver,
+  check: (_h, trace, expected) =>
+    differs(
+      `overload`,
+      `native launch fidelity`,
+      Boolean(
+        expected &&
+        trace.find((r) => r.checkpoint === `overload`)?.value.actual,
+      ),
+      true,
+    ) ??
+    differs(
+      `overload`,
+      `native launch fidelity`,
+      trace.find((r) => r.checkpoint === `overload`)?.value.actual,
+      expected,
+    ) ??
+    pass,
+  calibrations: [
+    {
+      name: `discard supplied cwd`,
+      history: { constructed: `API spawnSync null arguments` },
+      law: `native launch fidelity`,
+      corrupt: (trace) =>
+        trace.map((r) => ({
+          ...r,
+          value: {
+            ...r.value,
+            actual: { status: 0, value: { cwd: false, user: `parent` } },
+          },
+        })),
     },
   ],
 })

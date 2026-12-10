@@ -89,8 +89,75 @@ verification, particularly where telemetry and cut policies interact.
 
 ## Combined verification
 
-Combined Arca integration and bounded original-defect checks are pending.
+The first review-repair snapshot passed 266 units, 645 selected component tests, build, root typecheck, CI-path classification and PR shard accounting on Arca. The focused authored check was refused before execution because a test definition used an empty replacement; no kill result is claimed from that attempt. The definition is corrected for the final bounded run.
 Earlier verification of the scoped baseline passed266 units and34871 component
 tests, build, root typecheck, CI-path classification and PR shard accounting.
 Those earlier totals do not validate the review repairs. No exhaustive CLI
 mutation sweep was restarted and no whole-CLI gap closure is claimed.
+
+## Second review round
+
+Review `6286724565` covers `cfff73cfabb9adea9a522f98972e0bb100ec175e`
+and adds nine findings (C21–C29). The raw review is preserved separately from
+the first round. Verification below must distinguish the first snapshot's
+passing integration results from the subsequent repairs.
+
+C21/C22 extend capture framing and scan observations: strict reads must retain
+a flushed incomplete UTF-8 tail, and a UTF-16 search count needs a decoded-unit
+budget. Repeating strict reads rejects the unchanged reader in ten final-oracle
+tests; the repaired oracle passes73 tests. A multibyte/empty-poll calibration
+rejects repeated searches that the old byte-denominated budget accepted.
+
+C29 has a real nested-CLI receiving witness. Under an outer preload and manifest,
+the inner thread-pool check completed with both selected operator cases
+`unreached` where the same fixture requires both `killed`. This is an assertion
+RED on the actual CLI, separate from the component driver's explicit local
+capture control. The same real nested-CLI test passes with the ownership repair on Arca.
+
+| Item | Repair and distinguishing evidence                                                                                                                                                                                                                                                      |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C21  | Retain decoder.end() tails before strict rejection. Repeated strict reads of incomplete UTF-8 reject the original reader; final capture oracle73/73 passes.                                                                                                                             |
+| C22  | Compare search ranges with independently decoded UTF-16 units. A globe prefix scanned twice passes the old byte bound and fails the new calibration.                                                                                                                                    |
+| C23  | Retire the nested Vitest lab after deadline rejection and preserve primary/cleanup failures. Actual-driver control checks retirement before reuse; successful histories retain their wrapper.                                                                                           |
+| C24  | Put fixture executable/leaf paths in environment variables and quote shell expansions. Literal dollar, backtick, apostrophe and space path histories preserve ownership.                                                                                                                |
+| C25  | Compare the complete first hashbang line or its absence. Wrong suffix and unrequested-header calibrations pass only after the check repair; subprocess oracle170/170 passes.                                                                                                            |
+| C26  | Require the selected result ID whenever a history expects a kill. Wrong-ID value and verdict-before-cut traces formerly passed and now fail. Intentional cut outcomes remain distinct.                                                                                                  |
+| C27  | Preserve third-position options after null/undefined argument slots. Paired unwrapped Node controls observe cwd/environment rather than wrapper argument shapes.                                                                                                                        |
+| C28  | Forward invalid options for Node's own validation. The paired control preserves host-specific error codes and accepted values.                                                                                                                                                          |
+| C29  | Prefer an explicitly installed lexical local capture over inherited context for runtime lookup, processes and Workers. Ordinary SHARE_ENV descendants still use their immutable launch snapshot. Actual harness ambient-decoy checks and the real nested CLI supply receiving evidence. |
+
+The corrected final before-run for launch fidelity and ownership records45
+registered assertion failures and60 passing neighbors on exact cfff production
+copies. Earlier counts containing a probe stdin stall are superseded. The
+repaired telemetry/ownership/overload file passes171 tests. Node's unwrapped
+functions are the independent reference; no handwritten option-validity table
+is used. Fixed/random campaigns, required states and calibrations remain.
+
+A separately discovered options neighbor also failed: falsy env values use
+Node's fallback to process.env. Nullish fallback lost that environment. The
+same registered relation rejected the intermediate implementation in two
+histories; the repaired falsy fallback passes the final file.
+
+Combined verification and bounded authored results for this round remain pending.
+
+## Windows CI receiving fixes
+
+Run48623892347 exposed native-driver portability defects. Six child-schemata
+unit cases and runtime-source histories failed with ERR_UNSUPPORTED_ESM_URL_SCHEME
+because --import received a Windows drive path. Those arguments now use
+pathToFileURL(...).href. Windows CI is the final receiving gate.
+
+The analysis-termination fixture passed a JavaScript realpath spelling while
+the CLI contract uses native canonical paths. Windows temporary roots can have
+an8.3 spelling that JavaScript realpath preserves. A real filesystem alias
+probe reproduced the exact outside-package refusal with an uncanonical package
+root and correct ownership with the canonical root. The driver now canonicalizes
+its root natively and uses CLI path spelling for package/source/owner map keys;
+its21 tests pass. Production path rules were unchanged.
+
+The capture fixture likewise used a JavaScript realpath root with Vite's native
+module identity, leaving stale histories after source invalidation on Windows.
+Its root, runtime-source fixture roots and direct native unit roots now use
+native realpath. The Windows trace distinguished this from value semantics:
+a previous three-iteration, seeded test body remained during a one-iteration
+history. Actual Windows GREEN is still required before merge.

@@ -12,7 +12,7 @@ function environmentFor() {
   // when SHARE_ENV lets the parent change process.env before startup.
   const snapshot =
     !isMainThread && getEnvironmentData(`@tanstack/oracles:runner-context`)
-  return snapshot || process.env
+  return globalThis.__oracleGapsLocalContext?.() ?? (snapshot || process.env)
 }
 function contextFor(manifest) {
   const env = environmentFor()

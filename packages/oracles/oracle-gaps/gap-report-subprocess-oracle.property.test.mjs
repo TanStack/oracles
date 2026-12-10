@@ -497,7 +497,10 @@ oracleProperty({
     ).tokens,
     runtimeImports: loaderSelected(h) ? 1 : 0,
     foreignImports: 0,
-    hashbang: true,
+    hashbang:
+      h.shebang === `none`
+        ? null
+        : `#!${loaderSelected(h) ? h.interpreter : delegatedLoaderHistory(h).interpreter}`,
   }),
   driver: async (h, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `gap-loader-`))
@@ -537,11 +540,9 @@ oracleProperty({
           .length,
         foreignImports: parsed.imports.filter((url) => url !== runtimeURL)
           .length,
-        hashbang:
-          h.shebang === `none` ||
-          served.startsWith(
-            `#!${loaderSelected(h) ? h.interpreter : delegatedLoaderHistory(h).interpreter}`,
-          ),
+        // Tokenization skips hashbang trivia. Compare its complete line,
+        // including absence, independently of program-token preservation.
+        hashbang: /^#![^\r\n\u2028\u2029]*/.exec(served)?.[0] ?? null,
       })
     } catch (error) {
       observe(`result`, { error: error.name })
@@ -557,6 +558,34 @@ oracleProperty({
       expected,
     ) ?? pass,
   calibrations: [
+    {
+      name: `hashbang interpreter has an extra suffix`,
+      law: `native loading`,
+      history: { constructed: `selected ESM hashbang eof` },
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `result`
+            ? {
+                ...row,
+                value: {
+                  ...row.value,
+                  hashbang: `${row.value.hashbang}-delegated`,
+                },
+              }
+            : row,
+        ),
+    },
+    {
+      name: `unrequested hashbang added`,
+      law: `native loading`,
+      history: { constructed: `selected ESM hashbang none` },
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `result`
+            ? { ...row, value: { ...row.value, hashbang: `#!/extra` } }
+            : row,
+        ),
+    },
     {
       name: `delegated format discarded`,
       law: `native loading`,
