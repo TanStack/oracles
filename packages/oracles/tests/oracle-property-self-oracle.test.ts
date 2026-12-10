@@ -245,7 +245,7 @@
  * - `rerun`: a violation's printed rerun command, pasted into a POSIX shell,
  *   runs exactly that test, also when its name holds a shell's special
  *   characters and when the property sits inside another suite. A failing
- *   fixed-seed unit prints `Rerun: npx --no -- oracle-replay <test file> -t` with its own pattern, which runs only
+ *   fixed-seed unit prints `Rerun: <launcher> oracle-replay <test file> -t` with its own pattern, which runs only
  *   that unit, also beside a unit whose name extends its name.
  * - `route`: each history runs under the route, in the one vocabulary of
  *   `oracle-route.ts`, of the campaign that runs it, each unit keeping its
@@ -4744,8 +4744,12 @@ function classify(
   const counterexample = /Counterexample: (.*)/.exec(outer)?.[1]
   // The violation's command, or the failing unit's command on its wrapper.
   const rerun =
-    /^Rerun: (npx --no -- oracle-replay .*)$/m.exec(text)?.[1] ??
-    /^Rerun: (npx --no -- oracle-replay .*)$/m.exec(outer)?.[1]
+    /^Rerun: ((?:npx --no --|pnpm exec|yarn run) oracle-replay .*)$/m.exec(
+      text,
+    )?.[1] ??
+    /^Rerun: ((?:npx --no --|pnpm exec|yarn run) oracle-replay .*)$/m.exec(
+      outer,
+    )?.[1]
   const violationRerun =
     inner.name === `OracleViolation`
       ? /^Rerun: (.*)$/m.exec(text)?.[1]
@@ -5299,7 +5303,8 @@ const diagnosticFacts = ({
 })
 
 // The variables a printed replay command sets, by name: each `NAME=value`
-// word before `npx --no -- oracle-replay`, a value single-quoted as a POSIX shell quotes
+// word before the launcher (`npx --no --`, `pnpm exec` or `yarn run`) and
+// `oracle-replay`, a value single-quoted as a POSIX shell quotes
 // it.
 const replayParts = (
   command: string,
@@ -5309,7 +5314,7 @@ const replayParts = (
   // The tail is the `-t` pattern alone: the child's own command names the
   // files, so the printed file (relative to the repository's root) is dropped.
   const split =
-    /^(.*?) npx --no -- oracle-replay (?:'(?:[^']|'\\'')*'|\S+) (.*)$/.exec(
+    /^(.*?) (?:npx --no --|pnpm exec|yarn run) oracle-replay (?:'(?:[^']|'\\'')*'|\S+) (.*)$/.exec(
       command,
     )
   if (!split) return undefined
@@ -5333,9 +5338,12 @@ const generatedDirless = (text: string) =>
   text.replace(/\.self-oracle-\d+-\d+/g, `.self-oracle-<run>`)
 
 // The `-t` part of a printed rerun command: what follows
-// `npx --no -- oracle-replay <file> `.
+// the launcher, `oracle-replay` and the file.
 const rerunTail = (command: string) =>
-  command.replace(/^npx --no -- oracle-replay (?:'(?:[^']|'\\'')*'|\S+) /, ``)
+  command.replace(
+    /^(?:npx --no --|pnpm exec|yarn run) oracle-replay (?:'(?:[^']|'\\'')*'|\S+) /,
+    ``,
+  )
 
 // The `ORACLE_SEED` lines a test logged for a property, by seed.
 const seedLogsOf = (test: ReportedTest, id: string) =>

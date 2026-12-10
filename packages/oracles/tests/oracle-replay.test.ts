@@ -11,14 +11,16 @@
  *
  * - `address`: a failing unit's `Replay:` line sets the replay variables to
  *   the failure's own seed and path, the property, and the random unit of the
- *   unit's name, then runs `npx --no -- oracle-replay` (the package's bin,
+ *   unit's name, then runs the package's bin through the package manager that
+ *   ran the tests (`pnpm exec oracle-replay` under pnpm, `yarn run
+ *   oracle-replay` under yarn, and `npx --no -- oracle-replay` otherwise:
  *   never a download, with every argument passed on) with the unit's test
  *   file, relative to the repository's root, and the unit's `-t` pattern.
  *   Every other failure prints a `Rerun:` line of the same form without the
  *   replay variables: an enumerated history, a fixed history, and a
  *   fixed-seed unit, each with its own `-t` pattern.
  * - `reproduce`: run as printed from any directory of the repository where
- *   `npx` finds the package's bin (a project that depends on
+ *   the package manager finds the package's bin (a project that depends on
  *   `@tanstack/oracles`), the line runs that
  *   law's counterexample: the replay fails with the same counterexample and
  *   exits nonzero. It finds the config by itself: the nearest Vitest config
@@ -261,9 +263,14 @@ const childEnv = (extra: Record<string, string> = {}) => ({
   ...extra,
 })
 
+// The package manager that runs the fixture's tests, as npm and pnpm tell a
+// child process (`npm_config_user_agent`).
+const PNPM = `pnpm/11.1.0 npm/? node/v24.0.0 darwin arm64`
+const NPM = `npm/11.0.0 node/v24.0.0 darwin arm64 workspaces/false`
 const runVitest = (
   files: ReadonlyArray<string>,
   extra: ReadonlyArray<string> = [],
+  agent = PNPM,
 ) =>
   spawnSync(
     process.execPath,
@@ -279,7 +286,7 @@ const runVitest = (
     ],
     {
       cwd: fixture,
-      env: childEnv({ FIXTURE_ORACLE_SEED: `7` }),
+      env: childEnv({ FIXTURE_ORACLE_SEED: `7`, npm_config_user_agent: agent }),
       encoding: `utf8`,
       timeout: 120_000,
     },
@@ -293,7 +300,13 @@ const runLine = (line: string, from = ``) =>
     // `powershell.exe -Command` exits 1 for any failing native command; the
     // command's own status is $LASTEXITCODE.
     windows
-      ? [`-NoProfile`, `-Command`, `${line}; exit $LASTEXITCODE`]
+      ? [
+          `-NoProfile`,
+          `-ExecutionPolicy`,
+          `Bypass`,
+          `-Command`,
+          `${line}; exit $LASTEXITCODE`,
+        ]
       : [`-c`, line],
     {
       cwd: join(fixture, from),
@@ -401,7 +414,7 @@ describe(`oracle-replay`, () => {
     line = found
   }, 180_000)
 
-  it(`address: the line sets the failure's seed, path, property and unit, and names npx --no -- oracle-replay, the file and the pattern`, () => {
+  it(`address: the line sets the failure's seed, path, property and unit, and names pnpm exec oracle-replay, the file and the pattern`, () => {
     const block = failure.slice(0, failure.indexOf(line))
     const last = [...block.matchAll(/seed: (-?\d+), path: "([\d:]+)"/g)].at(-1)
     expect(last, failure).toBeDefined()
@@ -411,16 +424,30 @@ describe(`oracle-replay`, () => {
     expect(variableOf(line, `FIXTURE_ORACLE_UNIT`)).toBe(
       `random seed: generated`,
     )
-    // PowerShell's form quotes the `--`, which Windows PowerShell 5.1 drops.
-    expect(line).toContain(
-      windows ? ` npx --no '--' oracle-replay ` : ` npx --no -- oracle-replay `,
-    )
+    expect(line).toContain(` pnpm exec oracle-replay `)
     expect(wordsAfterCommand(line)).toEqual([
       native(broken),
       `-t`,
       `^fixture\\.doubles(?: | > )random seed: generated$`,
     ])
   })
+
+  it(`address: under npm, the line runs npx --no -- oracle-replay, which reproduces as printed`, () => {
+    const run = runVitest([broken], [], NPM)
+    const npmLine = (
+      windows ? /^\s*Replay \(PowerShell\): (.*)$/m : /^\s*Replay: (.*)$/m
+    ).exec(textOf(run))?.[1]
+    expect(npmLine, textOf(run)).toBeDefined()
+    // PowerShell's form quotes the `--`, which Windows PowerShell 5.1 drops.
+    expect(npmLine).toContain(
+      windows ? ` npx --no '--' oracle-replay ` : ` npx --no -- oracle-replay `,
+    )
+    const replay = runLine(npmLine!)
+    expect(replay.status, textOf(replay)).not.toBe(0)
+    expect(textOf(replay)).toMatch(
+      /oracle-replay: property failed: fixture\.doubles/,
+    )
+  }, 240_000)
 
   it(`reproduce: run as printed, it fails with the same counterexample`, () => {
     const replay = runLine(line)
@@ -433,11 +460,18 @@ describe(`oracle-replay`, () => {
   }, 240_000)
 
   it(`reproduce: the line runs the same from other directories of the repository`, () => {
+    // npm finds the bin from any directory of the fixture's project; pnpm
+    // would need the fixture to be one of its workspace's packages.
+    const run = runVitest([broken], [], NPM)
+    const npmLine = (
+      windows ? /^\s*Replay \(PowerShell\): (.*)$/m : /^\s*Replay: (.*)$/m
+    ).exec(textOf(run))?.[1]
+    expect(npmLine, textOf(run)).toBeDefined()
     for (const from of [
       join(fixture, `elsewhere`),
       join(fixture, `pkg/tests`),
     ]) {
-      const replay = runLine(withFile(line, fixed), relative(fixture, from))
+      const replay = runLine(withFile(npmLine!, fixed), relative(fixture, from))
       const output = textOf(replay)
       expect(replay.status, output).toBe(0)
       expect(output).toMatch(/oracle-replay: passed: fixture\.doubles/)
@@ -565,7 +599,7 @@ describe(`oracle-replay`, () => {
 
   it(`address: a fixed-seed unit's rerun line has the same form, without replay variables`, () => {
     const rerun = rerunLineOf(failure, `fixed seed 1`)
-    expect(rerun).toMatch(/^npx --no (?:--|'--') oracle-replay /)
+    expect(rerun).toMatch(/^pnpm exec oracle-replay /)
     expect(wordsAfterCommand(rerun)).toEqual([
       native(broken),
       `-t`,
@@ -581,7 +615,7 @@ describe(`oracle-replay`, () => {
     const output = textOf(run)
     expect(run.status, output).not.toBe(0)
     const rerun = rerunLineOf(output, `case 2`)
-    expect(rerun).toMatch(/^npx --no (?:--|'--') oracle-replay /)
+    expect(rerun).toMatch(/^pnpm exec oracle-replay /)
     expect(wordsAfterCommand(rerun).slice(0, 2)).toEqual([
       native(`pkg/tests/cases.oracle.test.ts`),
       `-t`,
@@ -591,7 +625,6 @@ describe(`oracle-replay`, () => {
     expect(textOf(failed)).toMatch(/oracle-replay: failed: /)
     const passed = runLine(
       withFile(rerun, `pkg/tests/cases-fixed.oracle.test.ts`),
-      `elsewhere`,
     )
     expect(passed.status, textOf(passed)).toBe(0)
     expect(textOf(passed)).toMatch(/oracle-replay: passed: 1 test/)

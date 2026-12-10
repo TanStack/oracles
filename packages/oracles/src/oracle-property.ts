@@ -2347,12 +2347,7 @@ function rerunPatternOf(task: NamedTask): string {
 }
 
 function rerunOf(task: NamedTask): Command {
-  return commandOf(
-    [],
-    `npx --no -- oracle-replay`,
-    rerunPatternOf(task),
-    replayFileArgs(),
-  )
+  return commandOf([], replayCommand(), rerunPatternOf(task), replayFileArgs())
 }
 
 /**
@@ -2428,6 +2423,22 @@ function commandOf(
       `-t ${cmdQuoted(pattern)}`,
     ),
   }
+}
+
+/**
+ * The command that runs the package's bin, through the package manager that
+ * ran the tests (npm and pnpm name it to every child in
+ * `npm_config_user_agent`): `pnpm exec`, whose shims npx cannot run on
+ * Windows; `yarn run`; or `npx --no --`, which never downloads a package and
+ * passes every argument on (npm itself reads `-t` and `--config` otherwise).
+ */
+function replayCommand(): string {
+  const agent = process.env.npm_config_user_agent ?? ``
+  return agent.startsWith(`pnpm/`)
+    ? `pnpm exec oracle-replay`
+    : agent.startsWith(`yarn/`)
+      ? `yarn run oracle-replay`
+      : `npx --no -- oracle-replay`
 }
 
 /**
@@ -2761,7 +2772,7 @@ function generatedTests<THistory, TExpected, TPlan>(
                 [oracleEnvName(`PROPERTY`), id, true],
                 [oracleEnvName(`UNIT`), replayed.name, true],
               ],
-              `npx --no -- oracle-replay`,
+              replayCommand(),
               rerunPatternOf(replayed),
               replayFileArgs(),
             )

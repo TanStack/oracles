@@ -3,7 +3,10 @@
 //
 // A failing campaign unit prints
 //
-//   Replay: <P>_SEED=… <P>_PATH=… <P>_PROPERTY=… <P>_UNIT=… npx --no -- oracle-replay <file> -t '…'
+//   Replay: <P>_SEED=… <P>_PATH=… <P>_PROPERTY=… <P>_UNIT=… pnpm exec oracle-replay <file> -t '…'
+//
+// (or `npx --no --` or `yarn run` before `oracle-replay`: the package manager
+// that ran the tests).
 //
 // Run as printed, from the directory the failing run started in, this runs
 // that file's law at that seed and path under Vitest, with the framework's

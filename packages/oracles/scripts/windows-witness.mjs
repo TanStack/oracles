@@ -13,8 +13,9 @@
 //     pwsh and in Windows PowerShell 5.1 (powershell.exe), each cmd line in
 //     cmd. A line must reproduce the failure, except a cmd line that says cmd
 //     has no form for its name (a word with a double quote, `%`, or `!`). Each
-//     line runs `npx --no -- oracle-replay` as printed, from <dir>, which the
-//     witness makes a project with the package's bin, as an install does. A
+//     line runs as printed (here `npx --no -- oracle-replay`, since no package
+//     manager runs the fixture), from <dir>, which the witness makes a project
+//     with the package's bin, as an install does. A
 //     run whose output has no per-shell line for a failure fails.
 //
 //   node scripts/windows-witness.mjs stop <dir> <cli-args...>
