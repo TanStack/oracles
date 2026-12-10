@@ -43,10 +43,15 @@
  * - `prefix`: it reads the replay variables under the prefix that the line
  *   sets. When two prefixes have replay variables, it refuses and asks for
  *   `--env-prefix`, which selects one.
- * - `options`: a Vitest option before the file, with its value, passes
- *   through; `--config` names the config and skips the search; `--help`
+ * - `options`: a Vitest option before the file takes the word after it as
+ *   its value and passes through, so the file is the first word after the
+ *   options, even when that value names another test file; `--dir`, `--root`
+ *   and `--project` apply to the config search too; `--config` names the config and skips the search; `--help`
  *   prints the usage; a file that no config includes is refused with a
  *   message that names `--config`.
+ * - `path`: a file whose path from the repository's root starts with `-` is
+ *   printed as `./-…`, so the command reads it as the file and not as an
+ *   option.
  * - `unique id`: two `oracleProperty` registrations with one id in one file
  *   fail that file's load, with an error that names the id; one id in two
  *   files loads in both, with Vitest's isolation on or off.
@@ -241,6 +246,21 @@ beforeAll(() => {
     ].join(`\n`),
   )
   write(`pkg/tests/stray/stray.test.mjs`, `export {}\n`)
+  // A config whose include holds only names, so only `--dir` brings a file
+  // into its scope.
+  write(
+    `dirpkg/vitest.config.mjs`,
+    [
+      `import { dirname, join } from 'node:path'`,
+      `import { fileURLToPath } from 'node:url'`,
+      `const root = dirname(fileURLToPath(import.meta.url))`,
+      `export default { root, test: { include: ['*.oracle.test.ts'], setupFiles: [join(root, '../pkg/setup.ts')] } }`,
+    ].join(`\n`),
+  )
+  write(
+    `dirpkg/specs/fixed.oracle.test.ts`,
+    spec(law(`fixture.doubles`, false)),
+  )
   mkdirSync(join(fixture, `elsewhere`), { recursive: true })
 })
 
@@ -548,6 +568,90 @@ describe(`oracle-replay`, () => {
     const output = textOf(replay)
     expect(replay.status, output).toBe(0)
     expect(output).toMatch(/oracle-replay: passed: fixture\.doubles/)
+  }, 240_000)
+
+  it(`options: an option's value that names another test file is not the file`, () => {
+    const replay = runLine(
+      withArgs(
+        withFile(line, fixed),
+        `--exclude ${quoted(native(`pkg/tests/renamed.oracle.test.ts.d/renamed.oracle.test.ts`))}`,
+      ),
+    )
+    const output = textOf(replay)
+    expect(replay.status, output).toBe(0)
+    expect(output).toMatch(
+      /oracle-replay: passed: fixture\.doubles in .*fixed\.oracle\.test\.ts/,
+    )
+  }, 240_000)
+
+  it(`options: --dir applies to the config search`, () => {
+    const specs = join(fixture, `dirpkg`, `specs`)
+    const replay = runLine(
+      `${withFile(line, `dirpkg/specs/fixed.oracle.test.ts`)} --dir '${specs}'`,
+    )
+    const output = textOf(replay)
+    expect(replay.status, output).toBe(0)
+    expect(output).toMatch(/oracle-replay: passed: fixture\.doubles/)
+  }, 240_000)
+
+  it(`path: a file whose path from the repository's root starts with - is printed as ./-…, and runs`, () => {
+    const top = mkdtempSync(join(repositoryRoot, `-oracle-replay-fixture-`))
+    try {
+      const fastCheck = createRequire(
+        join(packageDirectory, `package.json`),
+      ).resolve(`fast-check`)
+      writeFileSync(
+        join(top, `vitest.config.mjs`),
+        [
+          `import { dirname, join } from 'node:path'`,
+          `import { fileURLToPath } from 'node:url'`,
+          `const root = dirname(fileURLToPath(import.meta.url))`,
+          `export default { root, test: { include: ['*.oracle.test.ts'], setupFiles: [${JSON.stringify(join(fixture, `pkg/setup.ts`))}] } }`,
+        ].join(`\n`),
+      )
+      writeFileSync(
+        join(top, `broken.oracle.test.ts`),
+        spec(law(`fixture.doubles`, true)).replace(
+          `import fc from 'fast-check'`,
+          `import fc from ${JSON.stringify(fastCheck)}`,
+        ),
+      )
+      const run = spawnSync(
+        process.execPath,
+        [
+          vitest,
+          `run`,
+          `--config`,
+          join(top, `vitest.config.mjs`),
+          `--coverage.enabled=false`,
+          `--typecheck.enabled=false`,
+          join(top, `broken.oracle.test.ts`),
+        ],
+        {
+          cwd: fixture,
+          env: childEnv({
+            FIXTURE_ORACLE_SEED: `7`,
+            npm_config_user_agent: PNPM,
+          }),
+          encoding: `utf8`,
+          timeout: 120_000,
+        },
+      )
+      const printed = (
+        windows ? /^\s*Replay \(PowerShell\): (.*)$/m : /^\s*Replay: (.*)$/m
+      ).exec(textOf(run))?.[1]
+      expect(printed, textOf(run)).toBeDefined()
+      expect(wordsAfterCommand(printed!)[0]).toMatch(
+        /^\.[\\/]-oracle-replay-fixture-/,
+      )
+      const replay = runLine(printed!)
+      expect(replay.status, textOf(replay)).not.toBe(0)
+      expect(textOf(replay)).toMatch(
+        /oracle-replay: property failed: fixture\.doubles/,
+      )
+    } finally {
+      rmSync(top, { recursive: true, force: true })
+    }
   }, 240_000)
 
   it(`options: --config names the config and skips the search`, () => {

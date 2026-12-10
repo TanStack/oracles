@@ -16,7 +16,7 @@
  *   enumerated source keeps one `determinism` test. An enumerated property without a `label` gives
  *   distinct histories distinct test names. A property fails to load when its id is not a registered
  *   oracle property, another property in its file has its id (an id names one law in its file:
- *   maintainer decision, 2026-12-10; tests/oracle-replay.test.ts judges it), a required state has no constructed history, a constructed history names an
+ *   maintainer decision, 2026-12-10; tests/oracle-replay-command.test.ts judges it), a required state has no constructed history, a constructed history names an
  *   undeclared state, a fixed or constructed history is one the arbitrary cannot take back (law
  *   `membership`), `owns` is not a non-empty literal list of strings (the gap report reads it
  *   statically), or a work bound's `ratio` is not a finite number of at least 1 (a smaller one would
@@ -213,7 +213,7 @@
  *   `oracle-replay` and the unit's test file, relative to the directory the run
  *   started in, then that unit's `-t` pattern (maintainer decisions, 2026-11-11,
  *   Q3 and Q4; 2026-12-10, the replay names its file). Here the printed file and
- *   pattern run under the child's own Vitest command; tests/oracle-replay.test.ts
+ *   pattern run under the child's own Vitest command; tests/oracle-replay-command.test.ts
  *   judges `oracle-replay` itself. A failing random
  *   unit's violation prints the same command as its rerun line. Run as printed,
  *   the command runs only that random unit, starts from the counterexample
@@ -6067,7 +6067,7 @@ function driveSuite(
           [files[index]!],
           {
             // The printed command and file run under the child's own Vitest
-            // command, as the replay's do; tests/oracle-replay.test.ts
+            // command, as the replay's do; tests/oracle-replay-command.test.ts
             // judges `oracle-replay` itself.
             shellTail: rerunTail(target.failure!.rerun!),
             prefix,

@@ -118,10 +118,33 @@ for (let i = 0; i < argv.length; i++) {
     prefix = arg.slice(`--env-prefix=`.length)
   else if (arg === `--config` || arg === `-c`) config = argv[++i]
   else if (arg.startsWith(`--config=`)) config = arg.slice(`--config=`.length)
-  // The test file is the first argument that names an existing file; any
-  // other word, such as an option's value, travels on to Vitest.
-  else if (file === undefined && !arg.startsWith(`-`) && isFile(arg)) file = arg
+  // A Vitest option takes the word after it as its value (`--reporter
+  // verbose`, `--exclude <file>`, `-t <pattern>`) unless it holds one
+  // (`--reporter=verbose`). The test file is the first other word.
+  else if (arg.startsWith(`-`)) {
+    forwarded.push(arg)
+    if (
+      !arg.includes(`=`) &&
+      i + 1 < argv.length &&
+      !argv[i + 1].startsWith(`-`)
+    )
+      forwarded.push(argv[++i])
+  } else if (file === undefined && isFile(arg)) file = arg
   else forwarded.push(arg)
+}
+// The options that decide which files a config includes, for the config
+// search too, with their paths resolved here: Vitest runs from the config's
+// directory.
+const scope = []
+for (let i = 0; i < forwarded.length; i++) {
+  const match = /^(--dir|--root|--project)(?:=(.*))?$/.exec(forwarded[i])
+  if (!match) continue
+  const value = match[2] ?? forwarded[i + 1]
+  if (value === undefined) continue
+  const resolved = match[1] === `--project` ? value : resolve(cwd, value)
+  scope.push(match[1], resolved)
+  if (match[2] === undefined) forwarded[i + 1] = resolved
+  else forwarded[i] = `${match[1]}=${resolved}`
 }
 if (file === undefined)
   refuse(`name an existing test file to replay\n\n${usage}`)
@@ -229,6 +252,7 @@ const includes = async (candidate) => {
       `--filesOnly`,
       `--json=${out}`,
       ...(candidate === undefined ? [] : [`--config`, candidate]),
+      ...scope,
       target,
     ],
     { cwd: dirOf(candidate), env: childEnv(), stdio: `ignore` },

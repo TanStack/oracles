@@ -2451,11 +2451,13 @@ function replayCommand(): string {
 function replayFileArgs(): ReadonlyArray<string> {
   const path = expect.getState().testPath
   if (path === undefined) return []
+  // A path that starts with `-` would read as an option.
+  const word = (at: string) => (at.startsWith(`-`) ? `./${at}` : at)
   for (let dir = dirname(path); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, `.git`))) return [relative(dir, path)]
+    if (existsSync(join(dir, `.git`))) return [word(relative(dir, path))]
     if (dirname(dir) === dir) break
   }
-  return [relative(process.cwd(), path) || path]
+  return [word(relative(process.cwd(), path) || path)]
 }
 
 /** The lines that print a command under `label`: one per shell on Windows. */
