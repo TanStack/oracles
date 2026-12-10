@@ -1319,14 +1319,19 @@ export default async (env) => {
   let childInstrumented = new Map()
   const authoredChildSources = new Map()
   const childSourceManifests = new Map()
-  function childSources(context, capture) {
+  function childSources(context) {
     const index = contexts.indexOf(context)
     const key = globalThis.__oracleGapsServe[index] ?? childInstrumented
     if (childSourceManifests.has(key)) return childSourceManifests.get(key)
     const sources = new Map(childInstrumented)
     for (const [path, code] of globalThis.__oracleGapsServe[index] ?? [])
       sources.set(path, authoredChildSources.get(code))
-    const manifest = `${capture}.sources.json`
+    // Cached runs can reference these until the session closes. Keep them
+    // with the harness so session cleanup removes them after workers stop.
+    const manifest = join(
+      home,
+      `child-sources-${childSourceManifests.size}.json`,
+    )
     writeFileSync(manifest, JSON.stringify([...sources]))
     childSourceManifests.set(key, manifest)
     return manifest
@@ -1352,7 +1357,7 @@ export default async (env) => {
     const state = {
       // The one list of reproducible routes (classify.mjs), for the
       // harness's stop at a first kill.
-      childSources: childSources(context, capture),
+      childSources: childSources(context),
       reproducibleRoutes: [...reproducibleRoutes],
       mutant,
       select,
@@ -1676,7 +1681,7 @@ export default async (env) => {
       ]),
     )
     const state = {
-      childSources: childSources(context, capture),
+      childSources: childSources(context),
       reproducibleRoutes: [...reproducibleRoutes],
       mutant: null,
       select: null,

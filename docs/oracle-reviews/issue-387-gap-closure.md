@@ -5,9 +5,9 @@
 > outside PR #441. The switch-token results below are historical evidence for
 > that branch. See [the merge review](./issue-387-merge-review.md).
 
-Current status (2026-12-09): the user stopped the full component sweep with four cases unfinished. [The stopped-run analysis and repair plan](issue-387-stopped-sweep.md) is the current status. The branch now includes `origin/main` at `a7efd600`; the earlier run does not validate that merged revision.
+Historical status (2026-12-09): the user stopped the full component sweep with four cases unfinished. [The stopped-run analysis and repair plan](issue-387-stopped-sweep.md) is the current status. `a7efd600` was the December 9 integration baseline; the December 10 PR merge base is `745ae890`. The earlier run does not validate either later integrated revision.
 
-Reviewed base: `90e8370daa922986bf88e29af86813f95d850321`. The evidence below describes the original working-tree change and its frozen run; the historical source hashes and run results are recorded below.
+Reviewed base: `90e8370daa922986bf88e29af86813f95d850321`. The evidence below describes the original working-tree change and its frozen run; the source and oracle hashes for the original broad frozen sweep are in [issue-387-snapshot.json](./issue-387-snapshot.json). That manifest does not identify the bytes of later targeted runs; those runs have separate evidence below.
 
 ## Preserved laws and checkpoints
 

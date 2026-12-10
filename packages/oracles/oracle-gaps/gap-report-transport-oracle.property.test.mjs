@@ -162,6 +162,7 @@ function nativeLaunch(history, clockFile) {
 
 async function driver(history, observe) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-transport-oracle-`)))
+  let result
   try {
     symlinkSync(
       join(packageRoot, `..`, `..`, `node_modules`),
@@ -245,24 +246,31 @@ oracleProperty({
       { encoding: `utf8`, timeout: 60_000 },
     )
     if (cli.status !== 0) throw new Error(`CLI ${cli.status}: ${cli.stderr}`)
-    const result = JSON.parse(readFileSync(join(out, `results.json`), `utf8`))
+    result = JSON.parse(readFileSync(join(out, `results.json`), `utf8`))
     observe(`report`, {
       baseline:
         result.baseline.length > 0 &&
         result.baseline.every((file) => file.failed === 0),
+      selectedId: selected.id,
+      results: result.results.map(({ id, outcome }) => ({ id, outcome })),
       killed:
         result.results.length === 1 && result.results[0].outcome === `killed`,
       cut: existsSync(marker) && result.evidence.spin > 0,
     })
   } catch (error) {
     if (process.env.ORACLE_TRANSPORT_EVIDENCE)
-      writeFileSync(
-        join(
-          process.env.ORACLE_TRANSPORT_EVIDENCE,
-          `${history.scenario.replaceAll(` `, `-`)}-${history.clocked}.json`,
-        ),
-        JSON.stringify(result, null, 2),
-      )
+      try {
+        writeFileSync(
+          join(
+            process.env.ORACLE_TRANSPORT_EVIDENCE,
+            `${history.scenario.replaceAll(` `, `-`)}-${history.clocked}.json`,
+          ),
+          JSON.stringify({ report: result, error: String(error) }, null, 2),
+        )
+      } catch (evidenceError) {
+        // Preserve the primary CLI failure even if diagnostics cannot be saved.
+        observe(`evidence`, { error: String(evidenceError) })
+      }
     observe(`report`, { error: error.message })
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -310,9 +318,18 @@ oracleProperty({
       ...(history.promisified ? [`promisified launch`] : []),
     ]
   },
-  check: (_history, trace, expected) => {
+  check: (history, trace, expected) => {
     const actual = trace.find((row) => row.checkpoint === `report`)?.value
     return (
+      differs(
+        `report`,
+        `native verdict certainty`,
+        history.scenario !== `work` ||
+          (actual?.results?.length === 1 &&
+            actual.results[0].id === actual.selectedId &&
+            [`killed`, `survived`].includes(actual.results[0].outcome)),
+        true,
+      ) ??
       differs(
         `report`,
         `native verdict certainty`,
@@ -335,6 +352,40 @@ oracleProperty({
     )
   },
   calibrations: [
+    ...[`crashed`, `unreached`, `missing`, `wrong selection`].map(
+      (outcome) => ({
+        name: `incomplete work result: ${outcome}`,
+        law: `native verdict certainty`,
+        history: { enumerated: 1 },
+        corrupt: (trace) =>
+          trace.map((row) =>
+            row.checkpoint === `report`
+              ? {
+                  ...row,
+                  value: {
+                    ...row.value,
+                    killed: false,
+                    results:
+                      outcome === `missing`
+                        ? []
+                        : [
+                            {
+                              id:
+                                outcome === `wrong selection`
+                                  ? `unselected`
+                                  : row.value.selectedId,
+                              outcome:
+                                outcome === `wrong selection`
+                                  ? `survived`
+                                  : outcome,
+                            },
+                          ],
+                  },
+                }
+              : row,
+          ),
+      }),
+    ),
     {
       name: `uncertain work is counted as a kill`,
       law: `native verdict certainty`,

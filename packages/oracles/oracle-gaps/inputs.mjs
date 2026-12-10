@@ -447,44 +447,113 @@ export function patchWorkerThreads(preload) {
   globalThis.__oracleGapsWorkerPatch = true
   const threads = createRequire(import.meta.url)(`node:worker_threads`)
   const Base = threads.Worker
+  const runnerKeys = [
+    `ORACLE_GAPS_CHILD_WRITES`,
+    `ORACLE_GAPS_CHILD_SCHEMATA`,
+    `ORACLE_GAPS_CHILD_MUTANT`,
+    `ORACLE_GAPS_CHILD_TEST`,
+    `ORACLE_GAPS_CHILD_PROBES`,
+    `ORACLE_GAPS_CHILD_BUDGET`,
+  ]
+  const runnerEnv = (env, snapshot) => {
+    const result = { ...env }
+    for (const key of runnerKeys) delete result[key]
+    return Object.assign(result, snapshot)
+  }
+  // A SHARE_ENV worker's user environment stays live, but processes it
+  // launches still belong to its immutable runner context. Overlay only the
+  // runner keys at each Node launch boundary; never mutate process.env.
+  const inheritedContext =
+    !threads.isMainThread &&
+    threads.getEnvironmentData(`@tanstack/oracles:runner-context`)
+  if (inheritedContext && !globalThis.__oracleGapsProcessPatch) {
+    globalThis.__oracleGapsProcessPatch = true
+    const children = createRequire(import.meta.url)(`node:child_process`)
+    for (const name of [
+      `spawn`,
+      `spawnSync`,
+      `exec`,
+      `execSync`,
+      `execFile`,
+      `execFileSync`,
+      `fork`,
+    ]) {
+      const launch = children[name]
+      const withContext = (args) => {
+        const withArgs = name !== `exec` && name !== `execSync`
+        const index =
+          withArgs &&
+          (Array.isArray(args[1]) || (args[1] === undefined && args.length > 2))
+            ? 2
+            : 1
+        const options = args[index]
+        const next = {
+          ...(options && typeof options === `object` ? options : {}),
+          env: runnerEnv(options?.env ?? process.env, inheritedContext),
+        }
+        if (typeof options === `function`) args.splice(index, 0, next)
+        else args[index] = next
+        return args
+      }
+      const wrapped = function (...args) {
+        return Reflect.apply(launch, this, withContext(args))
+      }
+      const descriptors = Object.getOwnPropertyDescriptors(launch)
+      delete descriptors.prototype
+      // Node's custom promisifier closes over the original launch function;
+      // copying it unchanged would bypass the runner-context overlay.
+      const custom = Symbol.for(`nodejs.util.promisify.custom`)
+      if (typeof launch[custom] === `function`) {
+        descriptors[custom] = {
+          ...descriptors[custom],
+          value: function (...args) {
+            return Reflect.apply(launch[custom], this, withContext(args))
+          },
+        }
+      }
+      Object.defineProperties(wrapped, descriptors)
+      children[name] = wrapped
+    }
+    syncBuiltinESMExports()
+  }
   const href = pathToFileURL(preload).href
   class Watched extends Base {
     constructor(file, options = {}) {
       globalThis.__oracleGapsNativeClock?.()
+      const contextKey = `@tanstack/oracles:runner-context`
+      const inherited =
+        !threads.isMainThread && threads.getEnvironmentData(contextKey)
+      const snapshot =
+        inherited ||
+        Object.fromEntries(
+          runnerKeys.flatMap((key) =>
+            process.env[key] === undefined ? [] : [[key, process.env[key]]],
+          ),
+        )
+      const previous = threads.getEnvironmentData(contextKey)
       const env =
         options.env && typeof options.env === `object`
-          ? {
-              ...options.env,
-              ...Object.fromEntries(
-                [
-                  `ORACLE_GAPS_CHILD_WRITES`,
-                  `ORACLE_GAPS_CHILD_SCHEMATA`,
-                  `ORACLE_GAPS_CHILD_MUTANT`,
-                  `ORACLE_GAPS_CHILD_TEST`,
-                  `ORACLE_GAPS_CHILD_PROBES`,
-                  `ORACLE_GAPS_CHILD_BUDGET`,
-                ].flatMap((key) =>
-                  process.env[key] === undefined
-                    ? []
-                    : [[key, process.env[key]]],
-                ),
-              ),
-            }
+          ? runnerEnv(options.env, snapshot)
           : options.env
-      super(
-        options.eval && typeof file === `string`
-          ? preloadedCode(file, preload)
-          : file,
-        {
-          ...options,
-          env,
-          execArgv: [
-            ...(options.execArgv ?? process.execArgv),
-            `--import`,
-            href,
-          ],
-        },
-      )
+      threads.setEnvironmentData(contextKey, snapshot)
+      try {
+        super(
+          options.eval && typeof file === `string`
+            ? preloadedCode(file, preload)
+            : file,
+          {
+            ...options,
+            env,
+            execArgv: [
+              ...(options.execArgv ?? process.execArgv),
+              `--import`,
+              href,
+            ],
+          },
+        )
+      } finally {
+        threads.setEnvironmentData(contextKey, previous)
+      }
     }
   }
   threads.Worker = Watched

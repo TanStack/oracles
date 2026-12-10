@@ -172,8 +172,10 @@ A child that discards
 test that judges them: a long-lived process keeps the mutant and test identity
 it received at startup. Child comparison operands are not included in survivor
 diagnostics, and abrupt process termination can lose its final partial work
-count. A child that exhausts its call budget exits and reports a cut. That cut is
-conservative: child clocks are not observed, so it cannot earn a count-only
+count. With telemetry available, a child that exhausts its call budget exits
+and reports a cut. If telemetry fails, logging stays nonfatal and the runner
+uses its backstop; the failed channel cannot establish a work-bound verdict. A reported native
+cut is conservative: child clocks are not observed, so it cannot earn a count-only
 kill. The runner's backstop still bounds waits outside instrumented code.
 
 The shared switch retains the existing source-keyed optional-call protocol.

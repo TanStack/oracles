@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -216,6 +217,12 @@ oracleProperty({
       },
     )
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(
+      readdirSync(out).filter((name) => name.endsWith(`.sources.json`)),
+    ).toEqual([])
+    expect(
+      readdirSync(dir).filter((name) => name.startsWith(`.oracle-gaps-`)),
+    ).toEqual([])
     const results = JSON.parse(readFileSync(join(out, `results.json`), `utf8`))
     expect(
       results.baseline.every((file: { failed: number }) => file.failed === 0),
@@ -286,8 +293,21 @@ test(`lost mutation telemetry leaves the child's output unchanged`, () => {
   const file = join(dir, `source.mjs`),
     manifest = join(dir, `sources.json`),
     log = join(dir, `unwritable-log`)
-  mkdirSync(log)
-  const text = `console.log(true)`
+  const text = `globalThis.prepareLog(); console.log(true)`
+  const bootstrap = join(dir, `bootstrap.mjs`)
+  writeFileSync(
+    bootstrap,
+    `import { existsSync, rmSync, mkdirSync } from 'node:fs';
+const log = ${JSON.stringify(log)};
+globalThis.prepareLog = () => {
+  // Native resolution marks cache unsafety independently; erase that marker
+  // after loading, before forcing only the runtime's append to fail.
+  rmSync(log + '.lost', { force: true });
+  if (existsSync(log + '.lost')) throw new Error('loss before mutation append');
+  rmSync(log, { force: true }); mkdirSync(log);
+};
+await import(${JSON.stringify(pathToFileURL(file).href)});`,
+  )
   writeFileSync(file, text)
   writeFileSync(
     manifest,
@@ -297,7 +317,7 @@ test(`lost mutation telemetry leaves the child's output unchanged`, () => {
   )
   const result = spawnSync(
     process.execPath,
-    [`--import`, join(home, `child-writes.mjs`), file],
+    [`--import`, join(home, `child-writes.mjs`), bootstrap],
     {
       encoding: `utf8`,
       timeout: 10_000,

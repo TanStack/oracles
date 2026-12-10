@@ -359,7 +359,7 @@ function foldChildren() {
     if (op === `M`) {
       // A child belongs to the test that spawned it, even if it outlives that test.
       // Late events cannot become evidence for a different test.
-      if (key !== null && (!inTest || key !== testKey(currentTask))) continue
+      if (key !== null && (!inTest || key !== childOwner)) continue
       const [kind, id, value] = event.slice(2)
       const inOwner = key !== null
       // Child clocks and timers are outside this realm's wrappers. Native
@@ -633,6 +633,8 @@ let observations = 0
 let hits = new Set()
 let outcomes = new Map()
 let inTest = false
+let childOwner
+let childExecutions = 0
 // The current test file. `afterAll`'s arguments differ between Vitest 3
 // (the suite) and Vitest 4 (a fixture context, then the suite), so the file
 // is taken from the last test instead.
@@ -1134,7 +1136,8 @@ function beginTest(context) {
   workBound = undefined
   clocked = nativeUncacheable
   inTest = true
-  process.env.ORACLE_GAPS_CHILD_TEST = testKey(context.task)
+  childOwner = `${process.pid}:${threadId}:${childLog}:${++childExecutions}`
+  process.env.ORACLE_GAPS_CHILD_TEST = childOwner
 }
 beforeEach(beginTest)
 
@@ -1144,9 +1147,13 @@ const ignored = new Set(state.ignore ?? [])
 // A test's row, written once the test has finished (registered in the
 // first `beforeEach`).
 function finishTest(context) {
-  foldChildren()
-  inTest = false
-  delete process.env.ORACLE_GAPS_CHILD_TEST
+  try {
+    foldChildren()
+  } finally {
+    inTest = false
+    childOwner = undefined
+    delete process.env.ORACLE_GAPS_CHILD_TEST
+  }
   if (
     state.stopOnKill &&
     !ignored.has(testKey(context.task)) &&

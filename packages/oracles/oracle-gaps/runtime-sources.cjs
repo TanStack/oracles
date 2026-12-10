@@ -20,7 +20,9 @@ function bindRuntimeSource(entry, manifest, options = {}) {
     (options.format ?? entry.format) === 'commonjs'
       ? `require(${bootstrap})`
       : `${binding}Require(import.meta.url)(${bootstrap})`
-  const declaration = `\n${(options.format ?? entry.format) === 'commonjs' ? '' : `import { createRequire as ${binding}Require } from 'node:module';\n`}const ${binding} = ${read}.${call}.runtime;\n`
+  // Hoisted exports can run through an ESM cycle before this module body.
+  // Initialize lazily, then retain the owning runtime in a private closure.
+  const declaration = `\n${(options.format ?? entry.format) === 'commonjs' ? '' : `import { createRequire as ${binding}Require } from 'node:module';\n`}function ${binding}() { const runtime = ${read}.${call}.runtime; ${binding} = () => runtime; return runtime; }\n`
   if ((options.format ?? entry.format) === 'commonjs') {
     // User declarations belong to Node's module wrapper scope. Keep them in
     // an equivalent inner wrapper so a hoisted user `require` (or `module`)

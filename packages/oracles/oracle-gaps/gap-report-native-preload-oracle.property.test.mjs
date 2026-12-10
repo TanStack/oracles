@@ -100,7 +100,7 @@ async function driver(h, observe) {
         delivery.copyRuntimeSource(join(here, name), join(dir, name))
     } catch (error) {
       observe(`installed`, {
-        error: String(error).replaceAll(dir, `<fixture>`),
+        error: String(error).replaceAll(dir, `<fixture>`).replaceAll(`\\`, `/`),
       })
       return
     }
@@ -157,20 +157,41 @@ try {
         status: child.status,
         error: child.stderr
           .replaceAll(dir, `<fixture>`)
+          .replaceAll(`\\`, `/`)
           .replace(/\(node:\d+\)/g, `(node)`),
       })
       return
     }
     try {
       const result = JSON.parse(child.stdout.trim())
+      const fixturePath = (path) =>
+        path.replaceAll(dir, `<fixture>`).replaceAll(`\\`, `/`)
       const normalize = (records) =>
         [
           ...new Map(
             records
               .map((r) =>
-                canonical(
-                  JSON.parse(JSON.stringify(r).replaceAll(dir, `<fixture>`)),
-                ),
+                canonical({
+                  ...r,
+                  // Normalize decoded paths: JSON escapes Windows separators.
+                  // Loader instance query strings do not identify owner data.
+                  url: `file://` + fixturePath(fileURLToPath(r.url)),
+                  data: {
+                    ...r.data,
+                    manifest: fixturePath(r.data.manifest),
+                    runtime: fixturePath(r.data.runtime),
+                    context: {
+                      ...r.data.context,
+                      manifest: fixturePath(r.data.context.manifest),
+                      log: fixturePath(r.data.context.log),
+                    },
+                    ...(r.data.log === undefined
+                      ? {}
+                      : {
+                          log: fixturePath(r.data.log),
+                        }),
+                  },
+                }),
               )
               .map((r) => [JSON.stringify(r), r]),
           ).values(),

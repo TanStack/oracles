@@ -437,3 +437,162 @@ oracleProperty({
     },
   ],
 })
+
+// Worker startup is held before its first context read. The parent advances
+// its task while user SHARE_ENV stays shared; launch attribution stays fixed.
+const processApis = [
+  `spawn`,
+  `spawnSync`,
+  `exec`,
+  `execSync`,
+  `execFile`,
+  `execFileSync`,
+  `fork`,
+  `promisifyExec`,
+  `promisifyExecFile`,
+]
+const workerHistories = fc.record({
+  api: fc.constantFrom(...processApis),
+  undefinedArgs: fc.boolean(),
+  descendant: fc.boolean(),
+  selected: fc.boolean(),
+  shared: fc.boolean(),
+  eval: fc.boolean(),
+  value: fc.integer({ min: 1, max: 8 }),
+})
+async function workerDriver(h, observe) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-worker-owner-`)))
+  try {
+    const fs = await import('node:fs')
+    const preload = join(dir, `preload.cjs`)
+    const worker = join(dir, `worker.cjs`)
+    fs.writeFileSync(
+      preload,
+      `const {workerData}=require('node:worker_threads');if(workerData?.gate)Atomics.wait(new Int32Array(workerData.gate),0,0);require(${JSON.stringify(join(here, `child-writes.mjs`))});`,
+    )
+    const read = `const {contextFor,environmentFor}=require(${JSON.stringify(join(here, `native-runtime.cjs`))});console.log(JSON.stringify({task:contextFor()?.task??null,snapshotTask:environmentFor().ORACLE_GAPS_CHILD_TEST,log:environmentFor().ORACLE_GAPS_CHILD_WRITES===${JSON.stringify(join(dir, `events.jsonl`))},user:process.env.OWNERSHIP_USER}));`
+    const leaf = join(dir, `leaf.cjs`)
+    fs.writeFileSync(leaf, read)
+    const args = h.undefinedArgs ? `undefined,` : ``
+    const options = h.undefinedArgs ? `undefined` : `options`
+    const processScript = `const cp=require('node:child_process');const leaf=${JSON.stringify(leaf)};const command=JSON.stringify(process.execPath)+' '+JSON.stringify(leaf);const options={encoding:'utf8'};const collect=p=>new Promise((resolve,reject)=>{let text='';let err='';p.stdout.on('data',s=>text+=s);p.stderr.on('data',s=>err+=s);p.on('error',reject);p.on('close',code=>code===0?resolve(text):reject(new Error(err)));});`
+    const launch = {
+      spawn: `await collect(cp.spawn(process.execPath,[leaf],options))`,
+      spawnSync: `(()=>{const p=cp.spawnSync(process.execPath,[leaf],options);if(p.status!==0)throw new Error(p.stderr);return p.stdout})()`,
+      exec: `await new Promise((resolve,reject)=>cp.exec(command,${options},(e,out)=>e?reject(e):resolve(out)))`,
+      execSync: `cp.execSync(command,${options})`,
+      execFile: `await new Promise((resolve,reject)=>cp.execFile(process.execPath,[leaf],${options},(e,out)=>e?reject(e):resolve(out)))`,
+      execFileSync: `cp.execFileSync(process.execPath,[leaf],${options})`,
+      fork: `await collect(cp.fork(leaf,${args}{silent:true}))`,
+      promisifyExec: `(await require('node:util').promisify(cp.exec)(command,${options})).stdout`,
+      promisifyExecFile: `(await require('node:util').promisify(cp.execFile)(process.execPath,[leaf],${options})).stdout`,
+    }[h.api]
+    const code = `(async()=>{const {parentPort,workerData}=require('node:worker_threads');${h.descendant ? `${processScript}const result=JSON.parse(${launch});` : `let result;{const console={log:s=>result=JSON.parse(s)};${read}}`}parentPort.postMessage({...result,value:workerData.value});})();`
+    fs.writeFileSync(worker, code)
+    const manifest = join(dir, `manifest.json`)
+    fs.writeFileSync(manifest, `[]`)
+    const script = `const {patchWorkerThreads}=await import(${JSON.stringify(new URL('./inputs.mjs', import.meta.url).href)});patchWorkerThreads(${JSON.stringify(preload)});const {Worker,SHARE_ENV}=await import('node:worker_threads');process.env.ORACLE_GAPS_CHILD_SCHEMATA=${JSON.stringify(manifest)};process.env.ORACLE_GAPS_CHILD_WRITES=${JSON.stringify(join(dir, `events.jsonl`))};${h.selected ? `` : `delete process.env.ORACLE_GAPS_CHILD_SCHEMATA;`}process.env.ORACLE_GAPS_CHILD_TEST='launch';process.env.OWNERSHIP_USER='before';const gate=new SharedArrayBuffer(4);const w=new Worker(${JSON.stringify(h.eval ? code : worker)},{eval:${h.eval},env:${h.shared ? `SHARE_ENV` : `undefined`},workerData:{gate,value:${h.value}},execArgv:[]});process.env.ORACLE_GAPS_CHILD_SCHEMATA=${JSON.stringify(manifest)};process.env.ORACLE_GAPS_CHILD_MUTANT='999';process.env.ORACLE_GAPS_CHILD_TEST='next';process.env.ORACLE_GAPS_CHILD_WRITES=${JSON.stringify(join(dir, `next.jsonl`))};process.env.OWNERSHIP_USER='after';Atomics.store(new Int32Array(gate),0,1);Atomics.notify(new Int32Array(gate),0);w.on('message',value=>console.log(JSON.stringify(value)));w.on('error',e=>{console.error(e);process.exitCode=1});`
+    const child = spawnSync(
+      process.execPath,
+      [`--input-type=module`, `-e`, script],
+      { encoding: `utf8`, timeout: 15_000, env: { ...process.env } },
+    )
+    if (child.error) throw child.error
+    observe(
+      `worker`,
+      child.status === 0
+        ? JSON.parse(child.stdout.trim())
+        : { status: child.status, error: child.stderr },
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+oracleProperty({
+  id: `oracle-gaps.native-worker-ownership`,
+  owns: [
+    `oracle-gaps/inputs.mjs#patchWorkerThreads`,
+    `oracle-gaps/native-runtime.cjs#contextFor`,
+    `oracle-gaps/native-runtime.cjs#environmentFor`,
+  ],
+  law: {
+    statement: `For every worker launch, native telemetry retains the launching task's runner context while preserving user workerData and Node's shared or copied user environment.`,
+    authority: `README.md: child reach and work return to the test that started the process; inputs.mjs documents preload propagation for every Worker, including eval workers. Node worker_threads SHARE_ENV contract preserves sharing of process.env.`,
+    limits: `One eval or file worker with startup controlled by an Atomics gate, shared or default environment, scalar user workerData, one parent task transition, and an optional native process descendant.`,
+  },
+  histories: {
+    arbitrary: workerHistories,
+    runs: 5,
+    bases: 1,
+    fixedSeeds: [20261210],
+    constructed: [
+      {
+        name: `shared eval launch`,
+        enters: [`shared eval`],
+        build: (h) => ({ ...h, shared: true, eval: true, selected: true }),
+      },
+      {
+        name: `shared file launch`,
+        enters: [`shared file`],
+        build: (h) => ({ ...h, shared: true, eval: false }),
+      },
+      ...processApis.map((api) => ({
+        name: `process API ${api}`,
+        enters: [`process ${api}`],
+        build: (h) => ({ ...h, shared: true, descendant: true, api }),
+      })),
+      {
+        name: `worker process descendant`,
+        enters: [`process descendant`],
+        build: (h) => ({
+          ...h,
+          shared: true,
+          selected: true,
+          descendant: true,
+        }),
+      },
+      {
+        name: `unselected worker log`,
+        enters: [`unselected log`],
+        build: (h) => ({ ...h, shared: true, selected: false }),
+      },
+      {
+        name: `copied launch`,
+        enters: [`copied`],
+        build: (h) => ({ ...h, shared: false }),
+      },
+    ],
+    states: [
+      `shared eval`,
+      `shared file`,
+      `copied`,
+      `unselected log`,
+      `process descendant`,
+      ...processApis.map((api) => `process ${api}`),
+    ],
+  },
+  model: (h) => ({
+    task: h.selected ? `launch` : null,
+    snapshotTask: `launch`,
+    log: true,
+    user: h.shared ? `after` : `before`,
+    value: h.value,
+  }),
+  driver: workerDriver,
+  reached: (h) => [
+    h.shared ? (h.eval ? `shared eval` : `shared file`) : `copied`,
+    ...(!h.selected ? [`unselected log`] : []),
+    ...(h.descendant ? [`process descendant`, `process ${h.api}`] : []),
+  ],
+  check: (_h, trace, expected) =>
+    differs(`worker`, `launch context`, trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: `later task steals worker`,
+      history: { constructed: `shared eval launch` },
+      law: `launch context`,
+      corrupt: (trace) =>
+        trace.map((r) => ({ ...r, value: { ...r.value, task: `next` } })),
+    },
+  ],
+})

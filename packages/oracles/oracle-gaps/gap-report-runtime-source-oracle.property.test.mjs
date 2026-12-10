@@ -10,6 +10,8 @@
  * runs through require, an ES module through import, and a worker receives its
  * own native bootstrap. JavaScript's boolean result is the independent model.
  * The grammar varies values, activation, format, directives and source spelling.
+ * Cyclic ESM imports can invoke a hoisted export before its module body runs;
+ * later manifests must also preserve earlier hooks for sources not yet loaded.
  * Checkpoints observe executed return values and original bytes after loading.
  * These laws reuse the native source-delivery and operator contracts of #387.
  * Node is the trusted evaluator; errors reach the law check, while timeouts
@@ -36,8 +38,9 @@ import { instrument } from './schemata.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const authority = `The native source-delivery and mutation-switch contracts of issue #387, including the user's 2026-12-09 instruction to repair runtime source delivery: copied locations retain original selection and nested checks retain their own runtime identity.`
-const limits = `Generated JavaScript ESM/CommonJS files with thresholds -3..3, active/inactive boolean return changes, source matches/misses/absent inheritance, legacy strings and descriptor entries, directives, optional hashbangs, following expressions, plain/escaped runtime and import-alias identifiers, user-shadowed CommonJS require, and eval workers; two sequential native scopes share one source path. Node supplies evaluation. File and nested worker receiving behavior is covered separately. Concurrent selections and non-JavaScript native loaders are not generated.`
+const limits = `Generated JavaScript ESM/CommonJS files with thresholds -3..3, active/inactive boolean return changes, source matches/misses/absent inheritance, legacy strings and descriptor entries, directives, optional hashbangs, following expressions, plain/escaped runtime and import-alias identifiers, user-shadowed CommonJS require, and eval workers; cyclic ESM dependencies call hoisted exports before evaluation. Two sequential native scopes use shared or separate preload locations, share one source path, and load a first-manifest-only source after both installations. Node supplies evaluation. File and nested worker receiving behavior is covered separately. Concurrent selections and non-JavaScript native loaders are not generated.`
 const copiedHistories = fc.record({
+  cycle: fc.boolean(),
   hashbang: fc.boolean(),
   leadingExpression: fc.boolean(),
   spelling: fc.constantFrom(
@@ -56,6 +59,7 @@ const copiedHistories = fc.record({
   threshold: fc.integer({ min: -3, max: 3 }),
 })
 const scopedHistories = fc.record({
+  sharedPreload: fc.boolean(),
   active: fc.boolean(),
   second: fc.boolean(),
   strict: fc.boolean(),
@@ -68,7 +72,7 @@ function sourceOf(h) {
       : h.spelling === `escaped require`
         ? String.raw`\u005f_oracleGapsNativeRequire`
         : `__oracleGapsNative`
-  return `${h.hashbang === false ? `` : `#!/usr/bin/env node\n`}${h.strict ? `'use strict';\n` : ``}${h.leadingExpression ? `void 0;\n` : ``}${h.spelling === `shadowed require` ? `function require(id) { return 'custom'; }\n` : ``}const ${name} = 'globalThis.__oracleGapsChild';\n${h.format === `module` ? `export ` : ``}function run(n) { if (n > ${h.threshold}) return true; return false }\n${h.format === `module` ? `export ` : ``}function strictMode() { return this === undefined }\n${h.format === `module` ? `export const payload = ${name};` : `exports.run = run; exports.strictMode = strictMode; exports.payload = ${name};`}\n`
+  return `${h.hashbang === false ? `` : `#!/usr/bin/env node\n`}${h.strict ? `'use strict';\n` : ``}${h.leadingExpression ? `void 0;\n` : ``}${h.spelling === `shadowed require` ? `function require(id) { return 'custom'; }\n` : ``}const ${name} = 'globalThis.__oracleGapsChild';\n${h.format === `module` ? `export ` : ``}function run(n) { if (n > ${h.threshold}) return true; return false }\n${h.format === `module` ? `export ` : ``}function strictMode() { return this === undefined }\n${h.format === `module` ? `export const payload = ${name};` : `exports.run = run; exports.strictMode = strictMode; exports.payload = ${name};`}\n${h.cycle && h.format === `module` ? `import { cycleValue } from './cycle.mjs'; export { cycleValue };\n` : ``}`
 }
 function selected(path, text, offset, legacy = false) {
   const result = instrument(ts, path, text, `source.mjs`, offset)
@@ -174,6 +178,11 @@ async function copiedDriver(h, observe) {
     )
     const copy = join(dir, `copied.${h.format === `module` ? `mjs` : `cjs`}`)
     writeFileSync(original, text)
+    if (h.cycle && h.format === `module`)
+      writeFileSync(
+        join(dir, `cycle.mjs`),
+        `import { run } from './copied.mjs'; export const cycleValue = run(${h.threshold + 1});`,
+      )
     const entry = selection(observe, original, text, 0, h.legacy)
     if (!entry) return
     const manifest = putManifest(dir, `first`, original, entry.entry)
@@ -195,7 +204,7 @@ async function copiedDriver(h, observe) {
       if (inherited === undefined) delete process.env.ORACLE_GAPS_CHILD_SCHEMATA
       else process.env.ORACLE_GAPS_CHILD_SCHEMATA = inherited
     }
-    const invoke = `import(${JSON.stringify(pathToFileURL(copy).href)}).then(m => console.log(JSON.stringify([m.run(${h.threshold + 1}), m.run(${h.threshold - 1}), (0, m.strictMode)(), m.payload])));`
+    const invoke = `import(${JSON.stringify(pathToFileURL(copy).href)}).then(m => console.log(JSON.stringify([m.run(${h.threshold + 1}), m.run(${h.threshold - 1}), (0, m.strictMode)(), m.payload, ${h.cycle && h.format === `module` ? `m.cycleValue` : `null`}])));`
     const code = h.worker
       ? `import { Worker } from 'node:worker_threads'; const leaf = ${JSON.stringify(invoke)}; new Worker(leaf, { eval: true, execArgv: [] });`
       : invoke
@@ -222,6 +231,15 @@ async function nestedDriver(h, observe) {
     if (!second) return
     const manifest = putManifest(dir, `first`, original, first.entry)
     const other = putManifest(dir, `second`, original, second.entry)
+    const late = join(dir, `late.mjs`)
+    writeFileSync(late, text)
+    writeFileSync(
+      manifest,
+      JSON.stringify([
+        [original, first.entry],
+        [late, first.entry],
+      ]),
+    )
     // execute prepares two real copied preloads under the owning check.
     const code = `import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
@@ -229,9 +247,11 @@ const first = await import(${JSON.stringify(pathToFileURL(original).href)});
 const before = first.run(${h.threshold + 1});
 process.env.ORACLE_GAPS_CHILD_SCHEMATA = ${JSON.stringify(other)};
 process.env.ORACLE_GAPS_CHILD_MUTANT = ${JSON.stringify(JSON.stringify(h.second ? second.id : null))};
-require(${JSON.stringify(join(dir, `second`, `child-schemata.cjs`))});
+${h.sharedPreload ? `delete require.cache[${JSON.stringify(join(dir, `first`, `child-schemata.cjs`))}];` : ``}
+require(${JSON.stringify(join(dir, h.sharedPreload ? `first` : `second`, `child-schemata.cjs`))});
 const second = await import(${JSON.stringify(pathToFileURL(original).href + `?second`)});
-console.log(JSON.stringify([before, second.run(${h.threshold + 1}), first.run(${h.threshold + 1})]));`
+const late = await import(${JSON.stringify(pathToFileURL(late).href)});
+console.log(JSON.stringify([before, second.run(${h.threshold + 1}), first.run(${h.threshold + 1}), late.run(${h.threshold + 1})]));`
     observe(
       `executed`,
       execute(dir, manifest, h.active ? first.id : null, code, delivery),
@@ -242,6 +262,32 @@ console.log(JSON.stringify([before, second.run(${h.threshold + 1}), first.run(${
   }
 }
 const copied = [
+  {
+    name: `inactive ESM cycle`,
+    enters: [`inactive cycle`],
+    build: (h) => ({
+      ...h,
+      cycle: true,
+      format: `module`,
+      selected: true,
+      inherited: true,
+      legacy: false,
+      active: false,
+    }),
+  },
+  {
+    name: `ESM cycle calls hoisted function`,
+    enters: [`cycle`],
+    build: (h) => ({
+      ...h,
+      cycle: true,
+      format: `module`,
+      selected: true,
+      inherited: true,
+      legacy: false,
+      active: true,
+    }),
+  },
   {
     name: `shadowed CommonJS require`,
     enters: [`shadowed require`],
@@ -375,6 +421,16 @@ const copied = [
 ]
 const nested = [
   {
+    name: `distinct preloads retain earlier manifest`,
+    enters: [`distinct preloads`],
+    build: (h) => ({ ...h, sharedPreload: false, active: true, second: false }),
+  },
+  {
+    name: `same preload retains earlier manifest`,
+    enters: [`shared preload`],
+    build: (h) => ({ ...h, sharedPreload: true, active: true, second: false }),
+  },
+  {
     name: `only first runtime active`,
     enters: [`first`],
     build: (h) => ({ ...h, active: true, second: false }),
@@ -407,6 +463,39 @@ function deliveryOptions(kind, driver, constructed, states) {
       bases: 1,
       fixedSeeds: [20261209],
       constructed,
+      fixed:
+        kind === `copy`
+          ? [
+              {
+                name: `cycle export before evaluation`,
+                history: {
+                  cycle: true,
+                  hashbang: false,
+                  leadingExpression: false,
+                  spelling: `plain`,
+                  active: true,
+                  selected: true,
+                  inherited: true,
+                  legacy: false,
+                  format: `module`,
+                  worker: false,
+                  strict: false,
+                  threshold: 0,
+                },
+              },
+            ]
+          : [
+              {
+                name: `late source after shared preload`,
+                history: {
+                  sharedPreload: true,
+                  active: true,
+                  second: false,
+                  strict: false,
+                  threshold: 0,
+                },
+              },
+            ],
       states,
     },
     // The plan alone predicts boolean selection and language strictness;
@@ -419,8 +508,11 @@ function deliveryOptions(kind, driver, constructed, states) {
               false,
               h.format === `module` || h.strict,
               `globalThis.__oracleGapsChild`,
+              h.cycle && h.format === `module`
+                ? !(h.inherited && h.selected && h.active)
+                : null,
             ]
-          : [!h.active, !h.second, !h.active],
+          : [!h.active, !h.second, !h.active, !h.active],
     }),
     driver,
     reached: (h, trace) =>
@@ -444,8 +536,12 @@ function deliveryOptions(kind, driver, constructed, states) {
               ...(h.leadingExpression ? [`leading expression`] : []),
               h.format,
               ...(h.worker ? [`worker`] : []),
+              ...(h.cycle && h.format === `module`
+                ? [`cycle`, ...(!h.active ? [`inactive cycle`] : [])]
+                : []),
             ]
           : [
+              h.sharedPreload ? `shared preload` : `distinct preloads`,
               ...(h.active && h.second
                 ? [`both`]
                 : h.active
@@ -490,6 +586,8 @@ function deliveryOptions(kind, driver, constructed, states) {
 oracleProperty({
   owns: [`oracle-gaps/runtime-sources.cjs`, `oracle-gaps/native-source.mjs`],
   ...deliveryOptions(`copy`, copiedDriver, copied, [
+    `cycle`,
+    `inactive cycle`,
     `no hashbang`,
     `leading expression`,
     `escaped binding`,
@@ -515,6 +613,8 @@ oracleProperty({
     `oracle-gaps/native-source.mjs`,
   ],
   ...deliveryOptions(`scope`, nestedDriver, nested, [
+    `shared preload`,
+    `distinct preloads`,
     `first`,
     `second`,
     `both`,

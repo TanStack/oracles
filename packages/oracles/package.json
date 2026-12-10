@@ -76,7 +76,7 @@
     "test:pr-shards": "node scripts/pr-shards.mjs check",
     "typecheck": "tsc --noEmit",
     "test:oracle-gaps:self": "node oracle-gaps/index.mjs --package . --config oracle-gaps/vitest.self.config.mjs --source oracle-gaps/paths.mjs,oracle-gaps/child-schemata-loader.mjs --contexts 1",
-    "test:oracle-gaps:transport": "vitest --run --config oracle-gaps/vitest.config.mjs gap-report-transport",
+    "test:oracle-gaps:transport": "pnpm build && vitest --run --config oracle-gaps/vitest.config.mjs gap-report-transport",
     "test:oracle-gaps:self:all": "node oracle-gaps/index.mjs --package . --config oracle-gaps/vitest.fast-self.config.mjs --source oracle-gaps/analysis.mjs,oracle-gaps/args.mjs,oracle-gaps/authored.mjs,oracle-gaps/capture-lines.mjs,oracle-gaps/capture-setup.mjs,oracle-gaps/child-schemata-loader.mjs,oracle-gaps/child-schemata.cjs,oracle-gaps/classify.mjs,oracle-gaps/evidence.mjs,oracle-gaps/inputs.mjs,oracle-gaps/mutation-switch.cjs,oracle-gaps/runtime-sources.cjs,oracle-gaps/native-runtime.cjs,oracle-gaps/native-source.mjs,oracle-gaps/owners.mjs,oracle-gaps/paths.mjs,oracle-gaps/report.mjs,oracle-gaps/schemata.mjs"
   },
   "peerDependencies": {
