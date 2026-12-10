@@ -248,13 +248,20 @@ For npm releases, see [the release instructions](RELEASING.md).
     child leads that group.
   - `ORACLE_GAPS_TEST_TORN_ROWS` names a directory where each batch's watchdog
     counts its polls, and a batch's closing row is held half written until the
-    watchdog has polled twice. The directory holds a `.begun` marker per batch and
-    a `.reached` or `.unreached` marker per hold (`.unreached` after 60 s with no
-    two polls).
+    watchdog has polled twice. The directory holds a `.begun` marker per batch,
+    a `.polls` count per batch, and one marker per hold: `.reached`, or
+    `.unreached` after 60 s with no two polls, `.replaced` if the count's file
+    was replaced while the hold read it, or `.unreadable` if the hold could not
+    read it.
   - `ORACLE_GAPS_TEST_SAMPLES` names a directory where each worker's idle
-    sampler writes, to `<pid>-<threadId>`, how many times it has judged the
+    sampler raises a count in `<pid>-<threadId>` each time it judges a
     running test. A witness holds its own I/O open until that count rises, so
     the hold is a count and not a time.
+  - Both counts are the file's size: each raise appends one byte. A raise never
+    replaces the file, because on win32 a rename onto a file that another
+    process has open fails, and these files are read while they are raised.
+    Their readers fail loudly on a replaced file or an error other than a
+    missing file, on every platform.
   - `ORACLE_GAPS_TEST_RUNNER_WRITE` names a directory. Through each test, the
     runner itself holds one write pending on a local pipe whose reader never
     reads, as a write that forwards a test's output can stay pending on
