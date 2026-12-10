@@ -175,3 +175,8 @@ diagnostics, and abrupt process termination can lose its final partial work
 count. A child that exhausts its call budget exits and reports a cut. That cut is
 conservative: child clocks are not observed, so it cannot earn a count-only
 kill. The runner's backstop still bounds waits outside instrumented code.
+
+The shared switch retains the existing source-keyed optional-call protocol.
+Recursive or interleaved evaluations of the same optional call can mispair
+its bookkeeping (TanStack/oracles#162). The separate token refactor is not
+part of native source delivery.

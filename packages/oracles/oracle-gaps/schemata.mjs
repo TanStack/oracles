@@ -127,8 +127,7 @@ const placedRune =
   /^\$(state(\.raw)?|derived(\.by)?|effect(\.pre)?|props(\.id)?|bindable|inspect(\.trace)?)$/
 
 export function instrument(ts, path, text, source, offset = 0) {
-  // A marker absent from the input lets us select the runtime without rewriting
-  // source strings (notably the CLI's own schemata generator when self-testing).
+  // Keep source literals intact while binding native copies to their owner.
   let G = `globalThis.__oracleGapsGenerated`
   while (text.includes(G)) G += `_`
   // TypeScript keeps a file's name as given and matches it with forward
@@ -499,75 +498,11 @@ export function instrument(ts, path, text, source, offset = 0) {
     isProbeOnly(node) || helpers.has(node) || isGuardDeclarator(node)
   let guarded = false
   // Each link that a later `?.` site of its chain can name (see
-  // `innerLink`), by its node: a property's site id, or an optional call's
-  // activation-local token binding.
+  // `innerLink`), by its node: a `?.` site's id (a number), or, for an
+  // optional call, the key of the record by which it passes its
+  // short-circuit on (a string).
   const linkIds = new Map()
   let optionalCalls = 0
-  // Call tokens live in the evaluation's lexical activation, never in a
-  // source-keyed runtime stack. Parameters and instance fields are implicit
-  // activations without body-local declarations; an arrow parameter supplies
-  // their token without changing lexical this/arguments/super/new.target.
-  const sourceNames = new Set()
-  function collectNames(node) {
-    if (ts.isIdentifier(node)) sourceNames.add(node.text)
-    ts.forEachChild(node, collectNames)
-  }
-  collectNames(file)
-  let callPrefix = `__oracleOptionalCall`
-  while (
-    text.includes(callPrefix) ||
-    [...sourceNames].some((name) => name.startsWith(callPrefix))
-  )
-    callPrefix += `_`
-  const callScopes = new Map()
-  function callRecord(node) {
-    const token = `${callPrefix}${optionalCalls++}`
-    for (let parent = node.parent; parent; parent = parent.parent) {
-      if (
-        (ts.isParameter(parent) || ts.isPropertyDeclaration(parent)) &&
-        parent.initializer &&
-        node.pos >= parent.initializer.pos &&
-        node.end <= parent.initializer.end
-      )
-        return { token, lexical: true }
-      if (
-        ts.isFunctionLike(parent) &&
-        parent.body &&
-        node.pos >= parent.body.pos &&
-        node.end <= parent.body.end
-      ) {
-        const tokens = callScopes.get(parent.body) ?? []
-        tokens.push(token)
-        callScopes.set(parent.body, tokens)
-        return { token, lexical: false }
-      }
-    }
-    const tokens = callScopes.get(file) ?? []
-    tokens.push(token)
-    callScopes.set(file, tokens)
-    return { token, lexical: false }
-  }
-  function bindCalls(node, out) {
-    const tokens = callScopes.get(node)
-    if (!tokens) return out
-    const declaration = `;let ${tokens.join(`,`)};`
-    if (node !== file && !ts.isBlock(node))
-      return `{${declaration}return (${out});}`
-    let at = node === file ? 0 : 1
-    // Keep directive prologues and the source's shebang at their original
-    // positions. There are no mutation sites before this insertion point.
-    for (const statement of node.statements) {
-      if (
-        !ts.isExpressionStatement(statement) ||
-        !ts.isStringLiteral(statement.expression)
-      )
-        break
-      at = statement.end - (node === file ? 0 : node.getStart(file))
-    }
-    if (node === file && at === 0 && out.startsWith(`#!`))
-      at = out.indexOf(`\n`) + 1
-    return `${out.slice(0, at)}${declaration}${out.slice(at)}`
-  }
 
   // An operand is an identifier or a numeric literal: its text reads the same
   // value wherever it appears. Anything else has no text here.
@@ -1113,7 +1048,7 @@ export function instrument(ts, path, text, source, offset = 0) {
     const outer = guarded
     guarded ||= isProbeGuard(node)
     try {
-      return bindCalls(node, emitNode(node))
+      return emitNode(node)
     } finally {
       guarded = outer
     }
@@ -1343,11 +1278,11 @@ export function instrument(ts, path, text, source, offset = 0) {
     // passes its short-circuit on: an empty spread before its arguments,
     // which runs only when the call does, records that it ran.
     if (ts.isCallExpression(node) && node.questionDotToken && feedsLink(node)) {
-      const record = callRecord(node)
-      linkIds.set(node, record)
+      const key = JSON.stringify(`${source}#${optionalCalls++}`)
+      linkIds.set(node, key)
       const [first] = node.arguments
       const at = first ? emitted.get(first).at : out.length - 1
-      return `${out.slice(0, at)}...${G}.ran(${record.token})${first ? `, ` : ``}${out.slice(at)}`
+      return `${out.slice(0, at)}...${G}.ran(${key})${first ? `, ` : ``}${out.slice(at)}`
     }
     return out
   }
@@ -1375,22 +1310,20 @@ export function instrument(ts, path, text, source, offset = 0) {
   // ends, when that link is a site. The call that wraps a receiver ends the
   // chain in the instrumented text, so the link's helper tells the next one
   // when it short-circuited, and the next one then runs as a skipped link.
-  // For an optional call, its activation-local token binding.
+  // For an optional call, the key of its record (a string).
   function innerLink(receiver) {
     let link = receiver
     while (ts.isOptionalChain(link) && link.questionDotToken === undefined)
       link = link.expression
     return ts.isOptionalChain(link) ? linkIds.get(link) : undefined
   }
-  // An optional call's token is bound before its receiver evaluates, and its
-  // empty argument spread marks that same token only if the call runs.
+  // A link's helper call. After an optional call, the receiver first opens
+  // the call's record, which the call's spread closes when the call runs.
   function chainText(id, value, inner) {
     if (inner === undefined) return `${G}.chain(${id}, ${value})`
     if (typeof inner === `number`)
       return `${G}.chain(${id}, ${value}, ${inner})`
-    if (inner.lexical)
-      return `((${inner.token}) => ${G}.chain(${id}, ${value}, ${inner.token}))(${G}.open())`
-    return `${G}.chain(${id}, (${inner.token} = ${G}.open(), ${value}), ${inner.token})`
+    return `${G}.chain(${id}, (${G}.open(${inner}), ${value}), ${inner})`
   }
 
   const code = emit(file)

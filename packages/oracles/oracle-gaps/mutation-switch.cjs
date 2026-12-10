@@ -6,6 +6,7 @@ module.exports = function mutationSwitch({
   operand = () => {},
   outcome,
 }) {
+  const callRuns = new Map()
   let shortCircuited
   const NO_ARGUMENTS = Object.freeze([])
   const primitive = (value) =>
@@ -74,26 +75,28 @@ module.exports = function mutationSwitch({
     chain(id, value, inner) {
       hit(id)
       const skipped =
-        typeof inner === `object`
-          ? !inner.ran
+        typeof inner === `string`
+          ? callRuns.get(inner)?.pop() === false
           : inner !== undefined && shortCircuited === inner
       shortCircuited = undefined
       if (value !== undefined && value !== null) return value
       shortCircuited = id
-      if (skipped) return undefined
+      if (skipped) return value
       infect(id)
       if (id === active)
         throw new TypeError(`Cannot read properties of ${value}`)
       return value
     },
-    // Each evaluation carries its own token through the emitted expression.
-    // A nested receiver/argument/body that throws cannot leave a record that
-    // another evaluation would pop, including reentrant use of the same site.
-    open() {
-      return {}
+    // Preserve the existing source-keyed protocol. Its reentrant and async
+    // evaluation limitation remains tracked by TanStack/oracles#162.
+    open(key) {
+      const runs = callRuns.get(key)
+      if (runs) runs.push(false)
+      else callRuns.set(key, [false])
     },
-    ran(call) {
-      call.ran = true
+    ran(key) {
+      const runs = callRuns.get(key)
+      if (runs?.length) runs[runs.length - 1] = true
       return NO_ARGUMENTS
     },
     // Records whether the condition was truthy or falsy, then applies a forced

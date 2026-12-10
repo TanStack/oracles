@@ -2,7 +2,8 @@
 
 The user requested publication and merge. No pull request existed for the
 branch. Independent production and packaging reviews found two source
-regressions and one runtime-helper gap. The branch is not ready to merge.
+regressions and one runtime-helper gap. That snapshot was not ready to merge. The later scope decision below supersedes
+that readiness status.
 
 ## Findings and evidence
 
@@ -46,3 +47,19 @@ split was performed without the user's decision.
 The pull request remains a draft. Earlier comparison and gap reports retain
 their original source hashes and do not establish readiness of the final
 merge-review snapshot. No exhaustive mutation sweep was restarted.
+
+## Approved scope split, 2026-12-10
+
+The user selected merging native delivery first. Branch
+`followup/issue-387-optional-call-tokens` preserves `b41fa8fa`, including the
+complete token refactor and source-call reentry oracle. This PR restores
+upstream optional-call emission and source-keyed switch bookkeeping. It keeps
+native source descriptors, owning-runtime bindings, copied CommonJS delivery
+and the guarded-super emission correction. The source-fidelity regression
+oracle stays enabled and all 18 tests pass, including sloppy direct eval and
+escaped bindings. The refactor's reentry histories remain on the follow-up
+branch rather than being disabled or weakened in this PR.
+
+The existing protocol's recursive/interleaved optional-call limitation
+(TanStack/oracles#162) remains unchanged. Historical token-refactor mutation
+counts in earlier reports do not describe this scoped merge snapshot.

@@ -1,5 +1,10 @@
 # Issue 387: gap closure design and evidence
 
+> Merge scope update (2026-12-10): the optional-call token refactor and its
+> reentry oracle are preserved on `followup/issue-387-optional-call-tokens`,
+> outside PR #441. The switch-token results below are historical evidence for
+> that branch. See [the merge review](./issue-387-merge-review.md).
+
 Current status (2026-12-09): the user stopped the full component sweep with four cases unfinished. [The stopped-run analysis and repair plan](issue-387-stopped-sweep.md) is the current status. The branch now includes `origin/main` at `a7efd600`; the earlier run does not validate that merged revision.
 
 Reviewed base: `90e8370daa922986bf88e29af86813f95d850321`. The evidence below describes the original working-tree change and its frozen run; the historical source hashes and run results are recorded below.

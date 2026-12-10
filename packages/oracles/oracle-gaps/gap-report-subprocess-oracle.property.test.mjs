@@ -10,9 +10,7 @@
  * resolve(request, context, delegate) // → delegate result, with native reuse disabled
  *
  * Baseline comparisons report operands and conservative infection evidence.
- * Recursive optional calls must keep a completed null result distinct from a
- * skipped call, including when a nested receiver throws. Native operators and
- * uninstrumented source executions predict those observations independently.
+ * Native operators predict the switch observations independently.
  * The loader grammar varies source endings, metadata, requests and module
  * formats. Parsing and tokens check source preservation, rather than checking
  * only that the output contains an import. Resolver histories include failure
@@ -21,8 +19,8 @@
  *
  * These are component-boundary contracts. OS loading, nested workers and
  * evidence-store receiving behavior are checked by the transport oracle and
- * native subprocess witnesses. Optional-source generation is bounded to the
- * lexical scopes and failure schedules declared below, not every JS program.
+ * native subprocess witnesses. Reentrant optional-call token changes and their
+ * source oracle remain on the preserved follow-up branch.
  */
 import loaderFs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -37,7 +35,6 @@ import { pathToFileURL } from 'node:url'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import mutationSwitch from './mutation-switch.cjs'
 import { initialize, load } from './child-schemata-loader.mjs'
-import { instrument as switchInstrument } from './schemata.mjs'
 
 // The shared switch owes the original JavaScript value with no active mutant,
 // and the one selected operator's value when its site is active. A baseline
@@ -45,11 +42,6 @@ import { instrument as switchInstrument } from './schemata.mjs'
 // callbacks must not evaluate an operand again. Native JavaScript operators
 // are the reference, not the switch's own comparator or classifier.
 //
-// A completed optional call returning null is distinct from a skipped call.
-// If its receiver recursively evaluates the same call site and throws, the
-// completed outer call still has to infect, and its active property mutant
-// still has to throw. The generated source driver compares this boundary in
-// functions, arrows, defaults, fields, script scope, and await arguments.
 const SWITCH_VALUES = [
   `undefined`,
   `null`,
@@ -261,7 +253,7 @@ oracleProperty({
   law: {
     statement: `For every emitted operator and legal operand, the switch preserves the original result or applies exactly the selected mutation, and its baseline callbacks report reach, operands, infection and original branch outcomes without extra coercion.`,
     authority: `schemata.mjs operator contract (lines 1–56), and capture-setup.mjs baseline infection/operand contract.`,
-    limits: `The grammar includes every comparison, primitive kind, coercing objects and callable references, with bounded primitive contents. The emitted optional-call protocol is judged by the adjacent source property; process transport is judged separately.`,
+    limits: `The grammar includes every comparison, primitive kind, coercing objects and callable references, with bounded primitive contents. Reentrant and interleaved optional-call identity remains the existing protocol's limitation, tracked in the separate follow-up; process transport is judged separately.`,
   },
   histories: {
     arbitrary: fc.record({
@@ -345,257 +337,6 @@ oracleProperty({
       law: `runtime semantics`,
       history: { fixed: `unchanged primitive comparisons` },
       corrupt: (trace) => trace.map((row) => ({ ...row, value: [] })),
-    },
-  ],
-})
-
-const SWITCH_CALL_SCOPES = [
-  `function`,
-  `arrow`,
-  `default`,
-  `field`,
-  `script`,
-  `await`,
-  `super`,
-]
-const SWITCH_CALL_PHASES = [`none`, `receiver`, `argument`, `body`]
-const SWITCH_CALL_BASE = {
-  scope: `function`,
-  phase: `receiver`,
-  depth: 0,
-  mode: `call`,
-  missing: false,
-  payload: `null`,
-  active: true,
-  args: 1,
-  value: 7,
-}
-const switchCallStates = (h, trace) => {
-  const phases =
-    trace.find((row) => row.checkpoint === `call`)?.value.phases ?? {}
-  const failures = SWITCH_CALL_PHASES.filter(
-    (phase) => phase !== `none` && phases[phase] > 0,
-  ).map((phase) => `nested ${phase} failure`)
-  return [
-    `scope ${h.scope}`,
-    h.missing ? `call skipped` : `call completed`,
-    `payload ${h.payload}`,
-    `mode ${h.mode}`,
-    ...(failures.length ? failures : [`no nested failure`]),
-  ]
-}
-const SWITCH_CALL_STATES = SWITCH_CALL_SCOPES.map((v) => `scope ${v}`).concat(
-  [
-    `no nested failure`,
-    `nested receiver failure`,
-    `nested argument failure`,
-    `nested body failure`,
-  ],
-  [
-    `call skipped`,
-    `call completed`,
-    `payload null`,
-    `payload undefined`,
-    `payload value`,
-    `mode call`,
-    `mode property`,
-  ],
-)
-// This grammar renders one optional call/property site. The nested invocation
-// varies where it stops before returning to the outer invocation. The model
-// needs no evaluation stack: the outer call's actual completion decides whether
-// replacing its final optional access with a plain access must throw.
-function switchCallSource(h) {
-  const args = Array.from(
-    { length: h.args },
-    (_, i) =>
-      `${h.scope === `await` && i === 0 ? `await ` : ``}argument(n, ${i})`,
-  ).join(`, `)
-  const expression =
-    h.mode === `property` ? `getBox(n)?.value?.x` : `getFn(n)?.(${args})?.x`
-  const payload = h.payload === `value` ? `{ x: ${h.value} }` : h.payload
-  const recursive =
-    h.scope === `await` || h.scope === `script`
-      ? ``
-      : `if (n > 0) { try { invoke(n - 1) } catch {} }`
-  const definitions = `function getBox(n) { return ${h.missing ? `null` : `{ value: ${payload} }`} }\nfunction argument(n, i) { if (n === 0 && ${JSON.stringify(h.phase)} === 'argument') { report.argument++; throw new Error('argument') }; return i }\nfunction getFn(n) { if (n === 0 && ${JSON.stringify(h.phase)} === 'receiver') { report.receiver++; throw new Error('receiver') }; return ${h.missing ? `undefined` : `function (...args) { if (args.length !== ${h.args}) return { x: 'wrong arguments' }; if (n === 0 && ${JSON.stringify(h.phase)} === 'body') { report.body++; throw new Error('body') }; ${recursive} return ${payload} }`} }\n`
-  const forms = {
-    function: `function invoke(n) { return ${expression} }`,
-    arrow: `const invoke = n => ${expression}`,
-    default: `function invoke(n, result = ${expression}) { return result }`,
-    field: `function invoke(n) { return new class { value = ${expression} }().value }`,
-    script: `const n = ${h.depth + 1}`,
-    await: `async function invoke(n) { return ${expression} }`,
-    super: `class Parent { constructor(value) { this.value = value } } class Child extends Parent { constructor(n) { super(${expression}) } } function invoke(n) { return new Child(n).value }`,
-  }
-  return `${definitions}${forms[h.scope]}\nreturn ${h.scope === `script` ? expression : `invoke(${h.depth + 1})`}`
-}
-function switchCallModel(h) {
-  const phases = { receiver: 0, argument: 0, body: 0 }
-  if (
-    h.mode === `call` &&
-    !h.missing &&
-    ![`await`, `script`].includes(h.scope) &&
-    h.phase !== `none` &&
-    (h.phase !== `argument` || h.args > 0)
-  )
-    phases[h.phase] = 1
-  return {
-    phases,
-    result:
-      h.missing || ((!h.active || h.scope === `super`) && h.payload !== `value`)
-        ? { value: switchShape(undefined, undefined) }
-        : h.payload === `value`
-          ? { value: switchShape(h.value, undefined) }
-          : { error: `TypeError` },
-    hit: h.scope !== `super`,
-    infected: h.scope !== `super` && !h.missing && h.payload !== `value`,
-  }
-}
-async function runSwitchCall(h, observe) {
-  const raw = switchCallSource(h)
-  const { childCode: code, mutants } = switchInstrument(
-    ts,
-    `switch-call.js`,
-    raw,
-    `switch-call.js`,
-  )
-  const site = mutants.find((m) => m.operator === `optional-chain`)
-  const hits = [],
-    infected = []
-  const runtime = mutationSwitch({
-    active: h.active ? (site?.number ?? null) : null,
-    hit: (id) => hits.push(id),
-    infect: (id) => infected.push(id),
-    outcome() {},
-  })
-  const previous = globalThis.__oracleGapsChild
-  globalThis.__oracleGapsChild = runtime
-  let result
-  const phases = { receiver: 0, argument: 0, body: 0 }
-  try {
-    result = {
-      value: switchShape(await new Function(`report`, code)(phases), undefined),
-    }
-  } catch (error) {
-    result = { error: error.name }
-  } finally {
-    globalThis.__oracleGapsChild = previous
-  }
-  observe(`call`, {
-    result,
-    phases,
-    hit: site ? hits.includes(site.number) : false,
-    infected: site ? infected.includes(site.number) : false,
-  })
-}
-oracleProperty({
-  id: `oracle-gaps.subprocess-switch-optional-calls`,
-  owns: [`oracle-gaps/mutation-switch.cjs`],
-  law: {
-    statement: `Emitted optional calls and chains preserve native outcomes for the selected property mutation, including reentrant receiver, argument and body failures; arguments in the guarded super region retain the original outcome because they have no mutation site.`,
-    authority: `schemata.mjs optional-chain operator and guarded-super contracts, with JavaScript optional-call evaluation semantics; issue #387 preserves mutant behavior across realms.`,
-    limits: `Generated synchronous reentrancy has depth 0..3, one call site, zero to three arguments and null, undefined or object results. Await arguments exercise scope preservation without nested asynchronous calls; interleaved asynchronous reentrancy is not established here.`,
-  },
-  histories: {
-    arbitrary: fc.record({
-      scope: fc.constantFrom(...SWITCH_CALL_SCOPES),
-      mode: fc.constantFrom(`call`, `property`),
-      phase: fc.constantFrom(...SWITCH_CALL_PHASES),
-      depth: fc.integer({ min: 0, max: 3 }),
-      missing: fc.boolean(),
-      payload: fc.constantFrom(`null`, `undefined`, `value`),
-      active: fc.boolean(),
-      args: fc.integer({ min: 0, max: 3 }),
-      value: fc.integer({ min: -10, max: 10 }),
-    }),
-    runs: 100,
-    fixedSeeds: [20261207],
-    states: SWITCH_CALL_STATES,
-    bases: 1,
-    constructed: [
-      ...SWITCH_CALL_SCOPES.map((scope) => ({
-        name: `scope ${scope}`,
-        enters: [`scope ${scope}`],
-        build: (h) => ({
-          ...h,
-          scope,
-          mode: `call`,
-          missing: false,
-          args: 1,
-          payload: `null`,
-          active: true,
-          depth: 0,
-          phase: `none`,
-        }),
-      })),
-      ...SWITCH_CALL_PHASES.map((phase) => ({
-        name: `failure ${phase}`,
-        enters: [
-          phase === `none` ? `no nested failure` : `nested ${phase} failure`,
-        ],
-        build: (h) => ({
-          ...h,
-          phase,
-          scope: `function`,
-          mode: `call`,
-          depth: 0,
-          args: 1,
-          missing: false,
-          active: true,
-          payload: `null`,
-        }),
-      })),
-      {
-        name: `call skipped`,
-        enters: [`call skipped`],
-        build: (h) => ({ ...h, missing: true }),
-      },
-      {
-        name: `call completed`,
-        enters: [`call completed`],
-        build: (h) => ({ ...h, missing: false }),
-      },
-      ...[`call`, `property`].map((mode) => ({
-        name: `mode ${mode}`,
-        enters: [`mode ${mode}`],
-        build: (h) => ({
-          ...h,
-          mode,
-          missing: false,
-          payload: `null`,
-          active: true,
-        }),
-      })),
-      ...[`null`, `undefined`, `value`].map((payload) => ({
-        name: `payload ${payload}`,
-        enters: [`payload ${payload}`],
-        build: (h) => ({ ...h, payload }),
-      })),
-    ],
-    fixed: [
-      { name: `receiver throws during reentry`, history: SWITCH_CALL_BASE },
-    ],
-  },
-  reached: switchCallStates,
-  model: switchCallModel,
-  driver: runSwitchCall,
-  check: (_h, trace, expected) =>
-    differs(`call`, `optional-call evaluation`, trace[0]?.value, expected) ??
-    pass,
-  calibrations: [
-    {
-      name: `a completed call treated as skipped`,
-      law: `optional-call evaluation`,
-      history: { fixed: `receiver throws during reentry` },
-      corrupt: (trace) =>
-        trace.map((row) => ({
-          ...row,
-          value: {
-            ...row.value,
-            result: { value: switchShape(undefined, undefined) },
-          },
-        })),
     },
   ],
 })
