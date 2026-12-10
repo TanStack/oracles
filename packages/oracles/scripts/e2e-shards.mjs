@@ -828,6 +828,18 @@ export const shards = {
     `determinism: constructed history: a run of the gaps of an earlier run (--gaps-of)`,
     `fixed seed 20261105: a run of the gaps of an earlier run (--gaps-of)`,
     `random seed: a run of the gaps of an earlier run (--gaps-of)`,
+    `determinism: constructed history: a recheck after a comment-only edit of every source and oracle file`,
+    `fixed seed 20261105: a recheck after a comment-only edit of every source and oracle file`,
+    `random seed: a recheck after a comment-only edit of every source and oracle file`,
+    `fixed seed 20261105: a flaky test's later part spins past the call budget`,
+    `random seed: a flaky test's later part spins past the call budget`,
+    `determinism: constructed history: a flaky test's later part spins past the call budget`,
+    `determinism: constructed history: a daemon check that audits its reuse`,
+    `fixed seed 20261105: a daemon check that audits its reuse`,
+    `random seed: a daemon check that audits its reuse`,
+    `determinism: constructed history: a daemon check whose reuse audit finds stale stored runs`,
+    `fixed seed 20261105: a daemon check whose reuse audit finds stale stored runs`,
+    `random seed: a daemon check whose reuse audit finds stale stored runs`,
   ],
 }
 

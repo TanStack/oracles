@@ -248,13 +248,20 @@ For npm releases, see [the release instructions](RELEASING.md).
     child leads that group.
   - `ORACLE_GAPS_TEST_TORN_ROWS` names a directory where each batch's watchdog
     counts its polls, and a batch's closing row is held half written until the
-    watchdog has polled twice. The directory holds a `.begun` marker per batch and
-    a `.reached` or `.unreached` marker per hold (`.unreached` after 60 s with no
-    two polls).
+    watchdog has polled twice. The directory holds a `.begun` marker per batch,
+    a `.polls` count per batch, and one marker per hold: `.reached`, or
+    `.unreached` after 60 s with no two polls, `.replaced` if the count's file
+    was replaced while the hold read it, or `.unreadable` if the hold could not
+    read it.
   - `ORACLE_GAPS_TEST_SAMPLES` names a directory where each worker's idle
-    sampler writes, to `<pid>-<threadId>`, how many times it has judged the
+    sampler raises a count in `<pid>-<threadId>` each time it judges a
     running test. A witness holds its own I/O open until that count rises, so
     the hold is a count and not a time.
+  - Both counts are the file's size: each raise appends one byte. A raise never
+    replaces the file, because on win32 a rename onto a file that another
+    process has open fails, and these files are read while they are raised.
+    Their readers fail loudly on a replaced file or an error other than a
+    missing file, on every platform.
   - `ORACLE_GAPS_TEST_RUNNER_WRITE` names a directory. Through each test, the
     runner itself holds one write pending on a local pipe whose reader never
     reads, as a write that forwards a test's output can stay pending on
@@ -304,9 +311,25 @@ runs cold` and runs the check in its own process, which reports what the
   run's output directory, and serves the next check. On Windows, which has no process groups, the run is not
   supervised.
 
+  To check the reuse itself, `--audit-reuse <fraction>` judges that fraction
+  of the mutants whose runs came from the store again, from fresh runs. The
+  report gives the fresh outcome, and a note names each mutant whose stored
+  runs gave another outcome: an input that the store missed.
+
   A check through the daemon reuses a run while its inputs are unchanged.
   Every read is an input (maintainer decision, 2026-11-16): the modules the
-  run loaded; the files its tests read through `fs` on any path, inside the
+  run loaded, a JS or TS module of the package by its code without its
+  comments and formatting, so a doc comment or a reformat leaves its runs
+  reusable (maintainer request, 2026-12-09). The comments that change what
+  runs stay in the key: Vitest's and Jest's environment pragmas, esbuild's
+  `@jsx` pragmas, and `@vite-ignore`. A module is keyed by its full text when
+  it does not parse, when it is under `node_modules`, and in every module
+  when the config has a plugin of its own that loads or transforms modules,
+  since such a plugin can read a comment. A setup file (`setupFiles`) stays
+  keyed by its text, so even a comment edit of it recomputes every run (a
+  limit). A test whose result depends on a
+  function's source text (`Function.prototype.toString`) or on a stack
+  trace's line numbers does not see a comment edit (a limit). The files its tests read through `fs` on any path, inside the
   package or outside it, `node_modules` included (`readFileSync`,
   `readFile`, `createReadStream`, and `fs/promises` `readFile`), each by the
   content that the run read; the files its tests stat, by their existence

@@ -40,6 +40,7 @@ const valued = new Set([
   `pool`,
   `config`,
   `tsconfig`,
+  `audit-reuse`,
 ])
 // The usage text `--help` prints (index.mjs).
 export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts,...>
@@ -48,7 +49,7 @@ export const usage = `Usage: oracle-gaps --package <dir> --source <src/x.ts,...>
   [--test-timeout <ms>]
   [--sample <n>] [--contexts <n>] [--pool threads|forks] [--config <file>]
   [--tsconfig <file>] [--hang-limit <ms>] [--first-limit <ms>]
-  [--mutant-limit <ms>]
+  [--mutant-limit <ms>] [--audit-reuse <fraction>]
   oracle-gaps --stop-daemon --package <dir>
   oracle-gaps --help
 
@@ -64,6 +65,9 @@ package's state.
 one key (the report's Key); a repeated --only adds its values. --gaps-of <dir> runs
 the gaps of the completed check whose output directory is <dir>, by their
 keys, with any --only; each is a partial run, like --sample and --diff-base.
+--audit-reuse <fraction> judges that fraction of the mutants whose runs came
+from the evidence store again, from fresh runs, and reports any whose outcome
+differs (1 judges every such mutant); the report gives the fresh outcome.
 Retired: --first-limit and --mutant-limit are checked and print a note, and
 change nothing. A copy has no first budget, and a mutant's work budget bounds it.
 
@@ -237,6 +241,18 @@ function optionsOf(args, cwd) {
         `--${name} must be a positive whole number, not "${args[name]}"`,
         `Pass --${name} a positive whole number, ${help}.`,
       )
+  // A fraction above 0 and at most 1, as a decimal number.
+  if (
+    args[`audit-reuse`] !== undefined &&
+    !(
+      /^(?:0?\.\d*[1-9]\d*|1(?:\.0*)?)$/.test(args[`audit-reuse`]) &&
+      Number(args[`audit-reuse`]) > 0
+    )
+  )
+    throw new Refusal(
+      `--audit-reuse must be a fraction above 0 and at most 1, not "${args[`audit-reuse`]}"`,
+      `Pass --audit-reuse a fraction, such as --audit-reuse 0.1, or 1 to audit every reused mutant.`,
+    )
   if (args.pool !== undefined && ![`threads`, `forks`].includes(args.pool))
     throw new Refusal(
       `--pool must be threads or forks, not "${args.pool}"`,
@@ -332,6 +348,13 @@ function optionsOf(args, cwd) {
     // A fixed-seed random sample of this many mutants per source file, for
     // surveys across many modules.
     sample: args.sample ? Number(args.sample) : undefined,
+    // The fraction of the mutants judged from stored runs that the check
+    // judges again from fresh runs (`--audit-reuse`), to find a stored run
+    // that gives another outcome; undefined when off.
+    auditReuse:
+      args[`audit-reuse`] === undefined
+        ? undefined
+        : Number(args[`audit-reuse`]),
     // A mutant can make a test hang. Oracles that run in milliseconds do not
     // need Vitest's default limits, which would make each hang cost seconds.
     // Vitest's per-test limit stays at its default (M 2026-11-30): a copy whose
