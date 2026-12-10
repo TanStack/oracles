@@ -832,6 +832,8 @@ function cliArgs(
     onlyEach,
     // The output directory whose run's gaps `--gaps-of` selects.
     gapsOf,
+    // A daemon check's reuse audit (`--audit-reuse`, `auditReuse`).
+    auditReuse,
     pool,
     diffBase,
     // A cold run that computes every unit and keeps no store (--no-store,
@@ -884,6 +886,8 @@ function cliArgs(
   if (only !== undefined) args.push(`--only`, only.join(`,`))
   for (const id of onlyEach ?? []) args.push(`--only`, id)
   if (gapsOf !== undefined) args.push(`--gaps-of`, path(gapsOf))
+  if (auditReuse !== undefined && daemon)
+    args.push(`--audit-reuse`, String(auditReuse))
   if (diffBase !== undefined) args.push(`--diff-base`, diffBase)
   if (pool !== undefined) args.push(`--pool`, pool)
   if (ordinary) args.push(`--ordinary`)
@@ -3232,8 +3236,16 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       // The gate variable of this state, when file b's verdicts read one, and
       // a warm daemon's check under a 3 s bound (`shortWait`): one that works
       // longer tells its CLI so, by its beats.
+      // A daemon check audits its reuse (`auditReuse`); the cold reference
+      // keeps no store, so it reuses nothing to audit.
+      auditReuse: plan.auditReuse === `none` ? undefined : 1,
       env: {
         ...inputEnv(plan, state),
+        // Every check of a stale history runs under the hook, so the
+        // environment's names, an input of every run, stay the same.
+        ...(plan.auditReuse === `stale`
+          ? { ORACLE_GAPS_TEST_STALE_RUNS: `1` }
+          : {}),
         ...(plan.shortWait && step !== `start`
           ? { ORACLE_GAPS_TEST_WAIT_MS: `3000` }
           : {}),
@@ -3324,7 +3336,12 @@ async function incremental(dir, plan, cli, copy, observe, states) {
     // reuses, whichever order the daemon took them in.
     // A plugin whose hook cannot be recorded stores no unit, so its rechecks
     // reuse nothing and compute as a cold run does (law 9, CR-2).
-    const reuseOwed = plan.tests.every((t) => !t.flaky) && !plan.frozenPlugin
+    // A check that audits its reuse runs the mutants it audits again, by design
+    // (`auditReuse`): the reuse audit's law judges it instead.
+    const reuseOwed =
+      plan.tests.every((t) => !t.flaky) &&
+      !plan.frozenPlugin &&
+      plan.auditReuse === `none`
     unchangedComputed =
       step === `recheck` && reuseOwed ? computedRuns(daemon) : undefined
     const laterComputed =
@@ -3458,6 +3475,23 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       observe(`incremental`, {
         step: i === 0 ? step : `${step} (a second check at once)`,
         markerStored,
+        // The reuse audit's finding at this check (`auditReuse`), and the cold
+        // reference's outcome of each mutant it names.
+        audit:
+          i === 0 && plan.auditReuse !== `none` && daemon.evidence
+            ? {
+                audited: daemon.evidence.audited,
+                differed: (daemon.evidence.differed ?? []).map((d) => ({
+                  ...d,
+                  cold: (() => {
+                    const r = coldRun?.report?.results.find(
+                      (x) => x.id === d.id,
+                    )
+                    return r && (r.class ?? r.outcome)
+                  })(),
+                })),
+              }
+            : undefined,
         unchangedComputed: i === 0 ? unchangedComputed : laterComputed,
         restart: i === 0 && judged ? restart : undefined,
         midrun:
@@ -3653,6 +3687,14 @@ async function incremental(dir, plan, cli, copy, observe, states) {
       states.add(`incremental check reused some evidence and recomputed some`)
     if (step === `restart` && reused > 0)
       states.add(`evidence reused after a daemon restart`)
+    // The reuse audit judged mutants again from fresh runs (`auditReuse`), and
+    // found one whose stored runs gave another outcome.
+    if ((daemon.evidence?.audited ?? 0) > 0)
+      states.add(`a reuse audit judged stored mutants again from fresh runs`)
+    if ((daemon.evidence?.differed ?? []).length > 0)
+      states.add(
+        `a reuse audit found a mutant whose stored runs gave another outcome`,
+      )
     if (unchangedComputed === 0 && reused > 0) {
       states.add(`an unchanged check through the daemon computed nothing`)
       // Every file was written again with its own text before the recheck,
@@ -6524,6 +6566,32 @@ function incrementalCheck(observations, expected, plan) {
         `the check through the daemon at ${step}, of a state that ${plan.commentEdit ? `only a comment at the end of each source and oracle file changed` : `nothing changed`}, computed ${value.unchangedComputed} runs that were not cut off, owed none`,
         `unchanged reuse`,
       )
+    // The reuse audit (`--audit-reuse 1`, maintainer request 2026-12-09): it
+    // names a mutant only where its stored runs gave another outcome than its
+    // fresh runs, and the fresh outcome is the cold run's. An honest store
+    // gives it none to name.
+    if (value.audit !== undefined) {
+      const { audited, differed } = value.audit
+      if (audited === undefined)
+        return violation(
+          `incremental`,
+          `the check through the daemon at ${step} ran with --audit-reuse 1, and its results.json counts no audited mutant`,
+          `reuse audit`,
+        )
+      if (plan.auditReuse === `clean` && differed.length > 0)
+        return violation(
+          `incremental`,
+          `the reuse audit at ${step} named ${differed.map((d) => d.id).join(`, `)} as judged otherwise by stored runs, from a store no hook made stale`,
+          `reuse audit`,
+        )
+      const wrong = differed.find((d) => d.computed !== d.cold)
+      if (wrong)
+        return violation(
+          `incremental`,
+          `the reuse audit at ${step} judged ${wrong.id} ${wrong.computed} from fresh runs, and the cold run judged it ${wrong.cold}`,
+          `reuse audit`,
+        )
+    }
     // A witness guard, not a law-9 requirement: the mid-run marker sits in
     // the daemon's own session directory, which is no input of a run by
     // design (ownHarness). The helper history is sensitive only while that
@@ -9562,6 +9630,8 @@ const required = [
   `an unchanged check after every file was written again with its own text computed nothing`,
   `an edit to a gate that a test judges by its modification time, which kept its size, changed the cold result`,
   `a recheck after a comment-only edit of every source and oracle file computed nothing`,
+  `a reuse audit judged stored mutants again from fresh runs`,
+  `a reuse audit found a mutant whose stored runs gave another outcome`,
 ]
 // The faults the CLI analyzes anyway: a package's TypeScript is no input.
 const analyzedFaults = [`noTypescript`, `apiLessTypescript`]
@@ -9758,6 +9828,9 @@ const separate = [
   `an edit to a gate that a test judges by its modification time, which kept its size, changed the cold result`,
   // Its own constructed history (`commentEdit`, a comment-only edit).
   `a recheck after a comment-only edit of every source and oracle file computed nothing`,
+  // Each its own constructed history (`auditReuse`).
+  `a reuse audit judged stored mutants again from fresh runs`,
+  `a reuse audit found a mutant whose stored runs gave another outcome`,
 ]
 // A stop by SIGTERM exists only where Node can deliver it: on win32 kill is
 // TerminateProcess, so there the stop law is judged by SIGINT (the test stop
@@ -18063,6 +18136,36 @@ oracleProperty({
           }
         },
       },
+      // The reuse audit (`auditReuse`, maintainer request 2026-12-09): file
+      // b's kill of the push function, rechecked through the daemon, which
+      // reuses its stored runs. With `--audit-reuse 1` the recheck judges each
+      // such mutant again from fresh runs. From an honest store it names none;
+      // from a stale one (each stored run of an operator mutant read as its
+      // file's unmutated run, so the stored kill reads as a pass), it names
+      // the killed mutants, and the report gives the cold run's outcome.
+      ...[
+        [
+          `clean`,
+          `a daemon check that audits its reuse`,
+          [`a reuse audit judged stored mutants again from fresh runs`],
+        ],
+        [
+          `stale`,
+          `a daemon check whose reuse audit finds stale stored runs`,
+          [
+            `a reuse audit judged stored mutants again from fresh runs`,
+            `a reuse audit found a mutant whose stored runs gave another outcome`,
+          ],
+        ],
+      ].map(([auditReuse, name, enters]) => ({
+        name,
+        enters,
+        build: (generated) => ({
+          ...gateKindHistory([``, `stat`, false]).build(generated),
+          steps: [`recheck`],
+          auditReuse,
+        }),
+      })),
     ]),
   },
   resolve: resolveHistory,

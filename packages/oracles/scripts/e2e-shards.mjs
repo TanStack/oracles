@@ -820,6 +820,12 @@ export const shards = {
     `fixed seed 20261105: a flaky test's later part spins past the call budget`,
     `random seed: a flaky test's later part spins past the call budget`,
     `determinism: constructed history: a flaky test's later part spins past the call budget`,
+    `determinism: constructed history: a daemon check that audits its reuse`,
+    `fixed seed 20261105: a daemon check that audits its reuse`,
+    `random seed: a daemon check that audits its reuse`,
+    `determinism: constructed history: a daemon check whose reuse audit finds stale stored runs`,
+    `fixed seed 20261105: a daemon check whose reuse audit finds stale stored runs`,
+    `random seed: a daemon check whose reuse audit finds stale stored runs`,
   ],
 }
 

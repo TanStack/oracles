@@ -311,6 +311,11 @@ runs cold` and runs the check in its own process, which reports what the
   run's output directory, and serves the next check. On Windows, which has no process groups, the run is not
   supervised.
 
+  To check the reuse itself, `--audit-reuse <fraction>` judges that fraction
+  of the mutants whose runs came from the store again, from fresh runs. The
+  report gives the fresh outcome, and a note names each mutant whose stored
+  runs gave another outcome: an input that the store missed.
+
   A check through the daemon reuses a run while its inputs are unchanged.
   Every read is an input (maintainer decision, 2026-11-16): the modules the
   run loaded, a JS or TS module of the package by its code without its
