@@ -318,6 +318,7 @@ export function analyze(
       `Declare owns: ['src/x.ts#fn'] in the oracleProperty call of the oracle that judges these sources.`,
     )
   const instrumented = new Map()
+  const childInstrumented = new Map()
   const mutants = []
   for (const source of sources) {
     const path = realpathSync(join(pkg, source))
@@ -329,6 +330,7 @@ export function analyze(
       mutants.length,
     )
     instrumented.set(path, result.code)
+    childInstrumented.set(path, result.childSource)
     mutants.push(...result.mutants)
     progress()
   }
@@ -372,5 +374,5 @@ export function analyze(
   // owners are that unit's.
   for (const mutant of mutants)
     mutant.function = owned.at(mutant.source, mutant.position).name
-  return { instrumented, mutants, declarations, owned }
+  return { instrumented, childInstrumented, mutants, declarations, owned }
 }

@@ -1,0 +1,1410 @@
+{
+  "run": {
+    "id": "6327d3f0e053",
+    "inputs": "5 source files, 2 oracle files, 0 ordinary test files, 0 authored mutants, seed (none), pool threads; a partial run (--only, --sample, or --diff-base)"
+  },
+  "provisional": false,
+  "baseline": [
+    {
+      "file": "oracle-gaps/gap-report-runtime-source-oracle.property.test.mjs",
+      "ordinary": false,
+      "replays": true,
+      "passed": 60,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "file": "oracle-gaps/gap-report-transport-oracle.property.test.mjs",
+      "ordinary": false,
+      "replays": true,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 30
+    }
+  ],
+  "excluded": [],
+  "nondeterministic": [],
+  "results": [
+    {
+      "id": "oracle-gaps/capture-setup.mjs:M818",
+      "source": "oracle-gaps/capture-setup.mjs",
+      "line": 1017,
+      "operator": "if-true",
+      "original": "!inTest",
+      "replacement": "true",
+      "anchor": "if ( ! inTest ) return",
+      "key": "oracle-gaps/capture-setup.mjs#<module>:if-true:if ( ! inTest ) return",
+      "outcome": "killed",
+      "by": ["oracle-gaps.native-transport-certainty > value; unclocked"],
+      "laws": ["native verdict certainty"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/child-schemata.cjs:M11",
+      "source": "oracle-gaps/child-schemata.cjs",
+      "line": 12,
+      "operator": "if-false",
+      "original": "!scope.registered",
+      "replacement": "false",
+      "anchor": "if ( ! scope . registered ) { JSON . parse ( readFileSync ( context . manifest , 'utf8' ) ) register ( pathToFileURL ( join ( __dirname , 'child-schemata-loader.mjs' ) ) , { data : { manifest : context . manifest , runtime : __filename , log : context . log , context , } , } ) scope . registered = true }",
+      "key": "oracle-gaps/child-schemata.cjs#<module>:if-false:if ( ! scope . registered ) { JSON . parse ( readFileSync ( context . manifest , 'utf8' ) ) register ( pathToFileURL ( join ( __dirname , 'child-schemata-loader.mjs' ) ) , { data : { manifest : context . manifest , runtime : __filename , log : context . log , context , } , } ) scope . registered = true }",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-scope > fixed seed 20261209: only first runtime active"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M1",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 8,
+      "operator": "value-undefined",
+      "original": "require('node:fs')",
+      "replacement": "undefined",
+      "anchor": "const { copyFileSync , readFileSync , realpathSync , writeFileSync , } = require ( 'node:fs' )",
+      "key": "oracle-gaps/runtime-sources.cjs#<module>:value-undefined:const { copyFileSync , readFileSync , realpathSync , writeFileSync , } = require ( 'node:fs' )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M2",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 9,
+      "operator": "value-undefined",
+      "original": "require('node:path')",
+      "replacement": "undefined",
+      "anchor": "const { join } = require ( 'node:path' )",
+      "key": "oracle-gaps/runtime-sources.cjs#<module>:value-undefined:const { join } = require ( 'node:path' )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M3",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 10,
+      "operator": "value-undefined",
+      "original": "require('./native-runtime.cjs')",
+      "replacement": "undefined",
+      "anchor": "const { contextFor } = require ( './native-runtime.cjs' )",
+      "key": "oracle-gaps/runtime-sources.cjs#<module>:value-undefined:const { contextFor } = require ( './native-runtime.cjs' )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M4",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 12,
+      "operator": "if-true",
+      "original": "typeof entry === 'string'",
+      "replacement": "true",
+      "anchor": "if ( typeof entry === 'string' ) return entry",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:if-true:if ( typeof entry === 'string' ) return entry",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M5",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 12,
+      "operator": "if-false",
+      "original": "typeof entry === 'string'",
+      "replacement": "false",
+      "anchor": "if ( typeof entry === 'string' ) return entry",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:if-false:if ( typeof entry === 'string' ) return entry",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: a legacy source entry"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M6",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 12,
+      "operator": "binary-swap",
+      "original": "===",
+      "replacement": "!==",
+      "anchor": "if ( typeof entry === 'string' ) return entry",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:binary-swap:if ( typeof entry === 'string' ) return entry",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M7",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 12,
+      "operator": "return-undefined",
+      "original": "entry",
+      "replacement": "undefined",
+      "anchor": "return entry",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:return-undefined:return entry",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: a legacy source entry"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M8",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 14,
+      "operator": "binary-swap",
+      "original": "??",
+      "replacement": "&&",
+      "anchor": "const context = options . context ?? contextFor ( manifest )",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:binary-swap:const context = options . context ?? contextFor ( manifest )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-binding > fixed seed 20261209: binding explicit"
+      ],
+      "laws": ["owning context"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M9",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 14,
+      "operator": "value-undefined",
+      "original": "contextFor(manifest)",
+      "replacement": "undefined",
+      "anchor": "const context = options . context ?? contextFor ( manifest )",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:value-undefined:const context = options . context ?? contextFor ( manifest )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-binding > fixed seed 20261209: binding ambient"
+      ],
+      "laws": ["owning context"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M10",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 15,
+      "operator": "value-undefined",
+      "original": "JSON.stringify(join(__dirname, 'native-runtime.cjs'))",
+      "replacement": "undefined",
+      "anchor": "const bootstrap = JSON . stringify ( join ( __dirname , 'native-runtime.cjs' ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:value-undefined:const bootstrap = JSON . stringify ( join ( __dirname , 'native-runtime.cjs' ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M11",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 15,
+      "operator": "value-undefined",
+      "original": "join(__dirname, 'native-runtime.cjs')",
+      "replacement": "undefined",
+      "anchor": "const bootstrap = JSON . stringify ( join ( __dirname , 'native-runtime.cjs' ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:value-undefined:const bootstrap = JSON . stringify ( join ( __dirname , 'native-runtime.cjs' ) )~2",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M12",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 17,
+      "operator": "value-undefined",
+      "original": "JSON.stringify(context)",
+      "replacement": "undefined",
+      "anchor": "const call = context ? `scopeFor(${ JSON . stringify ( context ) } ) `\n    : ` scopeForManifest ( $ { JSON . stringify ( manifest ) } ) `",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:value-undefined:const call = context ? `scopeFor(${ JSON . stringify ( context ) } ) `\n    : ` scopeForManifest ( $ { JSON . stringify ( manifest ) } ) `",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M13",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 18,
+      "operator": "value-undefined",
+      "original": "JSON.stringify(manifest)",
+      "replacement": "undefined",
+      "anchor": "const call = context ? `scopeFor(${ JSON . stringify ( context ) } ) `\n    : ` scopeForManifest ( $ { JSON . stringify ( manifest ) } ) `",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:value-undefined:const call = context ? `scopeFor(${ JSON . stringify ( context ) } ) `\n    : ` scopeForManifest ( $ { JSON . stringify ( manifest ) } ) `~2",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-binding > fixed seed 20261209: binding deferred"
+      ],
+      "laws": ["owning context"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M14",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 20,
+      "operator": "binary-swap",
+      "original": "===",
+      "replacement": "!==",
+      "anchor": "const read = ( options . format ?? entry . format ) === 'commonjs' ? `require(${ bootstrap } ) `\n      : ` $ { binding } Require ( import . meta . url ) ( $ { bootstrap } ) `",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:binary-swap:const read = ( options . format ?? entry . format ) === 'commonjs' ? `require(${ bootstrap } ) `\n      : ` $ { binding } Require ( import . meta . url ) ( $ { bootstrap } ) `",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M15",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 20,
+      "operator": "binary-swap",
+      "original": "??",
+      "replacement": "&&",
+      "anchor": "const read = ( options . format ?? entry . format ) === 'commonjs' ? `require(${ bootstrap } ) `\n      : ` $ { binding } Require ( import . meta . url ) ( $ { bootstrap } ) `",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:binary-swap:const read = ( options . format ?? entry . format ) === 'commonjs' ? `require(${ bootstrap } ) `\n      : ` $ { binding } Require ( import . meta . url ) ( $ { bootstrap } ) `~2",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M16",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 23,
+      "operator": "binary-swap",
+      "original": "===",
+      "replacement": "!==",
+      "anchor": "const declaration = `\\n${ ( options . format ?? entry . format ) === 'commonjs' ? '' : `import { createRequire as ${ binding } Require } from 'node:module' ; \\ n `}const ${ binding } = $ { read } . $ { call } . runtime ; \\ n `",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:binary-swap:const declaration = `\\n${ ( options . format ?? entry . format ) === 'commonjs' ? '' : `import { createRequire as ${ binding } Require } from 'node:module' ; \\ n `}const ${ binding } = $ { read } . $ { call } . runtime ; \\ n `",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M17",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 23,
+      "operator": "binary-swap",
+      "original": "??",
+      "replacement": "&&",
+      "anchor": "const declaration = `\\n${ ( options . format ?? entry . format ) === 'commonjs' ? '' : `import { createRequire as ${ binding } Require } from 'node:module' ; \\ n `}const ${ binding } = $ { read } . $ { call } . runtime ; \\ n `",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:binary-swap:const declaration = `\\n${ ( options . format ?? entry . format ) === 'commonjs' ? '' : `import { createRequire as ${ binding } Require } from 'node:module' ; \\ n `}const ${ binding } = $ { read } . $ { call } . runtime ; \\ n `~2",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M18",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 24,
+      "operator": "return-undefined",
+      "original": "code.slice(0, at) + declaration + code.slice(at)",
+      "replacement": "undefined",
+      "anchor": "return code . slice ( 0 , at ) + declaration + code . slice ( at )",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:return-undefined:return code . slice ( 0 , at ) + declaration + code . slice ( at )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M19",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 24,
+      "operator": "value-undefined",
+      "original": "code.slice(0, at)",
+      "replacement": "undefined",
+      "anchor": "return code . slice ( 0 , at ) + declaration + code . slice ( at )",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:value-undefined:return code . slice ( 0 , at ) + declaration + code . slice ( at )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: strict CommonJS source"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M20",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 24,
+      "operator": "value-undefined",
+      "original": "code.slice(at)",
+      "replacement": "undefined",
+      "anchor": "return code . slice ( 0 , at ) + declaration + code . slice ( at )",
+      "key": "oracle-gaps/runtime-sources.cjs#bindRuntimeSource:value-undefined:return code . slice ( 0 , at ) + declaration + code . slice ( at )~2",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: a legacy source entry"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M21",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 32,
+      "operator": "binary-swap",
+      "original": "===",
+      "replacement": "!==",
+      "anchor": "const sources = manifest === undefined ? undefined : new Map ( JSON . parse ( readFileSync ( manifest , 'utf8' ) ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:binary-swap:const sources = manifest === undefined ? undefined : new Map ( JSON . parse ( readFileSync ( manifest , 'utf8' ) ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M22",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 34,
+      "operator": "value-undefined",
+      "original": "JSON.parse(readFileSync(manifest, 'utf8'))",
+      "replacement": "undefined",
+      "anchor": "const sources = manifest === undefined ? undefined : new Map ( JSON . parse ( readFileSync ( manifest , 'utf8' ) ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:value-undefined:const sources = manifest === undefined ? undefined : new Map ( JSON . parse ( readFileSync ( manifest , 'utf8' ) ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: a legacy source entry"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M23",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 34,
+      "operator": "value-undefined",
+      "original": "readFileSync(manifest, 'utf8')",
+      "replacement": "undefined",
+      "anchor": "const sources = manifest === undefined ? undefined : new Map ( JSON . parse ( readFileSync ( manifest , 'utf8' ) ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:value-undefined:const sources = manifest === undefined ? undefined : new Map ( JSON . parse ( readFileSync ( manifest , 'utf8' ) ) )~2",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M24",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 35,
+      "operator": "value-undefined",
+      "original": "sources?.get(realpathSync(source))",
+      "replacement": "undefined",
+      "anchor": "const entry = sources ?. get ( realpathSync ( source ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:value-undefined:const entry = sources ?. get ( realpathSync ( source ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: a legacy source entry"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M25",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 35,
+      "operator": "optional-chain",
+      "original": "?.",
+      "replacement": ".",
+      "anchor": "const entry = sources ?. get ( realpathSync ( source ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:optional-chain:const entry = sources ?. get ( realpathSync ( source ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M26",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 35,
+      "operator": "value-undefined",
+      "original": "realpathSync(source)",
+      "replacement": "undefined",
+      "anchor": "const entry = sources ?. get ( realpathSync ( source ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:value-undefined:const entry = sources ?. get ( realpathSync ( source ) )~2",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: a legacy source entry"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M27",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 36,
+      "operator": "if-true",
+      "original": "entry === undefined",
+      "replacement": "true",
+      "anchor": "if ( entry === undefined ) copyFileSync ( source , target ) else writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:if-true:if ( entry === undefined ) copyFileSync ( source , target ) else writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: a legacy source entry"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M28",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 36,
+      "operator": "if-false",
+      "original": "entry === undefined",
+      "replacement": "false",
+      "anchor": "if ( entry === undefined ) copyFileSync ( source , target ) else writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:if-false:if ( entry === undefined ) copyFileSync ( source , target ) else writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M29",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 36,
+      "operator": "binary-swap",
+      "original": "===",
+      "replacement": "!==",
+      "anchor": "if ( entry === undefined ) copyFileSync ( source , target ) else writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:binary-swap:if ( entry === undefined ) copyFileSync ( source , target ) else writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M30",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 36,
+      "operator": "delete-call",
+      "original": "copyFileSync(source, target)",
+      "replacement": ";",
+      "anchor": "copyFileSync ( source , target )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:delete-call:copyFileSync ( source , target )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M31",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 37,
+      "operator": "delete-call",
+      "original": "writeFileSync(target, bindRuntimeSource(entry, manifest))",
+      "replacement": ";",
+      "anchor": "writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:delete-call:writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M32",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 37,
+      "operator": "value-undefined",
+      "original": "bindRuntimeSource(entry, manifest)",
+      "replacement": "undefined",
+      "anchor": "writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "key": "oracle-gaps/runtime-sources.cjs#copyRuntimeSource:value-undefined:writeFileSync ( target , bindRuntimeSource ( entry , manifest ) )",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M33",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 39,
+      "operator": "field-drop",
+      "original": "bindRuntimeSource",
+      "replacement": "",
+      "anchor": "module . exports = { bindRuntimeSource , copyRuntimeSource }",
+      "key": "oracle-gaps/runtime-sources.cjs#<module>:field-drop:module . exports = { bindRuntimeSource , copyRuntimeSource }",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-scope > fixed seed 20261209: only first runtime active"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    },
+    {
+      "id": "oracle-gaps/runtime-sources.cjs:M34",
+      "source": "oracle-gaps/runtime-sources.cjs",
+      "line": 39,
+      "operator": "field-drop",
+      "original": "copyRuntimeSource",
+      "replacement": "",
+      "anchor": "module . exports = { bindRuntimeSource , copyRuntimeSource }",
+      "key": "oracle-gaps/runtime-sources.cjs#<module>:field-drop:module . exports = { bindRuntimeSource , copyRuntimeSource }~2",
+      "outcome": "killed",
+      "by": [
+        "oracle-gaps.runtime-source-copy > fixed seed 20261209: copy without an inherited manifest"
+      ],
+      "laws": ["runtime identity"],
+      "randomAlso": false
+    }
+  ],
+  "scope": {
+    "sources": [
+      "oracle-gaps/capture-setup.mjs",
+      "oracle-gaps/child-schemata.cjs",
+      "oracle-gaps/child-schemata-loader.mjs",
+      "oracle-gaps/runtime-sources.cjs",
+      "oracle-gaps/native-runtime.cjs"
+    ],
+    "only": [
+      "oracle-gaps/capture-setup.mjs:M818",
+      "oracle-gaps/child-schemata.cjs:M11",
+      "oracle-gaps/runtime-sources.cjs:M1",
+      "oracle-gaps/runtime-sources.cjs:M2",
+      "oracle-gaps/runtime-sources.cjs:M3",
+      "oracle-gaps/runtime-sources.cjs:M4",
+      "oracle-gaps/runtime-sources.cjs:M5",
+      "oracle-gaps/runtime-sources.cjs:M6",
+      "oracle-gaps/runtime-sources.cjs:M7",
+      "oracle-gaps/runtime-sources.cjs:M8",
+      "oracle-gaps/runtime-sources.cjs:M9",
+      "oracle-gaps/runtime-sources.cjs:M10",
+      "oracle-gaps/runtime-sources.cjs:M11",
+      "oracle-gaps/runtime-sources.cjs:M12",
+      "oracle-gaps/runtime-sources.cjs:M13",
+      "oracle-gaps/runtime-sources.cjs:M14",
+      "oracle-gaps/runtime-sources.cjs:M15",
+      "oracle-gaps/runtime-sources.cjs:M16",
+      "oracle-gaps/runtime-sources.cjs:M17",
+      "oracle-gaps/runtime-sources.cjs:M18",
+      "oracle-gaps/runtime-sources.cjs:M19",
+      "oracle-gaps/runtime-sources.cjs:M20",
+      "oracle-gaps/runtime-sources.cjs:M21",
+      "oracle-gaps/runtime-sources.cjs:M22",
+      "oracle-gaps/runtime-sources.cjs:M23",
+      "oracle-gaps/runtime-sources.cjs:M24",
+      "oracle-gaps/runtime-sources.cjs:M25",
+      "oracle-gaps/runtime-sources.cjs:M26",
+      "oracle-gaps/runtime-sources.cjs:M27",
+      "oracle-gaps/runtime-sources.cjs:M28",
+      "oracle-gaps/runtime-sources.cjs:M29",
+      "oracle-gaps/runtime-sources.cjs:M30",
+      "oracle-gaps/runtime-sources.cjs:M31",
+      "oracle-gaps/runtime-sources.cjs:M32",
+      "oracle-gaps/runtime-sources.cjs:M33",
+      "oracle-gaps/runtime-sources.cjs:M34"
+    ],
+    "contexts": 4,
+    "partial": true
+  },
+  "evidenceSHA256": "96a11928d2d15db1e82b6ca2a0169e3cc28df30e68b5f8ed66fb00ab167948bc",
+  "reviewBase": "a7efd600a26c62224d18dfcc5e40df8b65dcd845",
+  "workingTree": "uncommitted; hashes below identify the runtime-delivery state",
+  "sourceSHA256": {
+    "packages/oracles/oracle-gaps/analysis.mjs": "2d1643209b24bf02dc07f7fc767b23a27325d2cdeeeec55a4fbf362890615c87",
+    "packages/oracles/oracle-gaps/analysis-thread.mjs": "3888df53f7f0fc08b28e024b0d2257876a96ec6d9fea7d304fcc5d1a25425089",
+    "packages/oracles/oracle-gaps/check.mjs": "2a866492d837d6055ad8a8fd3edbffa50e87bfa5d6eaab7f1b03a676aff5da89",
+    "packages/oracles/oracle-gaps/schemata.mjs": "299a99c77091cee2d266a066359bb41f77cac9813b52c12c87681e70f7283228",
+    "packages/oracles/oracle-gaps/capture-setup.mjs": "c3e4d1eab6a565b17e95bbfac3858a8f49ee3a75d0a7724d614395beea11d9f9",
+    "packages/oracles/oracle-gaps/child-writes.mjs": "c97c3bea23bd8e7a90c26309da2fc8f0dc2b7bab0087b65cef6e121025118bda",
+    "packages/oracles/oracle-gaps/child-schemata.cjs": "6a667bacc206f40c3969c2555b1ec8093ed52faebd0b3d847f20d0ff740c1155",
+    "packages/oracles/oracle-gaps/child-schemata-loader.mjs": "2c7f2d66d6c664fb940d12a5cae94043ffe77ed268b3598b5a884d65a6d4a265",
+    "packages/oracles/oracle-gaps/runtime-sources.cjs": "e22e2d8e6bcb02221c238beb63a4df6e4d7cc4ad216f2b011a44cada34498bdf",
+    "packages/oracles/oracle-gaps/native-runtime.cjs": "fa76acd54d93ac05152055576dc6f4173499d7c19cfea5e126221a4431fbaa75",
+    "packages/oracles/oracle-gaps/native-source.mjs": "427c8304620571a50620458c201a3c039eb404b21e3368a40b0cd30bbb61ab31",
+    "packages/oracles/oracle-gaps/mutation-switch.cjs": "c9dcbf5ae451b93b855a23961e46d27e3c50338e57228631fd1491b52157514f",
+    "packages/oracles/oracle-gaps/gap-report-runtime-source-oracle.property.test.mjs": "dbdae2b714bfee9492f0eb35ee174bb6da81ea3a0145d35fec2ccf63e5a20da1"
+  },
+  "descriptorComparison": [
+    {
+      "name": "capture-setup.mjs",
+      "childSource": false,
+      "code": true,
+      "mutants": true
+    },
+    {
+      "name": "child-schemata.cjs",
+      "childSource": true,
+      "code": true,
+      "mutants": true
+    },
+    {
+      "name": "child-schemata-loader.mjs",
+      "childSource": true,
+      "code": true,
+      "mutants": true
+    },
+    {
+      "name": "runtime-sources.cjs",
+      "childSource": true,
+      "code": true,
+      "mutants": true
+    },
+    {
+      "name": "native-runtime.cjs",
+      "childSource": true,
+      "code": true,
+      "mutants": true
+    }
+  ],
+  "descriptorComparisonExplanation": "Normal code and inventories unchanged for all five modules. Capture native binding changes from __oracleGapsNative_ to __oracleGapsNative after removing redundant raw-prefix reservation; other descriptors unchanged.",
+  "generatorBeforeFollowup": {
+    "run": {
+      "id": "9c95099d1f6a",
+      "inputs": "1 source files, 2 oracle files, 0 ordinary test files, 0 authored mutants, seed (none), pool threads"
+    },
+    "provisional": false,
+    "results": [
+      {
+        "id": "oracle-gaps/native-source.mjs:M1",
+        "key": "oracle-gaps/native-source.mjs#visit:delete-call:names . add ( node . text )",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M2",
+        "key": "oracle-gaps/native-source.mjs#visit:delete-call:ts . forEachChild ( node , visit )",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M3",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:delete-call:visit ( file )",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M4",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:loop-false:while ( text . includes ( binding ) || names . has ( binding ) || names . has ( `${ binding } Require `)\n  )\n    binding += ` _ `",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M5",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:binary-swap:while ( text . includes ( binding ) || names . has ( binding ) || names . has ( `${ binding } Require `)\n  )\n    binding += ` _ `",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M6",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:binary-swap:while ( text . includes ( binding ) || names . has ( binding ) || names . has ( `${ binding } Require `)\n  )\n    binding += ` _ `~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M7",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:while ( text . includes ( binding ) || names . has ( binding ) || names . has ( `${ binding } Require `)\n  )\n    binding += ` _ `",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M8",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:while ( text . includes ( binding ) || names . has ( binding ) || names . has ( `${ binding } Require `)\n  )\n    binding += ` _ `~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M9",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:while ( text . includes ( binding ) || names . has ( binding ) || names . has ( `${ binding } Require `)\n  )\n    binding += ` _ `~3",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped require"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M10",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:binary-swap:let at = / ^ # ! [ ^ \\ r \\ n \\ u2028 \\ u2029 ] * ( ? : \\ r \\ n | [ \\ r \\ n \\ u2028 \\ u2029 ] | $ ) / . exec ( code ) ?. [ 0 ] . length ?? 0",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped require"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M11",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:optional-chain:let at = / ^ # ! [ ^ \\ r \\ n \\ u2028 \\ u2029 ] * ( ? : \\ r \\ n | [ \\ r \\ n \\ u2028 \\ u2029 ] | $ ) / . exec ( code ) ?. [ 0 ] . length ?? 0",
+        "outcome": "survived",
+        "class": "not-distinguished"
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M12",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:if-true:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: strict CommonJS source"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M13",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:if-false:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M14",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:binary-swap:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M15",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:drop-not:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped require"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M16",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: strict CommonJS source"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M17",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:drop-not:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: strict CommonJS source"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M18",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: strict CommonJS source"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M19",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:return-undefined:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-scope > fixed seed 20261209: only first runtime active"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M20",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:field-drop:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M21",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M22",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:field-drop:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M23",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:field-drop:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }~3",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: escaped binding"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M24",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:field-drop:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }~4",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: strict CommonJS source"
+        ],
+        "laws": ["runtime identity"]
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M25",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: strict CommonJS source"
+        ],
+        "laws": ["runtime identity"]
+      }
+    ]
+  },
+  "ordinary": {
+    "runtimeSourceTests": 72,
+    "nativeChildAndAnalysisThreadTests": 24,
+    "workspaceTypecheck": "pass",
+    "workspaceLint": "pass; final allocator and oracle targeted lint also pass",
+    "ciPathSamples": 27,
+    "prPartitions": 8,
+    "e2ePartitions": 5
+  },
+  "replayConfig": "import { defineConfig } from 'vitest/config'\nimport { dirname } from 'node:path'\nimport { fileURLToPath } from 'node:url'\nexport default defineConfig({ test: {\n root: dirname(fileURLToPath(import.meta.url)),\n include: ['gap-report-runtime-source-oracle.property.test.mjs', 'gap-report-transport-oracle.property.test.mjs'],\n testNamePattern: /oracle-gaps\\.runtime-source-|oracle-gaps\\.native-transport-certainty.*value; /,\n environment:'node', maxWorkers:1, coverage:{enabled:false},\n}})\n",
+  "finalReplayCommand": "NODE_OPTIONS=--max-old-space-size=8192 node oracle-gaps/index.mjs --package . --config oracle-gaps/.issue387-runtime.config.mjs --source oracle-gaps/capture-setup.mjs,oracle-gaps/child-schemata.cjs,oracle-gaps/child-schemata-loader.mjs,oracle-gaps/runtime-sources.cjs,oracle-gaps/native-runtime.cjs,oracle-gaps/native-source.mjs --only oracle-gaps/capture-setup.mjs:M818,oracle-gaps/child-schemata.cjs:M11,oracle-gaps/native-source.mjs:M1,oracle-gaps/native-source.mjs:M2,oracle-gaps/native-source.mjs:M3,oracle-gaps/native-source.mjs:M4,oracle-gaps/native-source.mjs:M5,oracle-gaps/native-source.mjs:M6,oracle-gaps/native-source.mjs:M7,oracle-gaps/native-source.mjs:M8,oracle-gaps/native-source.mjs:M9,oracle-gaps/native-source.mjs:M10,oracle-gaps/native-source.mjs:M11,oracle-gaps/native-source.mjs:M12,oracle-gaps/native-source.mjs:M13,oracle-gaps/native-source.mjs:M14,oracle-gaps/native-source.mjs:M15,oracle-gaps/native-source.mjs:M16,oracle-gaps/native-source.mjs:M17,oracle-gaps/native-source.mjs:M18,oracle-gaps/native-source.mjs:M19,oracle-gaps/native-source.mjs:M20,oracle-gaps/native-source.mjs:M21,oracle-gaps/native-source.mjs:M22,oracle-gaps/native-source.mjs:M23 --contexts 2 --no-store --out \"$PWD/../../results/final-names\" > ../../results/final-names.log 2>&1",
+  "replayNotes": "Run from packages/oracles with replayConfig saved as oracle-gaps/.issue387-runtime.config.mjs; choose a fresh --out directory, then remove the temporary config. Command records the VM layout used; output redirection can be changed.",
+  "finalGeneratorAndReceiving": {
+    "run": {
+      "id": "9122b8766aa5",
+      "inputs": "6 source files, 2 oracle files, 0 ordinary test files, 0 authored mutants, seed (none), pool threads; a partial run (--only, --sample, or --diff-base)"
+    },
+    "provisional": false,
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-runtime-source-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 72,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-transport-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 30
+      }
+    ],
+    "excluded": [],
+    "nondeterministic": [],
+    "results": [
+      {
+        "id": "oracle-gaps/capture-setup.mjs:M818",
+        "source": "oracle-gaps/capture-setup.mjs",
+        "line": 1017,
+        "operator": "if-true",
+        "original": "!inTest",
+        "replacement": "true",
+        "anchor": "if ( ! inTest ) return",
+        "key": "oracle-gaps/capture-setup.mjs#<module>:if-true:if ( ! inTest ) return",
+        "outcome": "killed",
+        "by": ["oracle-gaps.native-transport-certainty > value; unclocked"],
+        "laws": ["native verdict certainty"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/child-schemata.cjs:M11",
+        "source": "oracle-gaps/child-schemata.cjs",
+        "line": 12,
+        "operator": "if-false",
+        "original": "!scope.registered",
+        "replacement": "false",
+        "anchor": "if ( ! scope . registered ) { JSON . parse ( readFileSync ( context . manifest , 'utf8' ) ) register ( pathToFileURL ( join ( __dirname , 'child-schemata-loader.mjs' ) ) , { data : { manifest : context . manifest , runtime : __filename , log : context . log , context , } , } ) scope . registered = true }",
+        "key": "oracle-gaps/child-schemata.cjs#<module>:if-false:if ( ! scope . registered ) { JSON . parse ( readFileSync ( context . manifest , 'utf8' ) ) register ( pathToFileURL ( join ( __dirname , 'child-schemata-loader.mjs' ) ) , { data : { manifest : context . manifest , runtime : __filename , log : context . log , context , } , } ) scope . registered = true }",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-scope > fixed seed 20261209: only first runtime active"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M1",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 8,
+        "operator": "delete-call",
+        "original": "names.add(node.text)",
+        "replacement": ";",
+        "anchor": "names . add ( node . text )",
+        "key": "oracle-gaps/native-source.mjs#visit:delete-call:names . add ( node . text )",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M2",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 9,
+        "operator": "delete-call",
+        "original": "ts.forEachChild(node, visit)",
+        "replacement": ";",
+        "anchor": "ts . forEachChild ( node , visit )",
+        "key": "oracle-gaps/native-source.mjs#visit:delete-call:ts . forEachChild ( node , visit )",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M3",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 11,
+        "operator": "delete-call",
+        "original": "visit(file)",
+        "replacement": ";",
+        "anchor": "visit ( file )",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:delete-call:visit ( file )",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M4",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 13,
+        "operator": "loop-false",
+        "original": "names.has(binding) || names.has(`${binding}Require`)",
+        "replacement": "false",
+        "anchor": "while ( names . has ( binding ) || names . has ( `${ binding } Require `)) binding += ` _ `",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:loop-false:while ( names . has ( binding ) || names . has ( `${ binding } Require `)) binding += ` _ `",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M5",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 13,
+        "operator": "binary-swap",
+        "original": "||",
+        "replacement": "&&",
+        "anchor": "while ( names . has ( binding ) || names . has ( `${ binding } Require `)) binding += ` _ `",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:binary-swap:while ( names . has ( binding ) || names . has ( `${ binding } Require `)) binding += ` _ `",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M6",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 13,
+        "operator": "value-undefined",
+        "original": "names.has(binding)",
+        "replacement": "undefined",
+        "anchor": "while ( names . has ( binding ) || names . has ( `${ binding } Require `)) binding += ` _ `",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:while ( names . has ( binding ) || names . has ( `${ binding } Require `)) binding += ` _ `",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M7",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 13,
+        "operator": "value-undefined",
+        "original": "names.has(`${binding}Require`)",
+        "replacement": "undefined",
+        "anchor": "while ( names . has ( binding ) || names . has ( `${ binding } Require `)) binding += ` _ `",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:while ( names . has ( binding ) || names . has ( `${ binding } Require `)) binding += ` _ `~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: expression after the directive prologue"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M8",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 18,
+        "operator": "binary-swap",
+        "original": "??",
+        "replacement": "&&",
+        "anchor": "let at = / ^ # ! [ ^ \\ r \\ n \\ u2028 \\ u2029 ] * ( ? : \\ r \\ n | [ \\ r \\ n \\ u2028 \\ u2029 ] | $ ) / . exec ( code ) ?. [ 0 ] . length ?? 0",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:binary-swap:let at = / ^ # ! [ ^ \\ r \\ n \\ u2028 \\ u2029 ] * ( ? : \\ r \\ n | [ \\ r \\ n \\ u2028 \\ u2029 ] | $ ) / . exec ( code ) ?. [ 0 ] . length ?? 0",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: expression after the directive prologue"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M9",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 17,
+        "operator": "optional-chain",
+        "original": "?.",
+        "replacement": ".",
+        "anchor": "let at = / ^ # ! [ ^ \\ r \\ n \\ u2028 \\ u2029 ] * ( ? : \\ r \\ n | [ \\ r \\ n \\ u2028 \\ u2029 ] | $ ) / . exec ( code ) ?. [ 0 ] . length ?? 0",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:optional-chain:let at = / ^ # ! [ ^ \\ r \\ n \\ u2028 \\ u2029 ] * ( ? : \\ r \\ n | [ \\ r \\ n \\ u2028 \\ u2029 ] | $ ) / . exec ( code ) ?. [ 0 ] . length ?? 0",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M10",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 21,
+        "operator": "if-true",
+        "original": "!ts.isExpressionStatement(statement) ||\n      !ts.isStringLiteral(statement.expression)",
+        "replacement": "true",
+        "anchor": "if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:if-true:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M11",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 21,
+        "operator": "if-false",
+        "original": "!ts.isExpressionStatement(statement) ||\n      !ts.isStringLiteral(statement.expression)",
+        "replacement": "false",
+        "anchor": "if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:if-false:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M12",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 21,
+        "operator": "binary-swap",
+        "original": "||",
+        "replacement": "&&",
+        "anchor": "if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:binary-swap:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M13",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 21,
+        "operator": "drop-not",
+        "original": "!",
+        "replacement": "",
+        "anchor": "if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:drop-not:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M14",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 21,
+        "operator": "value-undefined",
+        "original": "ts.isExpressionStatement(statement)",
+        "replacement": "undefined",
+        "anchor": "if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M15",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 22,
+        "operator": "drop-not",
+        "original": "!",
+        "replacement": "",
+        "anchor": "if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:drop-not:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M16",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 22,
+        "operator": "value-undefined",
+        "original": "ts.isStringLiteral(statement.expression)",
+        "replacement": "undefined",
+        "anchor": "if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:if ( ! ts . isExpressionStatement ( statement ) || ! ts . isStringLiteral ( statement . expression ) ) break~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M17",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 27,
+        "operator": "return-undefined",
+        "original": "{\n    code: code.replaceAll(marker, binding),\n    binding,\n    at,\n    format: /\\.c[jt]s$/.test(path) ? `commonjs` : `module`,\n  }",
+        "replacement": "undefined",
+        "anchor": "return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:return-undefined:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M18",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 28,
+        "operator": "field-drop",
+        "original": "code: code.replaceAll(marker, binding)",
+        "replacement": "",
+        "anchor": "return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:field-drop:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M19",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 28,
+        "operator": "value-undefined",
+        "original": "code.replaceAll(marker, binding)",
+        "replacement": "undefined",
+        "anchor": "return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M20",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 29,
+        "operator": "field-drop",
+        "original": "binding",
+        "replacement": "",
+        "anchor": "return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:field-drop:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M21",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 30,
+        "operator": "field-drop",
+        "original": "at",
+        "replacement": "",
+        "anchor": "return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:field-drop:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }~3",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M22",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 31,
+        "operator": "field-drop",
+        "original": "format: /\\.c[jt]s$/.test(path) ? `commonjs` : `module`",
+        "replacement": "",
+        "anchor": "return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:field-drop:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }~4",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      },
+      {
+        "id": "oracle-gaps/native-source.mjs:M23",
+        "source": "oracle-gaps/native-source.mjs",
+        "line": 31,
+        "operator": "value-undefined",
+        "original": "/\\.c[jt]s$/.test(path)",
+        "replacement": "undefined",
+        "anchor": "return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }",
+        "key": "oracle-gaps/native-source.mjs#nativeSourceOf:value-undefined:return { code : code . replaceAll ( marker , binding ) , binding , at , format : / \\ . c [ jt ] s$ / . test ( path ) ? `commonjs` : `module` , }~2",
+        "outcome": "killed",
+        "by": [
+          "oracle-gaps.runtime-source-copy > fixed seed 20261209: source without a hashbang"
+        ],
+        "laws": ["runtime identity"],
+        "randomAlso": false
+      }
+    ],
+    "evidenceSHA256": "616bc3c537efb690dbb879f1a44dea53c7f96f74141ed323bd05915a1064ab34",
+    "scope": {
+      "sources": [
+        "oracle-gaps/capture-setup.mjs",
+        "oracle-gaps/child-schemata.cjs",
+        "oracle-gaps/child-schemata-loader.mjs",
+        "oracle-gaps/runtime-sources.cjs",
+        "oracle-gaps/native-runtime.cjs",
+        "oracle-gaps/native-source.mjs"
+      ],
+      "only": [
+        "oracle-gaps/capture-setup.mjs:M818",
+        "oracle-gaps/child-schemata.cjs:M11",
+        "oracle-gaps/native-source.mjs:M1",
+        "oracle-gaps/native-source.mjs:M2",
+        "oracle-gaps/native-source.mjs:M3",
+        "oracle-gaps/native-source.mjs:M4",
+        "oracle-gaps/native-source.mjs:M5",
+        "oracle-gaps/native-source.mjs:M6",
+        "oracle-gaps/native-source.mjs:M7",
+        "oracle-gaps/native-source.mjs:M8",
+        "oracle-gaps/native-source.mjs:M9",
+        "oracle-gaps/native-source.mjs:M10",
+        "oracle-gaps/native-source.mjs:M11",
+        "oracle-gaps/native-source.mjs:M12",
+        "oracle-gaps/native-source.mjs:M13",
+        "oracle-gaps/native-source.mjs:M14",
+        "oracle-gaps/native-source.mjs:M15",
+        "oracle-gaps/native-source.mjs:M16",
+        "oracle-gaps/native-source.mjs:M17",
+        "oracle-gaps/native-source.mjs:M18",
+        "oracle-gaps/native-source.mjs:M19",
+        "oracle-gaps/native-source.mjs:M20",
+        "oracle-gaps/native-source.mjs:M21",
+        "oracle-gaps/native-source.mjs:M22",
+        "oracle-gaps/native-source.mjs:M23"
+      ],
+      "contexts": 2,
+      "partial": true
+    }
+  }
+}

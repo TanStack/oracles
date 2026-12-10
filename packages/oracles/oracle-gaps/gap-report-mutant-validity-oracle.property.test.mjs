@@ -3669,6 +3669,7 @@ const calibrations = [
 ]
 
 oracleProperty({
+  owns: ['oracle-gaps/schemata.mjs#instrument'],
   id: `oracle-gaps.report-mutant-validity`,
   owns: [`oracle-gaps/schemata.mjs#instrument`],
   law: {

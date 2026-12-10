@@ -1,0 +1,26 @@
+[
+  {
+    "id": "direct-target-overwrite",
+    "source": "oracle-gaps/paths.mjs",
+    "find": "export function writeWhole(file, text) {\n  const temporary = `${file}.${process.pid}.tmp`\n  writeFileSync(temporary, text)\n  renameSync(temporary, file)\n}",
+    "replace": "export function writeWhole(file, text) { writeFileSync(file, text) }",
+    "intent": "publish directly into the target and expose partial writes",
+    "author": "issue-387-path-review"
+  },
+  {
+    "id": "old-relative-prefix",
+    "source": "oracle-gaps/paths.mjs",
+    "find": "export function relativeWithin(dir, file) {\n  const rel = pathPosix.relative(posix(dir), posix(file))\n  return rel === `..` || rel.startsWith(`../`) ? undefined : rel || `.`\n}",
+    "replace": "export function relativeWithin(dir, file) { const base = posix(dir).replace(/\\/+$/, ``); const path = posix(file); if (path === base) return `.`; if (!path.startsWith(`${base}/`)) return undefined; return path.slice(base.length + 1) }",
+    "intent": "restore the old prefix implementation without Node normalization",
+    "author": "issue-387-path-review"
+  },
+  {
+    "id": "ascii-publication",
+    "source": "oracle-gaps/paths.mjs",
+    "find": "writeFileSync(temporary, text)",
+    "replace": "writeFileSync(temporary, text, `ascii`)",
+    "intent": "corrupt non-ASCII text during publication",
+    "author": "issue-387-path-review"
+  }
+]

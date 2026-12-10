@@ -1,3 +1,4 @@
+import { nativeSourceOf } from './native-source.mjs'
 // Mutant switching: compile every mutant of a source file into one copy.
 //
 // Each mutation site becomes a call into `globalThis.__oracleGaps`, which the
@@ -55,7 +56,6 @@
 // written out and the switch picks one. Every replacement starts with an
 // identifier, so it cannot join the previous line under automatic semicolon
 // insertion.
-const G = `globalThis.__oracleGaps`
 
 const comparisons = new Map([
   [`===`, `!==`],
@@ -127,6 +127,9 @@ const placedRune =
   /^\$(state(\.raw)?|derived(\.by)?|effect(\.pre)?|props(\.id)?|bindable|inspect(\.trace)?)$/
 
 export function instrument(ts, path, text, source, offset = 0) {
+  // Keep source literals intact while binding native copies to their owner.
+  let G = `globalThis.__oracleGapsGenerated`
+  while (text.includes(G)) G += `_`
   // TypeScript keeps a file's name as given and matches it with forward
   // slashes, so the file is named in them (paths.mjs).
   const file = ts.createSourceFile(
@@ -1298,7 +1301,8 @@ export function instrument(ts, path, text, source, offset = 0) {
       (ts.isPropertyAccessExpression(link.parent) ||
         ts.isElementAccessExpression(link.parent)) &&
       link.parent.expression === link &&
-      link.parent.questionDotToken !== undefined
+      link.parent.questionDotToken !== undefined &&
+      linkIds.get(link.parent) !== undefined
     )
   }
 
@@ -1323,5 +1327,10 @@ export function instrument(ts, path, text, source, offset = 0) {
   }
 
   const code = emit(file)
-  return { code, mutants }
+  return {
+    code: code.replaceAll(G, `globalThis.__oracleGaps`),
+    childCode: code.replaceAll(G, `globalThis.__oracleGapsChild`),
+    childSource: nativeSourceOf(ts, file, path, code, G),
+    mutants,
+  }
 }

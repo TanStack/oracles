@@ -1,5 +1,5 @@
 // Oracle files and their `owns` lists, read from a test file's text. This is
-// the one definition that the gap check (`readOwns` in owners.mjs) and the
+// the one definition that the gap check (`analyze` in analysis.mjs) and the
 // lint rules of `@tanstack/eslint-plugin-oracles` (`oracle/owns` and
 // `oracle/law-block`, through `@tanstack/oracles/declarations`) share
 // (decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-10: one source

@@ -14,11 +14,13 @@
 // #133 before merging", 2026-11-19; review of #133, F-2). An environment
 // variable is the CLI's to watch: the whole environment restarts the daemon.
 // The log is written through a file descriptor, which no wrapper watches.
+import './child-schemata.cjs'
+import nativeRuntime from './native-runtime.cjs'
 import { openSync, writeFileSync, writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inputHash, patchWorkerThreads, watchReads } from './inputs.mjs'
 
-const log = process.env.ORACLE_GAPS_CHILD_WRITES
+const log = nativeRuntime.environmentFor().ORACLE_GAPS_CHILD_WRITES
 if (log) {
   // The log is telemetry: a failed write (a full disk, a log that cannot be
   // opened) must not change the child's own result (CR-19). The child then

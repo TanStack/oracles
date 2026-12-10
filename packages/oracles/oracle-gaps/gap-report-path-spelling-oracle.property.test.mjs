@@ -19,7 +19,7 @@
  * ```
  *
  * Law 1 (enumeration): for every source text and every spelling of its path,
- * the instrumenter yields the same mutant ids as for the forward-slash
+ * the instrumenter yields the same mutant descriptors as for the forward-slash
  * spelling. Law 2 (relation): `relativeWithin(dir, file)` is the forward-slash
  * path of `file` after `dir`'s segments when `dir`'s segments start `file`'s
  * (compared with a drive letter in any case), and undefined otherwise.
@@ -131,10 +131,10 @@ function spell(segments, joints) {
 /** The forward-slash spelling: the reference the enumeration is compared with. */
 const posixOf = (segments) => segments.join(`/`)
 
-/** The mutant ids the instrumenter gives a text at `path`, sorted. */
+/** The full mutant descriptors, not sequential ids that only prove equal counts. */
 function idsAt(path, text) {
   const { mutants } = instrument(ts, path, text, `src/a.js`)
-  return mutants.map((m) => m.id).sort()
+  return mutants
 }
 
 // Law 2's answer, from the spelled strings alone. On win32 both separators
@@ -150,10 +150,11 @@ function relationModel(raw) {
   )
   const filePath = spell(file, history.joints.slice(0, file.length - 1))
   const split = (text) => text.split(win ? /[\\/]/ : /\//)
-  const same = (a, b) => (win ? a.toUpperCase() === b.toUpperCase() : a === b)
+  const same = (a, b, i) =>
+    win && i === 0 ? a.toUpperCase() === b.toUpperCase() : a === b
   const dir = split(dirPath)
   const all = split(filePath)
-  const starts = dir.every((segment, i) => same(segment, all[i] ?? ``))
+  const starts = dir.every((segment, i) => same(segment, all[i] ?? ``, i))
   return starts ? all.slice(dir.length).join(`/`) : undefined
 }
 
@@ -183,7 +184,107 @@ const check = (history, trace, expected) => {
   )
 }
 
+// Source forms and separator regimes are required, not left to the random
+// campaign. Relation reach is an input-segment predicate, independent of the
+// production helper's answer.
+const spellingForms = [
+  `ES module`,
+  `module.exports`,
+  `exports.default`,
+  `require`,
+]
+const backslashState =
+  process.platform === `win32`
+    ? `Windows backslash separators`
+    : `POSIX backslash name`
+const spellingStates = [
+  ...spellingForms.map((name) => `source ${name}`),
+  `forward separators`,
+  backslashState,
+  `inside relation`,
+  `outside relation`,
+  ...(process.platform === `win32` ? [`drive case differs`] : []),
+]
+const spellingReach = (history) => {
+  const h = effective(history)
+  const actualFile = spell(segmentsOf(h).file, h.joints)
+  return [
+    `source ${spellingForms[h.text]}`,
+    actualFile.includes(`\\`) ? backslashState : `forward separators`,
+    relationModel(history) === undefined
+      ? `outside relation`
+      : `inside relation`,
+    ...(process.platform === `win32` &&
+    h.drive !== h.dirDrive &&
+    h.drive.toUpperCase() === h.dirDrive.toUpperCase()
+      ? [`drive case differs`]
+      : []),
+  ]
+}
+const forward = (h) => ({
+  ...h,
+  joints: Array(8).fill(`/`),
+  wide: { ...h.wide, joints: Array(8).fill(`/`) },
+})
+const spellingConstructions = [
+  ...spellingForms.map((name, text) => ({
+    name: `source ${name}`,
+    enters: [`source ${name}`],
+    build: (h) => ({ ...h, text }),
+  })),
+  {
+    name: `forward separators`,
+    enters: [`forward separators`],
+    build: forward,
+  },
+  {
+    name: backslashState,
+    enters: [backslashState],
+    build: (h) => ({
+      ...h,
+      joints: Array(8).fill(process.platform === `win32` ? `\\` : `/`),
+      wide: { ...h.wide, joints: Array(8).fill(`\\`) },
+    }),
+  },
+  {
+    name: `inside relation`,
+    enters: [`inside relation`],
+    build: (h) => {
+      const value = forward(h)
+      return {
+        ...value,
+        drive: `C`,
+        dirDrive: `C`,
+        wide: { ...value.wide, drive: `C`, dirDrive: `C` },
+      }
+    },
+  },
+  {
+    name: `outside relation`,
+    enters: [`outside relation`],
+    build: (h) => {
+      const value = forward(h)
+      return {
+        ...value,
+        drive: process.platform === `win32` ? `D` : `C`,
+        dirDrive: `C`,
+        wide: { ...value.wide, drive: `D`, dirDrive: `C` },
+      }
+    },
+  },
+  ...(process.platform === `win32`
+    ? [
+        {
+          name: `drive case differs`,
+          enters: [`drive case differs`],
+          build: (h) => ({ ...forward(h), drive: `c`, dirDrive: `C` }),
+        },
+      ]
+    : []),
+]
+
 oracleProperty({
+  owns: ['oracle-gaps/paths.mjs', 'oracle-gaps/schemata.mjs#instrument'],
   id: `oracle-gaps.report-path-spelling`,
   owns: [
     `oracle-gaps/paths.mjs#relativeWithin`,
@@ -198,9 +299,11 @@ oracleProperty({
     arbitrary: historyArbitrary,
     runs: 200,
     fixedSeeds: [20261113],
-    states: [],
+    states: spellingStates,
+    constructed: spellingConstructions,
     measured: [],
   },
+  reached: spellingReach,
   timeout: 10_000,
   model,
   driver: (raw, observe) => {
@@ -217,7 +320,11 @@ oracleProperty({
       history.joints.slice(0, directory.length - 1),
     )
     const filePath = spell(file, history.joints.slice(0, file.length - 1))
-    observe(`relation`, relativeWithin(dirPath, filePath))
+    try {
+      observe(`relation`, relativeWithin(dirPath, filePath))
+    } catch (error) {
+      observe(`relation`, { error: error.name })
+    }
     // The F5 witness on POSIX: the name is created with its backslashes, and
     // its real path is that name, not a rewritten one.
     if (process.platform !== `win32`) {
@@ -239,4 +346,33 @@ oracleProperty({
     }
   },
   check,
+  calibrations: [
+    {
+      name: `same ids conceal a changed descriptor`,
+      history: { constructed: `source ES module` },
+      law: `the forward-slash spelling`,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `spelled`
+            ? {
+                ...row,
+                value: row.value.map((mutant, i) =>
+                  i === 0
+                    ? { ...mutant, replacement: `wrong replacement` }
+                    : mutant,
+                ),
+              }
+            : row,
+        ),
+    },
+    {
+      name: `a contained file disappears`,
+      history: { constructed: `inside relation` },
+      law: `segments`,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `relation` ? { ...row, value: undefined } : row,
+        ),
+    },
+  ],
 })

@@ -52,7 +52,6 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   appendFileSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   promises,
@@ -74,6 +73,9 @@ import {
 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { applyAuthored, loadAuthored } from './authored.mjs'
+import { captureLines, createCaptureReader } from './capture-lines.mjs'
+import runtimeSources from './runtime-sources.cjs'
+const { copyRuntimeSource } = runtimeSources
 import {
   authoredKey,
   diffNote,
@@ -247,13 +249,20 @@ const ownFiles = [
   `analysis-thread.mjs`,
   `classify.mjs`,
   `schemata.mjs`,
+  `native-source.mjs`,
   `owners.mjs`,
   `report.mjs`,
   `stream.mjs`,
   `authored.mjs`,
   `capture-setup.mjs`,
+  `capture-lines.mjs`,
+  `runtime-sources.cjs`,
+  `native-runtime.cjs`,
   `inputs.mjs`,
   `child-writes.mjs`,
+  `child-schemata.cjs`,
+  `child-schemata-loader.mjs`,
+  `mutation-switch.cjs`,
   `paths.mjs`,
   `evidence.mjs`,
   `daemon.mjs`,
@@ -272,23 +281,6 @@ const span = (kind, started, fields = {}) => {
     profileFile,
     `${JSON.stringify({ kind, ms: Date.now() - started, at: started, ...fields })}\n`,
   )
-}
-
-/**
- * A capture's lines. Every row ends with a newline, so text after the last
- * newline is a row still being written. A poll of a running batch (`partial`)
- * and a read after a cut-off, where a cancelled worker may stop mid-write, drop
- * that fragment (issue #83). Any other read is strict: the run has finished, so
- * a fragment is an internal error, not a row to skip.
- */
-function captureLines(capture, { partial = false } = {}) {
-  const text = readFileSync(capture, `utf8`)
-  const end = text.lastIndexOf(`\n`) + 1
-  if (!partial && end !== text.length)
-    throw new Error(
-      `the capture ${capture} ends in a row with no newline after its run finished`,
-    )
-  return text.slice(0, end).split(`\n`).filter(Boolean)
 }
 
 /** A hash of this CLI's own code and the framework it reads. */
@@ -761,13 +753,24 @@ export async function openSession(pkg, pause = noPause) {
   mkdirSync(home, { recursive: true })
   writeFileSync(join(home, `host`), hostname())
   const harness = join(home, `capture-setup.mjs`)
-  copyFileSync(join(here, `capture-setup.mjs`), harness)
+  copyRuntimeSource(join(here, `capture-setup.mjs`), harness)
   // The harness imports the input rule and the path rule beside it, and
   // preloads the child-write log into the processes a test starts
   // (capture-setup.mjs).
-  copyFileSync(join(here, `inputs.mjs`), join(home, `inputs.mjs`))
-  copyFileSync(join(here, `child-writes.mjs`), join(home, `child-writes.mjs`))
-  copyFileSync(join(here, `paths.mjs`), join(home, `paths.mjs`))
+  copyRuntimeSource(join(here, `inputs.mjs`), join(home, `inputs.mjs`))
+  copyRuntimeSource(
+    join(here, `child-writes.mjs`),
+    join(home, `child-writes.mjs`),
+  )
+  for (const file of [
+    `child-schemata.cjs`,
+    `child-schemata-loader.mjs`,
+    `mutation-switch.cjs`,
+    `runtime-sources.cjs`,
+    `native-runtime.cjs`,
+  ])
+    copyRuntimeSource(join(here, file), join(home, file))
+  copyRuntimeSource(join(here, `paths.mjs`), join(home, `paths.mjs`))
   // One wrapper config per context, over the package's own config (a path
   // relative to the package, or undefined for none). Each serves its own
   // context's patched sources, so authored mutants run in every context at
@@ -1313,6 +1316,27 @@ export default async (env) => {
     context.cancelCurrentRun(`keyboard-input`).catch(() => undefined)
   }
 
+  let childInstrumented = new Map()
+  const authoredChildSources = new Map()
+  const childSourceManifests = new Map()
+  function childSources(context) {
+    const index = contexts.indexOf(context)
+    const key = globalThis.__oracleGapsServe[index] ?? childInstrumented
+    if (childSourceManifests.has(key)) return childSourceManifests.get(key)
+    const sources = new Map(childInstrumented)
+    for (const [path, code] of globalThis.__oracleGapsServe[index] ?? [])
+      sources.set(path, authoredChildSources.get(code))
+    // Cached runs can reference these until the session closes. Keep them
+    // with the harness so session cleanup removes them after workers stop.
+    const manifest = join(
+      home,
+      `child-sources-${childSourceManifests.size}.json`,
+    )
+    writeFileSync(manifest, JSON.stringify([...sources]))
+    childSourceManifests.set(key, manifest)
+    return manifest
+  }
+
   /** One Vitest run of one test file, as plain data. */
   async function runUnit(
     context,
@@ -1333,6 +1357,7 @@ export default async (env) => {
     const state = {
       // The one list of reproducible routes (classify.mjs), for the
       // harness's stop at a first kill.
+      childSources: childSources(context),
       reproducibleRoutes: [...reproducibleRoutes],
       mutant,
       select,
@@ -1656,6 +1681,7 @@ export default async (env) => {
       ]),
     )
     const state = {
+      childSources: childSources(context),
       reproducibleRoutes: [...reproducibleRoutes],
       mutant: null,
       select: null,
@@ -1708,9 +1734,10 @@ export default async (env) => {
       )
     // Reads the capture's rows, then returns the copies that are still
     // running: started, and neither closed nor finished by Vitest.
+    const watchdogCapture = createCaptureReader(capture)
     const readRows = () => {
       if (!existsSync(capture)) return []
-      for (const line of captureLines(capture, { partial: true })) {
+      for (const line of watchdogCapture.read({ partial: true })) {
         const row = JSON.parse(line)
         if (row.started && !startedAt.has(row.file))
           startedAt.set(row.file, Date.now())
@@ -2300,16 +2327,24 @@ export default async (env) => {
     // analysis takes longer than its CLI's bound is working, so its CLI keeps
     // waiting (issue #173). The ownership answers for the selected sources and
     // those of the authored mutants.
-    const { instrumented, mutants, declarations, owned } =
-      await analysis.analyze(
-        {
-          pkg,
-          sources: options.sources,
-          testFiles: [...contextSpecs.get(contexts[0]).keys()],
-          asked: authored.map((mutant) => mutant.source),
-        },
-        progress,
-      )
+    const {
+      instrumented,
+      childInstrumented: childCode,
+      mutants,
+      declarations,
+      owned,
+    } = await analysis.analyze(
+      {
+        pkg,
+        sources: options.sources,
+        testFiles: [...contextSpecs.get(contexts[0]).keys()],
+        asked: authored.map((mutant) => mutant.source),
+      },
+      progress,
+    )
+    childInstrumented = childCode
+    authoredChildSources.clear()
+    childSourceManifests.clear()
     probeSites = mutants.filter((m) => m.probeGuard).map((m) => m.number)
     const previous = [...globalThis.__oracleGapsSchemata.keys()]
     globalThis.__oracleGapsSchemata = instrumented
@@ -3608,6 +3643,7 @@ export default async (env) => {
         mutant.source,
         authoredSites,
       )
+      authoredChildSources.set(counted.code, counted.childSource)
       authoredSites += counted.mutants.length
       probeSites.push(
         ...counted.mutants.filter((m) => m.probeGuard).map((m) => m.number),

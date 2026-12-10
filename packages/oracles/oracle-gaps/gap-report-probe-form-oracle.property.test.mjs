@@ -169,6 +169,7 @@ const states = [
 ].filter((state, i, all) => all.indexOf(state) === i)
 
 oracleProperty({
+  owns: ['oracle-gaps/schemata.mjs#instrument'],
   id: `oracle-gaps.report-probe-form`,
   owns: [`oracle-gaps/schemata.mjs#instrument`],
   law: {

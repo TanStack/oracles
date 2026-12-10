@@ -217,7 +217,14 @@ function analyzeFixture(dir, files, plan) {
         : undefined,
     }
   } catch (error) {
-    return { help, refusal: String(error?.message ?? error) }
+    return {
+      help,
+      // Keep an absolute spelling visibly absolute without keeping the
+      // scratch package's random identity in the repeatability trace.
+      refusal: String(error?.message ?? error)
+        .replaceAll(posix(dir), `<package>`)
+        .replaceAll(dir, `<package>`),
+    }
   }
 }
 
@@ -558,8 +565,20 @@ function argumentsRunOf(dir, plan) {
           .replaceAll(posix(dir), `<package>`)
           .replaceAll(dir, `<package>`)
           .replaceAll(
-            /\S*oracle-gaps-[^/\s]+\/out\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}/g,
-            `<default out>`,
+            /\S*oracle-gaps-[^/\s]+\/out\/([^/\s]+)/g,
+            (_path, name) => {
+              // Normalize the varying values separately: a missing or wrong
+              // component must stay visible even when another is random.
+              const shape = name
+                .replace(
+                  /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?=-|$)/,
+                  `<start>`,
+                )
+                .replace(/-[0-9a-f]{8}$/, `-<random>`)
+              return shape === `<start>-<random>`
+                ? `<default out>`
+                : `<default out:${shape}>`
+            },
           ),
       run.stdout,
     ),
@@ -1524,6 +1543,13 @@ const required = [
 ]
 
 oracleProperty({
+  owns: [
+    'oracle-gaps/analysis.mjs#analyze',
+    'oracle-gaps/analysis.mjs#isRunnerCopy',
+    'oracle-gaps/args.mjs#parseArgs',
+    'oracle-gaps/args.mjs#usage',
+    'oracle-gaps/report.mjs#keyAndSelect',
+  ],
   id: `oracle-gaps.report-static`,
   owns: [
     `oracle-gaps/analysis.mjs#analyze`,
@@ -2201,6 +2227,7 @@ const anchorCalibrations = [
 ]
 
 oracleProperty({
+  owns: ['oracle-gaps/schemata.mjs#instrument'],
   id: `oracle-gaps.report-anchor-scope`,
   owns: [
     `oracle-gaps/schemata.mjs#instrument`,

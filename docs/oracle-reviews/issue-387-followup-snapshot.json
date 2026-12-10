@@ -1,0 +1,1604 @@
+{
+  "base": "90e8370daa922986bf88e29af86813f95d850321",
+  "frozenSnapshot": "issue-387-snapshot.json",
+  "note": "Only these two oracle files differ from the frozen main sweep. Main sweep results remain evidence for their original hashes. Targeted follow-up is partial and instruments all 15 sources.",
+  "files": {
+    "packages/oracles/oracle-gaps/gap-report-classify-oracle.property.test.mjs": {
+      "frozen": "4e845b28099d0eee2b7ab9bce6ece67a8a3079daad3f0cd4d72c1e09e89c58de",
+      "followup": "ebf1a03506cf8ad1e8ca9e38f28ca0dc4ad6f90540cd5d7c9f731eaf95e38801",
+      "validatedSource": "25939ebcf0e451c812824aca65ac9da2dd1152f554dc0d61a17400e3344de860",
+      "formattingOnlyAfterValidation": true
+    },
+    "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": {
+      "frozen": "db7a90e1aadb0290cb61c4366eacdc3dfd62669af554ccd5b1d63e6a10861871",
+      "followup": "51210fa0002ec0e5b7516248cfee5a22ba791089fe45692a3061580a283ae1af",
+      "validatedSource": "83b7ee2492d5d58fa02773f5e86cc49cf34ddd185f46d76d07be063e3c61b8f2",
+      "formattingOnlyAfterValidation": true
+    }
+  },
+  "run": {
+    "id": "3e0b7f2441a4",
+    "inputs": "15 source files, 1 oracle files, 0 ordinary test files, 0 authored mutants, seed (none), pool threads; a partial run (--only, --sample, or --diff-base)"
+  },
+  "baseline": [
+    {
+      "file": "oracle-gaps/gap-report-classify-oracle.property.test.mjs",
+      "ordinary": false,
+      "replays": true,
+      "passed": 313,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "nondeterministic": 0,
+  "results": [
+    {
+      "id": "oracle-gaps/classify.mjs:M1",
+      "key": "oracle-gaps/classify.mjs#routeOf:if-true:if ( registered === undefined ) return `unknown`",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["classification"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M26",
+      "key": "oracle-gaps/classify.mjs#judgingBuiltIn:value-undefined:const judgingBuiltIn = ( unit ) => ( unit . builtIn ?? [ ] ) . filter ( ( v ) => ! nondeterministic . has ( v . key ) )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by its call count on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M37",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:binary-swap:const cut = [ ... units ] . sort ( ( a , b ) => byPath ( a . file , b . file ) ) . find ( ( unit ) => ( unit . timedOut && ! ( BUILT_IN [ unit . cause ] && judgingBuiltIn ( unit ) . length ) ) || ( unit . tests ?? [ ] ) . some ( timedOutTest ) , )~4",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by its call count on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M40",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:for ( const unit of [ ... units ] . sort ( ( a , b ) => byPath ( a . file , b . file ) ) ) { if ( unit . timedOut ) { for ( const v of BUILT_IN [ unit . cause ] ? judgingBuiltIn ( unit ) : [ ] ) { const route = routeOf ( v . route ) failures . push ( { test : v . test ?? `(unnamed test)` , route , verdicts : [ { law : BUILT_IN [ unit . cause ] , route } ] , } ) } for ( const v of unit . earlyVerdicts ?? [ ] ) { if ( nondeterministic . has ( `${ unit . file } > $ { v . test } `)) continue\n        const route = routeOf(v.route)\n        failures.push({\n          test: v.test ?? ` ( unnamed test ) `,\n          route,\n          verdicts: [{ ...v, route }],\n        })\n      }\n      continue\n    }\n    const rows = new Map(unit.rows)\n    for (const message of unit.setupErrors)\n      failures.push({ setup: true, message })\n    for (const test of unit.tests) {\n      const row = rows.get(test.key)\n      if (test.state !== ` failed `) {\n        if (test.state === ` passed ` && pastBound(test.key, row)) {\n          const route = routeOf(row.route)\n          failures.push({\n            test: test.fullName,\n            route,\n            verdicts: [{ law: ` work bound `, route }],\n          })\n        }\n        continue\n      }\n      if (nondeterministic.has(test.key)) continue\n      // Each verdict keeps the route active when it fired.\n      const verdicts = (row?.verdicts ?? []).map((v) => ({\n        ...v,\n        route: routeOf(v.route ?? row?.route),\n      }))\n      failures.push({\n        test: test.fullName,\n        route: routeOf(row?.route),\n        verdicts,\n        assertion:\n          // fast-check's wrapper text (\"Property failed …\") is not an\n          // assertion; the wrapped error, which its message quotes, decides.\n          /AssertionError|expected .+ to /.test(test.message),\n        // fast-check quotes the error its predicate threw after its own\n        // header; that error is the cause the report shows.\n        message: (\n          test.message.match(/Got error: (.*)/)?.[1] ?? test.message\n        ).slice(0, 300),\n      })\n    }\n    for (const message of unit.unhandled) failures.push({ message })\n  }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M43",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:if-false:if ( unit . timedOut ) { for ( const v of BUILT_IN [ unit . cause ] ? judgingBuiltIn ( unit ) : [ ] ) { const route = routeOf ( v . route ) failures . push ( { test : v . test ?? `(unnamed test)` , route , verdicts : [ { law : BUILT_IN [ unit . cause ] , route } ] , } ) } for ( const v of unit . earlyVerdicts ?? [ ] ) { if ( nondeterministic . has ( `${ unit . file } > $ { v . test } `)) continue\n        const route = routeOf(v.route)\n        failures.push({\n          test: v.test ?? ` ( unnamed test ) `,\n          route,\n          verdicts: [{ ...v, route }],\n        })\n      }\n      continue\n    }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a run that timed out"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M44",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:for ( const v of BUILT_IN [ unit . cause ] ? judgingBuiltIn ( unit ) : [ ] ) { const route = routeOf ( v . route ) failures . push ( { test : v . test ?? `(unnamed test)` , route , verdicts : [ { law : BUILT_IN [ unit . cause ] , route } ] , } ) }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by its call count on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M53",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:binary-swap:for ( const v of unit . earlyVerdicts ?? [ ] ) { if ( nondeterministic . has ( `${ unit . file } > $ { v . test } `)) continue\n        const route = routeOf(v.route)\n        failures.push({\n          test: v.test ?? ` ( unnamed test ) `,\n          route,\n          verdicts: [{ ...v, route }],\n        })\n      }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a run that timed out"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M64",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:delete-call:failures . push ( { setup : true , message } )",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a file that fails to load"
+      ],
+      "laws": ["classification"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M104",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:binary-swap:failures . push ( { test : test . fullName , route : routeOf ( row ?. route ) , verdicts , assertion : / AssertionError | expected . + to / . test ( test . message ) , message : ( test . message . match ( / Got error : ( . * ) / ) ?. [ 1 ] ?? test . message ) . slice ( 0 , 300 ) , } )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M105",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:optional-chain:failures . push ( { test : test . fullName , route : routeOf ( row ?. route ) , verdicts , assertion : / AssertionError | expected . + to / . test ( test . message ) , message : ( test . message . match ( / Got error : ( . * ) / ) ?. [ 1 ] ?? test . message ) . slice ( 0 , 300 ) , } )~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M109",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:if-false:if ( failures . length === 0 ) return timeout ?? { outcome : `survived` }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M111",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return timeout ?? { outcome : `survived` }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M112",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:binary-swap:return timeout ?? { outcome : `survived` }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M114",
+      "key": "oracle-gaps/classify.mjs#judged:value-undefined:const judged = ( route ) => failures . filter ( ( f ) => f . verdicts ?. some ( ( v ) => v . route === route ) || ( assertions && f . assertion && f . route === route && f . route !== `framework` ) , ) . map ( ( f ) => ( { ... f , verdicts : f . verdicts . filter ( ( v ) => v . route === route ) , } ) )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M117",
+      "key": "oracle-gaps/classify.mjs#judged:optional-chain:const judged = ( route ) => failures . filter ( ( f ) => f . verdicts ?. some ( ( v ) => v . route === route ) || ( assertions && f . assertion && f . route === route && f . route !== `framework` ) , ) . map ( ( f ) => ( { ... f , verdicts : f . verdicts . filter ( ( v ) => v . route === route ) , } ) )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a file that fails to load"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M123",
+      "key": "oracle-gaps/classify.mjs#judged:binary-swap:const judged = ( route ) => failures . filter ( ( f ) => f . verdicts ?. some ( ( v ) => v . route === route ) || ( assertions && f . assertion && f . route === route && f . route !== `framework` ) , ) . map ( ( f ) => ( { ... f , verdicts : f . verdicts . filter ( ( v ) => v . route === route ) , } ) )~7",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a survivor an ordinary test fails"
+      ],
+      "laws": ["classification"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M125",
+      "key": "oracle-gaps/classify.mjs#judged:value-undefined:const judged = ( route ) => failures . filter ( ( f ) => f . verdicts ?. some ( ( v ) => v . route === route ) || ( assertions && f . assertion && f . route === route && f . route !== `framework` ) , ) . map ( ( f ) => ( { ... f , verdicts : f . verdicts . filter ( ( v ) => v . route === route ) , } ) )~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M129",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:const reproducible = judged ( `reproducible` )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M130",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:const random = judged ( `random` )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M131",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:const unregistered = judged ( `unknown` )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict with no route"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M133",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:const killing = reproducible . filter ( ( f ) => f . verdicts . some ( ( v ) => behavioral ( v . law ) ) || f . verdicts . length === 0 , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M141",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return { outcome : `killed` , by : killing . map ( ( f ) => f . test ) , laws : lawsOf ( killing ) . filter ( behavioral ) , randomAlso : random . length > 0 , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict on a fixed seed"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M149",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:if-true:if ( timeout ) return timeout",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by no progress in the random campaign"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M151",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return timeout",
+      "before": "crashed",
+      "after": "killed",
+      "by": ["oracle-gaps.report-classify > fixed seed 20261105: generated"],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M155",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return { outcome : `agreement-only-kill` , by : reproducible . map ( ( f ) => f . test ) , laws : lawsOf ( reproducible ) , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: reach agreement alone"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M156",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:field-drop:return { outcome : `agreement-only-kill` , by : reproducible . map ( ( f ) => f . test ) , laws : lawsOf ( reproducible ) , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: reach agreement alone"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M164",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return { outcome : `random-only-kill` , by : random . map ( ( f ) => f . test ) , laws : lawsOf ( random ) , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by no progress in the random campaign"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M165",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:field-drop:return { outcome : `random-only-kill` , by : random . map ( ( f ) => f . test ) , laws : lawsOf ( random ) , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by no progress in the random campaign"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M168",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:field-drop:return { outcome : `random-only-kill` , by : random . map ( ( f ) => f . test ) , laws : lawsOf ( random ) , }~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by no progress in the random campaign"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M169",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:return { outcome : `random-only-kill` , by : random . map ( ( f ) => f . test ) , laws : lawsOf ( random ) , }~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by no progress in the random campaign"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M173",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return { outcome : `unregistered-kill` , by : unregistered . map ( ( f ) => f . test ) , laws : lawsOf ( unregistered ) , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict with no route"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M179",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:const tests = failures . filter ( ( f ) => f . test )",
+      "before": "crashed",
+      "after": "killed",
+      "by": ["oracle-gaps.report-classify > fixed seed 20261105: a crash"],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M180",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:value-undefined:const crashed = tests . filter ( ( f ) => f . route !== `framework` )",
+      "before": "crashed",
+      "after": "killed",
+      "by": ["oracle-gaps.report-classify > fixed seed 20261105: a crash"],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M182",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:if-true:if ( crashed . length > 0 ) return { outcome : `crashed` , by : crashed . map ( ( f ) => f . test ) , detail : crashed [ 0 ] . message , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a failing calibration"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M184",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:binary-swap:if ( crashed . length > 0 ) return { outcome : `crashed` , by : crashed . map ( ( f ) => f . test ) , detail : crashed [ 0 ] . message , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a failing calibration"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M185",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return { outcome : `crashed` , by : crashed . map ( ( f ) => f . test ) , detail : crashed [ 0 ] . message , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": ["oracle-gaps.report-classify > fixed seed 20261105: a crash"],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M186",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:field-drop:return { outcome : `crashed` , by : crashed . map ( ( f ) => f . test ) , detail : crashed [ 0 ] . message , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": ["oracle-gaps.report-classify > fixed seed 20261105: a crash"],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M190",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:if-true:if ( tests . length > 0 ) return { outcome : `framework-error` , by : tests . map ( ( f ) => f . test ) , detail : tests [ 0 ] . message , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a file that fails to load"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M192",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:binary-swap:if ( tests . length > 0 ) return { outcome : `framework-error` , by : tests . map ( ( f ) => f . test ) , detail : tests [ 0 ] . message , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a file that fails to load"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M193",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return { outcome : `framework-error` , by : tests . map ( ( f ) => f . test ) , detail : tests [ 0 ] . message , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a failing calibration"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M194",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:field-drop:return { outcome : `framework-error` , by : tests . map ( ( f ) => f . test ) , detail : tests [ 0 ] . message , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a failing calibration"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M198",
+      "key": "oracle-gaps/classify.mjs#outcomeOf:return-undefined:return { outcome : `setup-error` , detail : failures [ 0 ] . message }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a file that fails to load"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M203",
+      "key": "oracle-gaps/classify.mjs#inReportOrder:value-undefined:const inReportOrder = ( keys , baseline ) => [ ... keys ] . sort ( ( a , b ) => byPath ( fileOf ( a ) , fileOf ( b ) ) || ( baseline . rank . get ( a ) ?? Infinity ) - ( baseline . rank . get ( b ) ?? Infinity ) || 0 , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M204",
+      "key": "oracle-gaps/classify.mjs#inReportOrder:binary-swap:const inReportOrder = ( keys , baseline ) => [ ... keys ] . sort ( ( a , b ) => byPath ( fileOf ( a ) , fileOf ( b ) ) || ( baseline . rank . get ( a ) ?? Infinity ) - ( baseline . rank . get ( b ) ?? Infinity ) || 0 , )",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a value changed in two owner files declared against file order"
+      ],
+      "laws": ["messages"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M225",
+      "key": "oracle-gaps/classify.mjs#passOf:value-undefined:const units = parts . flat ( ) . sort ( ( a , b ) => byPath ( a . file , b . file ) )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M228",
+      "key": "oracle-gaps/classify.mjs#passOf:binary-swap:const hooked = new Set ( ( u . hooks ?? [ ] ) . flatMap ( ( hook ) => hook . keys ) )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M234",
+      "key": "oracle-gaps/classify.mjs#passOf:value-undefined:const laws = broken ? [ ] : u . tests . filter ( ( t ) => t . state === `failed` || hooked . has ( t . key ) ) . map ( ( t ) => t . key )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M260",
+      "key": "oracle-gaps/classify.mjs#passOf:field-drop:return { units , rows : new Map ( units . flatMap ( ( u ) => u . rows ?? [ ] ) ) , failed , failing , passing , }~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M262",
+      "key": "oracle-gaps/classify.mjs#passOf:field-drop:return { units , rows : new Map ( units . flatMap ( ( u ) => u . rows ?? [ ] ) ) , failed , failing , passing , }~5",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M278",
+      "key": "oracle-gaps/classify.mjs#baselineOf:if-true:if ( keys === undefined ) reachedBy . set ( id , ( keys = [ ] ) )",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["report order"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M300",
+      "key": "oracle-gaps/classify.mjs#baselineOf:return-undefined:return { firstRows , nondeterministic , leftOut , reachedBy , rank , work }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["report order"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M301",
+      "key": "oracle-gaps/classify.mjs#baselineOf:field-drop:return { firstRows , nondeterministic , leftOut , reachedBy , rank , work }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M302",
+      "key": "oracle-gaps/classify.mjs#baselineOf:field-drop:return { firstRows , nondeterministic , leftOut , reachedBy , rank , work }~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["report order"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M304",
+      "key": "oracle-gaps/classify.mjs#baselineOf:field-drop:return { firstRows , nondeterministic , leftOut , reachedBy , rank , work }~4",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M305",
+      "key": "oracle-gaps/classify.mjs#baselineOf:field-drop:return { firstRows , nondeterministic , leftOut , reachedBy , rank , work }~5",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: two changed values that a mutant run records against the baseline's order"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M309",
+      "key": "oracle-gaps/classify.mjs#targetsOf:value-undefined:const oracleKeys = keys . filter ( ( k ) => owners . has ( fileOf ( k ) ) )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M312",
+      "key": "oracle-gaps/classify.mjs#targetsOf:value-undefined:const testKeys = keys . filter ( ( k ) => ! oracleFiles . has ( fileOf ( k ) ) )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M316",
+      "key": "oracle-gaps/classify.mjs#targetsOf:return-undefined:return { oracleKeys , testKeys , oracleTargets : [ ... new Set ( oracleKeys . map ( fileOf ) ) ] . sort ( byPath ) , testTargets : [ ... new Set ( testKeys . map ( fileOf ) ) ] , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M317",
+      "key": "oracle-gaps/classify.mjs#targetsOf:field-drop:return { oracleKeys , testKeys , oracleTargets : [ ... new Set ( oracleKeys . map ( fileOf ) ) ] . sort ( byPath ) , testTargets : [ ... new Set ( testKeys . map ( fileOf ) ) ] , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M319",
+      "key": "oracle-gaps/classify.mjs#targetsOf:field-drop:return { oracleKeys , testKeys , oracleTargets : [ ... new Set ( oracleKeys . map ( fileOf ) ) ] . sort ( byPath ) , testTargets : [ ... new Set ( testKeys . map ( fileOf ) ) ] , }~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M320",
+      "key": "oracle-gaps/classify.mjs#targetsOf:value-undefined:return { oracleKeys , testKeys , oracleTargets : [ ... new Set ( oracleKeys . map ( fileOf ) ) ] . sort ( byPath ) , testTargets : [ ... new Set ( testKeys . map ( fileOf ) ) ] , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M322",
+      "key": "oracle-gaps/classify.mjs#targetsOf:field-drop:return { oracleKeys , testKeys , oracleTargets : [ ... new Set ( oracleKeys . map ( fileOf ) ) ] . sort ( byPath ) , testTargets : [ ... new Set ( testKeys . map ( fileOf ) ) ] , }~4",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M336",
+      "key": "oracle-gaps/classify.mjs#infectionOf:value-undefined:const infected = targets . oracleKeys . filter ( ( k ) => ! baseline . leftOut . has ( k ) && baseline . firstRows . get ( k ) ?. infected ?. includes ( id ) , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a rise in a test whose work varied"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M337",
+      "key": "oracle-gaps/classify.mjs#infectionOf:binary-swap:const infected = targets . oracleKeys . filter ( ( k ) => ! baseline . leftOut . has ( k ) && baseline . firstRows . get ( k ) ?. infected ?. includes ( id ) , )",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a comparison's operands in two owner files that the baseline records against file order"
+      ],
+      "laws": ["classification"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M346",
+      "key": "oracle-gaps/classify.mjs#infectionOf:return-undefined:return { infected : infected . length > 0 , infectedBy : test }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a rise in a test whose work varied"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M357",
+      "key": "oracle-gaps/classify.mjs#operandText:return-undefined:return digest === undefined ? JSON . stringify ( text ) : `${ JSON . stringify ( `${ text } ... `)}#${ digest } `",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: operands that String conflates"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M359",
+      "key": "oracle-gaps/classify.mjs#operandText:value-undefined:return digest === undefined ? JSON . stringify ( text ) : `${ JSON . stringify ( `${ text } ... `)}#${ digest } `",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: operands that String conflates"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M361",
+      "key": "oracle-gaps/classify.mjs#operandText:return-undefined:return kind === `bigint` ? `${ text } n ` : text",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a comparison's operands in two owner files that the baseline records against file order"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M375",
+      "key": "oracle-gaps/classify.mjs#operandsOf:value-undefined:pairs . push ( pair . map ( ( o ) => codeSpan ( operandText ( o ) ) ) . join ( ` and ` ) )~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a comparison's operands in two owner files that the baseline records against file order"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M378",
+      "key": "oracle-gaps/classify.mjs#changedIn:value-undefined:const changedIn = ( rows , keys , baseline ) => inReportOrder ( keys . filter ( ( k ) => rows . get ( k ) ?. hash !== baseline . firstRows . get ( k ) ?. hash || rows . get ( k ) ?. observed !== baseline . firstRows . get ( k ) ?. observed , ) , baseline , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M379",
+      "key": "oracle-gaps/classify.mjs#changedIn:value-undefined:const changedIn = ( rows , keys , baseline ) => inReportOrder ( keys . filter ( ( k ) => rows . get ( k ) ?. hash !== baseline . firstRows . get ( k ) ?. hash || rows . get ( k ) ?. observed !== baseline . firstRows . get ( k ) ?. observed , ) , baseline , )~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M391",
+      "key": "oracle-gaps/classify.mjs#reachingIn:value-undefined:return [ ... rows . keys ( ) ] . filter ( ( k ) => ! rows . get ( k ) . background && ( reached . has ( k ) || loadedIn . has ( fileOf ( k ) ) ) , )~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M392",
+      "key": "oracle-gaps/classify.mjs#reachingIn:binary-swap:return [ ... rows . keys ( ) ] . filter ( ( k ) => ! rows . get ( k ) . background && ( reached . has ( k ) || loadedIn . has ( fileOf ( k ) ) ) , )",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a baseline file that does not load"
+      ],
+      "laws": ["classification"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M401",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:return-undefined:return { outcome : `unowned` }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M402",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:field-drop:return { outcome : `unowned` }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M406",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:return-undefined:return { outcome : `unreached` }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unreached mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M407",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:field-drop:return { outcome : `unreached` }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unreached mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M444",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:field-drop:const open = { ... result , outcome : `survived` , class : `indeterminate` }~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a clocked copy cut by its call count"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M447",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:return-undefined:return open",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a clocked copy cut by its call count"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M457",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:binary-swap:if ( result . changedTests . length > 0 ) result . class = `not-judged` else if ( compared . length === 0 ) { result . class = `indeterminate` result . nondeterministicBy = targets . oracleKeys . filter ( ( k ) => baseline . nondeterministic . has ( k ) , ) } else if ( roseIn !== undefined ) { const before = baseline . work . get ( roseIn ) const after = rows . get ( roseIn ) . calls result . class = `extra-work` result . work = { test : roseIn , before , after , ratio : before > 0 ? ( after / before ) . toFixed ( 3 ) : undefined , bound : ( ( before > 0 ? Math . floor ( ( 100 * after - 1 ) / before ) : 100 ) / 100 ) . toFixed ( 2 ) , } } else if ( mutant . evidence === `dead code` ) result . class = `dead-code` else if ( mutant . outside ) { result . class = `outside-annotation` result . input = mutant . outside } else if ( isUnmeasured ( mutant ) ) result . class = `not-distinguished` else { const { infected , infectedBy } = infectionOf ( mutant , targets , baseline ) if ( isIf ( mutant ) && ! infected ) { result . class = `branch-never-taken` result . wanted = mutant . operator === `if-true` ? `false` : `true` } else if ( isComparison ( mutant ) && ! infected ) { result . class = `not-infected` result . operands = operandsOf ( mutant , targets , baseline ) } else { result . class = `not-observed` result . infectedBy = infectedBy } }",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a forced branch that only costs work"
+      ],
+      "laws": ["classification"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M486",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:value-undefined:const { infected , infectedBy } = infectionOf ( mutant , targets , baseline )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a rise in a test whose work varied"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M496",
+      "key": "oracle-gaps/classify.mjs#judgeMutant:value-undefined:if ( isComparison ( mutant ) && ! infected ) { result . class = `not-infected` result . operands = operandsOf ( mutant , targets , baseline ) } else { result . class = `not-observed` result . infectedBy = infectedBy }",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a comparison's operands in two owner files that the baseline records against file order"
+      ],
+      "laws": ["classification"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M501",
+      "key": "oracle-gaps/classify.mjs#blockersOf:value-undefined:const laws = new Set ( [ ... failing . values ( ) ] . flat ( ) )~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M502",
+      "key": "oracle-gaps/classify.mjs#blockersOf:value-undefined:const cutBy = units . flatMap ( ( u ) => ( laws . has ( u . spunBy ) ? [ u . spunBy ] : [ ] ) )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M509",
+      "key": "oracle-gaps/classify.mjs#blockersOf:if-false:if ( targets === undefined ) return all . some ( ( file ) => passing . has ( file ) ) ? [ ] : all . flatMap ( ( file ) => failing . get ( file ) ?? [ ] )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M511",
+      "key": "oracle-gaps/classify.mjs#blockersOf:return-undefined:return all . some ( ( file ) => passing . has ( file ) ) ? [ ] : all . flatMap ( ( file ) => failing . get ( file ) ?? [ ] )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M514",
+      "key": "oracle-gaps/classify.mjs#blockersOf:value-undefined:return all . some ( ( file ) => passing . has ( file ) ) ? [ ] : all . flatMap ( ( file ) => failing . get ( file ) ?? [ ] )~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M518",
+      "key": "oracle-gaps/classify.mjs#blockersOf:return-undefined:return [ ... reaching ] . some ( ( k ) => ! baseline . leftOut . has ( k ) ) ? [ ] : all . flatMap ( ( file ) => ( failing . get ( file ) ?? [ ] ) . filter ( ( k ) => ! passing . has ( file ) || reaching . has ( k ) , ) , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M522",
+      "key": "oracle-gaps/classify.mjs#blockersOf:value-undefined:return [ ... reaching ] . some ( ( k ) => ! baseline . leftOut . has ( k ) ) ? [ ] : all . flatMap ( ( file ) => ( failing . get ( file ) ?? [ ] ) . filter ( ( k ) => ! passing . has ( file ) || reaching . has ( k ) , ) , )~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M523",
+      "key": "oracle-gaps/classify.mjs#blockersOf:value-undefined:return [ ... reaching ] . some ( ( k ) => ! baseline . leftOut . has ( k ) ) ? [ ] : all . flatMap ( ( file ) => ( failing . get ( file ) ?? [ ] ) . filter ( ( k ) => ! passing . has ( file ) || reaching . has ( k ) , ) , )~4",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unreached mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M533",
+      "key": "oracle-gaps/classify.mjs#blockedOr:field-drop:export const blockedOr = ( judged , blockers ) => blockers . length === 0 || judged . outcome === `killed` ? judged : { outcome : `blocked` , blockedBy : [ ... blockers ] . sort ( ( a , b ) => byPath ( fileOf ( a ) , fileOf ( b ) ) ) , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M534",
+      "key": "oracle-gaps/classify.mjs#blockedOr:field-drop:export const blockedOr = ( judged , blockers ) => blockers . length === 0 || judged . outcome === `killed` ? judged : { outcome : `blocked` , blockedBy : [ ... blockers ] . sort ( ( a , b ) => byPath ( fileOf ( a ) , fileOf ( b ) ) ) , }~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M535",
+      "key": "oracle-gaps/classify.mjs#blockedOr:value-undefined:export const blockedOr = ( judged , blockers ) => blockers . length === 0 || judged . outcome === `killed` ? judged : { outcome : `blocked` , blockedBy : [ ... blockers ] . sort ( ( a , b ) => byPath ( fileOf ( a ) , fileOf ( b ) ) ) , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M545",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:value-undefined:const result = { ... outcomeOf ( units , baseline . leftOut ) , seconds : units . reduce ( ( sum , u ) => sum + u . seconds , 0 ) , }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M556",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:field-drop:const open = { ... result , outcome : `survived` , class : `indeterminate` }~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an authored copy whose count can follow the clock"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M557",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:return-undefined:return open",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an authored copy whose count can follow the clock"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M558",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:if-true:if ( result . outcome !== `survived` ) return result",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a value changed in two owner files declared against file order"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M561",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:return-undefined:return result",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: random-only kills in two owner files declared against file order"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M564",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:value-undefined:result . changedTests = changedIn ( rows , [ ... rows . keys ( ) ] . filter ( ( k ) => ! rows . get ( k ) . background && ! baseline . leftOut . has ( k ) , ) , baseline , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M565",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:value-undefined:result . changedTests = changedIn ( rows , [ ... rows . keys ( ) ] . filter ( ( k ) => ! rows . get ( k ) . background && ! baseline . leftOut . has ( k ) , ) , baseline , )~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M566",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:value-undefined:result . changedTests = changedIn ( rows , [ ... rows . keys ( ) ] . filter ( ( k ) => ! rows . get ( k ) . background && ! baseline . leftOut . has ( k ) , ) , baseline , )~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/classify.mjs:M572",
+      "key": "oracle-gaps/classify.mjs#judgeAuthored:return-undefined:return result~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M1",
+      "key": "oracle-gaps/report.mjs#assignKeys:binary-swap:const base = `${ mutant . source } #$ { mutant . function ?? `<module>` } : $ { mutant . operator } : $ { mutant . anchor } `",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["report completeness"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M31",
+      "key": "oracle-gaps/report.mjs#testName:value-undefined:const testName = ( key ) => key ? escapeControls ( key . split ( ` > ` ) . slice ( 1 ) . join ( ` > ` ) ) : `(background)`~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a clocked copy cut by its call count"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M36",
+      "key": "oracle-gaps/report.mjs#unreached:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unreached mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M37",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an if that took one outcome"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M38",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a comparison's operands in two owner files that the baseline records against file order"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M41",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~3",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a rise in a test whose work varied"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M44",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~4",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a logical swap is not distinguished"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M46",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~5",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a changed value"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M49",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~6",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a forced branch that only costs work"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M53",
+      "key": "oracle-gaps/report.mjs#indeterminate:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a clocked copy cut by its call count"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M54",
+      "key": "oracle-gaps/report.mjs#indeterminate:optional-chain:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an authored copy whose count can follow the clock"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M56",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~7",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a logical swap that is dead code"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M57",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~8",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a comparison that only an input outside its annotation distinguishes"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M58",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~9",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a copy cut by no progress in the random campaign"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M60",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~10",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: reach agreement alone"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M62",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~11",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a verdict with no route"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M64",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~12",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a failing calibration"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M67",
+      "key": "oracle-gaps/report.mjs#crashed:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}",
+      "before": "crashed",
+      "after": "killed",
+      "by": ["oracle-gaps.report-classify > fixed seed 20261105: a crash"],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M70",
+      "key": "oracle-gaps/report.mjs#timeout:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a run that timed out"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M71",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~13",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a file that fails to load"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M72",
+      "key": "oracle-gaps/report.mjs#directive:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}~14",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an authored mutant that does not apply"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M73",
+      "key": "oracle-gaps/report.mjs#blocked:field-drop:const directive = { unreached : ( g ) => `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'branch-never-taken': (g) =>\n    ` Add an owner history where the condition on line $ { g . line } is $ { g . wanted } , so the branch it guards runs . `,\n  'not-infected': (g) =>\n    ` Add a history whose operands are equal , where \\ `${ g . original } \\ ` and \\`${ g . replacement } \\ ` disagree. Operands seen: ${ g . operands ?. length ? g . operands . join ( `; ` ) : `none recorded` } . `,\n  // Infected, and no observation changed: a value nothing observed, or a\n  // forced branch that computed the same result as the original (F22).\n  'not-observed': (g) =>\n    ` Observe the value this code changes in $ { g . infectedBy === undefined ? `the owner tests` : `\\`${ testName ( g . infectedBy ) } \\ `` } , and assert on it . Where the mutated code computes the same result as the original , add a history where it computes something different . `,\n  'not-distinguished': (g) => distinguishingDirective(g),\n  'not-judged': (g) =>\n    ` Make a law in \\ `${ testName ( g . changedTests ?. [ 0 ] ) } \\ ` reject the changed value.` , 'extra-work' : ( { work } ) => `Declare \\`work: { ratio: ${ work . bound } } \\ ` on the \\`oracleProperty\\` that registers \\`${ testName ( work . test ) } \\ `, so that its work bound rejects this mutant: there it changed no observation, and its work rose from ${ work . before } to $ { counted ( work . after , `site evaluation` ) } $ { work . ratio === undefined ? `` : ` (${ work . ratio } × the unmodified run 's)`}.`, indeterminate : ( g ) => g . nondeterministicBy ?. length ? `Make \\`${ g . nondeterministicBy . map ( testName ) . join ( `, ` ) } \\ ` deterministic: control its clock and its random seed, so its failures judge this code.` : `Add an owner test that runs line ${ g . line } and asserts on its result . `,\n  'dead-code': (g) => ` Remove the redundant code on line $ { g . line } . `,\n  'outside-annotation': (g) =>\n    ` Add an owner history that reaches line $ { g . line } with $ { g . input } , which the annotation excludes , so that it changes an asserted result , and assert on the result . `,\n  'random-only-kill': (g) =>\n    ` Keep the counterexample that \\ `${ first ( g . by ) } \\ ` found in the random campaign as a fixed history.` , 'agreement-only-kill' : ( g ) => `Assert on the value this path produces in \\`${ first ( g . by ) } \\ `.` , 'unregistered-kill' : ( g ) => `Register the route of \\`${ first ( g . by ) } \\ ` through the framework, so its failure counts as a kill.` , 'framework-error' : ( g ) => `The framework check \\`${ first ( g . by ) } \\ ` failed with \\`${ errorText ( g . detail ) } \\ `, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.` , crashed : ( g ) => `Production threw \\`${ errorText ( g . detail ) } \\ ` in \\`${ first ( g . by ) } \\ `; record the error as an observation in the driver, and state the law that decides this input's outcome.` , timeout : ( ) => `Bound the run of the owner tests so that they end, and let a law reject a run that does not.` , 'setup-error' : ( ) => `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.` , 'does-not-apply' : ( ) => `Update the \\`find\\` text of this authored mutant so that it occurs exactly once in the source.` , blocked : ( g ) => `Make ${ g . blockedBy . map ( ( law ) => `\\`${ escapeControls ( law ) } \\ `` ) . join ( `, ` ) } pass with no mutant active , then check again : this mutant waits for $ { g . blockedBy . length === 1 ? `it` : `them` } . `,\n}",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M95",
+      "key": "oracle-gaps/report.mjs#distinguishingDirective:if-true:if ( g . operator === `return-undefined` ) return `Add an owner history that uses the value returned on line ${ line } , so that \\ `undefined\\` in its place changes an asserted result, and assert on the result.`",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a logical swap is not distinguished"
+      ],
+      "laws": ["messages"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M132",
+      "key": "oracle-gaps/report.mjs#placeholders:field-drop:const placeholders = { line : `N` , wanted : `<outcome>` , original : `<operator>` , replacement : `<operator>` , operands : [ `<a> and <b>` ] , infectedBy : `<file> > <test>` , changedTests : [ `<file> > <test>` ] , nondeterministicBy : [ `<file> > <test>` ] , by : [ `<test>` ] , detail : `<error>` , operator : `<operator>` , input : `<input>` , blockedBy : [ `<file>` ] , work : { bound : `<ratio>` , test : `<file> > <test>` , before : `<n>` , after : `<m>` , ratio : `<m/n>` , } , }~13",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M133",
+      "key": "oracle-gaps/report.mjs#placeholders:field-drop:const placeholders = { line : `N` , wanted : `<outcome>` , original : `<operator>` , replacement : `<operator>` , operands : [ `<a> and <b>` ] , infectedBy : `<file> > <test>` , changedTests : [ `<file> > <test>` ] , nondeterministicBy : [ `<file> > <test>` ] , by : [ `<test>` ] , detail : `<error>` , operator : `<operator>` , input : `<input>` , blockedBy : [ `<file>` ] , work : { bound : `<ratio>` , test : `<file> > <test>` , before : `<n>` , after : `<m>` , ratio : `<m/n>` , } , }~14",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a forced branch that only costs work"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M143",
+      "key": "oracle-gaps/report.mjs#baselineSection:value-undefined:const blocking = blockedLines ( baseline )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M145",
+      "key": "oracle-gaps/report.mjs#baselineSection:return-undefined:return { lines : [ ... baselineLines ( baseline , config ) , verdictLine ( baseline ) , ... blocking , ] , provisional : blocking . length === 0 ? undefined : `Provisional: ${ counted ( blocked , `mutant` ) } $ { blocked === 1 ? `is` : `are` } blocked by failing laws ; the rest are judged . `,\n  }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M146",
+      "key": "oracle-gaps/report.mjs#baselineSection:field-drop:return { lines : [ ... baselineLines ( baseline , config ) , verdictLine ( baseline ) , ... blocking , ] , provisional : blocking . length === 0 ? undefined : `Provisional: ${ counted ( blocked , `mutant` ) } $ { blocked === 1 ? `is` : `are` } blocked by failing laws ; the rest are judged . `,\n  }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M147",
+      "key": "oracle-gaps/report.mjs#baselineSection:value-undefined:return { lines : [ ... baselineLines ( baseline , config ) , verdictLine ( baseline ) , ... blocking , ] , provisional : blocking . length === 0 ? undefined : `Provisional: ${ counted ( blocked , `mutant` ) } $ { blocked === 1 ? `is` : `are` } blocked by failing laws ; the rest are judged . `,\n  }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M148",
+      "key": "oracle-gaps/report.mjs#baselineSection:value-undefined:return { lines : [ ... baselineLines ( baseline , config ) , verdictLine ( baseline ) , ... blocking , ] , provisional : blocking . length === 0 ? undefined : `Provisional: ${ counted ( blocked , `mutant` ) } $ { blocked === 1 ? `is` : `are` } blocked by failing laws ; the rest are judged . `,\n  }~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M153",
+      "key": "oracle-gaps/report.mjs#gapsOf:return-undefined:return results . filter ( ( result ) => ! result . probeGuard && gapOutcomes . has ( result . outcome ) , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M154",
+      "key": "oracle-gaps/report.mjs#gapsOf:value-undefined:return results . filter ( ( result ) => ! result . probeGuard && gapOutcomes . has ( result . outcome ) , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M155",
+      "key": "oracle-gaps/report.mjs#gapsOf:binary-swap:return results . filter ( ( result ) => ! result . probeGuard && gapOutcomes . has ( result . outcome ) , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M160",
+      "key": "oracle-gaps/report.mjs#groupBy:if-false:if ( ! groups . has ( key ) ) groups . set ( key , [ ] )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M161",
+      "key": "oracle-gaps/report.mjs#groupBy:drop-not:if ( ! groups . has ( key ) ) groups . set ( key , [ ] )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M163",
+      "key": "oracle-gaps/report.mjs#groupBy:delete-call:groups . set ( key , [ ] )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M165",
+      "key": "oracle-gaps/report.mjs#groupBy:return-undefined:return groups",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M166",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:const gaps = gapsOf ( results )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M167",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:const guards = results . filter ( ( r ) => r . probeGuard )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M168",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:const unowned = results . filter ( ( r ) => ! r . probeGuard && r . outcome === `unowned` , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M172",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:const killed = results . filter ( ( r ) => r . outcome === `killed` && ! r . probeGuard )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M176",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:const crashed = results . filter ( ( r ) => r . outcome === `crashed` && ! r . probeGuard , )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M190",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:const section = baselineSection ( results , baseline , config )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M192",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:const longest = Math . max ( 0 , ... section . lines . flatMap ( ( line ) => ( line . match ( / `+/g) ?? []).map((run) => run.length),\n    ),\n  )~2",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M194",
+      "key": "oracle-gaps/report.mjs#renderReport:binary-swap:const longest = Math . max ( 0 , ... section . lines . flatMap ( ( line ) => ( line . match ( / `+/g) ?? []).map((run) => run.length),\n    ),\n  )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M205",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:for ( const [ group , rows ] of groupBy ( gaps , groupOf ) ) { lines . push ( `### ${ group } `, ` `)\n    for (const gap of rows) {\n      lines.push(\n        ` - ** $ { kindOf ( gap ) } ** , line $ { gap . line } : $ { change ( gap ) } `,\n        ` - Key : $ { codeSpan ( gap . key ) } ; rerun : \\ `--only ${ gap . id } \\ `` , `  - ${ messageOf ( gap ) } `,\n      )\n      if (gap.oracleFiles?.length)\n        lines.push(` - Owners : $ { gap . oracleFiles . join ( `, ` ) } `)\n      if (gap.changedTests?.length)\n        lines.push(\n          ` - Changed observations in : $ { gap . changedTests . slice ( 0 , 3 ) . map ( testName ) . join ( `; ` ) } `,\n        )\n      if (gap.laws?.length)\n        lines.push(` - Laws that rejected it : $ { gap . laws . join ( `, ` ) } `)\n      if (gap.detail) lines.push(` - Detail : $ { gap . detail . slice ( 0 , 200 ) } `)\n    }\n    lines.push(` `)\n  }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M211",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:lines . push ( `- **${ kindOf ( gap ) } ** , line $ { gap . line } : $ { change ( gap ) } `,\n        ` - Key : $ { codeSpan ( gap . key ) } ; rerun : \\ `--only ${ gap . id } \\ `` , `  - ${ messageOf ( gap ) } `,\n      )~4",
+      "before": "killed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unreached mutant"
+      ],
+      "laws": ["messages"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M214",
+      "key": "oracle-gaps/report.mjs#renderReport:optional-chain:if ( gap . oracleFiles ?. length ) lines . push ( `  - Owners: ${ gap . oracleFiles . join ( `, ` ) } `)",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M217",
+      "key": "oracle-gaps/report.mjs#renderReport:if-true:if ( gap . changedTests ?. length ) lines . push ( `  - Changed observations in: ${ gap . changedTests . slice ( 0 , 3 ) . map ( testName ) . join ( `; ` ) } `,\n        )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unreached mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M219",
+      "key": "oracle-gaps/report.mjs#renderReport:optional-chain:if ( gap . changedTests ?. length ) lines . push ( `  - Changed observations in: ${ gap . changedTests . slice ( 0 , 3 ) . map ( testName ) . join ( `; ` ) } `,\n        )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unreached mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M236",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:for ( const [ group , rows ] of groupBy ( unowned , groupOf ) ) { lines . push ( `### ${ group } : $ { rows . length } $ { rows . length === 1 ? `mutant` : `mutants` } `,\n        ` `,\n        ...rows.map((r) => ` - Unowned : $ { codeSpan ( r . key ) } `),\n        ` `,\n      )\n    }",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M239",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:lines . push ( `### ${ group } : $ { rows . length } $ { rows . length === 1 ? `mutant` : `mutants` } `,\n        ` `,\n        ...rows.map((r) => ` - Unowned : $ { codeSpan ( r . key ) } `),\n        ` `,\n      )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M247",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:lines . push ( `## First law to reject, by law` , `` , killsDirective , `` , `| Law | Mutants it rejected first |` , `|---|---|` , ... [ ... byLaw ] . sort ( ( a , b ) => b [ 1 ] - a [ 1 ] ) . map ( ( [ law , count ] ) => `| ${ law } | $ { count } | `),\n  )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M248",
+      "key": "oracle-gaps/report.mjs#renderReport:return-undefined:return lines . join ( `\\n` )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M249",
+      "key": "oracle-gaps/report.mjs#renderReport:value-undefined:return lines . join ( `\\n` )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: an unowned mutant"
+      ],
+      "laws": ["completion"]
+    },
+    {
+      "id": "oracle-gaps/report.mjs:M272",
+      "key": "oracle-gaps/report.mjs#renderStdout:binary-swap:const owners = [ ... new Set ( rows . flatMap ( ( g ) => g . oracleFiles ?? [ ] ) . map ( relative ) ) , ] . sort ( )",
+      "before": "crashed",
+      "after": "killed",
+      "by": [
+        "oracle-gaps.report-classify > fixed seed 20261105: a mutant whose only owner fails its baseline"
+      ],
+      "laws": ["completion"]
+    }
+  ]
+}

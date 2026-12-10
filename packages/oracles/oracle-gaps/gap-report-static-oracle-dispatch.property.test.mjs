@@ -408,6 +408,7 @@ const check = (history, trace, expected) => {
 }
 
 oracleProperty({
+  owns: ['oracle-gaps/analysis.mjs#analyze'],
   id: `oracle-gaps.report-static-dispatch`,
   owns: [`oracle-gaps/owners.mjs#ownership`],
   law: {
