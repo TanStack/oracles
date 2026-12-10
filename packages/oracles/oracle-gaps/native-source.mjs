@@ -25,7 +25,7 @@ export function nativeSourceOf(ts, file, path, code, marker) {
     at = statement.end
   }
   return {
-    code: code.replaceAll(marker, binding),
+    code: code.replaceAll(marker, `${binding}()`),
     binding,
     at,
     format: /\.c[jt]s$/.test(path) ? `commonjs` : `module`,

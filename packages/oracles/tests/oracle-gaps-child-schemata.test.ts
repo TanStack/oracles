@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -27,7 +28,7 @@ afterEach(() => {
 // containing the harness's switch must remain data, including in self-checks.
 for (const mode of [`child`, `worker`, `eval worker`, `nested worker`]) {
   test(`${mode} loads schemata, switches a mutant, and reports its spawning test`, () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-child-`)))
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), `gap-child-`)))
     dirs.push(dir)
     const path = join(dir, `source.mjs`)
     const text = `#!/usr/bin/env node\nexport function run() { if (1 > 0) return true; return false }\nexport const text = 'globalThis.__oracleGaps'\n`
@@ -65,7 +66,7 @@ for (const mode of [`child`, `worker`, `eval worker`, `nested worker`]) {
         process.execPath,
         [
           `--import`,
-          join(home, `child-writes.mjs`),
+          pathToFileURL(join(home, `child-writes.mjs`)).href,
           `--input-type=module`,
           `-e`,
           code,
@@ -108,10 +109,12 @@ for (const mode of [`child`, `worker`, `eval worker`, `nested worker`]) {
   }, 40_000)
 }
 
-test.each([`threads`, `forks`])(
+test.each([`threads`, `forks`, `nested threads`])(
   `the real gap CLI (%s) kills subprocess-only mutants through children and workers`,
   (pool) => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-child-cli-`)))
+    const dir = realpathSync.native(
+      mkdtempSync(join(tmpdir(), `gap-child-cli-`)),
+    )
     dirs.push(dir)
     // Use this workspace's Vitest and framework; the fixture itself is a real
     // package, so it runs through ownership, both baselines, selection and reporting.
@@ -192,6 +195,23 @@ oracleProperty({
       ]),
     )
     const out = join(dir, `report`)
+    const outerManifest = join(dir, `outer-sources.json`)
+    if (pool === `nested threads`) writeFileSync(outerManifest, `[]`)
+    const env =
+      pool === `nested threads`
+        ? {
+            ...process.env,
+            NODE_OPTIONS: [
+              process.env.NODE_OPTIONS,
+              `--import=${pathToFileURL(join(home, `child-writes.mjs`)).href}`,
+            ]
+              .filter(Boolean)
+              .join(` `),
+            ORACLE_GAPS_CHILD_SCHEMATA: outerManifest,
+            ORACLE_GAPS_CHILD_WRITES: join(dir, `outer-events.jsonl`),
+            ORACLE_GAPS_CHILD_TEST: `outer execution`,
+          }
+        : process.env
     const run = spawnSync(
       process.execPath,
       [
@@ -204,7 +224,7 @@ oracleProperty({
         `1`,
         `--no-store`,
         `--pool`,
-        pool,
+        pool === `nested threads` ? `threads` : pool,
         `--mutants`,
         authored,
         `--out`,
@@ -213,9 +233,16 @@ oracleProperty({
       {
         encoding: `utf8`,
         timeout: 60_000,
+        env,
       },
     )
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+    expect(
+      readdirSync(out).filter((name) => name.endsWith(`.sources.json`)),
+    ).toEqual([])
+    expect(
+      readdirSync(dir).filter((name) => name.startsWith(`.oracle-gaps-`)),
+    ).toEqual([])
     const results = JSON.parse(readFileSync(join(out, `results.json`), `utf8`))
     expect(
       results.baseline.every((file: { failed: number }) => file.failed === 0),
@@ -245,7 +272,9 @@ oracleProperty({
 )
 
 test(`a child that spins exits at its call budget and records the cut`, () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-child-budget-`)))
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-child-budget-`)),
+  )
   dirs.push(dir)
   const file = join(dir, `spin.mjs`),
     manifest = join(dir, `sources.json`),
@@ -258,7 +287,7 @@ test(`a child that spins exits at its call budget and records the cut`, () => {
   )
   const result = spawnSync(
     process.execPath,
-    [`--import`, join(home, `child-writes.mjs`), file],
+    [`--import`, pathToFileURL(join(home, `child-writes.mjs`)).href, file],
     {
       encoding: `utf8`,
       timeout: 10_000,
@@ -281,13 +310,28 @@ test(`a child that spins exits at its call budget and records the cut`, () => {
 })
 
 test(`lost mutation telemetry leaves the child's output unchanged`, () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-child-lost-`)))
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-child-lost-`)),
+  )
   dirs.push(dir)
   const file = join(dir, `source.mjs`),
     manifest = join(dir, `sources.json`),
     log = join(dir, `unwritable-log`)
-  mkdirSync(log)
-  const text = `console.log(true)`
+  const text = `globalThis.prepareLog(); console.log(true)`
+  const bootstrap = join(dir, `bootstrap.mjs`)
+  writeFileSync(
+    bootstrap,
+    `import { existsSync, rmSync, mkdirSync } from 'node:fs';
+const log = ${JSON.stringify(log)};
+globalThis.prepareLog = () => {
+  // Native resolution marks cache unsafety independently; erase that marker
+  // after loading, before forcing only the runtime's append to fail.
+  rmSync(log + '.lost', { force: true });
+  if (existsSync(log + '.lost')) throw new Error('loss before mutation append');
+  rmSync(log, { force: true }); mkdirSync(log);
+};
+await import(${JSON.stringify(pathToFileURL(file).href)});`,
+  )
   writeFileSync(file, text)
   writeFileSync(
     manifest,
@@ -297,7 +341,7 @@ test(`lost mutation telemetry leaves the child's output unchanged`, () => {
   )
   const result = spawnSync(
     process.execPath,
-    [`--import`, join(home, `child-writes.mjs`), file],
+    [`--import`, pathToFileURL(join(home, `child-writes.mjs`)).href, bootstrap],
     {
       encoding: `utf8`,
       timeout: 10_000,

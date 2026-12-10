@@ -359,7 +359,7 @@ function foldChildren() {
     if (op === `M`) {
       // A child belongs to the test that spawned it, even if it outlives that test.
       // Late events cannot become evidence for a different test.
-      if (key !== null && (!inTest || key !== testKey(currentTask))) continue
+      if (key !== null && (!inTest || key !== childOwner)) continue
       const [kind, id, value] = event.slice(2)
       const inOwner = key !== null
       // Child clocks and timers are outside this realm's wrappers. Native
@@ -467,6 +467,23 @@ process.env.ORACLE_GAPS_CHILD_BUDGET = String(
   state.callBudget ?? Number.MAX_SAFE_INTEGER,
 )
 delete process.env.ORACLE_GAPS_CHILD_TEST
+// This realm explicitly owns a capture. Its lexical context takes precedence
+// over an outer worker's launch snapshot without consulting shared env state.
+function childContext() {
+  return {
+    ORACLE_GAPS_CHILD_WRITES: childLog,
+    ...(state.childSources
+      ? { ORACLE_GAPS_CHILD_SCHEMATA: state.childSources }
+      : {}),
+    ORACLE_GAPS_CHILD_MUTANT: JSON.stringify(state.mutant),
+    ORACLE_GAPS_CHILD_PROBES: JSON.stringify(state.probeSites ?? []),
+    ORACLE_GAPS_CHILD_BUDGET: String(
+      state.callBudget ?? Number.MAX_SAFE_INTEGER,
+    ),
+    ...(childOwner === undefined ? {} : { ORACLE_GAPS_CHILD_TEST: childOwner }),
+  }
+}
+globalThis.__oracleGapsLocalContext = childContext
 // Node resolves a require without fs: the package.json files that decide a
 // request's main (its directory's) and type (the resolved file's package
 // scope) are read by Node itself, so the fs wrapper never sees them (probed:
@@ -633,6 +650,8 @@ let observations = 0
 let hits = new Set()
 let outcomes = new Map()
 let inTest = false
+let childOwner
+let childExecutions = 0
 // The current test file. `afterAll`'s arguments differ between Vitest 3
 // (the suite) and Vitest 4 (a fixture context, then the suite), so the file
 // is taken from the last test instead.
@@ -904,6 +923,11 @@ function render(value, seen = new Set(), depth = 0) {
 // once per worker and call the hooks of the copy now running.
 globalThis.__oracleGapsHooks = {
   matcher(name, assertion) {
+    // Outside any test (a file-level hook, or async work that outlived its
+    // test) there is no row: the last one closed its hash (finishTest), and
+    // updating it throws out of the hook (#188). The assertion still runs,
+    // so a failing one still fails the file.
+    if (!inTest) return
     try {
       const rendered = `${name}(${render(chai.util.flag(assertion, `object`))})\n`
       digest.update(rendered)
@@ -1084,6 +1108,9 @@ globalThis.__oracleGapsNativeClock = () => {
 }
 
 globalThis.__oracleObserve = (checkpoint, value) => {
+  // An observation from work that outlived its test has no row, as an
+  // assertion outside a test has none (the matcher hook above).
+  if (!inTest) return
   observed.update(`${checkpoint}(${render(value)})\n`)
   observations += 1
 }
@@ -1134,7 +1161,8 @@ function beginTest(context) {
   workBound = undefined
   clocked = nativeUncacheable
   inTest = true
-  process.env.ORACLE_GAPS_CHILD_TEST = testKey(context.task)
+  childOwner = `${process.pid}:${threadId}:${childLog}:${++childExecutions}`
+  process.env.ORACLE_GAPS_CHILD_TEST = childOwner
 }
 beforeEach(beginTest)
 
@@ -1144,9 +1172,13 @@ const ignored = new Set(state.ignore ?? [])
 // A test's row, written once the test has finished (registered in the
 // first `beforeEach`).
 function finishTest(context) {
-  foldChildren()
-  inTest = false
-  delete process.env.ORACLE_GAPS_CHILD_TEST
+  try {
+    foldChildren()
+  } finally {
+    inTest = false
+    childOwner = undefined
+    delete process.env.ORACLE_GAPS_CHILD_TEST
+  }
   if (
     state.stopOnKill &&
     !ignored.has(testKey(context.task)) &&

@@ -687,6 +687,11 @@ const loaderArbitrary = fc.record({
   tag: fc.integer({ min: 0, max: 99 }),
   metadata: fc.record({ marker: fc.integer(), enabled: fc.boolean() }),
 })
+const delegatedLoaderHistory = (h) => ({
+  ...h,
+  literal: `delegated:${h.literal}`,
+  interpreter: `${h.interpreter}-delegated`,
+})
 const loaderSelected = (h) => h.request === `selected` && h.format === `module`
 const loaderReach = (h) => [
   `hashbang ${h.shebang}`,
@@ -746,10 +751,15 @@ oracleProperty({
     calls: 1,
     metadata: loaderMetadata(h),
     syntax: true,
-    tokens: loaderProgram(loaderSource(h)).tokens,
+    tokens: loaderProgram(
+      loaderSource(loaderSelected(h) ? h : delegatedLoaderHistory(h)),
+    ).tokens,
     runtimeImports: loaderSelected(h) ? 1 : 0,
     foreignImports: 0,
-    hashbang: true,
+    hashbang:
+      h.shebang === `none`
+        ? null
+        : `#!${loaderSelected(h) ? h.interpreter : delegatedLoaderHistory(h).interpreter}`,
   }),
   driver: async (h, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `gap-loader-`))
@@ -771,7 +781,10 @@ oracleProperty({
         {},
         async () => {
           calls++
-          return { ...loaderMetadata(h), source }
+          return {
+            ...loaderMetadata(h),
+            source: loaderSource(delegatedLoaderHistory(h)),
+          }
         },
       )
       const { source: served, ...metadata } = got
@@ -786,8 +799,9 @@ oracleProperty({
           .length,
         foreignImports: parsed.imports.filter((url) => url !== runtimeURL)
           .length,
-        hashbang:
-          h.shebang === `none` || served.startsWith(`#!${h.interpreter}`),
+        // Tokenization skips hashbang trivia. Compare its complete line,
+        // including absence, independently of program-token preservation.
+        hashbang: /^#![^\r\n\u2028\u2029]*/.exec(served)?.[0] ?? null,
       })
     } catch (error) {
       observe(`result`, { error: error.name })
@@ -803,6 +817,34 @@ oracleProperty({
       expected,
     ) ?? pass,
   calibrations: [
+    {
+      name: `hashbang interpreter has an extra suffix`,
+      law: `native loading`,
+      history: { constructed: `selected ESM hashbang eof` },
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `result`
+            ? {
+                ...row,
+                value: {
+                  ...row.value,
+                  hashbang: `${row.value.hashbang}-delegated`,
+                },
+              }
+            : row,
+        ),
+    },
+    {
+      name: `unrequested hashbang added`,
+      law: `native loading`,
+      history: { constructed: `selected ESM hashbang none` },
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `result`
+            ? { ...row, value: { ...row.value, hashbang: `#!/extra` } }
+            : row,
+        ),
+    },
     {
       name: `delegated format discarded`,
       law: `native loading`,
@@ -914,6 +956,7 @@ oracleProperty({
         },
     unexpectedWrites: 0,
     uncacheable: h.mode !== `off` && h.kind !== `builtin`,
+    uncacheableAtDelegation: h.mode !== `off` && h.kind !== `builtin`,
   }),
   driver: async (h, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `gap-resolve-`))
@@ -934,7 +977,27 @@ oracleProperty({
         seen,
         result,
         status
+      const cacheMark = () => {
+        let logged = false,
+          marked = false
+        try {
+          logged = loaderFs
+            .readFileSync(log, `utf8`)
+            .split(`\n`)
+            .some((line) => line && JSON.parse(line)[0] === `U`)
+        } catch {
+          /* The marker can carry the mark. */
+        }
+        try {
+          marked = loaderFs.statSync(`${log}.lost`).isFile()
+        } catch {
+          /* The log can carry the mark. */
+        }
+        return logged || marked
+      }
+      let uncacheableAtDelegation
       const next = async (_specifier, given) => {
+        uncacheableAtDelegation = cacheMark()
         calls++
         seen = { request: _specifier, context: given }
         if (h.reject)
@@ -1004,6 +1067,7 @@ oracleProperty({
         result,
         unexpectedWrites,
         uncacheable: logged || marked,
+        uncacheableAtDelegation,
       })
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -1017,6 +1081,20 @@ oracleProperty({
       expected,
     ) ?? pass,
   calibrations: [
+    {
+      name: `cache mark arrives after delegation`,
+      law: `native cache safety`,
+      history: { constructed: `missing dependency` },
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `result`
+            ? {
+                ...row,
+                value: { ...row.value, uncacheableAtDelegation: false },
+              }
+            : row,
+        ),
+    },
     {
       name: `native resolution stays cacheable`,
       law: `native cache safety`,

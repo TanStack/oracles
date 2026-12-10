@@ -1,7 +1,8 @@
 /**
  * Capture readers return complete, nonempty newline records in append order.
  * A partial poll retains unfinished bytes for the next poll; a finished read
- * rejects an unfinished row. The same reader resumes after an early iterator
+ * rejects an unfinished row on every strict read, including an undecoded UTF8
+ * tail. The same reader resumes after an early iterator
  * return. A fresh captureLines scan starts at byte zero.
  *
  * ```js
@@ -12,14 +13,15 @@
  * Issue #83 gives the framing rule: a cancelled writer may stop mid-row, but
  * an ordinary finished run cannot silently discard it. Re-reading an append
  * log on every watchdog poll also defeats the adopted shortcut cost law.
- * Each byte is read at most once by a cursor and each native read is bounded
+ * Each byte is read and each decoded UTF16 code unit is searched at most once by a
+ * cursor; a long unfinished row must not rescan its prefix. Each native read is bounded
  * by its configured chunk size. The file itself can exceed one JS string.
  *
  * The model splits accumulated bytes at newline boundaries and independently
  * decodes each complete record with Node's Buffer UTF-8 codec. Generated raw
  * bytes include invalid encodings, empty records and multibyte seams. Appends,
  * empty polls and early returns vary independently. Every read records rows,
- * error, native byte work and live descriptors at its return checkpoint.
+ * error, native byte work, delimiter-search work and live descriptors at its return checkpoint.
  * Files are real; wrappers count native IO without replacing its results.
  * The large receiving witness is the issue387 capture of551155134 bytes;
  * routine histories use small files and chunk sizes to exercise the same
@@ -49,6 +51,35 @@ const force = (base, actions, finish = true) => ({
   finish,
 })
 const constructions = [
+  [
+    'multibyte empty polls',
+    (b) => ({
+      ...force(b, [
+        { bytes: [0xf0, 0x9f, 0x8c, 0x8d], take: 4 },
+        { bytes: [], take: 4 },
+        { bytes: [10], take: 4 },
+      ]),
+      chunkSize: 4,
+    }),
+  ],
+  ...[[0xc2], [0xe2, 0x82], [0xf0, 0x9f, 0x8c]].map((tail) => [
+    `strict UTF8 tail ${tail.length}`,
+    (b) => force(b, [{ bytes: tail, take: 4 }], false),
+  ]),
+  [
+    'long row',
+    (b) => force(b, [{ bytes: Array(47).fill(97).concat(10), take: 4 }]),
+  ],
+  [
+    'unfinished row polls',
+    (b) =>
+      force(b, [
+        { bytes: Array(24).fill(97), take: 4 },
+        { bytes: [], take: 4 },
+        { bytes: [], take: 4 },
+        { bytes: [10], take: 4 },
+      ]),
+  ],
   ['empty polls', (b) => force(b, [{ bytes: [], take: 4 }])],
   ['empty rows', (b) => force(b, [{ bytes: [10, 10, 97, 10, 10], take: 4 }])],
   [
@@ -93,6 +124,29 @@ const histories = {
   runs: 100,
   fixedSeeds: [20261207],
   bases: 1,
+  fixed: [
+    {
+      name: 'a strict incomplete UTF8 tail stays invalid',
+      history: {
+        chunkSize: 1,
+        actions: [{ bytes: [0xf0], take: 4 }],
+        finish: false,
+      },
+    },
+    {
+      name: 'an unfinished row crosses many chunks and polls',
+      history: {
+        chunkSize: 2,
+        actions: [
+          { bytes: Array(32).fill(97), take: 4 },
+          { bytes: [], take: 4 },
+          { bytes: [98, 99, 10, 100, 10], take: 1 },
+          { bytes: [], take: 4 },
+        ],
+        finish: true,
+      },
+    },
+  ],
   states: constructions.map(([name]) => name),
   constructed: constructions.map(([name, build]) => ({
     name,
@@ -126,6 +180,7 @@ const model = (h) => {
   return {
     reads,
     final: { lines: final.lines.slice(consumed), error: final.fragment },
+    repeat: { lines: [], error: final.fragment },
     scan: final,
   }
 }
@@ -142,13 +197,15 @@ const natives = Object.fromEntries(
     'statSync',
   ].map((key) => [key, fs[key]]),
 )
+const nativeIndexOf = String.prototype.indexOf
 function driver(h, observe) {
   const directory = natives.mkdtempSync(join(tmpdir(), 'gap-capture-oracle-'))
   const file = join(directory, 'capture.jsonl')
   natives.writeFileSync(file, '')
   const open = new Set()
   let readBytes = 0,
-    largestRead = 0
+    largestRead = 0,
+    searched = 0
   const install = () => {
     fs.openSync = (...args) => {
       const fd = natives.openSync(...args)
@@ -177,6 +234,17 @@ function driver(h, observe) {
   const take = (iterator, count) => {
     const lines = []
     let error = false
+    // Count examined UTF-16 code units, including the found delimiter. This
+    // observes the native search primitive's input rather than elapsed time;
+    // restoration before returning prevents framework work entering the count.
+    String.prototype.indexOf = function (needle, position = 0) {
+      const result = nativeIndexOf.call(this, needle, position)
+      if (needle === '\n') {
+        const start = Math.min(this.length, Math.max(0, Math.trunc(position)))
+        searched += (result < 0 ? this.length : result + 1) - start
+      }
+      return result
+    }
     try {
       for (let i = 0; i < count; i++) {
         const row = iterator.next()
@@ -186,7 +254,11 @@ function driver(h, observe) {
     } catch {
       error = true
     } finally {
-      iterator.return?.()
+      try {
+        iterator.return?.()
+      } finally {
+        String.prototype.indexOf = nativeIndexOf
+      }
     }
     return { lines, error }
   }
@@ -196,15 +268,23 @@ function driver(h, observe) {
     for (const action of h.actions) {
       natives.appendFileSync(file, Buffer.from(action.bytes))
       const result = take(reader.read({ partial: true }), action.take)
-      observe('read', { ...result, readBytes, largestRead, open: open.size })
+      observe('read', {
+        ...result,
+        readBytes,
+        largestRead,
+        searched,
+        open: open.size,
+      })
     }
     if (h.finish) natives.appendFileSync(file, '\n')
     observe('final', {
       ...take(reader.read(), Infinity),
       readBytes,
       largestRead,
+      searched,
       open: open.size,
     })
+    observe('repeat', take(reader.read(), Infinity))
     // A separate full scan must retain all rows, independent of the cursor.
     observe('scan', take(captureLines(file), Infinity))
     observe(
@@ -228,6 +308,23 @@ const reached = (h) => {
   const actions = h.actions,
     all = actions.flatMap((a) => a.bytes)
   return [
+    ...[[0xc2], [0xe2, 0x82], [0xf0, 0x9f, 0x8c]]
+      .filter(
+        (tail) =>
+          !h.finish &&
+          all.length === tail.length &&
+          tail.every((byte, i) => byte === all[i]),
+      )
+      .map((tail) => `strict UTF8 tail ${tail.length}`),
+    ...(actions.some(
+      (a, i) =>
+        a.bytes.length === 0 &&
+        Buffer.from(actions.slice(0, i).flatMap((p) => p.bytes))
+          .toString('utf8')
+          .includes('🌍'),
+    )
+      ? ['multibyte empty polls']
+      : []),
     ...(actions.some((a) => a.bytes.length === 0) ? ['empty polls'] : []),
     ...(all.some((b, i) => b === 10 && all[i + 1] === 10)
       ? ['empty rows']
@@ -244,6 +341,16 @@ const reached = (h) => {
     ...(!h.finish && complete(all).fragment ? ['strict fragment'] : []),
     ...(all.includes(0xff) ? ['invalid UTF8'] : []),
     ...(all.length > h.chunkSize ? ['bounded native reads'] : []),
+    ...(complete(all).lines.some((line) => line.length > h.chunkSize * 2)
+      ? ['long row']
+      : []),
+    ...(actions.some(
+      (a, i) =>
+        a.bytes.length === 0 &&
+        complete(actions.slice(0, i).flatMap((p) => p.bytes)).fragment,
+    )
+      ? ['unfinished row polls']
+      : []),
   ]
 }
 function check(h, trace, expected) {
@@ -268,6 +375,11 @@ function check(h, trace, expected) {
   }
   for (const [checkpoint, actual, owed] of [
     ['final', final, expected.final],
+    [
+      'repeat',
+      trace.find((r) => r.checkpoint === 'repeat')?.value,
+      expected.repeat,
+    ],
     ['scan', scan, expected.scan],
     [
       'partial scan',
@@ -295,9 +407,25 @@ function check(h, trace, expected) {
     )
     if (result) return result
   }
+  const allBytes = h.actions
+    .flatMap((a) => a.bytes)
+    .concat(h.finish ? [10] : [])
+  // TextDecoder supplies a separate streaming UTF8 formulation. The search
+  // primitive sees UTF16 code units, excluding bytes still held by decoding.
+  const decodedUnits = (readBytes) =>
+    new TextDecoder('utf-8', { ignoreBOM: true }).decode(
+      Buffer.from(allBytes.slice(0, readBytes)),
+      { stream: true },
+    ).length
   let available = 0
   for (const [i, action] of h.actions.entries()) {
     available += action.bytes.length
+    if (reads[i].searched > decodedUnits(reads[i].readBytes))
+      return violation(
+        'read',
+        'cursor rescanned previously searched characters',
+        'bounded search',
+      )
     if (
       reads[i].readBytes > available ||
       reads[i].largestRead > h.chunkSize ||
@@ -310,6 +438,12 @@ function check(h, trace, expected) {
       )
   }
   available += Number(h.finish)
+  if (final?.searched > decodedUnits(final.readBytes))
+    return violation(
+      'final',
+      'cursor rescanned previously searched characters',
+      'bounded search',
+    )
   if (
     !final ||
     final.readBytes > available ||
@@ -327,7 +461,7 @@ oracleProperty({
   id: 'oracle-gaps.capture-records',
   owns: ['oracle-gaps/capture-lines.mjs'],
   law: {
-    statement: `Capture readers preserve complete nonempty newline records and UTF8 across byte chunks, appends and early returns, reject finished fragments, and read an append log once in bounded native chunks without retaining descriptors.`,
+    statement: `Capture readers preserve complete nonempty newline records and UTF8 across byte chunks, appends and early returns, reject finished fragments, and read and delimiter-search an append log once in bounded native chunks without retaining descriptors.`,
     authority: `check.mjs captureLines, issue #83: every capture row ends with newline; running/cut reads drop unfinished fragments and finished reads reject them. Maintainer decision2026-11-12: a shortcut needs a deterministic cost law; issue387 bounded capture-reader repair.`,
     limits: `Append-only captures. File replacement/truncation during a read and native filesystem failures are separate boundaries. The real551155134-byte failure/receiving witness supplements generated small-file framing and deterministic IO counts.`,
   },
@@ -345,6 +479,34 @@ oracleProperty({
         trace.map((r) =>
           r.checkpoint === 'read'
             ? { ...r, value: { ...r.value, lines: [] } }
+            : r,
+        ),
+    },
+    {
+      name: 'rescan a decoded multibyte row on an empty poll',
+      history: { constructed: 'multibyte empty polls' },
+      law: 'bounded search',
+      corrupt: (trace) =>
+        trace.map((r) =>
+          r.checkpoint === 'read'
+            ? {
+                ...r,
+                value: {
+                  ...r.value,
+                  searched: r.value.searched + (r.value.readBytes ? 2 : 0),
+                },
+              }
+            : r,
+        ),
+    },
+    {
+      name: 'rescan an unfinished row prefix',
+      history: { constructed: 'long row' },
+      law: 'bounded search',
+      corrupt: (trace) =>
+        trace.map((r) =>
+          r.checkpoint === 'read'
+            ? { ...r, value: { ...r.value, searched: 1e6 } }
             : r,
         ),
     },

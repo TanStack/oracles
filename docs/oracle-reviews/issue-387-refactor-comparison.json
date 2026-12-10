@@ -3,11 +3,12 @@
   "scope": "Merged baseline, reverse only stateOf/beginTest naming refactor; exhaustive CLI sweep remains stopped.",
   "status": "comparison and targeted oracle repair complete; clock discrepancy and optional metadata guards remain open",
   "selection": {
+    "signatureMeaning": "Deduplicated source/function/operator/anchor signatures omit occurrence suffixes and cannot identify individual result cases. Use correspondence and result reports for case identity; counts describe cases, not signature-array lengths.",
     "newChanged": 43,
     "oldChanged": 42,
     "regressions": 12,
     "afterTotal": 51,
-    "newOnlyKeys": [
+    "newOnlySignatures": [
       "oracle-gaps/capture-setup.mjs#beginTest:binary-swap:continuing = context . task === currentTask",
       "oracle-gaps/capture-setup.mjs#beginTest:binary-swap:if ( stopped || ( selected && ! selected . has ( testKey ( context . task ) ) ) ) context . skip ( )",
       "oracle-gaps/capture-setup.mjs#beginTest:binary-swap:installRandom ( unit ?. file !== undefined && key . startsWith ( `${ copy } > `)\n      ? ` $ { unit . file } $ { key . slice ( copy . length ) } `\n      : key,\n  )",
@@ -46,8 +47,8 @@
       "oracle-gaps/capture-setup.mjs#stateOf:value-undefined:for ( const key of real . ownKeys ( globalThis ) ) if ( ! firstGlobals . has ( key ) && ! ownName ( key ) ) delete globalThis [ key ]",
       "oracle-gaps/capture-setup.mjs#stateOf:value-undefined:if ( ! firstGlobals . has ( key ) && ! ownName ( key ) ) delete globalThis [ key ]"
     ],
-    "commonKeys": [],
-    "beforeOnlyKeys": [
+    "commonSignatures": [],
+    "beforeOnlySignatures": [
       "oracle-gaps/capture-setup.mjs#<module>:binary-swap:continuing = context . task === currentTask",
       "oracle-gaps/capture-setup.mjs#<module>:binary-swap:if ( ! firstGlobals . has ( key ) && ! ownName ( key ) ) delete globalThis [ key ]",
       "oracle-gaps/capture-setup.mjs#<module>:binary-swap:if ( run . units && ! skippedCopy ) { for ( const key of real . ownKeys ( globalThis ) ) if ( ! firstGlobals . has ( key ) && ! ownName ( key ) ) delete globalThis [ key ] vi . resetModules ( ) }",

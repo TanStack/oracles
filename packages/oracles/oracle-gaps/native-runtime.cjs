@@ -3,26 +3,35 @@
 // thread or a fresh worker without installing a second loader recursively.
 const { appendFileSync, writeFileSync } = require('node:fs')
 const mutationSwitch = require('./mutation-switch.cjs')
+const { getEnvironmentData, isMainThread } = require('node:worker_threads')
 function scopesOf() {
   return (globalThis.__oracleGapsChildScopes ??= new Map())
 }
-function contextFor(manifest = process.env.ORACLE_GAPS_CHILD_SCHEMATA) {
+function environmentFor() {
+  // Worker environment data is cloned synchronously at construction, even
+  // when SHARE_ENV lets the parent change process.env before startup.
+  const snapshot =
+    !isMainThread && getEnvironmentData(`@tanstack/oracles:runner-context`)
+  return globalThis.__oracleGapsLocalContext?.() ?? (snapshot || process.env)
+}
+function contextFor(manifest) {
+  const env = environmentFor()
+  if (manifest === undefined) manifest = env.ORACLE_GAPS_CHILD_SCHEMATA
   if (
     !manifest ||
-    manifest !== process.env.ORACLE_GAPS_CHILD_SCHEMATA ||
-    !process.env.ORACLE_GAPS_CHILD_WRITES
+    manifest !== env.ORACLE_GAPS_CHILD_SCHEMATA ||
+    !env.ORACLE_GAPS_CHILD_WRITES
   )
     return scopesOf().get(manifest)?.context
   return {
     manifest,
-    log: process.env.ORACLE_GAPS_CHILD_WRITES,
-    active: JSON.parse(process.env.ORACLE_GAPS_CHILD_MUTANT ?? 'null'),
-    task: process.env.ORACLE_GAPS_CHILD_TEST ?? null,
-    probes: JSON.parse(process.env.ORACLE_GAPS_CHILD_PROBES ?? '[]'),
+    log: env.ORACLE_GAPS_CHILD_WRITES,
+    active: JSON.parse(env.ORACLE_GAPS_CHILD_MUTANT ?? 'null'),
+    task: env.ORACLE_GAPS_CHILD_TEST ?? null,
+    probes: JSON.parse(env.ORACLE_GAPS_CHILD_PROBES ?? '[]'),
     // Preserve Infinity/NaN spellings when this context crosses a source
     // boundary; JSON would turn numeric non-finite values into null.
-    budget:
-      process.env.ORACLE_GAPS_CHILD_BUDGET ?? `${Number.MAX_SAFE_INTEGER}`,
+    budget: env.ORACLE_GAPS_CHILD_BUDGET ?? `${Number.MAX_SAFE_INTEGER}`,
   }
 }
 function scopeFor(context) {
@@ -99,4 +108,4 @@ function scopeForManifest(manifest) {
   if (!context) throw new Error(`No native runtime context for ${manifest}`)
   return scopeFor(context)
 }
-module.exports = { contextFor, scopeFor, scopeForManifest }
+module.exports = { environmentFor, contextFor, scopeFor, scopeForManifest }

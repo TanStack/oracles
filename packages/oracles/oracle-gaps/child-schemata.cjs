@@ -12,7 +12,14 @@ if (context) {
   if (!scope.registered) {
     // Validate before registering: the manifest is not loaded through its hook.
     JSON.parse(readFileSync(context.manifest, 'utf8'))
-    register(pathToFileURL(join(__dirname, 'child-schemata-loader.mjs')), {
+    const loader = pathToFileURL(join(__dirname, 'child-schemata-loader.mjs'))
+    // register() reuses module state for an identical URL. Each installation
+    // needs an initializer whose manifest cannot be replaced by a later one.
+    loader.searchParams.set(
+      'oracleGapsScope',
+      JSON.stringify([context.manifest, scope.identity]),
+    )
+    register(loader, {
       data: {
         manifest: context.manifest,
         runtime: __filename,

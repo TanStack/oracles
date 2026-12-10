@@ -11,28 +11,38 @@ export function createCaptureReader(capture, { chunkSize = 64 * 1024 } = {}) {
   const decoder = new StringDecoder(`utf8`)
   let offset = 0
   let pending = ``
+  let start = 0
+  let fragments = []
   return {
     *read({ partial = false } = {}) {
       const fd = openSync(capture, `r`)
       try {
         for (;;) {
-          const end = pending.indexOf(`\n`)
+          const end = pending.indexOf(`\n`, start)
           if (end !== -1) {
-            const line = pending.slice(0, end)
+            fragments.push(pending.slice(start, end))
+            const line = fragments.join(``)
+            fragments = []
             // Advance before yielding: an early iterator return must retain
             // the unconsumed records from this same native read.
-            pending = pending.slice(end + 1)
+            start = end + 1
             if (line) yield line
             continue
           }
+          // This suffix contains no newline. Retain it without concatenating
+          // or searching it again when the next native chunk arrives.
+          if (start < pending.length) fragments.push(pending.slice(start))
+          pending = ``
+          start = 0
           const count = readSync(fd, chunk, 0, chunk.length, offset)
           if (count === 0) break
           offset += count
-          pending += decoder.write(chunk.subarray(0, count))
+          pending = decoder.write(chunk.subarray(0, count))
         }
         if (!partial) {
-          pending += decoder.end()
-          if (pending)
+          const tail = decoder.end()
+          if (tail) fragments.push(tail)
+          if (fragments.length)
             throw new Error(
               `the capture ${capture} ends in a row with no newline after its run finished`,
             )

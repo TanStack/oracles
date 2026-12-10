@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/oracle-property.ts'
 import { analyze } from './analysis.mjs'
+import { posix } from './paths.mjs'
 const ts = createRequire(
   join(dirname(fileURLToPath(import.meta.url)), '../package.json'),
 )('typescript-for-tanstack-oracles')
@@ -115,10 +116,14 @@ oracleProperty({
     const tree = fs.mkdtempSync(join(tmpdir(), 'gap-analysis-termination-'))
     const exists = fs.existsSync
     try {
-      const pkg = join(
-        fs.realpathSync(tree),
-        ...Array.from({ length: h.depth }, (_, i) => `d${i}`),
-        'package',
+      // analyze receives the CLI's canonical package spelling. Native realpath
+      // expands Windows 8.3 temp names; keep all map keys in CLI spelling too.
+      const pkg = posix(
+        join(
+          fs.realpathSync.native(tree),
+          ...Array.from({ length: h.depth }, (_, i) => `d${i}`),
+          'package',
+        ),
       )
       fs.mkdirSync(join(pkg, 'src'), { recursive: true })
       fs.mkdirSync(join(pkg, 'tests'))
@@ -130,8 +135,8 @@ oracleProperty({
           type: 'module',
         }),
       )
-      const source = join(pkg, 'src/sut.ts'),
-        owner = join(pkg, 'tests/owner.test.ts')
+      const source = posix(join(pkg, 'src/sut.ts')),
+        owner = posix(join(pkg, 'tests/owner.test.ts'))
       fs.writeFileSync(
         source,
         `export function chosen(){return ${h.value}}\nexport function spare(){return ${h.value + 1}}\n`,
@@ -164,7 +169,10 @@ oracleProperty({
           spare: ownersAt(
             fs.readFileSync(source, 'utf8').lastIndexOf('return'),
           ),
-          instrumented: typeof actual.instrumented.get(source) === 'string',
+          // analyze keys delivered code by Node's native filesystem spelling.
+          instrumented:
+            typeof actual.instrumented.get(fs.realpathSync(source)) ===
+            'string',
           declared: actual.declarations.has(owner),
         }
       } catch (error) {

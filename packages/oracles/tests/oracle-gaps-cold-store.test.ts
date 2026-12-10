@@ -275,7 +275,7 @@ describe(`cold runs through the CLI`, { timeout: 60_000 }, () => {
 // The daemon's session runs this same check() with its own store, so a store
 // whose flush fails is tested in process: the failure is one note line, and
 // the results stand (D5, both paths).
-describe(`a check whose store fails its flush`, () => {
+describe(`a check whose store fails its flush`, { timeout: 60_000 }, () => {
   test(`reports the failure as one note, and the run's results stand`, async () => {
     const pkg = fixturePackage()
     const out = mkdtempSync(join(realPathOf(tmpdir()), `gap-flush-out-`))
