@@ -2389,7 +2389,18 @@ export default async (env) => {
       unchanged: 0,
       // Copies past their mutant's work budget (each a timeout).
       budget: 0,
+      // Under `--audit-reuse`: the mutants judged again from fresh runs, and
+      // those whose stored runs gave another outcome (id, stored, computed).
+      ...(options.auditReuse === undefined ? {} : { audited: 0, differed: [] }),
     }
+    // The mutants that a stored run judged in this check (`unitsBatch`), the
+    // ones the reuse audit can judge again.
+    const reusedFor = new Set()
+    // The stale-run hook (staleRun) acts only while the audit judges every
+    // reused mutant again, so no outcome it reads stale reaches the report.
+    const staleRuns =
+      process.env.ORACLE_GAPS_TEST_STALE_RUNS === `1` &&
+      options.auditReuse === 1
     // Each file's imports in its unmutated run. A run that timed out reports
     // none, so it is stored under these: a mutant changes no import.
     const fileInputs = new Map()
@@ -2672,10 +2683,12 @@ export default async (env) => {
           request.select,
           request.ignore,
         )
-        const valid = lookup(id, index)
+        // A fresh request (the reuse audit's) is run, never looked up.
+        const valid = request.fresh ? undefined : lookup(id, index)
         if (valid) {
           evidence.reused += 1
-          got[i] = valid.unit
+          if (request.st) reusedFor.add(request.st)
+          got[i] = staleRuns ? staleRun(request, valid.unit) : valid.unit
         } else rest.push({ ...request, i, id })
       })
       for (;;) {
@@ -3188,6 +3201,18 @@ export default async (env) => {
           valueChanges.get(file).add(number)
       }
     const unmutatedUnits = new Map(first.units.map((u) => [u.file, u]))
+    // Test-only (ORACLE_GAPS_TEST_STALE_RUNS=1 with --audit-reuse 1, README
+    // "Test hooks"): a stored run of an operator mutant in an oracle file is
+    // read as its file's unmutated run, a stored run that gives another
+    // outcome, as an input the store missed would leave it, so the e2e oracle
+    // sees the reuse audit find it. Unset in normal use.
+    function staleRun(request, unit) {
+      return request.spec.startsWith(`mutant:`) &&
+        !request.st?.ordinary &&
+        unmutatedUnits.has(request.file)
+        ? { ...unmutatedUnits.get(request.file) }
+        : unit
+    }
     // Each file's call budget: a hundred times the most mutation-helper calls
     // any of its unmutated tests made, in either run, and at least CALL_FLOOR
     // (G6). Every test counts, a clocked one too: a budget that left one out
@@ -3298,6 +3323,7 @@ export default async (env) => {
             idleHorizonMs: limitFor(file),
             stopOnKill: true,
             ignore: ignoredIn(file),
+            fresh: st.fresh === true,
           })
         }
       // A request is needed until one of its mutant's earlier files kills.
@@ -3408,26 +3434,64 @@ export default async (env) => {
         (st) => st.targets.oracleTargets,
         (st) => st.targets.oracleKeys,
       )
-      const ordinary = []
-      for (const st of states) {
-        st.result = {
-          ...st.mutant,
-          oracleFiles: st.targets.oracleTargets,
-          ordinaryFiles: st.targets.testTargets,
-          ...blockedOr(
-            judgeMutant(st.mutant, {
-              owners: st.owners,
-              targets: st.targets,
-              units: st.units,
-              baseline,
-              mutants,
-            }),
-            blockersOf(st.owners, first, st.targets, baseline, st.units),
-          ),
+      // A mutant's result from its units.
+      const resultOf = (st) => ({
+        ...st.mutant,
+        oracleFiles: st.targets.oracleTargets,
+        ordinaryFiles: st.targets.testTargets,
+        ...blockedOr(
+          judgeMutant(st.mutant, {
+            owners: st.owners,
+            targets: st.targets,
+            units: st.units,
+            baseline,
+            mutants,
+          }),
+          blockersOf(st.owners, first, st.targets, baseline, st.units),
+        ),
+      })
+      for (const st of states) st.result = resultOf(st)
+      // The reuse audit (`--audit-reuse`): a share of the mutants that a
+      // stored run judged are judged again from fresh runs, which look up
+      // nothing. A mutant whose fresh outcome differs from its stored one is
+      // named; the report gives the fresh result, as a cold run would.
+      const audited =
+        options.auditReuse === undefined
+          ? []
+          : states.filter(
+              (st) =>
+                reusedFor.has(st) &&
+                (options.auditReuse >= 1 || Math.random() < options.auditReuse),
+            )
+      if (audited.length > 0) {
+        const fresh = audited.map((st) => ({
+          ...st,
+          units: [],
+          done: false,
+          fresh: true,
+          stored: st,
+        }))
+        await runOwners(
+          slot,
+          fresh,
+          (st) => st.targets.oracleTargets,
+          (st) => st.targets.oracleKeys,
+        )
+        for (const st of fresh) {
+          const result = resultOf(st)
+          const stored = st.stored.result.class ?? st.stored.result.outcome
+          const computed = result.class ?? result.outcome
+          evidence.audited += 1
+          if (stored !== computed)
+            evidence.differed.push({ id: st.mutant.id, stored, computed })
+          st.stored.result = result
+          st.stored.units = st.units
         }
-        if (needsOrdinary(st.result, st.targets))
-          ordinary.push({ ...st, units: [], done: false })
       }
+      const ordinary = []
+      for (const st of states)
+        if (needsOrdinary(st.result, st.targets))
+          ordinary.push({ ...st, units: [], done: false, ordinary: true })
       await runOwners(
         slot,
         ordinary,
@@ -3473,6 +3537,30 @@ export default async (env) => {
       (a, b) => a.number - b.number || a.source.localeCompare(b.source),
     )
     endPhase(`operator mutants`, { mutants: results.length })
+    // The reuse audit's finding, on the stream: how many mutants it judged
+    // again, and each whose stored runs gave another outcome than its fresh
+    // runs, which means the evidence store missed an input.
+    if (evidence.audited !== undefined) {
+      const { audited, differed } = evidence
+      log(
+        streamLine(
+          `note`,
+          `the reuse audit judged ${audited} ${audited === 1 ? `mutant` : `mutants`} again from fresh runs; ${
+            differed.length === 0
+              ? `each had the outcome its stored runs gave`
+              : `${differed.length} had another outcome than its stored runs gave, so the store missed an input of theirs: ${differed
+                  .slice(0, 10)
+                  .map(
+                    ({ id, stored, computed }) =>
+                      `${escapeControls(id)} (stored ${stored}, fresh ${computed})`,
+                  )
+                  .join(
+                    `, `,
+                  )}${differed.length > 10 ? `, and ${differed.length - 10} more` : ``}`
+          }`,
+        ),
+      )
+    }
 
     // 6. Authored mutants, spread across the contexts. Each serves a patched
     // copy of its source only to the context that runs it. An authored mutant
@@ -3774,7 +3862,18 @@ function identityOf(options, authored, testFiles, oracleCount) {
   // the same for a cold run and its reference).
   // `--gaps-of` names where its selection came from; the selection itself is
   // `only`.
-  const { out, daemon, noStore, pkg, mutants, gapsOf, ...decisive } = options
+  // The reuse audit (`auditReuse`) judges some mutants again from fresh runs,
+  // and the report gives the fresh outcome, which a run without it gives too.
+  const {
+    out,
+    daemon,
+    noStore,
+    pkg,
+    mutants,
+    gapsOf,
+    auditReuse,
+    ...decisive
+  } = options
   hash.update(JSON.stringify({ ...decisive, only: [...(options.only ?? [])] }))
   return {
     id: hash.digest(`hex`).slice(0, 12),

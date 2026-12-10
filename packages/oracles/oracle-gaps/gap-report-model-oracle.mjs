@@ -1603,6 +1603,15 @@ const drawn = fc.record({
   // a comment-only edit of every source and oracle file" sets it. A
   // constant, appended after every drawn field.
   commentEdit: fc.constant(false),
+  // Whether the daemon's checks audit their reuse (`--audit-reuse 1`): each
+  // mutant that a stored run judged is judged again from fresh runs, and one
+  // whose outcome differs is named. `clean` audits an honest store; `stale`
+  // also reads each stored run of an operator mutant as its file's unmutated
+  // run (the ORACLE_GAPS_TEST_STALE_RUNS hook), as an input the store missed
+  // would leave it, so the audit must find it and the report must give the
+  // fresh outcome (maintainer request, 2026-12-09). Each value but `none` has
+  // its own constructed history. A constant, appended after every drawn field.
+  auditReuse: fc.constant(`none`),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1712,6 +1721,7 @@ const constructedNeutral = {
   gateByTime: false,
   onlySelect: `ids`,
   commentEdit: false,
+  auditReuse: `none`,
   // A failing law that hangs where its output differs (constructed only).
   failingLawHangs: false,
 }
@@ -4092,6 +4102,7 @@ function resolveHistory(history) {
     gateByTime: history.gateByTime === true,
     onlySelect: history.onlySelect ?? `ids`,
     commentEdit: history.commentEdit === true,
+    auditReuse: history.auditReuse ?? `none`,
     childWrite: history.childWrite === true,
     ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev
