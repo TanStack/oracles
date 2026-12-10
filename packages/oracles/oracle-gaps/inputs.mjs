@@ -456,7 +456,10 @@ export function patchWorkerThreads(preload) {
     `ORACLE_GAPS_CHILD_BUDGET`,
   ]
   const runnerEnv = (env, snapshot) => {
-    const result = { ...env }
+    // Node consumes enumerable own and inherited environment keys. A null
+    // prototype also keeps a key named __proto__ as ordinary environment data.
+    const result = Object.create(null)
+    for (const key in env) result[key] = env[key]
     for (const key of runnerKeys) delete result[key]
     return Object.assign(result, snapshot)
   }

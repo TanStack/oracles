@@ -675,30 +675,35 @@ async function bindingDriver(h, observe) {
       ORACLE_GAPS_CHILD_PROBES: `[]`,
       ORACLE_GAPS_CHILD_BUDGET: context.budget,
     }
-    const saved = Object.fromEntries(
-      Object.keys(env).map((key) => [key, process.env[key]]),
-    )
     try {
-      if (h.mode === `ambient`) Object.assign(process.env, env)
-      const code = delivery.bindRuntimeSource(
-        entry.entry,
-        manifest,
-        h.mode === `explicit` ? { context } : {},
-      )
-      writeFileSync(copy, code)
+      prepareRuntime(dir, delivery)
     } catch (error) {
       observe(`executed`, { error: String(error) })
       return
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-      }
     }
-    // Supply the deferred scope through the real pure bootstrap, while the
-    // process environment deliberately names a different manifest.
-    const bootstrap = pathToFileURL(join(here, `native-runtime.cjs`)).href
-    const code = `${h.mode === `deferred` ? `const host = (await import(${JSON.stringify(bootstrap)})).default; host.scopeFor(${JSON.stringify(context)});` : ``}
+    const foreignEnv = {
+      ...env,
+      ORACLE_GAPS_CHILD_SCHEMATA: foreign,
+      ORACLE_GAPS_CHILD_WRITES: join(dir, `foreign-log.jsonl`),
+      ORACLE_GAPS_CHILD_MUTANT: `null`,
+      ORACLE_GAPS_CHILD_TEST: `foreign > owner`,
+    }
+    // Binding's ambient premise belongs to a realm without a local capture.
+    // The isolated child binds under its fixture context, then switches to a
+    // foreign one before loading. Copied helpers retain the outer source tags.
+    const bindingHost = pathToFileURL(
+      join(dir, `first`, `runtime-sources.cjs`),
+    ).href
+    const bootstrap = pathToFileURL(
+      join(dir, `first`, `native-runtime.cjs`),
+    ).href
+    const code = `const {writeFileSync}=await import('node:fs');
+const delivery=(await import(${JSON.stringify(bindingHost)})).default;
+const install=env=>{for(const [key,value] of Object.entries(env))process.env[key]=value;};
+install(${JSON.stringify(h.mode === `ambient` ? env : foreignEnv)});
+writeFileSync(${JSON.stringify(copy)},delivery.bindRuntimeSource(${JSON.stringify(entry.entry)},${JSON.stringify(manifest)},${JSON.stringify(h.mode === `explicit` ? { context } : {})}));
+install(${JSON.stringify(foreignEnv)});
+${h.mode === `deferred` ? `const host = (await import(${JSON.stringify(bootstrap)})).default; host.scopeFor(${JSON.stringify(context)});` : ``}
 const m = await import(${JSON.stringify(pathToFileURL(copy).href)});
 console.log(JSON.stringify([m.run(${h.threshold + 1}),m.run(${h.threshold - 1}),(0,m.strictMode)(),m.payload]));`
     const run = spawnSync(
@@ -707,15 +712,7 @@ console.log(JSON.stringify([m.run(${h.threshold + 1}),m.run(${h.threshold - 1}),
       {
         encoding: `utf8`,
         timeout: 15_000,
-        env: {
-          ...process.env,
-          ORACLE_GAPS_CHILD_SCHEMATA: foreign,
-          ORACLE_GAPS_CHILD_WRITES: join(dir, `foreign-log.jsonl`),
-          ORACLE_GAPS_CHILD_MUTANT: `null`,
-          ORACLE_GAPS_CHILD_TEST: `foreign > owner`,
-          ORACLE_GAPS_CHILD_PROBES: `[]`,
-          ORACLE_GAPS_CHILD_BUDGET: String(Number.MAX_SAFE_INTEGER),
-        },
+        env: { ...process.env },
       },
     )
     if (run.error) throw run.error

@@ -732,13 +732,17 @@ oracleProperty({
 // Child display names are not execution identities. The host invokes the real
 // hooks, while scripted child-log appends control exactly when an old launch
 // completes. Pre-begin observations expose cleanup even after a final cut.
-// Ambient owner/log decoys also distinguish lexical local capture context
-// from a later shared environment before a descendant launch.
+// Decoys for all six child fields distinguish lexical local capture context
+// from a later shared environment, including absent and configured options.
 const childHistories = fc.record({
   duplicate: fc.boolean(),
   late: fc.boolean(),
   cut: fc.boolean(),
   id: fc.integer({ min: 1, max: 8 }),
+  manifest: fc.boolean(),
+  active: fc.boolean(),
+  probes: fc.boolean(),
+  budget: fc.constantFrom(null, 0, 12345),
 })
 async function childDriver(h, observe) {
   const f = await fixture()
@@ -758,11 +762,24 @@ async function childDriver(h, observe) {
     `import {beforeEach} from 'vitest';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});await import('./capture-setup.mjs');`,
   )
   context.invalidateFile(posix(wrapper))
+  const childSources = h.manifest ? join(dir, `child-sources.json`) : undefined
+  if (childSources) writeFileSync(childSources, `[]`)
+  const mutant = h.active ? 987654 : null
+  const probeSites = h.probes ? [987655, 987656] : undefined
+  const callBudget = h.budget ?? undefined
+  const expectedContext = {
+    ORACLE_GAPS_CHILD_SCHEMATA: childSources ?? null,
+    ORACLE_GAPS_CHILD_MUTANT: JSON.stringify(mutant),
+    ORACLE_GAPS_CHILD_PROBES: JSON.stringify(probeSites ?? []),
+    ORACLE_GAPS_CHILD_BUDGET: String(callBudget ?? Number.MAX_SAFE_INTEGER),
+  }
   context.getRootProject().provide(`oracleGaps`, {
-    mutant: null,
+    mutant,
     select: null,
     capture,
-    probeSites: [],
+    childSources,
+    probeSites,
+    callBudget,
     seed: null,
     seedVariable: `ORACLE_SEED`,
     stopOnKill: false,
@@ -771,7 +788,7 @@ async function childDriver(h, observe) {
   writeFileSync(
     file,
     `import {test,afterAll} from 'vitest';import {spawnSync} from 'node:child_process';import {appendFileSync,writeFileSync} from 'node:fs';let first;
-const localContext=()=>{const task=process.env.ORACLE_GAPS_CHILD_TEST,log=process.env.ORACLE_GAPS_CHILD_WRITES;let local;try{process.env.ORACLE_GAPS_CHILD_TEST='ambient-decoy';process.env.ORACLE_GAPS_CHILD_WRITES='ambient-decoy';local=globalThis.__oracleGapsLocalContext?.();}finally{process.env.ORACLE_GAPS_CHILD_TEST=task;process.env.ORACLE_GAPS_CHILD_WRITES=log;}globalThis.__childContexts.push(local?.ORACLE_GAPS_CHILD_TEST===task&&local?.ORACLE_GAPS_CHILD_WRITES===log);};
+const localContext=()=>{const expected={...${JSON.stringify(expectedContext)},ORACLE_GAPS_CHILD_TEST:process.env.ORACLE_GAPS_CHILD_TEST,ORACLE_GAPS_CHILD_WRITES:process.env.ORACLE_GAPS_CHILD_WRITES};const saved=Object.fromEntries(Object.keys(expected).map(key=>[key,process.env[key]]));let local;try{for(const key of Object.keys(expected))process.env[key]='ambient-decoy:'+key;local=globalThis.__oracleGapsLocalContext?.();}finally{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}globalThis.__childContexts.push(Object.fromEntries(Object.entries(expected).map(([key,value])=>[key,value===null?!Object.hasOwn(local??{},key):local?.[key]===value])));};
 const event=(owner,kind,id)=>appendFileSync(process.env.ORACLE_GAPS_CHILD_WRITES,JSON.stringify(['M',owner,kind,id])+'\\n');
 test('owner',(ctx)=>{localContext();first=process.env.ORACLE_GAPS_CHILD_TEST;event(first,'hit',${h.id});${h.cut ? `const log=process.env.ORACLE_GAPS_CHILD_WRITES;ctx.onTestFinished(()=>spawnSync(process.execPath,['-e',\`require('node:fs').appendFileSync(process.argv[1],JSON.stringify(['M',process.argv[2],'cut'])+'\\\\n')\`,log,first],{env:{NODE_OPTIONS:''}}));` : ``}});
 test(${JSON.stringify(h.duplicate ? `owner` : `other`)},()=>{localContext();${h.late ? `event(first,'hit',${h.id + 100});` : ``}event(process.env.ORACLE_GAPS_CHILD_TEST,'hit',${h.id + 200});});
@@ -825,6 +842,7 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
 oracleProperty({
   id: `oracle-gaps.capture-child-ownership`,
   owns: [
+    `oracle-gaps/capture-setup.mjs#childContext`,
     `oracle-gaps/capture-setup.mjs#beginTest`,
     `oracle-gaps/capture-setup.mjs#finishTest`,
     `oracle-gaps/capture-setup.mjs#foldChildren`,
@@ -851,17 +869,58 @@ oracleProperty({
         build: (h) => ({ ...h, duplicate: false, late: true, cut: false }),
       },
       {
+        name: `default child context`,
+        enters: [`default child fields`],
+        build: (h) => ({
+          ...h,
+          manifest: false,
+          active: false,
+          probes: false,
+          budget: null,
+        }),
+      },
+      {
+        name: `configured child context`,
+        enters: [`configured child fields`],
+        build: (h) => ({
+          ...h,
+          manifest: true,
+          active: true,
+          probes: true,
+          budget: 12345,
+        }),
+      },
+      {
+        name: `zero child budget`,
+        enters: [`zero child budget`],
+        build: (h) => ({ ...h, budget: 0 }),
+      },
+      {
         name: `final fold cuts`,
         enters: [`final cut`],
         build: (h) => ({ ...h, cut: true }),
       },
     ],
-    states: [`same-name late`, `different-name late`, `final cut`],
+    states: [
+      `same-name late`,
+      `different-name late`,
+      `final cut`,
+      `default child fields`,
+      `configured child fields`,
+      `zero child budget`,
+    ],
   },
   model: (h) => ({
     hits: [...(h.cut ? [] : [[h.id]]), [h.id + 200]],
     before: [false, false],
-    contexts: [true, true],
+    contexts: Array.from({ length: 2 }, () => ({
+      ORACLE_GAPS_CHILD_SCHEMATA: true,
+      ORACLE_GAPS_CHILD_MUTANT: true,
+      ORACLE_GAPS_CHILD_PROBES: true,
+      ORACLE_GAPS_CHILD_BUDGET: true,
+      ORACLE_GAPS_CHILD_TEST: true,
+      ORACLE_GAPS_CHILD_WRITES: true,
+    })),
     cuts: h.cut ? 1 : 0,
   }),
   driver: childDriver,
@@ -870,6 +929,13 @@ oracleProperty({
       ? [h.duplicate ? `same-name late` : `different-name late`]
       : []),
     ...(h.cut ? [`final cut`] : []),
+    ...(!h.manifest && !h.active && !h.probes && h.budget === null
+      ? [`default child fields`]
+      : []),
+    ...(h.manifest && h.active && h.probes && h.budget === 12345
+      ? [`configured child fields`]
+      : []),
+    ...(h.budget === 0 ? [`zero child budget`] : []),
   ],
   check: (_h, trace, expected) =>
     differs(`children`, `launch ownership`, trace[0]?.value, expected) ?? pass,

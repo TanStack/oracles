@@ -1,7 +1,8 @@
 # PR441 review repairs
 
 Reviewed baseline: `9dcb9e1f45b08011f24cd4062a743460aaa2be45`.
-CodeRabbit review: `6285986239`. This record covers its twenty inline findings.
+CodeRabbit review: `6285986239`. This record starts with its twenty inline findings; the later sections cover
+two more reviews and eleven additional findings (31 external findings total).
 The complete raw review and append-only assessment ledger remain in task scratch;
 this record preserves the evidence needed to assess the resulting changes.
 The optional-call token refactor remains on the separate follow-up branch.
@@ -138,7 +139,8 @@ Node's fallback to process.env. Nullish fallback lost that environment. The
 same registered relation rejected the intermediate implementation in two
 histories; the repaired falsy fallback passes the final file.
 
-Combined verification and bounded authored results for this round remain pending.
+Combined verification and bounded authored results are recorded in the final
+verification section below.
 
 ## Windows CI receiving fixes
 
@@ -161,3 +163,112 @@ Its root, runtime-source fixture roots and direct native unit roots now use
 native realpath. The Windows trace distinguished this from value semantics:
 a previous three-iteration, seeded test body remained during a one-iteration
 history. Actual Windows GREEN is still required before merge.
+
+## Instrumented helper delivery and final verification
+
+The first nine-case registered check killed the original C5/C6/C7/C9/C19
+variants but left four C17 cases not-observed. The newer native ownership and
+overload drivers loaded original helpers; an inherited preload could cache
+those helpers before the selected source hook. This was a driver reach gap,
+not evidence that the variants preserved the ownership law.
+
+Those two drivers now copy the runtime kit through copyRuntimeSource and invoke
+the copied inputs, preload and runtime. Only the controlled component parent
+clears inherited NODE_OPTIONS, keeping its Node reference unwrapped. Source
+descriptors still carry the real owning check's telemetry context. The separate
+real nested-CLI fixture retains its inherited-preload receiving scenario.
+The driver repair preserves all171 ordinary tests and their models, grammars,
+budgets and calibrations.
+
+An isolated registered check on Arca ran two108-test baselines with zero
+nondeterministic tests. Both deliberately wrong helpers were rejected by
+registered assertions: C17 runtime lookup by launch context and C27 null
+argument handling by native launch fidelity. There were two kills, zero gaps
+and zero unowned sites; no timeout, crash or work-bound cut supplied a verdict.
+The later eighteen-case and factory checks are recorded below. These two
+results alone do not establish whole-CLI gap closure.
+
+The pushed2301 source snapshot passed267 units and746 selected component tests
+on Arca, plus build, root typecheck, CI-path classification and PR shard
+accounting. These counts precede the driver-only delivery repair above, whose
+171 ordinary tests and two-case registered check are separate results. Actual
+Windows CI and latest-head review remain merge gates.
+
+## Third review round and ambient binding driver
+
+Review6287269062 adds C30/C31 on2301. C30 corrects the analysis driver's map
+lookup: analyze keys instrumented code by fs.realpathSync, so the observation
+uses that native spelling while retaining canonical CLI inputs. Its21 tests
+pass; Windows CI remains the receiving gate.
+
+C31 adds an inherited-environment dimension to the paired Node launch relation.
+The original wrapper dropped an enumerable prototype field that Node retained.
+Three registered assertions failed; the additional calibration also refused
+the failing clean history. The repair copies enumerable own and inherited
+fields into a null-prototype object before replacing the six runner fields.
+A nonenumerable field remains absent, as in Node. The whole native oracle
+passes175 tests with fixed/random campaigns, required inherited reach and the
+new dropped-field calibration.
+
+A further self-check baseline exposed an unfulfilled ambient-binding premise.
+The binding driver set synthetic environment fields inside an explicitly owned
+capture; the local capture correctly took precedence. It now binds through the
+copied real helper inside an isolated child without a local capture, then
+switches to a foreign manifest before loading. The explicit, ambient and
+deferred laws/models/histories are unchanged. Final registered verification with this driver passes both 292-test baselines
+and rejects the affected authored variants, as detailed below.
+
+## Final focused verification and loss audit
+
+The final eighteen-case check (`a5a8f5c92a7f`, seed20261210) passed both
+292-test baselines in94.6/94.7 seconds, with zero nondeterministic tests. Its
+actual outcome was17 killed, zero gaps and one unowned warning. The warning
+was the C29 local-context factory variant: the anonymous module assignment
+was outside the named-function ownership boundary. It was not an accepted
+survival and is not counted as a kill in that run.
+
+The factory now has the name `childContext`, and the child-ownership property
+owns that function. Its model observes all six runner fields against distinct
+ambient decoys, including absent/present manifest, active/null mutation,
+configured probes, and default/configured/zero budgets. The complete capture
+file passes133 tests. Native ownership now includes direct local and direct
+inherited launches as well as descendants; the native file passes181 tests.
+
+The final narrow check (`cd5fcf2aa3ac`, seed20261210) selected all13 generated
+operators inside `childContext` and three authored variants: the missing C29
+factory case and repeated C29-runtime/C17-worker cases. Both88-test baselines
+passed (39.8/44.8 seconds), with zero nondeterministic tests. All16 variants
+were killed by registered launch-ownership/context assertions: zero gaps,
+zero unowned warnings, and zero spin/idle/work-budget cuts. Together the two
+runs reject all eighteen distinct authored defects; repeated cases are not
+counted as new unique defects. This was a function-scoped check, not a
+restarted exhaustive CLI sweep.
+
+The final stage also passes its selected ordinary child/native tests, nine
+native units, root typecheck and PR shard accounting. Separately, the repaired
+ambient binding driver passes91 tests, analysis passes21, and the complete
+capture file passes133. The earlier pushed2301 integration snapshot passes
+267 units and746 selected components plus build, typecheck, CI paths and PR
+shards. These are separate snapshots and must not be summed or represented
+as one final full-suite run.
+
+All31 external findings have dispositions:30 fixed-now and C18 accepted-design
+under the adopted CR-19 nonfatal telemetry-loss exception. Six independently
+discovered items remain separately recorded: falsy environment fallback,
+Windows import URLs, native analysis map identity, native capture fixture
+identity, copied-helper driver delivery, and isolated ambient binding. Raw
+review bodies, inline comments and footnotes were reconciled against the
+item tables and final diff; overlapping details remain attached to their
+original items. The final focused results replace earlier pending evidence,
+not earlier raw observations or failed attempts.
+
+The reviewer found substantial initialization, lifecycle, launch-fidelity and
+observation defects across three rounds. Its concrete claims were useful;
+the proposed C18 policy change conflicted with an adopted exception. This is
+strong reviewer performance and supports using the reviewer again, with
+independent receiving evidence and law checks retained.
+
+Latest-head CI, including Windows receiving checks, remains a merge gate.
+The previous2301 Windows analysis failure observed an absent instrumented map
+entry and matches C30's repaired native-key lookup. No latest-head Windows
+success or whole-CLI gap closure is claimed by this record.

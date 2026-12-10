@@ -438,6 +438,27 @@ oracleProperty({
   ],
 })
 
+// Deliver the same selected sources that the runner copies into its harness.
+// Importing the original paths can reuse an unselected preload module before
+// Node's loader hook installs, so a green fixture would judge different code.
+async function copyWorkerRuntime(dir) {
+  const kit = join(dir, `runtime`)
+  mkdirSync(kit)
+  const { default: delivery } = await import('./runtime-sources.cjs')
+  for (const name of [
+    `child-writes.mjs`,
+    `inputs.mjs`,
+    `paths.mjs`,
+    `child-schemata.cjs`,
+    `child-schemata-loader.mjs`,
+    `mutation-switch.cjs`,
+    `runtime-sources.cjs`,
+    `native-runtime.cjs`,
+  ])
+    delivery.copyRuntimeSource(join(here, name), join(kit, name))
+  return kit
+}
+
 // Worker startup is held before its first context read. The parent advances
 // its task while user SHARE_ENV stays shared; launch attribution stays fixed.
 const processApis = [
@@ -469,16 +490,19 @@ const workerHistories = fc.record({
   value: fc.integer({ min: 1, max: 8 }),
 })
 async function workerDriver(h, observe) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-worker-owner-`)))
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-worker-owner-`)),
+  )
   try {
     const fs = await import('node:fs')
+    const kit = await copyWorkerRuntime(dir)
     const preload = join(dir, `preload.cjs`)
     const worker = join(dir, `worker.cjs`)
     fs.writeFileSync(
       preload,
-      `const {workerData}=require('node:worker_threads');if(workerData?.gate)Atomics.wait(new Int32Array(workerData.gate),0,0);require(${JSON.stringify(join(here, `child-writes.mjs`))});`,
+      `const {workerData}=require('node:worker_threads');if(workerData?.gate)Atomics.wait(new Int32Array(workerData.gate),0,0);require(${JSON.stringify(join(kit, `child-writes.mjs`))});`,
     )
-    const read = `const {contextFor,environmentFor}=require(${JSON.stringify(join(here, `native-runtime.cjs`))});console.log(JSON.stringify({task:contextFor()?.task??null,snapshotTask:environmentFor().ORACLE_GAPS_CHILD_TEST,log:environmentFor().ORACLE_GAPS_CHILD_WRITES===${JSON.stringify(join(dir, `events.jsonl`))},user:process.env.OWNERSHIP_USER}));`
+    const read = `const {contextFor,environmentFor}=require(${JSON.stringify(join(kit, `native-runtime.cjs`))});console.log(JSON.stringify({task:contextFor()?.task??null,snapshotTask:environmentFor().ORACLE_GAPS_CHILD_TEST,log:environmentFor().ORACLE_GAPS_CHILD_WRITES===${JSON.stringify(join(dir, `events.jsonl`))},user:process.env.OWNERSHIP_USER}));`
     const leaf = join(dir, `${h.pathShape}.cjs`)
     fs.writeFileSync(leaf, read)
     const args = h.undefinedArgs ? `undefined,` : ``
@@ -513,11 +537,17 @@ async function workerDriver(h, observe) {
     fs.writeFileSync(worker, code)
     const manifest = join(dir, `manifest.json`)
     fs.writeFileSync(manifest, `[]`)
-    const script = `const {patchWorkerThreads}=await import(${JSON.stringify(new URL('./inputs.mjs', import.meta.url).href)});patchWorkerThreads(${JSON.stringify(preload)});const {Worker,SHARE_ENV}=await import('node:worker_threads');process.env.ORACLE_GAPS_CHILD_SCHEMATA=${JSON.stringify(manifest)};process.env.ORACLE_GAPS_CHILD_WRITES=${JSON.stringify(join(dir, `events.jsonl`))};${h.selected ? `` : `delete process.env.ORACLE_GAPS_CHILD_SCHEMATA;`}process.env.ORACLE_GAPS_CHILD_TEST='launch';process.env.OWNERSHIP_USER='before';const gate=new SharedArrayBuffer(4);const w=new Worker(${JSON.stringify(h.eval ? code : worker)},{eval:${h.eval},env:${h.shared ? `SHARE_ENV` : `undefined`},workerData:{gate,value:${h.value}},execArgv:[]});process.env.ORACLE_GAPS_CHILD_SCHEMATA=${JSON.stringify(manifest)};process.env.ORACLE_GAPS_CHILD_MUTANT='999';process.env.ORACLE_GAPS_CHILD_TEST='next';process.env.ORACLE_GAPS_CHILD_WRITES=${JSON.stringify(join(dir, `next.jsonl`))};process.env.OWNERSHIP_USER='after';Atomics.store(new Int32Array(gate),0,1);Atomics.notify(new Int32Array(gate),0);w.on('message',value=>console.log(JSON.stringify(value)));w.on('error',e=>{console.error(e);process.exitCode=1});`
+    const script = `const {patchWorkerThreads}=await import(${JSON.stringify(pathToFileURL(join(kit, `inputs.mjs`)).href)});patchWorkerThreads(${JSON.stringify(preload)});const {Worker,SHARE_ENV}=await import('node:worker_threads');process.env.ORACLE_GAPS_CHILD_SCHEMATA=${JSON.stringify(manifest)};process.env.ORACLE_GAPS_CHILD_WRITES=${JSON.stringify(join(dir, `events.jsonl`))};${h.selected ? `` : `delete process.env.ORACLE_GAPS_CHILD_SCHEMATA;`}process.env.ORACLE_GAPS_CHILD_TEST='launch';process.env.OWNERSHIP_USER='before';const gate=new SharedArrayBuffer(4);const w=new Worker(${JSON.stringify(h.eval ? code : worker)},{eval:${h.eval},env:${h.shared ? `SHARE_ENV` : `undefined`},workerData:{gate,value:${h.value}},execArgv:[]});process.env.ORACLE_GAPS_CHILD_SCHEMATA=${JSON.stringify(manifest)};process.env.ORACLE_GAPS_CHILD_MUTANT='999';process.env.ORACLE_GAPS_CHILD_TEST='next';process.env.ORACLE_GAPS_CHILD_WRITES=${JSON.stringify(join(dir, `next.jsonl`))};process.env.OWNERSHIP_USER='after';Atomics.store(new Int32Array(gate),0,1);Atomics.notify(new Int32Array(gate),0);w.on('message',value=>console.log(JSON.stringify(value)));w.on('error',e=>{console.error(e);process.exitCode=1});`
+    // The copied kit already carries its owning runtime. A host preload would
+    // install original wrappers before the controlled launch under test.
     const child = spawnSync(
       process.execPath,
       [`--input-type=module`, `-e`, script],
-      { encoding: `utf8`, timeout: 15_000, env: { ...process.env } },
+      {
+        encoding: `utf8`,
+        timeout: 15_000,
+        env: { ...process.env, NODE_OPTIONS: `` },
+      },
     )
     if (child.error) throw child.error
     observe(
@@ -548,6 +578,32 @@ oracleProperty({
     bases: 1,
     fixedSeeds: [20261210],
     constructed: [
+      // Direct reads distinguish local precedence from inherited snapshots;
+      // descendant launches can propagate the right snapshot independently.
+      {
+        name: `local capture direct`,
+        enters: [`local direct`],
+        build: (h) => ({
+          ...h,
+          shared: true,
+          selected: true,
+          localCapture: true,
+          nestedWorker: false,
+          descendant: false,
+        }),
+      },
+      {
+        name: `inherited capture direct`,
+        enters: [`inherited direct`],
+        build: (h) => ({
+          ...h,
+          shared: true,
+          selected: true,
+          localCapture: false,
+          nestedWorker: false,
+          descendant: false,
+        }),
+      },
       {
         name: `local capture process`,
         enters: [`local capture`, `process descendant`],
@@ -625,6 +681,8 @@ oracleProperty({
       },
     ],
     states: [
+      `local direct`,
+      `inherited direct`,
       `local capture`,
       `nested worker`,
       `special path`,
@@ -645,6 +703,9 @@ oracleProperty({
   }),
   driver: workerDriver,
   reached: (h) => [
+    ...(!h.nestedWorker && !h.descendant
+      ? [h.localCapture ? `local direct` : `inherited direct`]
+      : []),
     h.shared ? (h.eval ? `shared eval` : `shared file`) : `copied`,
     ...(!h.selected ? [`unselected log`] : []),
     ...(h.descendant && !h.nestedWorker
@@ -691,29 +752,42 @@ const overloadHistories = fc.record({
   api: fc.constantFrom(...overloadApis),
   args: fc.constantFrom(`array`, `null`, `undefined`, `omitted`),
   options: fc.constantFrom(...overloadKinds),
-  env: fc.constantFrom(`object`, `false`, `zero`, `empty`, `null`, `undefined`),
+  env: fc.constantFrom(
+    `object`,
+    `inherited`,
+    `false`,
+    `zero`,
+    `empty`,
+    `null`,
+    `undefined`,
+  ),
 })
 async function overloadDriver(h, observe) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `gap-launch-options-`)))
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-launch-options-`)),
+  )
   try {
     const fs = await import(`node:fs`)
+    const kit = await copyWorkerRuntime(dir)
     const cwd = join(dir, `cwd`)
     fs.mkdirSync(cwd)
     const leaf = join(dir, `leaf.cjs`)
     fs.writeFileSync(
       leaf,
-      `const value={cwd:process.cwd()===${JSON.stringify(cwd)},user:process.env.OVERLOAD_USER};if(process.send)process.send(value,()=>process.exit(0));else{console.log(JSON.stringify(value));process.exit(0)}`,
+      `const value={cwd:process.cwd()===${JSON.stringify(cwd)},user:process.env.OVERLOAD_USER,inherited:process.env.OVERLOAD_BASE??null,hidden:process.env.OVERLOAD_HIDDEN??null};if(process.send)process.send(value,()=>process.exit(0));else{console.log(JSON.stringify(value));process.exit(0)}`,
     )
     const env =
       h.env === `object`
         ? `{...process.env,OVERLOAD_USER:'options'}`
-        : {
-            false: `false`,
-            zero: `0`,
-            empty: `''`,
-            null: `null`,
-            undefined: `undefined`,
-          }[h.env]
+        : h.env === `inherited`
+          ? `Object.defineProperty(Object.assign(Object.create({OVERLOAD_BASE:'base'}),{...process.env,OVERLOAD_USER:'options'}),'OVERLOAD_HIDDEN',{value:'hidden',enumerable:false})`
+          : {
+              false: `false`,
+              zero: `0`,
+              empty: `''`,
+              null: `null`,
+              undefined: `undefined`,
+            }[h.env]
     const options =
       h.options === `valid`
         ? `{cwd:${JSON.stringify(cwd)},env:${env},encoding:'utf8',silent:true}`
@@ -729,11 +803,12 @@ async function overloadDriver(h, observe) {
       h.args === `omitted`
         ? `[file,options]`
         : `[file,${h.args === `array` ? `[]` : h.args},options]`
-    const code = `const {parentPort}=require('node:worker_threads');(async()=>{const cp=require('node:child_process');const original=cp[${JSON.stringify(h.api === `promisifyExecFile` ? `execFile` : h.api)}];process.env.NODE_OPTIONS='--import='+${JSON.stringify(pathToFileURL(leaf).href)};process.env.OVERLOAD_USER='parent';const file=${JSON.stringify(h.api === `fork` ? leaf : process.execPath)};const options=${options};const args=${args};const collect=p=>new Promise(resolve=>{let text='';let value;p.stdout?.on('data',s=>text+=s);p.on('message',m=>value=m);p.on('error',e=>resolve({error:e.code??e.name}));p.stdin?.end();p.on('close',status=>{try{resolve({status,value:value??JSON.parse(text.trim())})}catch{resolve({status,text})}})});const call=async launch=>{try{${h.api === `promisifyExecFile` ? `const pending=require('node:util').promisify(launch)(...args);pending.child?.stdin?.end();const r=await pending;return{status:0,value:JSON.parse(r.stdout.toString().trim())};` : [`spawnSync`, `execFileSync`].includes(h.api) ? (h.api === `spawnSync` ? `const r=launch(...args);if(r.error)return{error:r.error.code??r.error.name};return{status:r.status,value:JSON.parse(r.stdout.toString().trim())};` : `const r=launch(...args);return{status:0,value:JSON.parse(r.toString().trim())};`) : `return await collect(launch(...args));`}}catch(e){return{error:e.code??e.name}}};const reference=await call(original);const {patchWorkerThreads}=await import(${JSON.stringify(new URL(`./inputs.mjs`, import.meta.url).href)});patchWorkerThreads(${JSON.stringify(join(dir, `unused-preload.mjs`))});const actual=await call(cp[${JSON.stringify(h.api === `promisifyExecFile` ? `execFile` : h.api)}]);parentPort.postMessage({reference,actual});})();`
+    const code = `const {parentPort}=require('node:worker_threads');(async()=>{const cp=require('node:child_process');const original=cp[${JSON.stringify(h.api === `promisifyExecFile` ? `execFile` : h.api)}];process.env.NODE_OPTIONS='--import='+${JSON.stringify(pathToFileURL(leaf).href)};process.env.OVERLOAD_USER='parent';const file=${JSON.stringify(h.api === `fork` ? leaf : process.execPath)};const options=${options};const args=${args};const collect=p=>new Promise(resolve=>{let text='';let value;p.stdout?.on('data',s=>text+=s);p.on('message',m=>value=m);p.on('error',e=>resolve({error:e.code??e.name}));p.stdin?.end();p.on('close',status=>{try{resolve({status,value:value??JSON.parse(text.trim())})}catch{resolve({status,text})}})});const call=async launch=>{try{${h.api === `promisifyExecFile` ? `const pending=require('node:util').promisify(launch)(...args);pending.child?.stdin?.end();const r=await pending;return{status:0,value:JSON.parse(r.stdout.toString().trim())};` : [`spawnSync`, `execFileSync`].includes(h.api) ? (h.api === `spawnSync` ? `const r=launch(...args);if(r.error)return{error:r.error.code??r.error.name};return{status:r.status,value:JSON.parse(r.stdout.toString().trim())};` : `const r=launch(...args);return{status:0,value:JSON.parse(r.toString().trim())};`) : `return await collect(launch(...args));`}}catch(e){return{error:e.code??e.name}}};const reference=await call(original);const {patchWorkerThreads}=await import(${JSON.stringify(pathToFileURL(join(kit, `inputs.mjs`)).href)});patchWorkerThreads(${JSON.stringify(join(dir, `unused-preload.mjs`))});const actual=await call(cp[${JSON.stringify(h.api === `promisifyExecFile` ? `execFile` : h.api)}]);parentPort.postMessage({reference,actual});})();`
     const script = `const {Worker,setEnvironmentData}=require('node:worker_threads');setEnvironmentData('@tanstack/oracles:runner-context',{ORACLE_GAPS_CHILD_TEST:'owner'});const w=new Worker(${JSON.stringify(code)},{eval:true});w.on('message',m=>console.log(JSON.stringify(m)));w.on('error',e=>{console.error(e);process.exitCode=1});`
     const child = spawnSync(process.execPath, [`-e`, script], {
       encoding: `utf8`,
       timeout: 15000,
+      env: { ...process.env, NODE_OPTIONS: `` },
     })
     observe(
       `overload`,
@@ -751,7 +826,7 @@ oracleProperty({
   law: {
     statement: `Native launch wrappers preserve Node's argument-list overloads, user options and validation errors while adding only the runner context.`,
     authority: `Node child_process spawn, spawnSync, execFile, execFileSync and fork API contracts; README native source delivery preserves original behavior.`,
-    limits: `Six argument-array or options-only API forms in a preloaded worker; null, undefined, array and omitted argument lists, with representative valid and invalid options. Node's unwrapped call supplies this host version's independent validation control.`,
+    limits: `Six argument-array or options-only API forms in a preloaded worker; null, undefined, array and omitted argument lists, with representative valid and invalid options. Own and inherited enumerable environment values are compared, with a nonenumerable neighbor; Node's unwrapped call supplies this host version's independent validation control.`,
   },
   histories: {
     arbitrary: overloadHistories,
@@ -759,6 +834,7 @@ oracleProperty({
     bases: 1,
     fixedSeeds: [20261210],
     states: [
+      `inherited env`,
       ...overloadApis.map((api) => `API ${api}`),
       ...overloadKinds.map((kind) => `options ${kind}`),
       `null arguments`,
@@ -766,6 +842,17 @@ oracleProperty({
       `falsy env`,
     ],
     constructed: [
+      {
+        name: `inherited enumerable env`,
+        enters: [`inherited env`],
+        build: (h) => ({
+          ...h,
+          api: `spawnSync`,
+          args: `array`,
+          options: `valid`,
+          env: `inherited`,
+        }),
+      },
       ...overloadApis.map((api) => ({
         name: `API ${api} null arguments`,
         enters: [`API ${api}`, `null arguments`],
@@ -807,10 +894,15 @@ oracleProperty({
   },
   reached: (h) => [
     `API ${h.api}`,
+    ...(h.options === `valid` && h.env === `inherited`
+      ? [`inherited env`]
+      : []),
     `options ${h.options}`,
     ...(h.args === `null` ? [`null arguments`] : []),
     ...(h.args === `omitted` ? [`omitted arguments`] : []),
-    ...(h.options === `valid` && h.env !== `object` ? [`falsy env`] : []),
+    ...(h.options === `valid` && ![`object`, `inherited`].includes(h.env)
+      ? [`falsy env`]
+      : []),
   ],
   model: (_h, trace) =>
     trace.find((r) => r.checkpoint === `overload`)?.value.reference,
@@ -833,6 +925,22 @@ oracleProperty({
     ) ??
     pass,
   calibrations: [
+    {
+      name: `drop inherited env`,
+      history: { constructed: `inherited enumerable env` },
+      law: `native launch fidelity`,
+      corrupt: (trace) =>
+        trace.map((r) => ({
+          ...r,
+          value: {
+            ...r.value,
+            actual: {
+              ...r.value.actual,
+              value: { ...r.value.actual.value, inherited: null },
+            },
+          },
+        })),
+    },
     {
       name: `discard supplied cwd`,
       history: { constructed: `API spawnSync null arguments` },

@@ -169,7 +169,10 @@ oracleProperty({
           spare: ownersAt(
             fs.readFileSync(source, 'utf8').lastIndexOf('return'),
           ),
-          instrumented: typeof actual.instrumented.get(source) === 'string',
+          // analyze keys delivered code by Node's native filesystem spelling.
+          instrumented:
+            typeof actual.instrumented.get(fs.realpathSync(source)) ===
+            'string',
           declared: actual.declarations.has(owner),
         }
       } catch (error) {
