@@ -221,7 +221,9 @@ if (command === `done`) {
       })
     return spawnSync(
       shell === `pwsh` ? `pwsh` : `powershell.exe`,
-      [`-NoProfile`, `-Command`, `-`],
+      // The execution policy is the machine's, not the line's: a client
+      // Windows refuses npm's .ps1 shims by default.
+      [`-NoProfile`, `-ExecutionPolicy`, `Bypass`, `-Command`, `-`],
       {
         cwd: dir,
         env,

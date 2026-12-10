@@ -254,10 +254,13 @@ const childEnv = (extra: Record<string, string> = {}) => ({
     Object.entries(process.env).filter(
       // GITHUB_ACTIONS turns on Vitest's annotation reporter, which prints
       // each failure again with its line breaks encoded.
+      // A package manager's user agent is set per run: Windows reads names
+      // in any case, so every spelling of it goes.
       ([key]) =>
         !/ORACLE/.test(key) &&
         !key.startsWith(`VITEST`) &&
-        key !== `GITHUB_ACTIONS`,
+        key !== `GITHUB_ACTIONS` &&
+        !/^npm_config_user_agent$/i.test(key),
     ),
   ),
   ...extra,
