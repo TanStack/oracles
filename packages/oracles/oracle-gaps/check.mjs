@@ -3719,15 +3719,7 @@ export default async (env) => {
       JSON.stringify(
         {
           run: runIdentity,
-          options: {
-            ...options,
-            only: options.only && [...options.only],
-            // The carried keys are already in `only`.
-            gapsOf: options.gapsOf && {
-              dir: options.gapsOf.dir,
-              count: options.gapsOf.count,
-            },
-          },
+          options: { ...options, only: options.only && [...options.only] },
           // A report with a failing oracle file is provisional: its failing
           // laws judge nothing (Block per law). Each test file's baseline, as
           // the report leads with it.

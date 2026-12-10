@@ -98,10 +98,9 @@ export function keyAndSelect(
         `authored:${m.id}`,
         authoredKey(m.source, m.id),
       ]),
+      ...(gapsOf?.keys ?? []),
     ])
-    const unknown = [...only].filter(
-      (name) => !known.has(name) && !gapsOf?.keys.has(name),
-    )
+    const unknown = [...only].filter((name) => !known.has(name))
     if (unknown.length)
       throw new Refusal(
         `--only selectors do not name known mutants: ${unknown.map((id) => JSON.stringify(id)).join(`, `)}`,

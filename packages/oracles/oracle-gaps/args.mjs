@@ -357,7 +357,7 @@ function optionsOf(args, cwd) {
     gapsOf: gaps && {
       dir: gaps.dir,
       count: gaps.keys.length,
-      keys: new Set(gaps.keys),
+      keys: gaps.keys,
     },
     // A fixed-seed random sample of this many mutants per source file, for
     // surveys across many modules.
