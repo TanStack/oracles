@@ -272,3 +272,43 @@ Latest-head CI, including Windows receiving checks, remains a merge gate.
 The previous2301 Windows analysis failure observed an absent instrumented map
 entry and matches C30's repaired native-key lookup. No latest-head Windows
 success or whole-CLI gap closure is claimed by this record.
+
+## Fourth review: Worker environment conversion
+
+Review6288412004 covers a03895ea and adds C32. The shared environment copy
+included inherited fields in Workers, although native Worker conversion uses
+only own enumerable string keys. Subprocesses retain their inherited-key
+conversion. This reuses the existing native launch-fidelity law.
+
+The new paired Worker relation varies own/inherited/null-prototype objects,
+shadowed fields, payload values and eval/file startup. It also includes a
+nonenumerable string and an enumerable symbol getter that native Worker must
+ignore. It compares the wrapped launch with an independent unwrapped native
+Worker, retaining fixed/random campaigns, three constructed reach states and
+a calibration that leaks an inherited field.
+
+On unchanged a03895ea the extended property reports six failures and eleven
+passes, including regular assertion failures for the inherited-file regression.
+An intermediate uncommitted spread repair exposed a separate neighbor (D7):
+spread reads symbol getters. The symbol-extended property rejects that repair
+in all seventeen tests. The final copy uses Object.keys for Worker environments
+and for-in for subprocess environments, followed by the same runner-field
+removal and overlay. The same property and unchanged subprocess overload
+relation pass all72 focused tests. The full native file passes198 tests on Arca, with root typecheck and PR
+shard checks also passing. Registered run `f19782fc84de` (seed20261210)
+passes both72-test baselines in56.9/53.0 seconds with zero nondeterministic
+tests. It kills all three authored variants under `native launch fidelity`: a
+subprocess copy that drops inherited fields, a Worker copy that includes them,
+and a Worker spread that reads symbol getters. There are zero gaps, zero
+unowned warnings and zero spin/idle/work-budget cuts. This is a partial,
+three-variant check, not a full mutation sweep.
+
+This round brings the raw external total to32 and separately discovered items
+to seven. The prior31-item audit above describes the earlier snapshot. The final
+32-item disposition total is31 fixed-now plus C18 accepted-design; C32 and D7
+are repaired with receiving evidence from real native Workers. The raw fourth
+review and its inline finding remain preserved separately. No new model state
+or changed model rule was introduced, so the design-grammar triggers did not
+fire. The paired Node relation, constructed reach, corrupted-trace calibration,
+cleanup and source-delivery controls preserve ORC-001 through ORC-016 as
+applicable. Latest-head CI and Windows remain merge gates.

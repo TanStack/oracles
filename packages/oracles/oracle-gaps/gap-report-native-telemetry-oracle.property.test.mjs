@@ -18,6 +18,9 @@
  * repeated reach records. It does not establish an exact append-count bound,
  * replacement with a different context or concurrent writers. A failed log
  * stays unlogged even if its destination becomes writable again.
+ * Launch wrappers also preserve Node user-option conversion: Worker object
+ * environments copy own enumerable fields, while subprocesses include inherited
+ * enumerable fields. Separate unwrapped Node launches supply the reference.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -951,6 +954,126 @@ oracleProperty({
           value: {
             ...r.value,
             actual: { status: 0, value: { cwd: false, user: `parent` } },
+          },
+        })),
+    },
+  ],
+})
+
+// Worker option environments use Node's own-key conversion, unlike the
+// subprocess conversion above. The same launch-fidelity law compares each
+// patched launch with a fresh unwrapped Node Worker on this host.
+// The grammar reconstructs inherited, own and null-prototype objects; removing
+// the prototype axis hides the defect. Values1..8 vary payloads, eval/file
+// varies startup, and shadowing distinguishes own values from inherited ones.
+// Non-object environment representations are outside this object's conversion
+// relation. SHARE_ENV remains in the separate ownership property.
+const workerEnvHistories = fc.record({
+  kind: fc.constantFrom(`own`, `inherited`, `null prototype`),
+  eval: fc.boolean(),
+  shadow: fc.boolean(),
+  value: fc.integer({ min: 1, max: 8 }),
+})
+async function workerEnvDriver(h, observe) {
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), `gap-worker-env-`)),
+  )
+  try {
+    const fs = await import('node:fs')
+    const kit = await copyWorkerRuntime(dir)
+    const preload = join(dir, `empty.mjs`)
+    fs.writeFileSync(preload, ``)
+    const body = `const {parentPort}=require('node:worker_threads');parentPort.postMessage({own:process.env.WORKER_OWN??null,base:process.env.WORKER_BASE??null,hidden:process.env.WORKER_HIDDEN??null});`
+    const worker = join(dir, `worker.cjs`)
+    fs.writeFileSync(worker, body)
+    const code = `const threads=await import('node:worker_threads');
+const Native=threads.Worker;
+const env=Object.assign(Object.create(${h.kind === `inherited` ? `{WORKER_BASE:'base'}` : h.kind === `null prototype` ? `null` : `Object.prototype`}),{WORKER_OWN:${JSON.stringify(String(h.value))}${h.shadow ? `,WORKER_BASE:'own'` : ``}});
+Object.defineProperty(env,'WORKER_HIDDEN',{value:'hidden',enumerable:false});
+Object.defineProperty(env,Symbol('ignored'),{enumerable:true,get(){throw new Error('Worker must not read symbol keys')}});
+const launch=Worker=>new Promise((resolve,reject)=>{let value;const w=new Worker(${JSON.stringify(h.eval ? body : worker)},{eval:${h.eval},env,execArgv:[]});w.on('message',m=>value=m);w.on('error',reject);w.on('exit',status=>resolve({status,value}));});
+const reference=await launch(Native);
+const {patchWorkerThreads}=await import(${JSON.stringify(pathToFileURL(join(kit, `inputs.mjs`)).href)});
+patchWorkerThreads(${JSON.stringify(preload)});
+const actual=await launch(threads.Worker);
+console.log(JSON.stringify({reference,actual}));`
+    const child = spawnSync(
+      process.execPath,
+      [`--input-type=module`, `-e`, code],
+      {
+        encoding: `utf8`,
+        timeout: 15000,
+        env: { ...process.env, NODE_OPTIONS: `` },
+      },
+    )
+    observe(
+      `worker environment`,
+      child.status === 0
+        ? JSON.parse(child.stdout.trim())
+        : { error: child.error?.message ?? child.stderr, status: child.status },
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+oracleProperty({
+  id: `oracle-gaps.native-worker-environment`,
+  owns: [`oracle-gaps/inputs.mjs#patchWorkerThreads`],
+  law: {
+    statement: `Native launch wrappers preserve Node's argument-list overloads, user options and validation errors while adding only the runner context.`,
+    authority: `Node worker_threads Worker options.env contract; README native source delivery preserves original behavior.`,
+    limits: `Object-valued Worker environments with own, inherited, shadowed and nonenumerable string fields, ignored enumerable symbol getters, null prototypes and eval/file startup. The independent native Worker supplies this host's conversion reference.`,
+  },
+  histories: {
+    arbitrary: workerEnvHistories,
+    runs: 25,
+    bases: 1,
+    fixedSeeds: [20261210],
+    states: [`own`, `inherited`, `null prototype`],
+    constructed: [`own`, `inherited`, `null prototype`].map((kind) => ({
+      name: kind,
+      enters: [kind],
+      build: (h) => ({ ...h, kind, shadow: false }),
+    })),
+    fixed: [
+      {
+        name: `inherited unshadowed file`,
+        history: { kind: `inherited`, eval: false, shadow: false, value: 1 },
+      },
+    ],
+  },
+  reached: (h) => [h.kind],
+  // Node's separate unwrapped launch is the independent relation reference.
+  model: (_h, trace) => trace[0]?.value.reference,
+  driver: workerEnvDriver,
+  check: (_h, trace, expected) =>
+    differs(
+      `worker environment`,
+      `native launch fidelity`,
+      Boolean(expected),
+      true,
+    ) ??
+    differs(
+      `worker environment`,
+      `native launch fidelity`,
+      trace[0]?.value.actual,
+      expected,
+    ) ??
+    pass,
+  calibrations: [
+    {
+      name: `leak inherited Worker field`,
+      history: { constructed: `inherited` },
+      law: `native launch fidelity`,
+      corrupt: (trace) =>
+        trace.map((r) => ({
+          ...r,
+          value: {
+            ...r.value,
+            actual: {
+              ...r.value.actual,
+              value: { ...r.value.actual.value, base: `base` },
+            },
           },
         })),
     },

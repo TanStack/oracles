@@ -455,11 +455,15 @@ export function patchWorkerThreads(preload) {
     `ORACLE_GAPS_CHILD_PROBES`,
     `ORACLE_GAPS_CHILD_BUDGET`,
   ]
-  const runnerEnv = (env, snapshot) => {
-    // Node consumes enumerable own and inherited environment keys. A null
+  const runnerEnv = (env, snapshot, ownOnly = false) => {
+    // Subprocesses consume enumerable own and inherited environment keys. A null
     // prototype also keeps a key named __proto__ as ordinary environment data.
     const result = Object.create(null)
-    for (const key in env) result[key] = env[key]
+    if (ownOnly) {
+      for (const key of Object.keys(env)) result[key] = env[key]
+    } else {
+      for (const key in env) result[key] = env[key]
+    }
     for (const key of runnerKeys) delete result[key]
     return Object.assign(result, snapshot)
   }
@@ -559,9 +563,10 @@ export function patchWorkerThreads(preload) {
           ),
         )
       const previous = threads.getEnvironmentData(contextKey)
+      // Worker uses own enumerable keys; subprocesses retain inherited ones.
       const env =
         options.env && typeof options.env === `object`
-          ? runnerEnv(options.env, snapshot)
+          ? runnerEnv(options.env, snapshot, true)
           : options.env
       threads.setEnvironmentData(contextKey, snapshot)
       try {
