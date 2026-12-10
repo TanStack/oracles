@@ -210,7 +210,14 @@ function analyzeFixture(dir, files, plan) {
         : undefined,
     }
   } catch (error) {
-    return { help, refusal: String(error?.message ?? error) }
+    return {
+      help,
+      // Keep an absolute spelling visibly absolute without keeping the
+      // scratch package's random identity in the repeatability trace.
+      refusal: String(error?.message ?? error)
+        .replaceAll(posix(dir), `<package>`)
+        .replaceAll(dir, `<package>`),
+    }
   }
 }
 
@@ -551,8 +558,20 @@ function argumentsRunOf(dir, plan) {
           .replaceAll(posix(dir), `<package>`)
           .replaceAll(dir, `<package>`)
           .replaceAll(
-            /\S*oracle-gaps-[^/\s]+\/out\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{8}/g,
-            `<default out>`,
+            /\S*oracle-gaps-[^/\s]+\/out\/([^/\s]+)/g,
+            (_path, name) => {
+              // Normalize the varying values separately: a missing or wrong
+              // component must stay visible even when another is random.
+              const shape = name
+                .replace(
+                  /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?=-|$)/,
+                  `<start>`,
+                )
+                .replace(/-[0-9a-f]{8}$/, `-<random>`)
+              return shape === `<start>-<random>`
+                ? `<default out>`
+                : `<default out:${shape}>`
+            },
           ),
       run.stdout,
     ),
@@ -1517,6 +1536,13 @@ const required = [
 ]
 
 oracleProperty({
+  owns: [
+    'oracle-gaps/analysis.mjs#analyze',
+    'oracle-gaps/analysis.mjs#isRunnerCopy',
+    'oracle-gaps/args.mjs#parseArgs',
+    'oracle-gaps/args.mjs#usage',
+    'oracle-gaps/report.mjs#keyAndSelect',
+  ],
   id: `oracle-gaps.report-static`,
   law: {
     statement: `The gap report's static half keeps every Svelte rune where Svelte allows it, gives each run's default output a directory of its own under its package's state, so runs of one package and of two packages never collide, enumerates the promised operator mutants, marks exactly the probe-only code, refuses broken owns declarations, reads no owns from an assertion's arguments (an expect chain, Vitest's assert or chai, or expectTypeOf), gives each function the owners whose call trees contain it, anchors each mutant's key, keeps keys, probe marks, and ownership stable under unrelated edits, and keeps each derived class's \`super(...)\` call unconditional. In a derived constructor, no mutant site lies before the first statement that calls super or inside that statement (an arrow inherits super, so an arrow's call counts), and statements after it keep their sites. So no mutant, when active, prevents or delays the super call. With no mutant active the instrumented class behaves as its source does, and under every mutant the constructor completes with its base class's tag unless an early return ends it first. Bad arguments (a missing --package or --source, a --package that does not exist, a source outside the package, a bad --env-prefix, --seed, count, or limit, an unknown --pool, a --mutants directory that does not exist, an option with no value, an unknown option, one long past a pipe's buffer included, a --source that is missing or is a directory, a --config that is missing or is a directory, a --mutants file that is not JSON, lacks a field, or repeats an id, and a --diff-base that names no commit of the git repository that holds the package) refuse the real CLI, cold or with --daemon, with exit 2 and a refused: block that names the cause, then one fix: directive that offers no way around the fix, and no stack trace, and a last line oracle-gaps: done refused, which names the refusal's summary.md with --out; with --out, the refusal replaces an earlier run's results.json there and removes its error.log.`,
@@ -2190,11 +2216,12 @@ const anchorCalibrations = [
 ]
 
 oracleProperty({
+  owns: ['oracle-gaps/schemata.mjs#instrument'],
   id: `oracle-gaps.report-anchor-scope`,
   law: {
     statement: `No mutant outside a top-level statement anchors to the whole file: each mutant's anchor is the tokens of the innermost statement or declaration that holds its site, so a default parameter, a property declaration, an enum member, a decorator, or a heritage clause anchors to its own declaration, and a statement's mutant anchors to that statement.`,
     authority: `Decision by the maintainers on PR #196, 2026-11-23: a mutant outside a statement anchors to its nearest declaration (parameter, property, enum member, decorator, heritage clause), never the whole file; the one-time change of gap keys is accepted and disclosed in the changeset.`,
-    limits: `One declaration per line with no nested declarations; operators are > comparisons only. Static blocks and accessors are not generated (no site can anchor to them; their branches were removed). Computed names in object-literal properties are not generated. Constructed histories ignore their base, so their bases repeat one fixture. Reach is counted from the plan, and the per-line check ties it to production. The ~n suffix of a repeated anchor, the function part of a key, and ownership are not judged here, and the gap check refuses on the gap CLI's sources (no owns entry).`,
+    limits: `One declaration per line with no nested declarations; operators are > comparisons only. Static blocks and accessors are not generated (no site can anchor to them; their branches were removed). Computed names in object-literal properties are not generated. Constructed histories ignore their base, so their bases repeat one fixture. Reach is counted from the plan, and the per-line check ties it to production. The ~n suffix of a repeated anchor, the function part of a key, and ownership are not judged here.`,
   },
   histories: {
     arbitrary: anchorHistories,

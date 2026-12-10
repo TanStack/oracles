@@ -1,0 +1,4035 @@
+{
+  "status": "stopped by user, SIGINT, exit 130; incomplete",
+  "raw": {
+    "killed": 2468,
+    "crashed": 158,
+    "survived": 716,
+    "unreached": 1341,
+    "framework-error": 3,
+    "unowned": 638,
+    "random-only-kill": 11,
+    "setup-error": 17
+  },
+  "effective": {
+    "killed": 2468,
+    "crashed": 12,
+    "survived": 716,
+    "unreached": 1341,
+    "framework-error": 3,
+    "unowned": 638,
+    "killed-followup": 146,
+    "random-only-kill": 11,
+    "setup-error": 17
+  },
+  "classes": {
+    "killed": 2468,
+    "crashed": 12,
+    "not-distinguished": 356,
+    "not-observed": 89,
+    "extra-work": 81,
+    "unreached": 1341,
+    "branch-never-taken": 36,
+    "not-infected": 15,
+    "not-judged": 139,
+    "framework-error": 3,
+    "unowned": 638,
+    "killed-followup": 146,
+    "random-only-kill": 11,
+    "setup-error": 17
+  },
+  "bySource": {
+    "oracle-gaps/analysis.mjs": {
+      "killed": 108,
+      "crashed": 1,
+      "survived": 100,
+      "unreached": 4,
+      "framework-error": 2
+    },
+    "oracle-gaps/args.mjs": {
+      "killed": 165,
+      "survived": 119,
+      "unreached": 22,
+      "framework-error": 1
+    },
+    "oracle-gaps/authored.mjs": {
+      "killed": 16,
+      "survived": 13,
+      "unowned": 16,
+      "unreached": 1
+    },
+    "oracle-gaps/capture-lines.mjs": {
+      "killed": 33
+    },
+    "oracle-gaps/capture-setup.mjs": {
+      "unreached": 1146
+    },
+    "oracle-gaps/child-schemata-loader.mjs": {
+      "killed": 31
+    },
+    "oracle-gaps/child-schemata.cjs": {
+      "unreached": 70
+    },
+    "oracle-gaps/classify.mjs": {
+      "killed": 378,
+      "survived": 79,
+      "killed-followup": 93,
+      "random-only-kill": 6,
+      "unreached": 16
+    },
+    "oracle-gaps/evidence.mjs": {
+      "unowned": 393,
+      "killed": 6
+    },
+    "oracle-gaps/inputs.mjs": {
+      "unowned": 229,
+      "unreached": 8
+    },
+    "oracle-gaps/mutation-switch.cjs": {
+      "killed": 99
+    },
+    "oracle-gaps/owners.mjs": {
+      "killed": 345,
+      "survived": 53,
+      "unreached": 13
+    },
+    "oracle-gaps/paths.mjs": {
+      "killed": 39
+    },
+    "oracle-gaps/report.mjs": {
+      "killed": 141,
+      "unreached": 8,
+      "survived": 93,
+      "killed-followup": 53,
+      "random-only-kill": 2
+    },
+    "oracle-gaps/schemata.mjs": {
+      "unreached": 53,
+      "killed": 1107,
+      "survived": 259,
+      "crashed": 11,
+      "random-only-kill": 3,
+      "setup-error": 17
+    }
+  },
+  "pending": [
+    {
+      "number": 4329,
+      "id": "oracle-gaps/schemata.mjs:M427",
+      "line": 483,
+      "operator": "delete-call",
+      "original": "collect(file)",
+      "replacement": ";",
+      "keyHash": null
+    },
+    {
+      "number": 4330,
+      "id": "oracle-gaps/schemata.mjs:M428",
+      "line": 484,
+      "operator": "loop-false",
+      "original": "grew",
+      "replacement": "false",
+      "keyHash": null
+    },
+    {
+      "number": 4331,
+      "id": "oracle-gaps/schemata.mjs:M429",
+      "line": 484,
+      "operator": "bool-flip",
+      "original": "true",
+      "replacement": "false",
+      "keyHash": null
+    },
+    {
+      "number": 4332,
+      "id": "oracle-gaps/schemata.mjs:M430",
+      "line": 485,
+      "operator": "bool-flip",
+      "original": "false",
+      "replacement": "true",
+      "keyHash": null
+    }
+  ],
+  "groups": [
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "<module>",
+      "class": "unreached",
+      "count": 405,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M21",
+        "oracle-gaps/capture-setup.mjs:M22",
+        "oracle-gaps/capture-setup.mjs:M23",
+        "oracle-gaps/capture-setup.mjs:M24"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "render",
+      "class": "unreached",
+      "count": 119,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M626",
+        "oracle-gaps/capture-setup.mjs:M627",
+        "oracle-gaps/capture-setup.mjs:M628",
+        "oracle-gaps/capture-setup.mjs:M629"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "foldChildren",
+      "class": "unreached",
+      "count": 89,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M181",
+        "oracle-gaps/capture-setup.mjs:M182",
+        "oracle-gaps/capture-setup.mjs:M183",
+        "oracle-gaps/capture-setup.mjs:M184"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "finishTest",
+      "class": "unreached",
+      "count": 70,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M896",
+        "oracle-gaps/capture-setup.mjs:M897",
+        "oracle-gaps/capture-setup.mjs:M898",
+        "oracle-gaps/capture-setup.mjs:M899"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "watched",
+      "class": "unowned",
+      "count": 55,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M94",
+        "oracle-gaps/inputs.mjs:M95",
+        "oracle-gaps/inputs.mjs:M96",
+        "oracle-gaps/inputs.mjs:M97"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "watchReads",
+      "class": "unowned",
+      "count": 52,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M90",
+        "oracle-gaps/inputs.mjs:M91",
+        "oracle-gaps/inputs.mjs:M92",
+        "oracle-gaps/inputs.mjs:M93"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "save",
+      "class": "unowned",
+      "count": 51,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M307",
+        "oracle-gaps/evidence.mjs:M308",
+        "oracle-gaps/evidence.mjs:M309",
+        "oracle-gaps/evidence.mjs:M310"
+      ]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "class": "not-judged",
+      "count": 37,
+      "examples": [
+        "oracle-gaps/report.mjs:M180",
+        "oracle-gaps/report.mjs:M181",
+        "oracle-gaps/report.mjs:M182",
+        "oracle-gaps/report.mjs:M177"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "read",
+      "class": "unowned",
+      "count": 35,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M57",
+        "oracle-gaps/evidence.mjs:M58",
+        "oracle-gaps/evidence.mjs:M59",
+        "oracle-gaps/evidence.mjs:M60"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "coldStore",
+      "class": "unowned",
+      "count": 34,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M159",
+        "oracle-gaps/evidence.mjs:M160",
+        "oracle-gaps/evidence.mjs:M161",
+        "oracle-gaps/evidence.mjs:M162"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "optionsOf",
+      "class": "not-distinguished",
+      "count": 33,
+      "examples": [
+        "oracle-gaps/args.mjs:M93",
+        "oracle-gaps/args.mjs:M94",
+        "oracle-gaps/args.mjs:M100",
+        "oracle-gaps/args.mjs:M114"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "analysisOf",
+      "class": "not-distinguished",
+      "count": 32,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M81",
+        "oracle-gaps/analysis.mjs:M82",
+        "oracle-gaps/analysis.mjs:M103",
+        "oracle-gaps/analysis.mjs:M85"
+      ]
+    },
+    {
+      "source": "oracle-gaps/child-schemata.cjs",
+      "function": "<module>",
+      "class": "unreached",
+      "count": 29,
+      "examples": [
+        "oracle-gaps/child-schemata.cjs:M1",
+        "oracle-gaps/child-schemata.cjs:M2",
+        "oracle-gaps/child-schemata.cjs:M3",
+        "oracle-gaps/child-schemata.cjs:M4"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "write",
+      "class": "unowned",
+      "count": 29,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M225",
+        "oracle-gaps/evidence.mjs:M226",
+        "oracle-gaps/evidence.mjs:M227",
+        "oracle-gaps/evidence.mjs:M228"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "emitNode",
+      "class": "not-distinguished",
+      "count": 27,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1191",
+        "oracle-gaps/schemata.mjs:M1193",
+        "oracle-gaps/schemata.mjs:M1212",
+        "oracle-gaps/schemata.mjs:M1219"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "storedUnits",
+      "class": "unowned",
+      "count": 26,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M374",
+        "oracle-gaps/evidence.mjs:M375",
+        "oracle-gaps/evidence.mjs:M376",
+        "oracle-gaps/evidence.mjs:M377"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "put",
+      "class": "unowned",
+      "count": 24,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M27",
+        "oracle-gaps/evidence.mjs:M72",
+        "oracle-gaps/evidence.mjs:M73",
+        "oracle-gaps/evidence.mjs:M74"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "appendClosingRow",
+      "class": "unreached",
+      "count": 23,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M148",
+        "oracle-gaps/capture-setup.mjs:M149",
+        "oracle-gaps/capture-setup.mjs:M150",
+        "oracle-gaps/capture-setup.mjs:M151"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "installRandom",
+      "class": "unreached",
+      "count": 22,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M453",
+        "oracle-gaps/capture-setup.mjs:M454",
+        "oracle-gaps/capture-setup.mjs:M455",
+        "oracle-gaps/capture-setup.mjs:M456"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "init",
+      "class": "unreached",
+      "count": 20,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M971",
+        "oracle-gaps/capture-setup.mjs:M972",
+        "oracle-gaps/capture-setup.mjs:M973",
+        "oracle-gaps/capture-setup.mjs:M974"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "nativeLaunch",
+      "class": "unreached",
+      "count": 20,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M75",
+        "oracle-gaps/capture-setup.mjs:M79",
+        "oracle-gaps/capture-setup.mjs:M80",
+        "oracle-gaps/capture-setup.mjs:M81"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "diskStore",
+      "class": "unowned",
+      "count": 20,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M267",
+        "oracle-gaps/evidence.mjs:M268",
+        "oracle-gaps/evidence.mjs:M269",
+        "oracle-gaps/evidence.mjs:M270"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "inPattern",
+      "class": "not-distinguished",
+      "count": 20,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M69",
+        "oracle-gaps/schemata.mjs:M73",
+        "oracle-gaps/schemata.mjs:M74",
+        "oracle-gaps/schemata.mjs:M75"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "isRunnerOwnAppend",
+      "class": "unreached",
+      "count": 19,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M278",
+        "oracle-gaps/capture-setup.mjs:M279",
+        "oracle-gaps/capture-setup.mjs:M280",
+        "oracle-gaps/capture-setup.mjs:M281"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "shown",
+      "class": "unreached",
+      "count": 19,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M518",
+        "oracle-gaps/capture-setup.mjs:M519",
+        "oracle-gaps/capture-setup.mjs:M520",
+        "oracle-gaps/capture-setup.mjs:M521"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "value",
+      "class": "unreached",
+      "count": 19,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M781",
+        "oracle-gaps/capture-setup.mjs:M782",
+        "oracle-gaps/capture-setup.mjs:M783",
+        "oracle-gaps/capture-setup.mjs:M784"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "listingHash",
+      "class": "unowned",
+      "count": 17,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M24",
+        "oracle-gaps/inputs.mjs:M25",
+        "oracle-gaps/inputs.mjs:M26",
+        "oracle-gaps/inputs.mjs:M27"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "walkPool",
+      "class": "not-distinguished",
+      "count": 16,
+      "examples": [
+        "oracle-gaps/args.mjs:M236",
+        "oracle-gaps/args.mjs:M246",
+        "oracle-gaps/args.mjs:M247",
+        "oracle-gaps/args.mjs:M260"
+      ]
+    },
+    {
+      "source": "oracle-gaps/authored.mjs",
+      "function": "applyAuthored",
+      "class": "unowned",
+      "count": 16,
+      "examples": [
+        "oracle-gaps/authored.mjs:M31",
+        "oracle-gaps/authored.mjs:M32",
+        "oracle-gaps/authored.mjs:M33",
+        "oracle-gaps/authored.mjs:M34"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "counted",
+      "class": "unreached",
+      "count": 16,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M157",
+        "oracle-gaps/capture-setup.mjs:M158",
+        "oracle-gaps/capture-setup.mjs:M159",
+        "oracle-gaps/capture-setup.mjs:M160"
+      ]
+    },
+    {
+      "source": "oracle-gaps/child-schemata.cjs",
+      "function": "hit",
+      "class": "unreached",
+      "count": 16,
+      "examples": [
+        "oracle-gaps/child-schemata.cjs:M43",
+        "oracle-gaps/child-schemata.cjs:M44",
+        "oracle-gaps/child-schemata.cjs:M45",
+        "oracle-gaps/child-schemata.cjs:M46"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "flush",
+      "class": "unowned",
+      "count": 16,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M28",
+        "oracle-gaps/evidence.mjs:M78",
+        "oracle-gaps/evidence.mjs:M79",
+        "oracle-gaps/evidence.mjs:M80"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "inputHash",
+      "class": "unowned",
+      "count": 16,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M41",
+        "oracle-gaps/inputs.mjs:M42",
+        "oracle-gaps/inputs.mjs:M43",
+        "oracle-gaps/inputs.mjs:M44"
+      ]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "placeholders",
+      "class": "not-judged",
+      "count": 16,
+      "examples": [
+        "oracle-gaps/report.mjs:M120",
+        "oracle-gaps/report.mjs:M121",
+        "oracle-gaps/report.mjs:M122",
+        "oracle-gaps/report.mjs:M123"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "namesTest",
+      "class": "unreached",
+      "count": 15,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M833",
+        "oracle-gaps/capture-setup.mjs:M834",
+        "oracle-gaps/capture-setup.mjs:M835",
+        "oracle-gaps/capture-setup.mjs:M836"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "hit",
+      "class": "unreached",
+      "count": 14,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M480",
+        "oracle-gaps/capture-setup.mjs:M481",
+        "oracle-gaps/capture-setup.mjs:M482",
+        "oracle-gaps/capture-setup.mjs:M483"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "recordScope",
+      "class": "unreached",
+      "count": 14,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M360",
+        "oracle-gaps/capture-setup.mjs:M361",
+        "oracle-gaps/capture-setup.mjs:M362",
+        "oracle-gaps/capture-setup.mjs:M363"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "callRecord",
+      "class": "unreached",
+      "count": 14,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M459",
+        "oracle-gaps/schemata.mjs:M460",
+        "oracle-gaps/schemata.mjs:M461",
+        "oracle-gaps/schemata.mjs:M462"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "real",
+      "class": "unreached",
+      "count": 13,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M8",
+        "oracle-gaps/capture-setup.mjs:M9",
+        "oracle-gaps/capture-setup.mjs:M10",
+        "oracle-gaps/capture-setup.mjs:M11"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "pauseForTest",
+      "class": "unowned",
+      "count": 13,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M120",
+        "oracle-gaps/evidence.mjs:M121",
+        "oracle-gaps/evidence.mjs:M122",
+        "oracle-gaps/evidence.mjs:M123"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "done",
+      "class": "unreached",
+      "count": 12,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M539",
+        "oracle-gaps/capture-setup.mjs:M540",
+        "oracle-gaps/capture-setup.mjs:M541",
+        "oracle-gaps/capture-setup.mjs:M542"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "recordVerdict",
+      "class": "unreached",
+      "count": 12,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M805",
+        "oracle-gaps/capture-setup.mjs:M806",
+        "oracle-gaps/capture-setup.mjs:M807",
+        "oracle-gaps/capture-setup.mjs:M808"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "scopeKeysOf",
+      "class": "unreached",
+      "count": 12,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M348",
+        "oracle-gaps/capture-setup.mjs:M349",
+        "oracle-gaps/capture-setup.mjs:M350",
+        "oracle-gaps/capture-setup.mjs:M351"
+      ]
+    },
+    {
+      "source": "oracle-gaps/child-schemata.cjs",
+      "function": "put",
+      "class": "unreached",
+      "count": 12,
+      "examples": [
+        "oracle-gaps/child-schemata.cjs:M19",
+        "oracle-gaps/child-schemata.cjs:M20",
+        "oracle-gaps/child-schemata.cjs:M21",
+        "oracle-gaps/child-schemata.cjs:M22"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "fail",
+      "class": "unowned",
+      "count": 12,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M166",
+        "oracle-gaps/evidence.mjs:M167",
+        "oracle-gaps/evidence.mjs:M168",
+        "oracle-gaps/evidence.mjs:M169"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "isSqliteWarning",
+      "class": "unowned",
+      "count": 12,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M30",
+        "oracle-gaps/evidence.mjs:M31",
+        "oracle-gaps/evidence.mjs:M32",
+        "oracle-gaps/evidence.mjs:M33"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "fileSha1",
+      "class": "unowned",
+      "count": 12,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M6",
+        "oracle-gaps/inputs.mjs:M7",
+        "oracle-gaps/inputs.mjs:M8",
+        "oracle-gaps/inputs.mjs:M9"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "callRecord",
+      "class": "not-distinguished",
+      "count": 12,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M454",
+        "oracle-gaps/schemata.mjs:M468",
+        "oracle-gaps/schemata.mjs:M469",
+        "oracle-gaps/schemata.mjs:M473"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "analysisOf",
+      "class": "extra-work",
+      "count": 11,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M67",
+        "oracle-gaps/analysis.mjs:M70",
+        "oracle-gaps/analysis.mjs:M92",
+        "oracle-gaps/analysis.mjs:M94"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "testsIo",
+      "class": "unreached",
+      "count": 11,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M1007",
+        "oracle-gaps/capture-setup.mjs:M1008",
+        "oracle-gaps/capture-setup.mjs:M1009",
+        "oracle-gaps/capture-setup.mjs:M1010"
+      ]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "referenceExpression",
+      "class": "not-distinguished",
+      "count": 11,
+      "examples": [
+        "oracle-gaps/owners.mjs:M262",
+        "oracle-gaps/owners.mjs:M250",
+        "oracle-gaps/owners.mjs:M252",
+        "oracle-gaps/owners.mjs:M254"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "bindCalls",
+      "class": "not-distinguished",
+      "count": 11,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M493",
+        "oracle-gaps/schemata.mjs:M499",
+        "oracle-gaps/schemata.mjs:M506",
+        "oracle-gaps/schemata.mjs:M508"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "holderOf",
+      "class": "not-judged",
+      "count": 11,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M619",
+        "oracle-gaps/schemata.mjs:M620",
+        "oracle-gaps/schemata.mjs:M607",
+        "oracle-gaps/schemata.mjs:M608"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "holdsSuper",
+      "class": "not-distinguished",
+      "count": 11,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M95",
+        "oracle-gaps/schemata.mjs:M85",
+        "oracle-gaps/schemata.mjs:M86",
+        "oracle-gaps/schemata.mjs:M87"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "analysisOf",
+      "class": "not-observed",
+      "count": 10,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M74",
+        "oracle-gaps/analysis.mjs:M75",
+        "oracle-gaps/analysis.mjs:M77",
+        "oracle-gaps/analysis.mjs:M90"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "isAddon",
+      "class": "not-distinguished",
+      "count": 10,
+      "examples": [
+        "oracle-gaps/args.mjs:M302",
+        "oracle-gaps/args.mjs:M303",
+        "oracle-gaps/args.mjs:M298",
+        "oracle-gaps/args.mjs:M299"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "canonical",
+      "class": "unreached",
+      "count": 10,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M604",
+        "oracle-gaps/capture-setup.mjs:M605",
+        "oracle-gaps/capture-setup.mjs:M606",
+        "oracle-gaps/capture-setup.mjs:M607"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "spin",
+      "class": "unreached",
+      "count": 10,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M502",
+        "oracle-gaps/capture-setup.mjs:M503",
+        "oracle-gaps/capture-setup.mjs:M504",
+        "oracle-gaps/capture-setup.mjs:M505"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "outcomeOf",
+      "class": "unreached",
+      "count": 10,
+      "examples": [
+        "oracle-gaps/classify.mjs:M54",
+        "oracle-gaps/classify.mjs:M55",
+        "oracle-gaps/classify.mjs:M56",
+        "oracle-gaps/classify.mjs:M57"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "load",
+      "class": "unowned",
+      "count": 10,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M300",
+        "oracle-gaps/evidence.mjs:M301",
+        "oracle-gaps/evidence.mjs:M302",
+        "oracle-gaps/evidence.mjs:M303"
+      ]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderStdout",
+      "class": "not-judged",
+      "count": 10,
+      "examples": [
+        "oracle-gaps/report.mjs:M256",
+        "oracle-gaps/report.mjs:M257",
+        "oracle-gaps/report.mjs:M258",
+        "oracle-gaps/report.mjs:M275"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "optionsOf",
+      "class": "not-observed",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/args.mjs:M162",
+        "oracle-gaps/args.mjs:M149",
+        "oracle-gaps/args.mjs:M155",
+        "oracle-gaps/args.mjs:M156"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "before",
+      "class": "unreached",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M991",
+        "oracle-gaps/capture-setup.mjs:M992",
+        "oracle-gaps/capture-setup.mjs:M993",
+        "oracle-gaps/capture-setup.mjs:M994"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "seededRandom",
+      "class": "unreached",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M444",
+        "oracle-gaps/capture-setup.mjs:M445",
+        "oracle-gaps/capture-setup.mjs:M446",
+        "oracle-gaps/capture-setup.mjs:M447"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "outcomeOf",
+      "class": "not-distinguished",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/classify.mjs:M31",
+        "oracle-gaps/classify.mjs:M65",
+        "oracle-gaps/classify.mjs:M80",
+        "oracle-gaps/classify.mjs:M89"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "outcomeOf",
+      "class": "not-judged",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/classify.mjs:M67",
+        "oracle-gaps/classify.mjs:M107",
+        "oracle-gaps/classify.mjs:M102",
+        "oracle-gaps/classify.mjs:M103"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "decodeVariants",
+      "class": "unowned",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M94",
+        "oracle-gaps/evidence.mjs:M95",
+        "oracle-gaps/evidence.mjs:M96",
+        "oracle-gaps/evidence.mjs:M97"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "openDaemonStore",
+      "class": "unowned",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M145",
+        "oracle-gaps/evidence.mjs:M146",
+        "oracle-gaps/evidence.mjs:M147",
+        "oracle-gaps/evidence.mjs:M148"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "resetStore",
+      "class": "unowned",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M133",
+        "oracle-gaps/evidence.mjs:M134",
+        "oracle-gaps/evidence.mjs:M135",
+        "oracle-gaps/evidence.mjs:M136"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "statementsOf",
+      "class": "unowned",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M111",
+        "oracle-gaps/evidence.mjs:M112",
+        "oracle-gaps/evidence.mjs:M113",
+        "oracle-gaps/evidence.mjs:M114"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "bindCalls",
+      "class": "not-observed",
+      "count": 9,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M494",
+        "oracle-gaps/schemata.mjs:M501",
+        "oracle-gaps/schemata.mjs:M515",
+        "oracle-gaps/schemata.mjs:M503"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "locate",
+      "class": "not-distinguished",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/args.mjs:M270",
+        "oracle-gaps/args.mjs:M272",
+        "oracle-gaps/args.mjs:M275",
+        "oracle-gaps/args.mjs:M276"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "cutTest",
+      "class": "unreached",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M494",
+        "oracle-gaps/capture-setup.mjs:M495",
+        "oracle-gaps/capture-setup.mjs:M496",
+        "oracle-gaps/capture-setup.mjs:M497"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "operand",
+      "class": "unreached",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M583",
+        "oracle-gaps/capture-setup.mjs:M584",
+        "oracle-gaps/capture-setup.mjs:M585",
+        "oracle-gaps/capture-setup.mjs:M586"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "openStore",
+      "class": "unowned",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M103",
+        "oracle-gaps/evidence.mjs:M104",
+        "oracle-gaps/evidence.mjs:M105",
+        "oracle-gaps/evidence.mjs:M106"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "sqlite",
+      "class": "unowned",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M49",
+        "oracle-gaps/evidence.mjs:M50",
+        "oracle-gaps/evidence.mjs:M51",
+        "oracle-gaps/evidence.mjs:M52"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "made",
+      "class": "unowned",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M187",
+        "oracle-gaps/inputs.mjs:M188",
+        "oracle-gaps/inputs.mjs:M189",
+        "oracle-gaps/inputs.mjs:M190"
+      ]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "keyAndSelect",
+      "class": "not-judged",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/report.mjs:M12",
+        "oracle-gaps/report.mjs:M13",
+        "oracle-gaps/report.mjs:M21",
+        "oracle-gaps/report.mjs:M22"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "emitNode",
+      "class": "crashed",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1267",
+        "oracle-gaps/schemata.mjs:M1255",
+        "oracle-gaps/schemata.mjs:M1297",
+        "oracle-gaps/schemata.mjs:M1307"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "instrument",
+      "class": "not-distinguished",
+      "count": 8,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M40",
+        "oracle-gaps/schemata.mjs:M41",
+        "oracle-gaps/schemata.mjs:M447",
+        "oracle-gaps/schemata.mjs:M448"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "walkPool",
+      "class": "not-observed",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/args.mjs:M263",
+        "oracle-gaps/args.mjs:M266",
+        "oracle-gaps/args.mjs:M238",
+        "oracle-gaps/args.mjs:M255"
+      ]
+    },
+    {
+      "source": "oracle-gaps/authored.mjs",
+      "function": "loadAuthored",
+      "class": "not-judged",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/authored.mjs:M19",
+        "oracle-gaps/authored.mjs:M16",
+        "oracle-gaps/authored.mjs:M18",
+        "oracle-gaps/authored.mjs:M25"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "identity",
+      "class": "unreached",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M615",
+        "oracle-gaps/capture-setup.mjs:M616",
+        "oracle-gaps/capture-setup.mjs:M617",
+        "oracle-gaps/capture-setup.mjs:M618"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "matcher",
+      "class": "unreached",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M751",
+        "oracle-gaps/capture-setup.mjs:M752",
+        "oracle-gaps/capture-setup.mjs:M753",
+        "oracle-gaps/capture-setup.mjs:M754"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "recordAssertion",
+      "class": "unreached",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M763",
+        "oracle-gaps/capture-setup.mjs:M764",
+        "oracle-gaps/capture-setup.mjs:M800",
+        "oracle-gaps/capture-setup.mjs:M801"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "run",
+      "class": "unreached",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M1",
+        "oracle-gaps/capture-setup.mjs:M2",
+        "oracle-gaps/capture-setup.mjs:M3",
+        "oracle-gaps/capture-setup.mjs:M4"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "testKey",
+      "class": "unreached",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M597",
+        "oracle-gaps/capture-setup.mjs:M598",
+        "oracle-gaps/capture-setup.mjs:M599",
+        "oracle-gaps/capture-setup.mjs:M600"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "testsTimerDue",
+      "class": "unreached",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M1018",
+        "oracle-gaps/capture-setup.mjs:M1019",
+        "oracle-gaps/capture-setup.mjs:M1020",
+        "oracle-gaps/capture-setup.mjs:M1021"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "quietly",
+      "class": "unowned",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M42",
+        "oracle-gaps/evidence.mjs:M43",
+        "oracle-gaps/evidence.mjs:M44",
+        "oracle-gaps/evidence.mjs:M45"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "withVersion",
+      "class": "unowned",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M18",
+        "oracle-gaps/evidence.mjs:M19",
+        "oracle-gaps/evidence.mjs:M20",
+        "oracle-gaps/evidence.mjs:M21"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "isRunnerFile",
+      "class": "unowned",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M76",
+        "oracle-gaps/inputs.mjs:M77",
+        "oracle-gaps/inputs.mjs:M78",
+        "oracle-gaps/inputs.mjs:M79"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "keepProperties",
+      "class": "unowned",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M83",
+        "oracle-gaps/inputs.mjs:M84",
+        "oracle-gaps/inputs.mjs:M85",
+        "oracle-gaps/inputs.mjs:M86"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "metadataHash",
+      "class": "unowned",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M62",
+        "oracle-gaps/inputs.mjs:M63",
+        "oracle-gaps/inputs.mjs:M64",
+        "oracle-gaps/inputs.mjs:M65"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "set",
+      "class": "unowned",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M223",
+        "oracle-gaps/inputs.mjs:M224",
+        "oracle-gaps/inputs.mjs:M225",
+        "oracle-gaps/inputs.mjs:M226"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "bindCalls",
+      "class": "unreached",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M500",
+        "oracle-gaps/schemata.mjs:M516",
+        "oracle-gaps/schemata.mjs:M517",
+        "oracle-gaps/schemata.mjs:M518"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "feedsLink",
+      "class": "not-distinguished",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1412",
+        "oracle-gaps/schemata.mjs:M1415",
+        "oracle-gaps/schemata.mjs:M1418",
+        "oracle-gaps/schemata.mjs:M1423"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isGuardDeclarator",
+      "class": "setup-error",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M286",
+        "oracle-gaps/schemata.mjs:M292",
+        "oracle-gaps/schemata.mjs:M282",
+        "oracle-gaps/schemata.mjs:M299"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "nonzeroLiteral",
+      "class": "unreached",
+      "count": 7,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M951",
+        "oracle-gaps/schemata.mjs:M952",
+        "oracle-gaps/schemata.mjs:M953",
+        "oracle-gaps/schemata.mjs:M954"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "defaultPool",
+      "class": "not-distinguished",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/args.mjs:M223",
+        "oracle-gaps/args.mjs:M230",
+        "oracle-gaps/args.mjs:M232",
+        "oracle-gaps/args.mjs:M233"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "locate",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/args.mjs:M271",
+        "oracle-gaps/args.mjs:M274",
+        "oracle-gaps/args.mjs:M284",
+        "oracle-gaps/args.mjs:M285"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "optionsOf",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/args.mjs:M68",
+        "oracle-gaps/args.mjs:M69",
+        "oracle-gaps/args.mjs:M70",
+        "oracle-gaps/args.mjs:M71"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "canonicalOf",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M297",
+        "oracle-gaps/capture-setup.mjs:M298",
+        "oracle-gaps/capture-setup.mjs:M299",
+        "oracle-gaps/capture-setup.mjs:M300"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "construct",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M32",
+        "oracle-gaps/capture-setup.mjs:M33",
+        "oracle-gaps/capture-setup.mjs:M34",
+        "oracle-gaps/capture-setup.mjs:M35"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "field",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M741",
+        "oracle-gaps/capture-setup.mjs:M742",
+        "oracle-gaps/capture-setup.mjs:M743",
+        "oracle-gaps/capture-setup.mjs:M744"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "outcome",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M591",
+        "oracle-gaps/capture-setup.mjs:M592",
+        "oracle-gaps/capture-setup.mjs:M593",
+        "oracle-gaps/capture-setup.mjs:M594"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "removable",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M116",
+        "oracle-gaps/capture-setup.mjs:M117",
+        "oracle-gaps/capture-setup.mjs:M118",
+        "oracle-gaps/capture-setup.mjs:M119"
+      ]
+    },
+    {
+      "source": "oracle-gaps/child-schemata.cjs",
+      "function": "once",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/child-schemata.cjs:M31",
+        "oracle-gaps/child-schemata.cjs:M32",
+        "oracle-gaps/child-schemata.cjs:M33",
+        "oracle-gaps/child-schemata.cjs:M34"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "close",
+      "class": "unowned",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M29",
+        "oracle-gaps/evidence.mjs:M92",
+        "oracle-gaps/evidence.mjs:M93",
+        "oracle-gaps/evidence.mjs:M264"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "fileStore",
+      "class": "unowned",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M330",
+        "oracle-gaps/evidence.mjs:M331",
+        "oracle-gaps/evidence.mjs:M332",
+        "oracle-gaps/evidence.mjs:M333"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "removeSocket",
+      "class": "unowned",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M9",
+        "oracle-gaps/evidence.mjs:M10",
+        "oracle-gaps/evidence.mjs:M11",
+        "oracle-gaps/evidence.mjs:M12"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "get",
+      "class": "unowned",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M208",
+        "oracle-gaps/inputs.mjs:M209",
+        "oracle-gaps/inputs.mjs:M210",
+        "oracle-gaps/inputs.mjs:M211"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "has",
+      "class": "unowned",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M214",
+        "oracle-gaps/inputs.mjs:M215",
+        "oracle-gaps/inputs.mjs:M216",
+        "oracle-gaps/inputs.mjs:M217"
+      ]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "ownsFunction",
+      "class": "unreached",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/owners.mjs:M386",
+        "oracle-gaps/owners.mjs:M387",
+        "oracle-gaps/owners.mjs:M388",
+        "oracle-gaps/owners.mjs:M389"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "boundaryHint",
+      "class": "not-judged",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M858",
+        "oracle-gaps/schemata.mjs:M852",
+        "oracle-gaps/schemata.mjs:M853",
+        "oracle-gaps/schemata.mjs:M859"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "constantReceiver",
+      "class": "not-distinguished",
+      "count": 6,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1095",
+        "oracle-gaps/schemata.mjs:M1092",
+        "oracle-gaps/schemata.mjs:M1080",
+        "oracle-gaps/schemata.mjs:M1081"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "primitive",
+      "class": "unreached",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M513",
+        "oracle-gaps/capture-setup.mjs:M514",
+        "oracle-gaps/capture-setup.mjs:M515",
+        "oracle-gaps/capture-setup.mjs:M516"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "startedBy",
+      "class": "unreached",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M969",
+        "oracle-gaps/capture-setup.mjs:M970",
+        "oracle-gaps/capture-setup.mjs:M1002",
+        "oracle-gaps/capture-setup.mjs:M1003"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "passOf",
+      "class": "not-distinguished",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/classify.mjs:M227",
+        "oracle-gaps/classify.mjs:M237",
+        "oracle-gaps/classify.mjs:M242",
+        "oracle-gaps/classify.mjs:M253"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "socketOf",
+      "class": "unowned",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M5",
+        "oracle-gaps/evidence.mjs:M6",
+        "oracle-gaps/evidence.mjs:M7",
+        "oracle-gaps/evidence.mjs:M8"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "transact",
+      "class": "unowned",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M154",
+        "oracle-gaps/evidence.mjs:M155",
+        "oracle-gaps/evidence.mjs:M156",
+        "oracle-gaps/evidence.mjs:M157"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "envHash",
+      "class": "unowned",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M69",
+        "oracle-gaps/inputs.mjs:M70",
+        "oracle-gaps/inputs.mjs:M71",
+        "oracle-gaps/inputs.mjs:M72"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "kindOf",
+      "class": "unowned",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M57",
+        "oracle-gaps/inputs.mjs:M58",
+        "oracle-gaps/inputs.mjs:M59",
+        "oracle-gaps/inputs.mjs:M60"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "patchWorkerThreads",
+      "class": "unreached",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M233",
+        "oracle-gaps/inputs.mjs:M234",
+        "oracle-gaps/inputs.mjs:M235",
+        "oracle-gaps/inputs.mjs:M236"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "chainText",
+      "class": "not-observed",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1444",
+        "oracle-gaps/schemata.mjs:M1436",
+        "oracle-gaps/schemata.mjs:M1440",
+        "oracle-gaps/schemata.mjs:M1441"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "constantReceiver",
+      "class": "setup-error",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1096",
+        "oracle-gaps/schemata.mjs:M1101",
+        "oracle-gaps/schemata.mjs:M1102",
+        "oracle-gaps/schemata.mjs:M1103"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "constantReceiver",
+      "class": "unreached",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1083",
+        "oracle-gaps/schemata.mjs:M1084",
+        "oracle-gaps/schemata.mjs:M1117",
+        "oracle-gaps/schemata.mjs:M1128"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "emitNode",
+      "class": "not-observed",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1195",
+        "oracle-gaps/schemata.mjs:M1230",
+        "oracle-gaps/schemata.mjs:M1363",
+        "oracle-gaps/schemata.mjs:M1407"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "evidenceOf",
+      "class": "not-judged",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1157",
+        "oracle-gaps/schemata.mjs:M1159",
+        "oracle-gaps/schemata.mjs:M1160",
+        "oracle-gaps/schemata.mjs:M1161"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "feedsLink",
+      "class": "not-observed",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1416",
+        "oracle-gaps/schemata.mjs:M1417",
+        "oracle-gaps/schemata.mjs:M1425",
+        "oracle-gaps/schemata.mjs:M1426"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "inBranch",
+      "class": "unreached",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M831",
+        "oracle-gaps/schemata.mjs:M832",
+        "oracle-gaps/schemata.mjs:M833",
+        "oracle-gaps/schemata.mjs:M834"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "innerLink",
+      "class": "not-distinguished",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1429",
+        "oracle-gaps/schemata.mjs:M1435",
+        "oracle-gaps/schemata.mjs:M1431",
+        "oracle-gaps/schemata.mjs:M1433"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isHook",
+      "class": "setup-error",
+      "count": 5,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M236",
+        "oracle-gaps/schemata.mjs:M237",
+        "oracle-gaps/schemata.mjs:M223",
+        "oracle-gaps/schemata.mjs:M224"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "compilerOptions",
+      "class": "not-distinguished",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M2",
+        "oracle-gaps/analysis.mjs:M3",
+        "oracle-gaps/analysis.mjs:M7",
+        "oracle-gaps/analysis.mjs:M9"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "getSourceFile",
+      "class": "extra-work",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M30",
+        "oracle-gaps/analysis.mjs:M21",
+        "oracle-gaps/analysis.mjs:M22",
+        "oracle-gaps/analysis.mjs:M24"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "getSourceFile",
+      "class": "not-distinguished",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M34",
+        "oracle-gaps/analysis.mjs:M29",
+        "oracle-gaps/analysis.mjs:M31",
+        "oracle-gaps/analysis.mjs:M32"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "manifestsOf",
+      "class": "not-distinguished",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M54",
+        "oracle-gaps/analysis.mjs:M57",
+        "oracle-gaps/analysis.mjs:M58",
+        "oracle-gaps/analysis.mjs:M64"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "manifestsOf",
+      "class": "not-observed",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M56",
+        "oracle-gaps/analysis.mjs:M59",
+        "oracle-gaps/analysis.mjs:M62",
+        "oracle-gaps/analysis.mjs:M63"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "commitOf",
+      "class": "unreached",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/args.mjs:M208",
+        "oracle-gaps/args.mjs:M209",
+        "oracle-gaps/args.mjs:M210",
+        "oracle-gaps/args.mjs:M211"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "holdsAddon",
+      "class": "not-distinguished",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/args.mjs:M288",
+        "oracle-gaps/args.mjs:M289",
+        "oracle-gaps/args.mjs:M290",
+        "oracle-gaps/args.mjs:M291"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "isAddon",
+      "class": "unreached",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/args.mjs:M306",
+        "oracle-gaps/args.mjs:M307",
+        "oracle-gaps/args.mjs:M304",
+        "oracle-gaps/args.mjs:M305"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "outDirOf",
+      "class": "not-judged",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/args.mjs:M38",
+        "oracle-gaps/args.mjs:M43",
+        "oracle-gaps/args.mjs:M47",
+        "oracle-gaps/args.mjs:M48"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "errors",
+      "class": "unreached",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M759",
+        "oracle-gaps/capture-setup.mjs:M760",
+        "oracle-gaps/capture-setup.mjs:M761",
+        "oracle-gaps/capture-setup.mjs:M762"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "isTime",
+      "class": "unreached",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M622",
+        "oracle-gaps/capture-setup.mjs:M623",
+        "oracle-gaps/capture-setup.mjs:M624",
+        "oracle-gaps/capture-setup.mjs:M625"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "ownOutput",
+      "class": "unreached",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M270",
+        "oracle-gaps/capture-setup.mjs:M271",
+        "oracle-gaps/capture-setup.mjs:M272",
+        "oracle-gaps/capture-setup.mjs:M273"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "told",
+      "class": "unreached",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M25",
+        "oracle-gaps/capture-setup.mjs:M26",
+        "oracle-gaps/capture-setup.mjs:M27",
+        "oracle-gaps/capture-setup.mjs:M28"
+      ]
+    },
+    {
+      "source": "oracle-gaps/child-schemata.cjs",
+      "function": "flush",
+      "class": "unreached",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/child-schemata.cjs:M37",
+        "oracle-gaps/child-schemata.cjs:M38",
+        "oracle-gaps/child-schemata.cjs:M39",
+        "oracle-gaps/child-schemata.cjs:M40"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "baselineOf",
+      "class": "extra-work",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/classify.mjs:M288",
+        "oracle-gaps/classify.mjs:M289",
+        "oracle-gaps/classify.mjs:M290",
+        "oracle-gaps/classify.mjs:M293"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "baselineOf",
+      "class": "not-distinguished",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/classify.mjs:M273",
+        "oracle-gaps/classify.mjs:M275",
+        "oracle-gaps/classify.mjs:M296",
+        "oracle-gaps/classify.mjs:M298"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "changedIn",
+      "class": "not-distinguished",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/classify.mjs:M382",
+        "oracle-gaps/classify.mjs:M383",
+        "oracle-gaps/classify.mjs:M385",
+        "oracle-gaps/classify.mjs:M386"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "failureOf",
+      "class": "extra-work",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/classify.mjs:M216",
+        "oracle-gaps/classify.mjs:M217",
+        "oracle-gaps/classify.mjs:M219",
+        "oracle-gaps/classify.mjs:M220"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "judgeAuthored",
+      "class": "random-only-kill",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/classify.mjs:M549",
+        "oracle-gaps/classify.mjs:M551",
+        "oracle-gaps/classify.mjs:M552",
+        "oracle-gaps/classify.mjs:M555"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "fileHash",
+      "class": "unowned",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M18",
+        "oracle-gaps/inputs.mjs:M19",
+        "oracle-gaps/inputs.mjs:M20",
+        "oracle-gaps/inputs.mjs:M21"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "original",
+      "class": "unowned",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M1",
+        "oracle-gaps/inputs.mjs:M2",
+        "oracle-gaps/inputs.mjs:M3",
+        "oracle-gaps/inputs.mjs:M4"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "callRecord",
+      "class": "not-observed",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M479",
+        "oracle-gaps/schemata.mjs:M464",
+        "oracle-gaps/schemata.mjs:M465",
+        "oracle-gaps/schemata.mjs:M450"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "feedsLink",
+      "class": "extra-work",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1414",
+        "oracle-gaps/schemata.mjs:M1419",
+        "oracle-gaps/schemata.mjs:M1420",
+        "oracle-gaps/schemata.mjs:M1421"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "symbolOf",
+      "class": "extra-work",
+      "count": 4,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M376",
+        "oracle-gaps/schemata.mjs:M400",
+        "oracle-gaps/schemata.mjs:M393",
+        "oracle-gaps/schemata.mjs:M394"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "analyze",
+      "class": "not-judged",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M173",
+        "oracle-gaps/analysis.mjs:M177",
+        "oracle-gaps/analysis.mjs:M204"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "lockfileOf",
+      "class": "extra-work",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M40",
+        "oracle-gaps/analysis.mjs:M41",
+        "oracle-gaps/analysis.mjs:M42"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "lockfileOf",
+      "class": "not-observed",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M39",
+        "oracle-gaps/analysis.mjs:M45",
+        "oracle-gaps/analysis.mjs:M47"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "textHashOf",
+      "class": "extra-work",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M121",
+        "oracle-gaps/analysis.mjs:M118",
+        "oracle-gaps/analysis.mjs:M119"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "parseArgs",
+      "class": "not-observed",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/args.mjs:M26",
+        "oracle-gaps/args.mjs:M23",
+        "oracle-gaps/args.mjs:M24"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "apply",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M38",
+        "oracle-gaps/capture-setup.mjs:M39",
+        "oracle-gaps/capture-setup.mjs:M40"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "childLog",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M177",
+        "oracle-gaps/capture-setup.mjs:M178",
+        "oracle-gaps/capture-setup.mjs:M179"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "ownName",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M132",
+        "oracle-gaps/capture-setup.mjs:M133",
+        "oracle-gaps/capture-setup.mjs:M134"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "skippedCopy",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M108",
+        "oracle-gaps/capture-setup.mjs:M109",
+        "oracle-gaps/capture-setup.mjs:M110"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "wrapped",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M76",
+        "oracle-gaps/capture-setup.mjs:M77",
+        "oracle-gaps/capture-setup.mjs:M78"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "blockedOr",
+      "class": "not-judged",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/classify.mjs:M537",
+        "oracle-gaps/classify.mjs:M538",
+        "oracle-gaps/classify.mjs:M536"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "failureOf",
+      "class": "not-distinguished",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/classify.mjs:M223",
+        "oracle-gaps/classify.mjs:M224",
+        "oracle-gaps/classify.mjs:M218"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "failureOf",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/classify.mjs:M215",
+        "oracle-gaps/classify.mjs:M221",
+        "oracle-gaps/classify.mjs:M222"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "inReportOrder",
+      "class": "extra-work",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/classify.mjs:M206",
+        "oracle-gaps/classify.mjs:M207",
+        "oracle-gaps/classify.mjs:M208"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "inReportOrder",
+      "class": "not-distinguished",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/classify.mjs:M209",
+        "oracle-gaps/classify.mjs:M211",
+        "oracle-gaps/classify.mjs:M212"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "infectionOf",
+      "class": "not-distinguished",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/classify.mjs:M341",
+        "oracle-gaps/classify.mjs:M342",
+        "oracle-gaps/classify.mjs:M339"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "readUnit",
+      "class": "unowned",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M327",
+        "oracle-gaps/evidence.mjs:M328",
+        "oracle-gaps/evidence.mjs:M329"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "release",
+      "class": "unowned",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M144",
+        "oracle-gaps/evidence.mjs:M325",
+        "oracle-gaps/evidence.mjs:M326"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "reset",
+      "class": "unowned",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M285",
+        "oracle-gaps/evidence.mjs:M286",
+        "oracle-gaps/evidence.mjs:M287"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "copied",
+      "class": "unowned",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M149",
+        "oracle-gaps/inputs.mjs:M150",
+        "oracle-gaps/inputs.mjs:M151"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "ownKeys",
+      "class": "unowned",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M220",
+        "oracle-gaps/inputs.mjs:M221",
+        "oracle-gaps/inputs.mjs:M222"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "preloadedCode",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/inputs.mjs:M230",
+        "oracle-gaps/inputs.mjs:M231",
+        "oracle-gaps/inputs.mjs:M232"
+      ]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "resolveUsage",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/owners.mjs:M303",
+        "oracle-gaps/owners.mjs:M304",
+        "oracle-gaps/owners.mjs:M305"
+      ]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "walk",
+      "class": "extra-work",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/owners.mjs:M354",
+        "oracle-gaps/owners.mjs:M355",
+        "oracle-gaps/owners.mjs:M356"
+      ]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "walk",
+      "class": "not-distinguished",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/owners.mjs:M368",
+        "oracle-gaps/owners.mjs:M362",
+        "oracle-gaps/owners.mjs:M364"
+      ]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "distinguishingDirective",
+      "class": "not-judged",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/report.mjs:M107",
+        "oracle-gaps/report.mjs:M111",
+        "oracle-gaps/report.mjs:M113"
+      ]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/report.mjs:M184",
+        "oracle-gaps/report.mjs:M188",
+        "oracle-gaps/report.mjs:M189"
+      ]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderStdout",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/report.mjs:M286",
+        "oracle-gaps/report.mjs:M287",
+        "oracle-gaps/report.mjs:M288"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "add",
+      "class": "not-judged",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M131",
+        "oracle-gaps/schemata.mjs:M121",
+        "oracle-gaps/schemata.mjs:M130"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "bindCalls",
+      "class": "branch-never-taken",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M502",
+        "oracle-gaps/schemata.mjs:M495",
+        "oracle-gaps/schemata.mjs:M512"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "conditionHolderOf",
+      "class": "extra-work",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M888",
+        "oracle-gaps/schemata.mjs:M891",
+        "oracle-gaps/schemata.mjs:M876"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "emitNode",
+      "class": "extra-work",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1182",
+        "oracle-gaps/schemata.mjs:M1350",
+        "oracle-gaps/schemata.mjs:M1402"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "forbidden",
+      "class": "not-distinguished",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M202",
+        "oracle-gaps/schemata.mjs:M209",
+        "oracle-gaps/schemata.mjs:M211"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "forbidden",
+      "class": "random-only-kill",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M208",
+        "oracle-gaps/schemata.mjs:M212",
+        "oracle-gaps/schemata.mjs:M214"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "holderOf",
+      "class": "extra-work",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M610",
+        "oracle-gaps/schemata.mjs:M615",
+        "oracle-gaps/schemata.mjs:M618"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "inBranch",
+      "class": "not-judged",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M817",
+        "oracle-gaps/schemata.mjs:M826",
+        "oracle-gaps/schemata.mjs:M836"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "inPattern",
+      "class": "unreached",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M70",
+        "oracle-gaps/schemata.mjs:M71",
+        "oracle-gaps/schemata.mjs:M76"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isGuardDeclarator",
+      "class": "not-distinguished",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M271",
+        "oracle-gaps/schemata.mjs:M279",
+        "oracle-gaps/schemata.mjs:M300"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isHook",
+      "class": "not-distinguished",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M242",
+        "oracle-gaps/schemata.mjs:M231",
+        "oracle-gaps/schemata.mjs:M232"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "pureCondition",
+      "class": "extra-work",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M690",
+        "oracle-gaps/schemata.mjs:M698",
+        "oracle-gaps/schemata.mjs:M704"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "unwrapped",
+      "class": "not-distinguished",
+      "count": 3,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1032",
+        "oracle-gaps/schemata.mjs:M1033",
+        "oracle-gaps/schemata.mjs:M1034"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "analysisOf",
+      "class": "not-infected",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M129",
+        "oracle-gaps/analysis.mjs:M130"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "analyze",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M189",
+        "oracle-gaps/analysis.mjs:M212"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "compilerOptions",
+      "class": "not-observed",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M8",
+        "oracle-gaps/analysis.mjs:M10"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "hostFor",
+      "class": "extra-work",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M13",
+        "oracle-gaps/analysis.mjs:M16"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "lockfileOf",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M43",
+        "oracle-gaps/analysis.mjs:M44"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "relative",
+      "class": "framework-error",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M157",
+        "oracle-gaps/analysis.mjs:M158"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "textHashOf",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/analysis.mjs:M123",
+        "oracle-gaps/analysis.mjs:M124"
+      ]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "commitOf",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": ["oracle-gaps/args.mjs:M202", "oracle-gaps/args.mjs:M203"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "defaultPool",
+      "class": "not-observed",
+      "count": 2,
+      "examples": ["oracle-gaps/args.mjs:M225", "oracle-gaps/args.mjs:M228"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "optionsOf",
+      "class": "branch-never-taken",
+      "count": 2,
+      "examples": ["oracle-gaps/args.mjs:M67", "oracle-gaps/args.mjs:M73"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "parseArgs",
+      "class": "branch-never-taken",
+      "count": 2,
+      "examples": ["oracle-gaps/args.mjs:M21", "oracle-gaps/args.mjs:M31"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "walkPool",
+      "class": "branch-never-taken",
+      "count": 2,
+      "examples": ["oracle-gaps/args.mjs:M265", "oracle-gaps/args.mjs:M239"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "walkPool",
+      "class": "unreached",
+      "count": 2,
+      "examples": ["oracle-gaps/args.mjs:M248", "oracle-gaps/args.mjs:M249"]
+    },
+    {
+      "source": "oracle-gaps/authored.mjs",
+      "function": "loadAuthored",
+      "class": "branch-never-taken",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/authored.mjs:M3",
+        "oracle-gaps/authored.mjs:M26"
+      ]
+    },
+    {
+      "source": "oracle-gaps/authored.mjs",
+      "function": "loadAuthored",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/authored.mjs:M9",
+        "oracle-gaps/authored.mjs:M21"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "destroy",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M1000",
+        "oracle-gaps/capture-setup.mjs:M1001"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "fromTest",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M848",
+        "oracle-gaps/capture-setup.mjs:M849"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "home",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M175",
+        "oracle-gaps/capture-setup.mjs:M176"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "inTest",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M478",
+        "oracle-gaps/capture-setup.mjs:M758"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "ioDone",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M967",
+        "oracle-gaps/capture-setup.mjs:M968"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "ownKeyOf",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M274",
+        "oracle-gaps/capture-setup.mjs:M275"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "owned",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M1005",
+        "oracle-gaps/capture-setup.mjs:M1006"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "posixOf",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M276",
+        "oracle-gaps/capture-setup.mjs:M277"
+      ]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "unit",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/capture-setup.mjs:M100",
+        "oracle-gaps/capture-setup.mjs:M101"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "blockersOf",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M503",
+        "oracle-gaps/classify.mjs:M507"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "judgeAuthored",
+      "class": "extra-work",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M567",
+        "oracle-gaps/classify.mjs:M570"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "judgeAuthored",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M546",
+        "oracle-gaps/classify.mjs:M547"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "judgeMutant",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M434",
+        "oracle-gaps/classify.mjs:M435"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "operandsOf",
+      "class": "branch-never-taken",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M363",
+        "oracle-gaps/classify.mjs:M369"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "operandsOf",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M366",
+        "oracle-gaps/classify.mjs:M368"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "outcomeOf",
+      "class": "not-observed",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M66",
+        "oracle-gaps/classify.mjs:M148"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "outcomeOf",
+      "class": "random-only-kill",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M38",
+        "oracle-gaps/classify.mjs:M199"
+      ]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "passOf",
+      "class": "extra-work",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/classify.mjs:M232",
+        "oracle-gaps/classify.mjs:M250"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "cachedStore",
+      "class": "unowned",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M70",
+        "oracle-gaps/evidence.mjs:M71"
+      ]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "held",
+      "class": "unowned",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/evidence.mjs:M142",
+        "oracle-gaps/evidence.mjs:M143"
+      ]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "parentOf",
+      "class": "unowned",
+      "count": 2,
+      "examples": ["oracle-gaps/inputs.mjs:M22", "oracle-gaps/inputs.mjs:M23"]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "spelledAbsolute",
+      "class": "unowned",
+      "count": 2,
+      "examples": ["oracle-gaps/inputs.mjs:M74", "oracle-gaps/inputs.mjs:M75"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "assertionBindings",
+      "class": "not-observed",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M20", "oracle-gaps/owners.mjs:M25"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "at",
+      "class": "not-infected",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M399", "oracle-gaps/owners.mjs:M402"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "inPackage",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M192", "oracle-gaps/owners.mjs:M194"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "isWholeValue",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M276", "oracle-gaps/owners.mjs:M281"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "readOwns",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M48", "oracle-gaps/owners.mjs:M45"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "staticPropertySymbol",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M269", "oracle-gaps/owners.mjs:M271"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "staticPropertySymbol",
+      "class": "unreached",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M272", "oracle-gaps/owners.mjs:M273"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "targetsOf",
+      "class": "not-infected",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M247", "oracle-gaps/owners.mjs:M248"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "visit",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M66", "oracle-gaps/owners.mjs:M56"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "visit",
+      "class": "not-observed",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M58", "oracle-gaps/owners.mjs:M54"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "visit",
+      "class": "unreached",
+      "count": 2,
+      "examples": ["oracle-gaps/owners.mjs:M79", "oracle-gaps/owners.mjs:M147"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "directive",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": ["oracle-gaps/report.mjs:M39", "oracle-gaps/report.mjs:M48"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "distinguishingDirective",
+      "class": "random-only-kill",
+      "count": 2,
+      "examples": ["oracle-gaps/report.mjs:M96", "oracle-gaps/report.mjs:M98"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "relative",
+      "class": "not-judged",
+      "count": 2,
+      "examples": ["oracle-gaps/report.mjs:M259", "oracle-gaps/report.mjs:M260"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "class": "branch-never-taken",
+      "count": 2,
+      "examples": ["oracle-gaps/report.mjs:M183", "oracle-gaps/report.mjs:M186"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "bindingOf",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M413",
+        "oracle-gaps/schemata.mjs:M408"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "callRecord",
+      "class": "not-infected",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M470",
+        "oracle-gaps/schemata.mjs:M471"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "chainText",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1447",
+        "oracle-gaps/schemata.mjs:M1443"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "coercing",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M709",
+        "oracle-gaps/schemata.mjs:M710"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "emitNode",
+      "class": "not-judged",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1198",
+        "oracle-gaps/schemata.mjs:M1398"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "global",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M1038",
+        "oracle-gaps/schemata.mjs:M1039"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "impliedEquality",
+      "class": "extra-work",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M981",
+        "oracle-gaps/schemata.mjs:M961"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "inBranch",
+      "class": "extra-work",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M819",
+        "oracle-gaps/schemata.mjs:M828"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "inBranch",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M829",
+        "oracle-gaps/schemata.mjs:M835"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isAnchor",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M19",
+        "oracle-gaps/schemata.mjs:M20"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isGuard",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M154",
+        "oracle-gaps/schemata.mjs:M162"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isGuard",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M158",
+        "oracle-gaps/schemata.mjs:M159"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "localBinding",
+      "class": "not-infected",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M645",
+        "oracle-gaps/schemata.mjs:M664"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "operandText",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M523",
+        "oracle-gaps/schemata.mjs:M526"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "superGuarded",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M105",
+        "oracle-gaps/schemata.mjs:M115"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "symbolOf",
+      "class": "not-distinguished",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M399",
+        "oracle-gaps/schemata.mjs:M395"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "unseenIn",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M781",
+        "oracle-gaps/schemata.mjs:M782"
+      ]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "zeroable",
+      "class": "unreached",
+      "count": 2,
+      "examples": [
+        "oracle-gaps/schemata.mjs:M806",
+        "oracle-gaps/schemata.mjs:M807"
+      ]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "analyze",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/analysis.mjs:M171"]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "compilerOptions",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/analysis.mjs:M11"]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "inDependencies",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/analysis.mjs:M12"]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "manifestsOf",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/analysis.mjs:M55"]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "relative",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/analysis.mjs:M159"]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "textHashOf",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/analysis.mjs:M120"]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "textHashOf",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/analysis.mjs:M122"]
+    },
+    {
+      "source": "oracle-gaps/analysis.mjs",
+      "function": "textOf",
+      "class": "crashed",
+      "count": 1,
+      "examples": ["oracle-gaps/analysis.mjs:M51"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "commitOf",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M204"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "decided",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M234"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "holdsAddon",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M292"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "isOutside",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M221"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "isOutside",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M215"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "locate",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M278"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "locate",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M279"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "parseArgs",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M1"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "runName",
+      "class": "framework-error",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M213"]
+    },
+    {
+      "source": "oracle-gaps/args.mjs",
+      "function": "stampOf",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/args.mjs:M222"]
+    },
+    {
+      "source": "oracle-gaps/authored.mjs",
+      "function": "loadAuthored",
+      "class": "not-infected",
+      "count": 1,
+      "examples": ["oracle-gaps/authored.mjs:M28"]
+    },
+    {
+      "source": "oracle-gaps/authored.mjs",
+      "function": "loadAuthored",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/authored.mjs:M24"]
+    },
+    {
+      "source": "oracle-gaps/authored.mjs",
+      "function": "loadAuthored",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/authored.mjs:M30"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "SEP",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M832"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "WRAPPED",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M765"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "clocked",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M831"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "continuing",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M865"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "digest",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M476"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "fc",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M437"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "firstGlobals",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M111"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "get",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M537"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "ignored",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M895"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "infect",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M512"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "nativeUncacheable",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M180"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "observed",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M477"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "reproducibleRoutes",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M817"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "runStart",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M614"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "set",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M538"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "spun",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M479"]
+    },
+    {
+      "source": "oracle-gaps/capture-setup.mjs",
+      "function": "thisFile",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/capture-setup.mjs:M966"]
+    },
+    {
+      "source": "oracle-gaps/child-schemata.cjs",
+      "function": "infect",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/child-schemata.cjs:M59"]
+    },
+    {
+      "source": "oracle-gaps/child-schemata.cjs",
+      "function": "mutationSwitch",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/child-schemata.cjs:M5"]
+    },
+    {
+      "source": "oracle-gaps/child-schemata.cjs",
+      "function": "outcome",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/child-schemata.cjs:M60"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "BUILT_IN",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M19"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "blockersOf",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M505"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "blockersOf",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M500"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "byPath",
+      "class": "not-judged",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M201"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "failureOf",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M214"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "failureOf",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M213"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "judged",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M124"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "judgingBuiltIn",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M29"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "operandText",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M351"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "operandText",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M353"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "rose",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M417"]
+    },
+    {
+      "source": "oracle-gaps/classify.mjs",
+      "function": "routeOf",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/classify.mjs:M2"]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "fileOf",
+      "class": "unowned",
+      "count": 1,
+      "examples": ["oracle-gaps/evidence.mjs:M334"]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "get",
+      "class": "unowned",
+      "count": 1,
+      "examples": ["oracle-gaps/evidence.mjs:M26"]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "memoryStore",
+      "class": "unowned",
+      "count": 1,
+      "examples": ["oracle-gaps/evidence.mjs:M25"]
+    },
+    {
+      "source": "oracle-gaps/evidence.mjs",
+      "function": "touch",
+      "class": "unowned",
+      "count": 1,
+      "examples": ["oracle-gaps/evidence.mjs:M335"]
+    },
+    {
+      "source": "oracle-gaps/inputs.mjs",
+      "function": "sha1",
+      "class": "unowned",
+      "count": 1,
+      "examples": ["oracle-gaps/inputs.mjs:M5"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "add",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M347"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "inPackage",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M190"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "inPackage",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M195"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "isWholeValue",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M278"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "named",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M125"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "ownsFunction",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M385"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "readOwns",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M44"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "referencesOf",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M341"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "resolveUsage",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M302"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "resolveUsage",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M293"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "splitEntry",
+      "class": "not-infected",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M3"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "staticPropertySymbol",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M265"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "staticPropertySymbol",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M270"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "targetsOf",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M209"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "targetsOf",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M236"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "visit",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M75"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "visit",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M126"]
+    },
+    {
+      "source": "oracle-gaps/owners.mjs",
+      "function": "walk",
+      "class": "not-infected",
+      "count": 1,
+      "examples": ["oracle-gaps/owners.mjs:M367"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "blocked",
+      "class": "not-judged",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M76"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "crashed",
+      "class": "not-judged",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M68"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "diffNote",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M7"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "directive",
+      "class": "not-judged",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M66"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "distinguishingDirective",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M104"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "distinguishingDirective",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M106"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "errorText",
+      "class": "not-judged",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M35"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "first",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M33"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "legendOf",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M141"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "legendOf",
+      "class": "not-judged",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M140"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "placeholders",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M130"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "random",
+      "class": "not-judged",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M17"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M195"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderReport",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M198"]
+    },
+    {
+      "source": "oracle-gaps/report.mjs",
+      "function": "renderStdout",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/report.mjs:M284"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "add",
+      "class": "crashed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M136"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "anchorOf",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M32"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "callRecord",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M451"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "chainText",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M1445"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "chainText",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M1446"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "coercing",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M707"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "collect",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M423"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "constantReceiver",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M1079"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "forbidden",
+      "class": "not-infected",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M199"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "getNewLine",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M391"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "inBranch",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M827"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "inPattern",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M67"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "innerLink",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M1432"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "instrument",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M437"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isGuard",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M153"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isProbeGuard",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M444"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isProbeOnly",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M374"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "isProbeStatement",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M334"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "localBinding",
+      "class": "crashed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M630"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "localBinding",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M637"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "localBinding",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M670"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "outside",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M1276"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "outside",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M1277"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "pureCondition",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M703"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "returnedText",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M580"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "returnedText",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M581"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "root",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M626"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "scan",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M1054"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "staticText",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M149"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "superGuarded",
+      "class": "not-infected",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M111"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "symbolOf",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M396"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "unseenIn",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M775"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "useCaseSensitiveFileNames",
+      "class": "not-observed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M390"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "valuesOf",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M596"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "valuesOf",
+      "class": "crashed",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M593"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "valuesOf",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M603"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "valuesOf",
+      "class": "unreached",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M606"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "writeFile",
+      "class": "not-distinguished",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M385"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "yieldsOperands",
+      "class": "extra-work",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M842"]
+    },
+    {
+      "source": "oracle-gaps/schemata.mjs",
+      "function": "zeroable",
+      "class": "branch-never-taken",
+      "count": 1,
+      "examples": ["oracle-gaps/schemata.mjs:M803"]
+    }
+  ],
+  "rawLedger": {
+    "sha256": "a36f050b3b812bc6ed31c7739ff31371f59e2a4912837a59e04f69b065477e1c",
+    "bytes": 869068225,
+    "local": "/tmp/issue387-review/live-ancestry/results.jsonl",
+    "archive": "/tmp/issue387-review/stopped-fast/stopped-ledger.tar.gz"
+  },
+  "frozenSnapshot": "issue-387-snapshot.json",
+  "historicalFollowup": "issue-387-followup-snapshot.json",
+  "mergedMain": "a7efd600a26c62224d18dfcc5e40df8b65dcd845",
+  "scopeNote": "Historical frozen 15-source sweep plus separately validated 146 repairs. Not a full check of merged origin/main; new upstream modules were not swept."
+}

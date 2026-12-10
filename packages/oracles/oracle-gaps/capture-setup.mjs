@@ -23,6 +23,7 @@
 //
 // In a mutant run, fast-check stops a property at its first failure instead
 // of shrinking it: a kill needs one failing history, not the smallest one.
+import mutationSwitch from './mutation-switch.cjs'
 import { createHook } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import fs, {
@@ -163,6 +164,40 @@ if (!globalThis.__oracleGapsClocks) {
   os.uptime = told(os.uptime)
   const hooks = require(`node:perf_hooks`)
   hooks.monitorEventLoopDelay = told(hooks.monitorEventLoopDelay)
+  // Synchronous process calls do not enter async_hooks' I/O callbacks.
+  // Record native execution before launch, even if the child discards the
+  // preload or its telemetry and marker writes both fail.
+  const children = require(`node:child_process`)
+  const customPromise = Symbol.for(`nodejs.util.promisify.custom`)
+  const nativeLaunch = (launch, custom = true) => {
+    const wrapped = function (...args) {
+      globalThis.__oracleGapsNativeClock?.()
+      return launch.apply(this, args)
+    }
+    // execFile's promise implementation closes over the original function;
+    // copying it unchanged would bypass the launch boundary. Its promise,
+    // return properties and double-promisify identity remain unchanged.
+    for (const key of Reflect.ownKeys(launch)) {
+      if (key === `prototype`) continue
+      const descriptor = Object.getOwnPropertyDescriptor(launch, key)
+      if (key === customPromise && typeof descriptor.value === `function`) {
+        if (custom) descriptor.value = nativeLaunch(descriptor.value, false)
+        else if (descriptor.value === launch) descriptor.value = wrapped
+      }
+      Object.defineProperty(wrapped, key, descriptor)
+    }
+    return wrapped
+  }
+  for (const name of [
+    `spawn`,
+    `spawnSync`,
+    `exec`,
+    `execSync`,
+    `execFile`,
+    `execFileSync`,
+    `fork`,
+  ])
+    children[name] = nativeLaunch(children[name])
   // `util.promisify` of a global or `node:timers` timer resolves through
   // `node:timers/promises`, whose functions are told above.
   syncBuiltinESMExports()
@@ -215,12 +250,15 @@ const ownName = (key) =>
   /^(__vitest|__VITEST|__oracle|vitest)/i.test(
     typeof key === `symbol` ? (key.description ?? ``) : key,
   )
-if (run.units && !skippedCopy) {
-  for (const key of real.ownKeys(globalThis))
-    if (!firstGlobals.has(key) && !ownName(key)) delete globalThis[key]
-  vi.resetModules()
+function stateOf() {
+  if (run.units && !skippedCopy) {
+    for (const key of real.ownKeys(globalThis))
+      if (!firstGlobals.has(key) && !ownName(key)) delete globalThis[key]
+    vi.resetModules()
+  }
+  return unit ? { ...run, ...unit } : run
 }
-const state = unit ? { ...run, ...unit } : run
+const state = stateOf()
 // A test-only hook for the CLI's own oracle, not for users:
 // ORACLE_GAPS_TEST_TORN_ROWS names a directory where each batch's watchdog
 // counts its polls (`state.hold`, check.mjs). A batch's closing row is then
@@ -280,6 +318,7 @@ const childLog = join(
   `child-writes-${process.pid}-${threadId}-${(globalThis.__oracleGapsCopies = (globalThis.__oracleGapsCopies ?? 0) + 1)}.log`,
 )
 let childRead = 0
+let nativeUncacheable = false
 /**
  * Folds the log lines that the copy's process tree wrote since the last fold,
  * in the order they were written (child-writes.mjs). A child's read of a file
@@ -308,15 +347,50 @@ function foldChildren() {
   const end = text.lastIndexOf(`\n`)
   if (end < 0) return
   const reads = globalThis.__oracleGapsReads
+  let childCut = false
   for (const line of text.slice(0, end).split(`\n`)) {
     if (line === ``) continue
-    const [op, key, hash] = JSON.parse(line)
+    const event = JSON.parse(line)
+    const [op, key, hash] = event
+    if (op === `U`) {
+      nativeUncacheable = true
+      continue
+    }
+    if (op === `M`) {
+      // A child belongs to the test that spawned it, even if it outlives that test.
+      // Late events cannot become evidence for a different test.
+      if (key !== null && (!inTest || key !== childOwner)) continue
+      const [kind, id, value] = event.slice(2)
+      const inOwner = key !== null
+      // Child clocks and timers are outside this realm's wrappers. Native
+      // work is measured, but it cannot certify a count-only verdict.
+      nativeUncacheable = true
+      clocked = true
+      if (kind === `hit`) {
+        ;(inOwner ? hits : background).add(id)
+        if (inOwner) historyHits?.add(id)
+      }
+      if (kind === `infect`) (inOwner ? infected : backgroundInfected).add(id)
+      if (kind === `calls` && inOwner) calls += id
+      if (kind === `cut` && inOwner) childCut = true
+      if (kind === `outcome`) {
+        const into = inOwner ? outcomes : backgroundOutcomes
+        const seen = into.get(id) ?? [false, false]
+        seen[value ? 0 : 1] = true
+        into.set(id, seen)
+      }
+      continue
+    }
     if (op === `W`) wrote.add(key)
     // A child's stat or listing of a path the tree wrote before it is the
     // tree's own output too: its key names the file, as ownOutput maps it.
     else if (!wrote.has(ownKeyOf(key)) && !reads.has(key)) reads.set(key, hash)
   }
   childRead += Buffer.byteLength(text.slice(0, end + 1))
+  // The capture append in spin() is watched too. Consume the child event
+  // before that append can re-enter this fold, so the cut row is written
+  // once and earlier recorded behavioral verdicts remain ahead of it.
+  if (childCut) spin()
 }
 /**
  * Whether the copy or a process it started wrote the file that `key` names:
@@ -384,6 +458,32 @@ if (!globalThis.__oracleGapsChildren) {
     `${process.env.NODE_OPTIONS ?? ``} --import=${pathToFileURL(join(home, `child-writes.mjs`)).href}`.trim()
 }
 process.env.ORACLE_GAPS_CHILD_WRITES = childLog
+if (state.childSources)
+  process.env.ORACLE_GAPS_CHILD_SCHEMATA = state.childSources
+else delete process.env.ORACLE_GAPS_CHILD_SCHEMATA
+process.env.ORACLE_GAPS_CHILD_MUTANT = JSON.stringify(state.mutant)
+process.env.ORACLE_GAPS_CHILD_PROBES = JSON.stringify(state.probeSites ?? [])
+process.env.ORACLE_GAPS_CHILD_BUDGET = String(
+  state.callBudget ?? Number.MAX_SAFE_INTEGER,
+)
+delete process.env.ORACLE_GAPS_CHILD_TEST
+// This realm explicitly owns a capture. Its lexical context takes precedence
+// over an outer worker's launch snapshot without consulting shared env state.
+function childContext() {
+  return {
+    ORACLE_GAPS_CHILD_WRITES: childLog,
+    ...(state.childSources
+      ? { ORACLE_GAPS_CHILD_SCHEMATA: state.childSources }
+      : {}),
+    ORACLE_GAPS_CHILD_MUTANT: JSON.stringify(state.mutant),
+    ORACLE_GAPS_CHILD_PROBES: JSON.stringify(state.probeSites ?? []),
+    ORACLE_GAPS_CHILD_BUDGET: String(
+      state.callBudget ?? Number.MAX_SAFE_INTEGER,
+    ),
+    ...(childOwner === undefined ? {} : { ORACLE_GAPS_CHILD_TEST: childOwner }),
+  }
+}
+globalThis.__oracleGapsLocalContext = childContext
 // Node resolves a require without fs: the package.json files that decide a
 // request's main (its directory's) and type (the resolved file's package
 // scope) are read by Node itself, so the fs wrapper never sees them (probed:
@@ -550,6 +650,8 @@ let observations = 0
 let hits = new Set()
 let outcomes = new Map()
 let inTest = false
+let childOwner
+let childExecutions = 0
 // The current test file. `afterAll`'s arguments differ between Vitest 3
 // (the suite) and Vitest 4 (a fixture context, then the suite), so the file
 // is taken from the last test instead.
@@ -699,126 +801,20 @@ if (fc && process.env.ORACLE_GAPS_PROFILE) {
     prototype.run = counted
   }
 }
-// The `?.` site whose helper last saw its chain short-circuit (`chain`).
-let shortCircuited
-// Each optional call's open records: whether the call ran (`open`, `ran`).
-const callRuns = new Map()
-// The spread that `ran` returns: it adds no argument.
-const NO_ARGUMENTS = Object.freeze([])
-const swapped = {
-  '===': `!==`,
-  '!==': `===`,
-  '<': `<=`,
-  '<=': `<`,
-  '>': `>=`,
-  '>=': `>`,
-}
-function compare(op, a, b) {
-  switch (op) {
-    case `===`:
-      return a === b
-    case `!==`:
-      return a !== b
-    case `<`:
-      return a < b
-    case `<=`:
-      return a <= b
-    case `>`:
-      return a > b
-    default:
-      return a >= b
-  }
-}
-globalThis.__oracleGaps = {
-  m(id) {
-    hit(id)
-    infect(id)
-    return id === active
+globalThis.__oracleGaps = mutationSwitch({
+  active,
+  hit,
+  infect,
+  operand(id, a, b) {
+    if (inTest && !operands.has(id)) operands.set(id, [shown(a), shown(b)])
   },
-  v: (value) => value,
-  cmp(id, a, b, op) {
-    hit(id)
-    if (active === null && inTest && !operands.has(id))
-      operands.set(id, [shown(a), shown(b)])
-    if (
-      active === null &&
-      (!primitive(a) ||
-        !primitive(b) ||
-        compare(op, a, b) !== compare(swapped[op], a, b))
-    )
-      infect(id)
-    return compare(id === active ? swapped[op] : op, a, b)
-  },
-  not(id, value) {
-    hit(id)
-    infect(id)
-    return id === active ? value : !value
-  },
-  b(id, value) {
-    hit(id)
-    infect(id)
-    return id === active ? !value : value
-  },
-  // A plain read in place of `?.`: the object passes on, and when its
-  // mutant is active a nullish one throws, as the plain read would. A
-  // nullish object is where the mutant changes the site's completion (a
-  // throw where `?.` gives `undefined`), so it infects the site. `inner`
-  // names the chain's earlier `?.` link: when that link short-circuited,
-  // JavaScript runs no later link, so this one neither infects nor throws.
-  // No code runs between a link that short-circuits and the next link's
-  // helper, so the last short-circuit is that link's exactly.
-  chain(id, value, inner) {
-    hit(id)
-    const skipped =
-      typeof inner === `string`
-        ? callRuns.get(inner)?.pop() === false
-        : inner !== undefined && shortCircuited === inner
-    shortCircuited = undefined
-    if (value !== undefined && value !== null) return value
-    shortCircuited = id
-    if (skipped) return value
-    infect(id)
-    if (id === active) throw new TypeError(`Cannot read properties of ${value}`)
-    return value
-  },
-  // An optional call that a later `?.` link reads passes its short-circuit
-  // on: the link's receiver opens a record that the call has not run, and
-  // the call's empty argument spread, which runs only when the call does,
-  // marks the newest open record of that call as run. The link reads the
-  // newest record and closes it. The records of one call form a stack, so
-  // they pair with their evaluation only where evaluations of the same
-  // expression nest and each one ends: an evaluation nested in the
-  // receiver, the method lookup, the arguments, or the method's body that
-  // throws and is caught there leaves its record open, and two async
-  // evaluations interleaved at an `await` close each other's records. Then
-  // the outer link reads another evaluation's record: a false skip (its
-  // mutant judged without a run) or a false throw (the gap oracle's Limits;
-  // TanStack/oracles#162).
-  open(key) {
-    const runs = callRuns.get(key)
-    if (runs) runs.push(false)
-    else callRuns.set(key, [false])
-  },
-  ran(key) {
-    const runs = callRuns.get(key)
-    if (runs?.length) runs[runs.length - 1] = true
-    return NO_ARGUMENTS
-  },
-  // Records whether the condition was truthy or falsy, then applies a forced
-  // value if one of this `if`'s two mutants is active.
-  cond(idTrue, idFalse, value) {
-    hit(idTrue)
-    hit(idFalse)
-    infect(value ? idFalse : idTrue)
+  outcome(id, value) {
     const into = inTest ? outcomes : backgroundOutcomes
-    const seen = into.get(idTrue) ?? [false, false]
+    const seen = into.get(id) ?? [false, false]
     seen[value ? 0 : 1] = true
-    into.set(idTrue, seen)
-    if (active === idTrue) return true
-    if (active === idFalse) return false
-    return value
+    into.set(id, seen)
   },
-}
+})
 
 function testKey(task) {
   const names = []
@@ -1041,6 +1037,7 @@ let verdicts = new Map()
 globalThis.__oracleVerdict = ({ property, law, checkpoint }) => {
   // A verdict after its test ended cannot be attributed to it.
   if (!inTest) return
+  foldChildren()
   // A verdict carries the route active when it fired, so a test that runs
   // several campaigns is attributed per campaign.
   const key = `${property}\u0000${law}\u0000${checkpoint}\u0000${route}`
@@ -1101,6 +1098,15 @@ globalThis.__oracleGapsClock = () => {
   if (inTest && !clocked && fromTest()) clocked = true
 }
 
+// Native code can read clocks and inputs outside this realm's wrappers.
+// Keep that uncertainty for the file: a module-load child can feed later
+// tests, and telemetry loss cannot restore proof of independence or reuse.
+globalThis.__oracleGapsNativeClock = () => {
+  if (!fromTest()) return
+  nativeUncacheable = true
+  clocked = true
+}
+
 globalThis.__oracleObserve = (checkpoint, value) => {
   // An observation from work that outlived its test has no row, as an
   // assertion outside a test has none (the matcher hook above).
@@ -1114,13 +1120,14 @@ globalThis.__oracleObserve = (checkpoint, value) => {
 // between its runs. Such a call starts nothing: the test's state carries
 // across its runs, and its one row is written when it finishes.
 let continuing = false
-beforeEach((context) => {
+function beginTest(context) {
   continuing = context.task === currentTask
   if (continuing) return
   // The row is written after all the test's hooks: a test file's own
   // `afterEach` that throws skips the hooks after it, and the row must not
   // depend on the test's cleanup.
   context.onTestFinished(() => finishTest(context))
+  foldChildren()
   currentFile = context.task.file?.filepath
   currentTask = context.task
   observed = createHash(`sha1`)
@@ -1152,9 +1159,12 @@ beforeEach((context) => {
   siteHistories = new Map()
   route = undefined
   workBound = undefined
-  clocked = false
+  clocked = nativeUncacheable
   inTest = true
-})
+  childOwner = `${process.pid}:${threadId}:${childLog}:${++childExecutions}`
+  process.env.ORACLE_GAPS_CHILD_TEST = childOwner
+}
+beforeEach(beginTest)
 
 // Tests whose observations varied between the two unmutated runs: their
 // verdicts judge nothing, so they never stop a run.
@@ -1162,7 +1172,13 @@ const ignored = new Set(state.ignore ?? [])
 // A test's row, written once the test has finished (registered in the
 // first `beforeEach`).
 function finishTest(context) {
-  inTest = false
+  try {
+    foldChildren()
+  } finally {
+    inTest = false
+    childOwner = undefined
+    delete process.env.ORACLE_GAPS_CHILD_TEST
+  }
   if (
     state.stopOnKill &&
     !ignored.has(testKey(context.task)) &&
@@ -1438,7 +1454,7 @@ afterAll(() => {
     .map((key) => key.slice(`fs:`.length))
   // A child process that lost a line of its log (child-writes.mjs) left the
   // marker, so the run's reads are not all here (CR-19).
-  const childLost = existsSync(`${childLog}.lost`)
+  const childLost = nativeUncacheable || existsSync(`${childLog}.lost`)
   appendClosingRow(
     `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, own, childLost, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
   )

@@ -402,6 +402,7 @@ const check = (history, trace, expected) => {
 }
 
 oracleProperty({
+  owns: ['oracle-gaps/analysis.mjs#analyze'],
   id: `oracle-gaps.report-static-dispatch`,
   law: {
     statement: `A function defined in a module-level object literal is owned when the literal is used dynamically or as a whole value (passed, spread, or read with Object.values). A static property read owns only its own member, and an owns entry that names the literal owns no member. Whenever the literal is reached, by a read or by an owns entry, the module functions its initializer names by shorthand are owned too, as they are when written with a colon. A property name in the literal refers to no binding.`,

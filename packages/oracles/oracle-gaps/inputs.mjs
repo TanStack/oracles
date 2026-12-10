@@ -447,30 +447,146 @@ export function patchWorkerThreads(preload) {
   globalThis.__oracleGapsWorkerPatch = true
   const threads = createRequire(import.meta.url)(`node:worker_threads`)
   const Base = threads.Worker
+  const runnerKeys = [
+    `ORACLE_GAPS_CHILD_WRITES`,
+    `ORACLE_GAPS_CHILD_SCHEMATA`,
+    `ORACLE_GAPS_CHILD_MUTANT`,
+    `ORACLE_GAPS_CHILD_TEST`,
+    `ORACLE_GAPS_CHILD_PROBES`,
+    `ORACLE_GAPS_CHILD_BUDGET`,
+  ]
+  const runnerEnv = (env, snapshot, ownOnly = false) => {
+    // Subprocesses consume enumerable own and inherited environment keys. A null
+    // prototype also keeps a key named __proto__ as ordinary environment data.
+    const result = Object.create(null)
+    if (ownOnly) {
+      for (const [key, value] of Object.entries(env)) result[key] = value
+    } else {
+      for (const key in env) result[key] = env[key]
+    }
+    for (const key of runnerKeys) delete result[key]
+    return Object.assign(result, snapshot)
+  }
+  // A SHARE_ENV worker's user environment stays live, but processes it
+  // launches still belong to its immutable runner context. Overlay only the
+  // runner keys at each Node launch boundary; never mutate process.env.
+  const inheritedContext =
+    !threads.isMainThread &&
+    threads.getEnvironmentData(`@tanstack/oracles:runner-context`)
+  if (
+    (inheritedContext || globalThis.__oracleGapsLocalContext) &&
+    !globalThis.__oracleGapsProcessPatch
+  ) {
+    globalThis.__oracleGapsProcessPatch = true
+    const children = createRequire(import.meta.url)(`node:child_process`)
+    for (const name of [
+      `spawn`,
+      `spawnSync`,
+      `exec`,
+      `execSync`,
+      `execFile`,
+      `execFileSync`,
+      `fork`,
+    ]) {
+      const launch = children[name]
+      const withContext = (args) => {
+        const withArgs = name !== `exec` && name !== `execSync`
+        const index =
+          withArgs &&
+          (Array.isArray(args[1]) || args[1] === undefined || args[1] === null)
+            ? 2
+            : 1
+        const options = args[index]
+        const shell = name === `exec` || name === `execSync`
+        const callback =
+          (name === `exec` || name === `execFile`) &&
+          typeof options === `function`
+        // Node accepts null options for execFile/fork, but spawn rejects
+        // them. Invalid values must reach Node unchanged for its validation.
+        if (
+          !shell &&
+          !callback &&
+          options !== undefined &&
+          !(options === null && name !== `spawn` && name !== `spawnSync`) &&
+          !(
+            options !== null &&
+            typeof options === `object` &&
+            !Array.isArray(options)
+          )
+        )
+          return args
+        const snapshot =
+          globalThis.__oracleGapsLocalContext?.() ?? inheritedContext
+        const next = {
+          ...(options ?? {}),
+          env: runnerEnv(options?.env || process.env, snapshot),
+        }
+        if (callback) args.splice(index, 0, next)
+        else args[index] = next
+        return args
+      }
+      const wrapped = function (...args) {
+        return Reflect.apply(launch, this, withContext(args))
+      }
+      const descriptors = Object.getOwnPropertyDescriptors(launch)
+      delete descriptors.prototype
+      // Node's custom promisifier closes over the original launch function;
+      // copying it unchanged would bypass the runner-context overlay.
+      const custom = Symbol.for(`nodejs.util.promisify.custom`)
+      if (typeof launch[custom] === `function`) {
+        descriptors[custom] = {
+          ...descriptors[custom],
+          value: function (...args) {
+            return Reflect.apply(launch[custom], this, withContext(args))
+          },
+        }
+      }
+      Object.defineProperties(wrapped, descriptors)
+      children[name] = wrapped
+    }
+    syncBuiltinESMExports()
+  }
   const href = pathToFileURL(preload).href
   class Watched extends Base {
     constructor(file, options = {}) {
+      globalThis.__oracleGapsNativeClock?.()
+      const contextKey = `@tanstack/oracles:runner-context`
+      const inherited = threads.isMainThread
+        ? undefined
+        : threads.getEnvironmentData(contextKey)
+      const snapshot =
+        globalThis.__oracleGapsLocalContext?.() ??
+        inherited ??
+        Object.fromEntries(
+          runnerKeys.flatMap((key) =>
+            process.env[key] === undefined ? [] : [[key, process.env[key]]],
+          ),
+        )
+      const previous = threads.getEnvironmentData(contextKey)
+      // Worker uses own enumerable keys; subprocesses retain inherited ones.
       const env =
         options.env && typeof options.env === `object`
-          ? {
-              ...options.env,
-              ORACLE_GAPS_CHILD_WRITES: process.env.ORACLE_GAPS_CHILD_WRITES,
-            }
+          ? runnerEnv(options.env, snapshot, true)
           : options.env
-      super(
-        options.eval && typeof file === `string`
-          ? preloadedCode(file, preload)
-          : file,
-        {
-          ...options,
-          env,
-          execArgv: [
-            ...(options.execArgv ?? process.execArgv),
-            `--import`,
-            href,
-          ],
-        },
-      )
+      threads.setEnvironmentData(contextKey, snapshot)
+      try {
+        super(
+          options.eval && typeof file === `string`
+            ? preloadedCode(file, preload)
+            : file,
+          {
+            ...options,
+            env,
+            execArgv: [
+              ...(options.execArgv ?? process.execArgv),
+              `--import`,
+              href,
+            ],
+          },
+        )
+      } finally {
+        threads.setEnvironmentData(contextKey, previous)
+      }
     }
   }
   threads.Worker = Watched

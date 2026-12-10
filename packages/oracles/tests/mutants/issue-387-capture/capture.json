@@ -1,0 +1,18 @@
+[
+  {
+    "id": "newline-only-cursor",
+    "source": "oracle-gaps/capture-lines.mjs",
+    "find": "const fd = openSync(capture, `r`)",
+    "replace": "pending = ``; decoder.end(); const fd = openSync(capture, `r`)",
+    "intent": "discard partial row and UTF8 state between polls",
+    "author": "sweep_planning_review"
+  },
+  {
+    "id": "advance-by-buffer-size",
+    "source": "oracle-gaps/capture-lines.mjs",
+    "find": "offset += count",
+    "replace": "offset += chunk.length",
+    "intent": "skip future appends after a short native read",
+    "author": "sweep_planning_review"
+  }
+]

@@ -164,6 +164,7 @@ const states = [
 ].filter((state, i, all) => all.indexOf(state) === i)
 
 oracleProperty({
+  owns: ['oracle-gaps/schemata.mjs#instrument'],
   id: `oracle-gaps.report-probe-form`,
   law: {
     statement: `The gap report leaves out as probe-only code exactly the probe statements, and the guard declaration, that the lint rule's probe form accepts.`,

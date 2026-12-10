@@ -116,7 +116,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
   test-oracle-gaps-fast:
-    name: Gap report oracles (${{ matrix.shard }}/4)
+    name: Gap report oracles (${{ matrix.shard }}/5)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
@@ -124,7 +124,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -133,16 +133,19 @@ jobs:
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       # The gap report's own oracles also run real Vitest runs on fixture
-      # packages (test:oracle-gaps:fast): the static oracle in two shards,
+      # packages (test:oracle-gaps:fast): the static oracle in three shards,
       # and the classify, probe-form, mutant-validity, and path-spelling
-      # oracles, with the object-literal dispatch oracle, in a third. The
-      # dispatch oracle is outside the static shards' name patterns, so it
+      # oracles, with the object-literal dispatch oracle, in a fourth. The
+      # subprocess protocol oracle also runs there. The dispatch oracle is outside the static shards' name patterns, so it
       # runs whole here. Packed with the first static shard, that job ran
       # 8m10s and 9m08s on #122's CI, within a minute of the limit, so it
       # runs apart.
       - run: |
+          if [ "$SHARD" = 5 ]; then
+            exec pnpm run test:oracle-gaps:transport
+          fi
           if [ "$SHARD" = 4 ]; then
-            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
+            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload
           fi
           pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static "$SHARD")"
         working-directory: packages/oracles
@@ -314,7 +317,7 @@ jobs:
       - run: pnpm --filter @tanstack/oracles run build
       - name: Gap report oracles
         working-directory: packages/oracles
-        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch
+        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload
   # The gap CLI's runs on a fixture, which run mutants, are in the weekly
   # workflow (gap-e2e-weekly.yml, #420): they are too slow for a pull request.
   # This job keeps the Windows checks that run no mutant: the CLI's refusal of
