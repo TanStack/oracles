@@ -5686,25 +5686,35 @@ async function driver(plan, observe) {
     // spins in that later part: under 30,000 calls (which pass it at once), its
     // function calling no other function, and its calls evaluating no more of
     // its sites than the budget's floor (`onePartUnderFloor`). A budget is
-    // never under the floor, so one part cannot pass it. No deterministic test
-    // loops and the witness module is absent, so the spin the run counts
-    // (`evidence.spin`) is the flaky test's: the witness module's own tests
-    // spin and are flaky. The flaky test's file owns the function it calls, so
-    // the test runs in the mutant's copies. An indeterminate mutant from flaky-
-    // only reach, with no spin, does not enter it (#185). `indeterminate` is a
-    // survived mutant's class: no mutant's outcome is `indeterminate`.
+    // never under the floor, so one part cannot pass it. The witness module is
+    // absent, because its own tests spin and are flaky. The flaky test's file
+    // owns the function it calls, so the test runs in the mutant's copies. An
+    // indeterminate mutant from flaky- only reach, with no spin, does not enter
+    // it (#185). `indeterminate` is a survived mutant's class: no mutant's
+    // outcome is `indeterminate`. The one spin producer is the two-part test:
+    // every other test does no extra work (no loop, `callWork` or `work`), and
+    // no field of the history spins on its own (`spinData`, `heavy`, a failing
+    // law), so the run's spin is that test's (#185).
+    const laterPartSpinner = (t) =>
+      t.flaky &&
+      t.loops > 0 &&
+      t.loops < 30_000 &&
+      t.then &&
+      !t.callWork &&
+      t.work == null &&
+      [t.file, `both`].includes(plan.history.owners[t.fn]) &&
+      onePartUnderFloor(plan, t)
     if (
       !plan.history.witness &&
-      plan.history.tests.some(
+      !plan.history.spinData &&
+      !plan.history.heavy &&
+      plan.history.failingLaw === `none` &&
+      !plan.history.failingLawSpins &&
+      plan.history.tests.some(laterPartSpinner) &&
+      plan.history.tests.every(
         (t) =>
-          t.flaky &&
-          t.loops > 0 &&
-          t.loops < 30_000 &&
-          t.then &&
-          [t.file, `both`].includes(plan.history.owners[t.fn]) &&
-          onePartUnderFloor(plan, t),
+          laterPartSpinner(t) || (!t.loops && !t.callWork && t.work == null),
       ) &&
-      plan.history.tests.every((t) => t.flaky || !t.loops) &&
       cli.evidence?.spin > 0 &&
       cli.mutants.some(
         (m) => m.source === SOURCE && m.class === `indeterminate`,
