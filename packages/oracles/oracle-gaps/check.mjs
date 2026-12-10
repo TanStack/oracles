@@ -2871,9 +2871,9 @@ export default async (env) => {
       return false
     }
     // A selection says what it selected: `--gaps-of` the earlier check's
-    // gaps, and any name that is no mutant of this run (a mistyped key, or a
-    // gap whose code the fix removed), so a run that judges fewer than were
-    // named says so.
+    // gaps, and any carried key that is no mutant of this run (a gap whose
+    // code the fix removed; a typed name that is no mutant refuses in
+    // keyAndSelect), so a run that judges fewer than were named says so.
     if (options.gapsOf)
       log(
         streamLine(
@@ -3583,7 +3583,15 @@ export default async (env) => {
       JSON.stringify(
         {
           run: runIdentity,
-          options: { ...options, only: options.only && [...options.only] },
+          options: {
+            ...options,
+            only: options.only && [...options.only],
+            // The carried keys are already in `only`.
+            gapsOf: options.gapsOf && {
+              dir: options.gapsOf.dir,
+              count: options.gapsOf.count,
+            },
+          },
           // A report with a failing oracle file is provisional: its failing
           // laws judge nothing (Block per law). Each test file's baseline, as
           // the report leads with it.
