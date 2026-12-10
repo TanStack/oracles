@@ -107,6 +107,8 @@
     ["rewriteFiles", "ed6866229ecc4969"],
     ["gateByTime", "ed6866229ecc4969"],
     ["onlySelect", "bed767d58ef40251"],
+    ["commentEdit", "ed6866229ecc4969"],
+    ["auditReuse", "e18db063421a75f1"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ],
   "histories": [
@@ -217,6 +219,8 @@
     ["rewriteFiles", "ed6866229ecc4969"],
     ["gateByTime", "ed6866229ecc4969"],
     ["onlySelect", "bed767d58ef40251"],
+    ["commentEdit", "ed6866229ecc4969"],
+    ["auditReuse", "e18db063421a75f1"],
     ["tests.pendingIo", "02f66613e9490d15"]
   ]
 }

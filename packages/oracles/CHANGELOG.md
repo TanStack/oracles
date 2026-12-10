@@ -1,5 +1,19 @@
 # @tanstack/oracles
 
+## 0.0.6
+
+### Patch Changes
+
+- gap CLI: `--audit-reuse <fraction>` checks the evidence store. A check judges that fraction of the operator mutants whose runs came from the store again, from fresh runs that look up nothing, and gives the fresh outcome in its report. A note names each mutant whose stored runs gave another outcome, which means that the store missed one of its inputs, and `results.json` counts the audited mutants in its `evidence`. `--audit-reuse 1` audits every such mutant. ([#433](https://github.com/TanStack/oracles/pull/433))
+
+- gap CLI: a loaded JS or TS module of the package is now keyed by its code, without its comments and formatting. A doc comment on a law, or a reformat of a source, no longer makes the daemon or a repeated cold run recompute every run that loaded the file. Comments that change what runs stay in the key: Vitest's and Jest's environment pragmas, esbuild's `@jsx` pragmas, and `@vite-ignore`. A module that does not parse or lives under `node_modules`, and a setup file, are keyed by their text, and so is every module when the config has its own plugin that loads or transforms modules. A test whose result depends on a function's source text or on stack line numbers does not see a comment edit. ([#431](https://github.com/TanStack/oracles/pull/431))
+
+- gap CLI: the CLI now exits only after its stderr has received everything the run wrote. Before, when a program read the CLI's stderr slowly, a line longer than the pipe's buffer (such as a long refusal) could lose its end on stderr, while `stream.log` kept the whole line. ([#418](https://github.com/TanStack/oracles/pull/418))
+
+- gap CLI: `--gaps-of <dir>` reruns only the gaps of an earlier check, read by their keys from that check's `results.json`, so an agent that closes some gaps reruns those instead of every mutant. `--only` now also takes a mutant's key (the report's `Key`), which stays the same when a mutant before it is added or removed, and each repeated `--only` adds its values instead of replacing the earlier ones (#353). A run says when a name it was given is no mutant of the run. The `oracles-explore` skill now reruns only the gaps it is closing, and runs one full check at the end. ([#421](https://github.com/TanStack/oracles/pull/421))
+
+- The gap CLI's test hooks for its own oracle (`ORACLE_GAPS_TEST_TORN_ROWS` and `ORACLE_GAPS_TEST_SAMPLES`) now raise their counts by appending one byte, and the count is the file's size. Before, each raise wrote a temporary file and renamed it onto the count. On Windows that rename fails while another process has the file open, so the torn-row witness and a bounded-retention check failed there at random. The readers of a count now fail loudly when the file is replaced or cannot be read. A missing file still reads as 0. A run without these hooks behaves as before. ([#337](https://github.com/TanStack/oracles/pull/337))
+
 ## 0.0.5
 
 ### Patch Changes

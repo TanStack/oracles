@@ -202,7 +202,13 @@ export function backstopOf(history) {
 // given the sampler's count file and a count): it writes to its stdout once
 // the count has risen by that many samples, and gives up after 60 s, a
 // backstop that leaves the read pending, so the witness then fails loudly.
-const SAMPLE_HOLD = `const read = () => { try { return Number(require('fs').readFileSync(process.argv[1], 'utf8')) } catch { return 0 } }; const from = read(); setInterval(() => { if (read() >= from + Number(process.argv[2])) process.stdout.write('go', () => process.exit(0)) }, 10); setTimeout(() => process.exit(1), 60000)`
+// The count is the file's size: the sampler raises it by an append, which
+// this poll cannot block on win32 as it blocked a rename (#311). Only a file
+// that does not exist yet reads as 0. A file the sampler replaced (its id
+// changed: a rename onto it) or one the child cannot stat ends the child
+// without its write, so the read never ends and the witness fails loudly.
+// Its stat is a bigint one, so every 64-bit win32 file id compares exactly.
+const SAMPLE_HOLD = `let id; const read = () => { let stat; try { stat = require('fs').statSync(process.argv[1], { bigint: true }) } catch (error) { if (error.code === 'ENOENT') return 0; process.exit(3) } if (id === undefined) id = stat.ino; else if (stat.ino !== id) process.exit(2); return Number(stat.size) }; const from = read(); setInterval(() => { if (read() >= from + Number(process.argv[2])) process.stdout.write('go', () => process.exit(0)) }, 10); setTimeout(() => process.exit(1), 60000)`
 // How many of the sampler's samples each pipe read holds: the `test` witness's
 // read waits past the 500 ms idle window, and a `short` read only two samples,
 // so the sampler sees it once or twice.
@@ -710,6 +716,13 @@ const NO_LATER_STEPS = Object.freeze([])
 // A history's no stop runs, one value for the same reason: a constructed
 // history whose stops are all constructed-only is taken back to it.
 const NO_STOPS = Object.freeze([])
+// A field that a drawn constant holds (NO_FAULTS, NO_LATER_STEPS), as a
+// history to be taken back names it: absent, or an empty array that a copy
+// made (a filed history read back), comes back as the constant itself.
+const orConstant = (value, constant) =>
+  value === undefined || (Array.isArray(value) && value.length === 0)
+    ? constant
+    : value
 // The later edits a history takes after its steps: only one without the
 // witness module that has steps.
 const laterStepsOf = (history) =>
@@ -718,6 +731,14 @@ const laterStepsOf = (history) =>
     : []
 // The input edits a history takes after its later edits, by the same rule.
 const NO_INPUT_STEPS = Object.freeze([])
+// The fields a drawn constant can hold, each with its constant. A new
+// frozen constant that `drawn` holds by reference goes here, or a filed
+// history that names it as an empty copy is refused again (#185).
+const drawnConstants = {
+  faults: NO_FAULTS,
+  laterSteps: NO_LATER_STEPS,
+  inputSteps: NO_INPUT_STEPS,
+}
 const inputStepsOf = (history) =>
   history.witness === false && history.steps != null
     ? (history.inputSteps ?? [])
@@ -1595,6 +1616,25 @@ const drawn = fc.record({
   // form has its own constructed history. A constant, appended after every
   // drawn field.
   onlySelect: fc.constant(`ids`),
+  // Whether the history's recheck comes after a comment-only edit of every
+  // source and oracle file (`commentEdited`): each JS or TS file under src/
+  // and tests/ gets a line comment and a block comment at its end, so no
+  // line before them moves. A loaded module is keyed by its code without
+  // its comments and formatting (maintainer request, 2026-12-09: a cached
+  // kill must stay valid; it need not keep the evidence text), so such a
+  // recheck computes nothing. Only the constructed history "a recheck after
+  // a comment-only edit of every source and oracle file" sets it. A
+  // constant, appended after every drawn field.
+  commentEdit: fc.constant(false),
+  // Whether the daemon's checks audit their reuse (`--audit-reuse 1`): each
+  // mutant that a stored run judged is judged again from fresh runs, and one
+  // whose outcome differs is named. `clean` audits an honest store; `stale`
+  // also reads each stored run of an operator mutant as its file's unmutated
+  // run (the ORACLE_GAPS_TEST_STALE_RUNS hook), as an input the store missed
+  // would leave it, so the audit must find it and the report must give the
+  // fresh outcome (maintainer request, 2026-12-09). Each value but `none` has
+  // its own constructed history. A constant, appended after every drawn field.
+  auditReuse: fc.constant(`none`),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1703,6 +1743,8 @@ const constructedNeutral = {
   rewriteFiles: false,
   gateByTime: false,
   onlySelect: `ids`,
+  commentEdit: false,
+  auditReuse: `none`,
   // A failing law that hangs where its output differs (constructed only).
   failingLawHangs: false,
 }
@@ -1819,14 +1861,20 @@ const histories = drawn.map(
     const taken = { ...whole, stopRuns, steps }
     // A constructed history may hold a later edit or a fault among its
     // steps, which the steps grammar cannot draw: each moves to its own
-    // field. One that names no faults is read as the drawn constant.
+    // field. A history that names neither, or names them as an empty copy,
+    // reads as the drawn constant (orConstant; #185).
     const struck = (steps ?? []).filter((step) => faults.includes(step))
-    const faulted =
-      struck.length > 0
-        ? { ...taken, faults: struck }
-        : taken.faults === undefined
-          ? { ...taken, faults: NO_FAULTS }
-          : taken
+    const constants = Object.fromEntries(
+      Object.entries(drawnConstants).map(([field, constant]) => [
+        field,
+        orConstant(taken[field], constant),
+      ]),
+    )
+    const faulted = {
+      ...taken,
+      ...constants,
+      ...(struck.length > 0 ? { faults: struck } : {}),
+    }
     const later = (steps ?? []).filter((step) => laterEdits.includes(step))
     // An input edit in `steps` moves to `inputSteps` in the same way.
     const inputs = (steps ?? []).filter((step) => inputEdits.includes(step))
@@ -4082,6 +4130,8 @@ function resolveHistory(history) {
     rewriteFiles: history.rewriteFiles === true,
     gateByTime: history.gateByTime === true,
     onlySelect: history.onlySelect ?? `ids`,
+    commentEdit: history.commentEdit === true,
+    auditReuse: history.auditReuse ?? `none`,
     childWrite: history.childWrite === true,
     ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev
@@ -8426,20 +8476,22 @@ function fixtureFiles(plan, state = initialState(plan)) {
   for (const file of oracleFilesOf(plan))
     files[`tests/${file}.test.ts`] = oracleTestFile(plan, file, state)
   // The hand edit of the file the plugin writes also changes file b's own
-  // text, so the daemon runs b again and reads the edited file.
+  // code, so the daemon runs b again and reads the edited file. It is a
+  // statement, not a comment: a module is keyed by its code (code-key.mjs).
   if (
     plan.inputRead === `pluginWrite` &&
     files[`tests/b.test.ts`] !== undefined
   )
     files[`tests/b.test.ts`] +=
-      `// the plugin's file was edited to ${state.inputOpen ? `open` : `shut`}\n`
-  // Each mid-run edit changes file a's own text too (a count of them), so
+      `void 'the plugin file was edited to ${state.inputOpen ? `open` : `shut`}'\n`
+  // Each mid-run edit changes file a's own code too (a count of them), so
   // the daemon runs file a's tests again in the check the edit lands in,
-  // instead of reusing their evidence. The marker is runner-owned, so no run
-  // takes it as an input.
+  // instead of reusing their evidence: a statement, since a module is keyed
+  // by its code, not its comments (code-key.mjs). The marker is
+  // runner-owned, so no run takes it as an input.
   if (plan.midrun)
     files[`tests/${plan.midrunBy}.test.ts`] +=
-      `// mid-run edits: ${state.midruns}\n`
+      `void 'mid-run edits: ${state.midruns}'\n`
   // The new oracle file d owns the first generated function and judges it.
   if (state.newOracle) {
     const target = plan.functions.find((fn) => fn.generated && !fn.library)
@@ -8516,6 +8568,24 @@ const placeOf = (dir, path) =>
 // if the history had edited the file again. Nothing else changes: the removal
 // of a file the state lacks, and the stamp of a file that is written.
 const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+// The comment-only edit of a state's files (`commentEdit`): each JS or TS
+// file under src/ and tests/ gets a line comment and a block comment at its
+// end, so no earlier line moves and every mutant keeps its line. The config,
+// the manifest, and the data files are left as they are: the config is read
+// by its plugins and bundler, whose reads stay keyed by their text.
+const COMMENTED = /^(src|tests)\/.*\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
+const COMMENT_TAIL = `\n// Reviewed: a note that changes no behavior.\n/* A block comment, also inert. */\n`
+function commentEdited(files) {
+  return Object.fromEntries(
+    Object.entries(files).map(([path, value]) => {
+      if (!COMMENTED.test(path)) return [path, value]
+      if (typeof value === `string`) return [path, value + COMMENT_TAIL]
+      if (typeof value?.text === `string`)
+        return [path, { ...value, text: value.text + COMMENT_TAIL }]
+      return [path, value]
+    }),
+  )
+}
 // `rewrite` writes every regular file of the state again with its own text,
 // as a checkout or a branch switch does: each gets a new inode and a later
 // modification time, and its text is unchanged (`rewriteFiles`). A file that
@@ -8910,6 +8980,7 @@ function readSummary(summary) {
 
 export {
   drawn,
+  commentEdited,
   gateFiles,
   gateTextFor,
   NO_STOPS,
@@ -8977,6 +9048,7 @@ export {
   tokens,
   probeHelpers,
   sitesOf,
+  CALL_FLOOR,
   ownersOf,
   interpret,
   judge,
