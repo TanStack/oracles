@@ -5101,10 +5101,10 @@ async function driver(plan, observe) {
     const chosen = cli.mutants.find(
       (m) => !m.authored && !m.probe && m.outcome !== `unowned`,
     )
-    // The selection takes one of four forms (`onlySelect`): the function's
+    // The selection takes one of five forms (`onlySelect`): the function's
     // mutants by their ids in one list, by their keys, or by their ids one
-    // per `--only` flag, or the full run's gaps, read from its output
-    // directory (`--gaps-of`). A full run with no output directory of its own
+    // per `--only` flag, with every authored mutant by its `authored:` id,
+    // or the full run's gaps, read from its output directory (`--gaps-of`). A full run with no output directory of its own
     // (the default one is removed once read) has none to read.
     const gapsOf = plan.onlySelect === `gapsOf`
     // The partial run's selection, which the run with --diff-base and --only
@@ -5120,11 +5120,18 @@ async function driver(plan, observe) {
       selection =
         plan.onlySelect === `keys`
           ? { onlyEach: named.map((m) => m.key) }
-          : plan.onlySelect === `repeated`
-            ? { onlyEach: ids }
-            : gapsOf
-              ? { gapsOf: cliOut }
-              : { only: ids }
+          : plan.onlySelect === `authored`
+            ? {
+                only: [
+                  ...ids,
+                  ...plan.authoredList.map((a) => `authored:${a.id}`),
+                ],
+              }
+            : plan.onlySelect === `repeated`
+              ? { onlyEach: ids }
+              : gapsOf
+                ? { gapsOf: cliOut }
+                : { only: ids }
       const partial = runCli(dir, files, {
         ...how,
         ...selection,
@@ -5167,6 +5174,12 @@ async function driver(plan, observe) {
             `a partial run that names each mutant in an --only of its own`,
           )
       }
+      if (
+        partial.exit === 0 &&
+        plan.onlySelect === `authored` &&
+        plan.authoredList.length > 0
+      )
+        states.add(`a partial run that names authored mutants by their IDs`)
       if (partial.exit === 0 && gapsOf && cli.gaps.length > 1)
         states.add(`a run of the gaps of an earlier run (--gaps-of)`)
     }
@@ -7935,17 +7948,23 @@ function leadBreach(plan, cli, observations, expected) {
       )
     const owners = ownersOf(plan)
     // The mutants the run was asked for, in the model: the function's
-    // operator mutants, however they were named, or the full run's gaps,
+    // operator mutants, however they were named, with every authored mutant
+    // when they were named too (`authored:<id>`), or the full run's gaps,
     // operator and authored (`--gaps-of`).
     const gapsOf = partial.form === `gapsOf`
     const selected = gapsOf
       ? [...expected.gaps]
-      : expected.mutants
-          .filter(
-            (m) =>
-              m.function === partial.function && m.source === partial.source,
-          )
-          .map((m) => m.key)
+      : [
+          ...expected.mutants
+            .filter(
+              (m) =>
+                m.function === partial.function && m.source === partial.source,
+            )
+            .map((m) => m.key),
+          ...(partial.form === `authored`
+            ? expected.authoredAll.map((a) => a.key)
+            : []),
+        ]
     const what = gapsOf
       ? `the partial run of the full run's gaps`
       : `the partial run of ${partial.function}`
@@ -9597,6 +9616,7 @@ const required = [
   `a partial run beside a failing owner`,
   `a partial run that names its mutants by their keys`,
   `a partial run that names each mutant in an --only of its own`,
+  `a partial run that names authored mutants by their IDs`,
   `a run of the gaps of an earlier run (--gaps-of)`,
   ...diffBaseStates,
   `edit fixSession changed the cold result`,
@@ -9748,6 +9768,7 @@ const separate = [
   // Each its own constructed history (`onlySelect`, a selection's form).
   `a partial run that names its mutants by their keys`,
   `a partial run that names each mutant in an --only of its own`,
+  `a partial run that names authored mutants by their IDs`,
   `a run of the gaps of an earlier run (--gaps-of)`,
   ...diffBaseStates,
   ...analyzedFaults.map((fault) => `analyzed ${fault}`),
@@ -18040,6 +18061,7 @@ oracleProperty({
           `repeated`,
           `a partial run that names each mutant in an --only of its own`,
         ],
+        [`authored`, `a partial run that names authored mutants by their IDs`],
         [`gapsOf`, `a run of the gaps of an earlier run (--gaps-of)`],
       ].map(([onlySelect, state]) => ({
         name: state,
@@ -18070,7 +18092,10 @@ oracleProperty({
             { ...judging(`a`, `fixed seed`, 1, { judges: false }), fn: 0 },
             { ...judging(`b`, `fixed seed`, 1, { judges: false }), fn: 1 },
           ],
-          authored: null,
+          // The authored form types an authored mutant whose edit applies
+          // (#325's refusal of an --only name that is no mutant, 2026-12-10).
+          authored:
+            onlySelect === `authored` ? { stmt: 0, kind: `apply` } : null,
           fault: `none`,
           stability: `none`,
           steps: null,

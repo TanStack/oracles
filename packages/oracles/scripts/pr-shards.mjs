@@ -114,6 +114,7 @@ const unmeasuredHistories = [
   'a gate a test judges by its modification time, edited to a text of the same size',
   'a partial run that names its mutants by their keys',
   'a partial run that names each mutant in an --only of its own',
+  'a partial run that names authored mutants by their IDs',
   'a run of the gaps of an earlier run (--gaps-of)',
   'a recheck after a comment-only edit of every source and oracle file',
   "a flaky test's later part spins past the call budget",
