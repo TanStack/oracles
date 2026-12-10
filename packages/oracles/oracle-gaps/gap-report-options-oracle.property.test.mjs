@@ -228,6 +228,7 @@ function settingsDriver(h, observe) {
       pkg: actualPkg,
       sources,
       only,
+      gapsOf,
       tsconfig,
       ...rest
     } = result
@@ -244,6 +245,7 @@ function settingsDriver(h, observe) {
         ? out === join(root, 'chosen')
         : typeof out === 'string',
       onlyAbsent: only === undefined,
+      gapsOfAbsent: gapsOf === undefined,
     })
   } catch (error) {
     observe('settings', { error: String(error) })
@@ -466,6 +468,7 @@ oracleProperty({
           sources: ['source.mjs'],
           explicitOut: true,
           onlyAbsent: true,
+          gapsOfAbsent: true,
         },
       },
     ]) ?? pass,
