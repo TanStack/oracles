@@ -302,8 +302,8 @@ import { appendFileSync, existsSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { inspect, isDeepStrictEqual, types } from 'node:util'
 import fc from 'fast-check'
+import * as vitestApi from 'vitest'
 import { describe, expect, it, vi } from 'vitest'
-import { getCurrentSuite } from 'vitest/suite'
 import {
   assertRegisteredOracleProperty,
   oraclePropertyOptions,
@@ -2908,20 +2908,33 @@ function generatedTests<THistory, TExpected, TPlan>(
 // its file, and only there (maintainer decision, 2026-12-10: unique within a
 // file, not across the repository), so a replay that names the file and the
 // id selects exactly one law. Each collection of a file is a new file task,
-// so a file collected again in the same worker, as the gap report's copies
-// run with isolation off, starts with no ids.
+// so a file collected again in the same worker starts with no ids.
+//
+// Vitest 5 exports `getCurrentSuite` from `vitest`, whose collector names the
+// file task; Vitest 4 exports it only from `vitest/suite`, which Vitest 5 does
+// not have, so there the ids are kept by the file's path instead. A worker
+// collects a path once in each module graph (Vitest reruns start a new one,
+// and the gap report gives each copy its own path), so the two agree.
+const currentSuite = (
+  vitestApi as unknown as { getCurrentSuite?: () => { file?: object } }
+).getCurrentSuite
 const idsInFile = new WeakMap<object, Set<string>>()
+const idsInPath = new Map<string, Set<string>>()
 
 function assertUniqueInFile(id: string): void {
   let file: object | undefined
   try {
-    file = getCurrentSuite().file
+    file = currentSuite?.().file
   } catch {
     file = undefined
   }
+  const path = expect.getState().testPath
   // Outside a file's collection there is no file to be unique in.
-  if (file === undefined) return
-  const ids = idsInFile.get(file) ?? idsInFile.set(file, new Set()).get(file)!
+  if (file === undefined && path === undefined) return
+  const ids =
+    file !== undefined
+      ? (idsInFile.get(file) ?? idsInFile.set(file, new Set()).get(file)!)
+      : (idsInPath.get(path!) ?? idsInPath.set(path!, new Set()).get(path!)!)
   if (ids.has(id))
     throw new Error(
       `oracleProperty ${id}: another oracleProperty in this file has this id. An id names one law in its file; give this law its own id.`,

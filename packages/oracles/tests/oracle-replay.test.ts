@@ -250,7 +250,12 @@ afterAll(() => {
 const childEnv = (extra: Record<string, string> = {}) => ({
   ...Object.fromEntries(
     Object.entries(process.env).filter(
-      ([key]) => !/ORACLE/.test(key) && !key.startsWith(`VITEST`),
+      // GITHUB_ACTIONS turns on Vitest's annotation reporter, which prints
+      // each failure again with its line breaks encoded.
+      ([key]) =>
+        !/ORACLE/.test(key) &&
+        !key.startsWith(`VITEST`) &&
+        key !== `GITHUB_ACTIONS`,
     ),
   ),
   ...extra,
@@ -285,7 +290,11 @@ const runVitest = (
 const runLine = (line: string, from = ``) =>
   spawnSync(
     windows ? `powershell.exe` : `/bin/sh`,
-    windows ? [`-NoProfile`, `-Command`, line] : [`-c`, line],
+    // `powershell.exe -Command` exits 1 for any failing native command; the
+    // command's own status is $LASTEXITCODE.
+    windows
+      ? [`-NoProfile`, `-Command`, `${line}; exit $LASTEXITCODE`]
+      : [`-c`, line],
     {
       cwd: join(fixture, from),
       env: childEnv(),
@@ -402,7 +411,10 @@ describe(`oracle-replay`, () => {
     expect(variableOf(line, `FIXTURE_ORACLE_UNIT`)).toBe(
       `random seed: generated`,
     )
-    expect(line).toContain(` npx --no -- oracle-replay `)
+    // PowerShell's form quotes the `--`, which Windows PowerShell 5.1 drops.
+    expect(line).toContain(
+      windows ? ` npx --no '--' oracle-replay ` : ` npx --no -- oracle-replay `,
+    )
     expect(wordsAfterCommand(line)).toEqual([
       native(broken),
       `-t`,

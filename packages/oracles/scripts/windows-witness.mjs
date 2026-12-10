@@ -12,9 +12,10 @@
 //     `Rerun` line for PowerShell and for cmd. Each PowerShell line runs in
 //     pwsh and in Windows PowerShell 5.1 (powershell.exe), each cmd line in
 //     cmd. A line must reproduce the failure, except a cmd line that says cmd
-//     has no form for its name (a word with a double quote, `%`, or `!`). A
-//     Rerun line is run as `vitest run` plus its arguments, since it names the
-//     test only. A run whose output has no per-shell line for a failure fails.
+//     has no form for its name (a word with a double quote, `%`, or `!`). Each
+//     line runs `npx --no -- oracle-replay` as printed, from <dir>, which the
+//     witness makes a project with the package's bin, as an install does. A
+//     run whose output has no per-shell line for a failure fails.
 //
 //   node scripts/windows-witness.mjs stop <dir> <cli-args...>
 //     One stop: the CLI runs with the test-only hook ORACLE_GAPS_TEST_STOP, and
@@ -23,7 +24,7 @@
 //     with its stopped line on both streams and exit 130 (SIGINT). A run that
 //     completes first, or ends with another line or code, fails.
 import { spawn, spawnSync } from 'node:child_process'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -106,8 +107,8 @@ if (command === `done`) {
   // Each printed PowerShell line pairs with the cmd line that follows it (the
   // framework prints the two together). A random unit's violation prints its
   // replay under the Rerun label too, so a line is a replay when it carries the
-  // ORACLE_ variables, and runs as printed; a bare -t line is a rerun and runs as
-  // `vitest run` plus its arguments. Each distinct PowerShell line counts once.
+  // ORACLE_ variables; a line without them is a rerun. Both run as printed.
+  // Each distinct PowerShell line counts once.
   const pairs = []
   const seen = new Set()
   lines.forEach((text, at) => {
@@ -176,7 +177,28 @@ if (command === `done`) {
   }
   // The line a cmd line prints when its words have no cmd form.
   const noForm = `use the PowerShell line for this name`
-  // The package's own binaries are on the PATH, so `vitest` runs as the line says.
+  // <dir> is a project with the package's bin, as an install makes it, so
+  // `npx --no -- oracle-replay` finds the command and downloads nothing: npm
+  // writes a shell, a cmd and a PowerShell shim.
+  const bin = resolve(here, `../oracle-replay/index.mjs`)
+  writeFileSync(
+    join(dir, `package.json`),
+    `{ "name": "ci-replay", "private": true }\n`,
+  )
+  mkdirSync(join(dir, `node_modules`, `.bin`), { recursive: true })
+  writeFileSync(
+    join(dir, `node_modules`, `.bin`, `oracle-replay`),
+    `#!/bin/sh\nexec node "${bin}" "$@"\n`,
+  )
+  writeFileSync(
+    join(dir, `node_modules`, `.bin`, `oracle-replay.cmd`),
+    `@node "${bin}" %*\r\n`,
+  )
+  writeFileSync(
+    join(dir, `node_modules`, `.bin`, `oracle-replay.ps1`),
+    `& node "${bin}" @args\r\nexit $LASTEXITCODE\r\n`,
+  )
+  // The package's own binaries are on the PATH too.
   const env = {
     ...process.env,
     PATH: [
@@ -210,7 +232,7 @@ if (command === `done`) {
   const reproduces = (result) =>
     result.status !== 0 &&
     /violated|failed/.test(`${result.stdout}${result.stderr}`)
-  // A Rerun line names the test only: it runs as `vitest run <line>`.
+  // Every line runs as printed: a Rerun line is a whole command too.
   const failures = []
   let checked = 0
   // The -t argument of a PowerShell line, decoded (a PowerShell single-quoted
@@ -317,7 +339,7 @@ if (command === `done`) {
     fail(`the failure printed no PowerShell replay or rerun line`)
   else {
     runEach(`Replay`, replayPs, replayCmd, ``)
-    runEach(`Rerun`, rerunPs, rerunCmd, `vitest run `)
+    runEach(`Rerun`, rerunPs, rerunCmd, ``)
     if (failures.length > 0) fail(failures.join(`; `).slice(0, 1500))
     else
       console.log(
