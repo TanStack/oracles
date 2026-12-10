@@ -47,7 +47,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "oracle-gaps": "./oracle-gaps/index.mjs"
+    "oracle-gaps": "./oracle-gaps/index.mjs",
+    "oracle-replay": "./oracle-replay/index.mjs"
   },
   "files": [
     "dist",
@@ -55,6 +56,7 @@
     "skills",
     "docs",
     "oracle-gaps",
+    "oracle-replay",
     "!oracle-gaps/**/*.property.test.mjs",
     "!oracle-gaps/gap-report-model-oracle.mjs",
     "!oracle-gaps/vitest.config.mjs",

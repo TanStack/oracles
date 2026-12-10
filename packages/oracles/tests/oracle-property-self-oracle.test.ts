@@ -15,13 +15,14 @@
  *   `determinism: constructed history: <name>`, and `determinism: generated 0` to `2`. An
  *   enumerated source keeps one `determinism` test. An enumerated property without a `label` gives
  *   distinct histories distinct test names. A property fails to load when its id is not a registered
- *   oracle property, a required state has no constructed history, a constructed history names an
+ *   oracle property, another property in its file has its id (an id names one law in its file:
+ *   maintainer decision, 2026-12-10; tests/oracle-replay.test.ts judges it), a required state has no constructed history, a constructed history names an
  *   undeclared state, a fixed or constructed history is one the arbitrary cannot take back (law
  *   `membership`), `owns` is not a non-empty literal list of strings (the gap report reads it
  *   statically), or a work bound's `ratio` is not a finite number of at least 1 (a smaller one would
  *   reject a mutant that does no more work than the unmodified code). When several of the named load
- *   errors apply, the declaration's shape reports first, in this order: an unregistered id, then
- *   `owns`, then `work`, then `predict` on an enumerated source
+ *   errors apply, the declaration's shape reports first, in this order: an unregistered id, then an
+ *   id that another property in the file has (analyst-chosen, 2026-12-10), then `owns`, then `work`, then `predict` on an enumerated source
  *   (only a generated source declares states), then a history that is not data (`data`). A load
  *   fails with its first error alone. This precedence is analyst-chosen (2026-11-10): no contract
  *   text or maintainer decision orders these errors. The source kind decides which checks reach the
@@ -208,8 +209,12 @@
  *   base and directs the reader to replay the history on the base commit and to file, not block
  *   on, a failure the base shares: R42, phase 1), the
  *   path, the property, and `${prefix}_UNIT` naming the random unit of the same
- *   name (`random seed: <name>`), under the configured prefix, then that unit's
- *   `-t` pattern (maintainer decisions, 2026-11-11, Q3 and Q4). A failing random
+ *   name (`random seed: <name>`), under the configured prefix, then the command
+ *   `oracle-replay` and the unit's test file, relative to the directory the run
+ *   started in, then that unit's `-t` pattern (maintainer decisions, 2026-11-11,
+ *   Q3 and Q4; 2026-12-10, the replay names its file). Here the printed file and
+ *   pattern run under the child's own Vitest command; tests/oracle-replay.test.ts
+ *   judges `oracle-replay` itself. A failing random
  *   unit's violation prints the same command as its rerun line. Run as printed,
  *   the command runs only that random unit, starts from the counterexample
  *   itself, and reproduces it; every other test stands aside.
@@ -240,7 +245,7 @@
  * - `rerun`: a violation's printed rerun command, pasted into a POSIX shell,
  *   runs exactly that test, also when its name holds a shell's special
  *   characters and when the property sits inside another suite. A failing
- *   fixed-seed unit prints `Rerun: -t` with its own pattern, which runs only
+ *   fixed-seed unit prints `Rerun: npx --no -- oracle-replay <test file> -t` with its own pattern, which runs only
  *   that unit, also beside a unit whose name extends its name.
  * - `route`: each history runs under the route, in the one vocabulary of
  *   `oracle-route.ts`, of the campaign that runs it, each unit keeping its
@@ -4725,18 +4730,22 @@ function classify(
   candidates: ReadonlyArray<CallbackCandidate> = [],
 ): Failure {
   if (!error) return { kind: `other` }
-  const outer = error.message ?? ``
+  // A printed command names its test file, under this run's generated
+  // directory (`.self-oracle-<pid>-<n>`): the name of that directory is not
+  // the failure's, so two runs of one history compare without it.
+  const outer = generatedDirless(error.message ?? ``)
   // Only fast-check's wrapper carries the framework's failure as its cause;
   // the framework's own errors may carry a driver error as theirs.
   const inner =
     outer.startsWith(`Property failed`) && error.cause ? error.cause : error
-  const text = inner.message ?? ``
+  const text = generatedDirless(inner.message ?? ``)
   const seed = /seed: (-?\d+)/.exec(outer)?.[1]
   const path = /path: "([\d:]+)"/.exec(outer)?.[1]
   const counterexample = /Counterexample: (.*)/.exec(outer)?.[1]
   // The violation's command, or the failing unit's command on its wrapper.
   const rerun =
-    /^Rerun: (-t .*)$/m.exec(text)?.[1] ?? /^Rerun: (-t .*)$/m.exec(outer)?.[1]
+    /^Rerun: (npx --no -- oracle-replay .*)$/m.exec(text)?.[1] ??
+    /^Rerun: (npx --no -- oracle-replay .*)$/m.exec(outer)?.[1]
   const violationRerun =
     inner.name === `OracleViolation`
       ? /^Rerun: (.*)$/m.exec(text)?.[1]
@@ -4831,6 +4840,7 @@ function runVitest(
     seeded = true,
     prefix,
     warningPresentation,
+    oneProcess = false,
   }: {
     env?: Record<string, string>
     // Shell text before the command (variable assignments) and after it (a
@@ -4843,6 +4853,8 @@ function runVitest(
     prefix: Prefix
     // The representation control alternates across repeated outer drives.
     warningPresentation?: boolean
+    // All files in one worker without isolation, collected in path order.
+    oneProcess?: boolean
   },
 ): Report {
   const report = join(directory, `report-${runCount++}.json`)
@@ -4861,7 +4873,14 @@ function runVitest(
     `run`,
     `--coverage.enabled=false`,
     `--typecheck.enabled=false`,
-    `--maxWorkers=2`,
+    ...(oneProcess
+      ? [
+          `--config=${join(here, `oracle-property-self-oracle-one-process.config.ts`)}`,
+          `--maxWorkers=1`,
+          `--no-isolate`,
+          `--no-file-parallelism`,
+        ]
+      : [`--maxWorkers=2`]),
     `--reporter=${join(here, `oracle-property-self-oracle-reporter.mjs`)}`,
     // Each child scans only its own generated directory. The generated
     // directory sits outside `tests/`, so the package's default run never
@@ -5280,13 +5299,19 @@ const diagnosticFacts = ({
 })
 
 // The variables a printed replay command sets, by name: each `NAME=value`
-// word before `vitest run`, a value single-quoted as a POSIX shell quotes it.
+// word before `npx --no -- oracle-replay`, a value single-quoted as a POSIX shell quotes
+// it.
 const replayParts = (
   command: string,
 ):
   | { head: string; tail: string; variables: Record<string, string> }
   | undefined => {
-  const split = /^(.*?) vitest run (.*)$/.exec(command)
+  // The tail is the `-t` pattern alone: the child's own command names the
+  // files, so the printed file (relative to the repository's root) is dropped.
+  const split =
+    /^(.*?) npx --no -- oracle-replay (?:'(?:[^']|'\\'')*'|\S+) (.*)$/.exec(
+      command,
+    )
   if (!split) return undefined
   const variables: Record<string, string> = {}
   for (const [, name, value] of split[1]!.matchAll(
@@ -5297,6 +5322,20 @@ const replayParts = (
       : value!
   return { head: split[1]!, tail: split[2]!, variables }
 }
+
+// The spec a child's file holds: its own file, or the second file
+// (`<spec>.z.test.ts`) that the registration-warning probe writes for it.
+const specIndexOf = (files: ReadonlyArray<string>, file: string) =>
+  files.indexOf(file.replace(/\.z\.test\.ts$/, `.test.ts`))
+
+// Text with each generated directory's name replaced by one placeholder.
+const generatedDirless = (text: string) =>
+  text.replace(/\.self-oracle-\d+-\d+/g, `.self-oracle-<run>`)
+
+// The `-t` part of a printed rerun command: what follows
+// `npx --no -- oracle-replay <file> `.
+const rerunTail = (command: string) =>
+  command.replace(/^npx --no -- oracle-replay (?:'(?:[^']|'\\'')*'|\S+) /, ``)
 
 // The `ORACLE_SEED` lines a test logged for a property, by seed.
 const seedLogsOf = (test: ReportedTest, id: string) =>
@@ -5600,7 +5639,7 @@ function driveSuite(
         warnings: [...report.warnings].sort(),
         tests: report.files
           .flatMap(({ file, tests }) => {
-            const id = plan.specs[files.indexOf(file)]?.id ?? `unknown`
+            const id = plan.specs[specIndexOf(files, file)]?.id ?? `unknown`
             return tests.map((test) => ({
               id,
               name: short(id, test.name),
@@ -5613,7 +5652,7 @@ function driveSuite(
           })
           .sort((a, b) => a.id.localeCompare(b.id)),
         loads: report.files.map(({ file, errors }) => ({
-          id: plan.specs[files.indexOf(file)]?.id ?? `unknown`,
+          id: plan.specs[specIndexOf(files, file)]?.id ?? `unknown`,
           errors: errors.map(({ message }) => message ?? ``),
           causes: errors.map(({ cause }) => cause?.message ?? ``),
         })),
@@ -5755,12 +5794,24 @@ function driveSuite(
       // property synchronously inside each phase's callback so its environment
       // cannot change before a deferred nested describe runs.
       const call = `syntheticProperty(${JSON.stringify({ ...spec, nested: false })})`
+      // An id names one law in its file (maintainer decision, 2026-12-10), so
+      // the two registrations of one id that one process sees are in two
+      // files, collected in path order by one worker without isolation
+      // (maintainer decision, 2026-12-10: the probe moves, the law stays).
+      const second = file.replace(/\.test\.ts$/, `.z.test.ts`)
+      const fixture = JSON.stringify(
+        join(here, `oracle-property-self-oracle-fixture.ts`),
+      )
       try {
         // Repeated ordinary registrations share one process/id, as do a collector
         // followed by ordinary registration. Tests are collected but not run.
         writeFileSync(
           file,
-          `import { describe } from 'vitest'\nimport { syntheticProperty } from ${JSON.stringify(join(here, `oracle-property-self-oracle-fixture.ts`))}\ndescribe('first',()=>{${call}})\ndescribe('second',()=>{${call}})\n`,
+          `import { describe } from 'vitest'\nimport { syntheticProperty } from ${fixture}\ndescribe('first',()=>{${call}})\n`,
+        )
+        writeFileSync(
+          second,
+          `import { describe } from 'vitest'\nimport { syntheticProperty } from ${fixture}\ndescribe('second',()=>{${call}})\n`,
         )
         const repeated = receive(
           {
@@ -5769,13 +5820,21 @@ function driveSuite(
             phases: [`first`, `second`],
           },
           directory,
-          [file],
-          { shellTail: `-t '__registration_only__'`, prefix },
+          [file, second],
+          {
+            shellTail: `-t '__registration_only__'`,
+            prefix,
+            oneProcess: true,
+          },
         )
         const manifest = join(directory, `manifest-${index}.jsonl`)
         writeFileSync(
           file,
-          `import { describe } from 'vitest'\nimport { syntheticProperty } from ${JSON.stringify(join(here, `oracle-property-self-oracle-fixture.ts`))}\ndescribe('collect',()=>{process.env[${JSON.stringify(`ORACLE_MANIFEST`)}]=${JSON.stringify(manifest)};try{${call}}finally{delete process.env[${JSON.stringify(`ORACLE_MANIFEST`)}]}})\ndescribe('ordinary',()=>{${call}})\n`,
+          `import { describe } from 'vitest'\nimport { syntheticProperty } from ${fixture}\ndescribe('collect',()=>{process.env[${JSON.stringify(`ORACLE_MANIFEST`)}]=${JSON.stringify(manifest)};try{${call}}finally{delete process.env[${JSON.stringify(`ORACLE_MANIFEST`)}]}})\n`,
+        )
+        writeFileSync(
+          second,
+          `import { describe } from 'vitest'\nimport { syntheticProperty } from ${fixture}\ndescribe('ordinary',()=>{${call}})\n`,
         )
         const collectThenRun = receive(
           {
@@ -5784,9 +5843,14 @@ function driveSuite(
             phases: [`collect`, `ordinary`],
           },
           directory,
-          [file],
-          { shellTail: `-t '__registration_only__'`, prefix },
+          [file, second],
+          {
+            shellTail: `-t '__registration_only__'`,
+            prefix,
+            oneProcess: true,
+          },
         )
+        rmSync(second, { force: true })
         const collectedManifest = join(
           directory,
           `collected-manifest-${index}.jsonl`,
@@ -5805,10 +5869,14 @@ function driveSuite(
             prefix,
           },
         )
-        const loaded = (phase: Report) =>
-          phase.files.length === 1 &&
-          phase.files[0]!.file === file &&
-          phase.files[0]!.errors.length === 0 &&
+        const loaded = (phase: Report, owed = [file]) =>
+          phase.files.length === owed.length &&
+          owed.every((path) =>
+            phase.files.some(
+              (reported) =>
+                reported.file === path && reported.errors.length === 0,
+            ),
+          ) &&
           phase.unhandled.length === 0
         const registered = (path: string) =>
           existsSync(path) &&
@@ -5834,8 +5902,8 @@ function driveSuite(
               .sort(),
           },
           loaded: {
-            repeated: loaded(repeated),
-            collectThenRun: loaded(collectThenRun),
+            repeated: loaded(repeated, [file, second]),
+            collectThenRun: loaded(collectThenRun, [file, second]),
             collected: loaded(collected),
           },
           id: spec.id,
@@ -5844,6 +5912,7 @@ function driveSuite(
           collected: collected.warnings,
         })
       } finally {
+        rmSync(second, { force: true })
         writeFileSync(file, original)
       }
     }
@@ -5989,7 +6058,10 @@ function driveSuite(
           directory,
           [files[index]!],
           {
-            shellTail: target.failure!.rerun,
+            // The printed command and file run under the child's own Vitest
+            // command, as the replay's do; tests/oracle-replay.test.ts
+            // judges `oracle-replay` itself.
+            shellTail: rerunTail(target.failure!.rerun!),
             prefix,
           },
         )
