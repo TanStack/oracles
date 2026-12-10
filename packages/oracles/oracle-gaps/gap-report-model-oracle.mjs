@@ -1633,6 +1633,19 @@ const drawn = fc.record({
   // fresh outcome (maintainer request, 2026-12-09). Each value but `none` has
   // its own constructed history. A constant, appended after every drawn field.
   auditReuse: fc.constant(`none`),
+  // The oracle file whose file-level `beforeAll` and `afterAll` each assert,
+  // outside any test, as an oracle that checks its fixture before and after
+  // its laws does (issue #188): `a`, `b`, or none. The hooks call nothing of
+  // the source under test, so they change no outcome; a file that fails for
+  // another reason fails with or without them. Drawn last (the generator
+  // rule).
+  hookAsserts: fc.constantFrom(`none`, `none`, `a`, `b`),
+  // Whether that file's `afterAll` assertion is false: the file then fails
+  // outside its tests, after every test passed, and is a broken owner file
+  // that judges nothing ("A broken owner file judges nothing", 2026-11-19).
+  // Inert where no file asserts, as `failingLawCalls` is without a failing
+  // law. Drawn last (the generator rule).
+  hookFails: fc.constantFrom(false, false, false, true),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -2544,6 +2557,28 @@ const witness = [
     body: [push],
     tests: [judging(`a`, `fixed seed`, 1, { spies: true })],
   },
+  // A file whose file-level `beforeAll` and `afterAll` each assert, as an
+  // oracle that checks its fixture before and after its laws does. The
+  // `afterAll` runs after the last test ends, outside any test. The capture
+  // must leave the file passing, as it does alone (issue #188). A drawn
+  // history's file asserts so too (`hookAsserts`); this witness pins one.
+  {
+    id: `w_hooked`,
+    owners: [`a`],
+    body: [push],
+    tests: [judging(`a`, `fixed seed`, 1, { hookAsserts: true })],
+  },
+  // A test that starts work it does not await, which observes after the test
+  // has ended, as a driver's unawaited continuation does: its file's
+  // `afterAll` lets it finish. The capture must leave the file passing, as
+  // it does alone, where no capture listens (review of #322, the observation
+  // twin of issue #188).
+  {
+    id: `w_outlived`,
+    owners: [`a`],
+    body: [push],
+    tests: [judging(`a`, `fixed seed`, 1, { outlives: true })],
+  },
   // Two tests that share state: the first, which calls another function,
   // sets it; the second calls this function only when it is set. A runner
   // that runs only the tests that reached a site must not change what the
@@ -2880,6 +2915,8 @@ const captureWitness = new Set([
   `w_soft`,
   `w_getter`,
   `w_spy`,
+  `w_hooked`,
+  `w_outlived`,
   `w_shared`,
   `w_caught`,
   `w_late`,
@@ -4174,6 +4211,9 @@ function resolveHistory(history) {
     failingLawHook: history.failingLawHook ?? `none`,
     failingLawSpins: history.failingLawSpins === true,
     failingLawHangs: history.failingLawHangs === true,
+    // The test file whose file-level hooks assert (`hookAsserts`), or none.
+    hookAsserts: history.hookAsserts ?? `none`,
+    hookFails: history.hookFails === true,
     ordinary: history.ordinary === true,
     // The batch whose run rejects (a test-only fault; 0 is none).
     rejectBatch: history.rejectBatch ?? 0,
@@ -6043,6 +6083,39 @@ const FAILING_LAW = `a law that fails with no mutant active`
 const FAILING_ERROR = `Error: this law fails with no mutant active`
 const HOOKED_SUITE = `hooked`
 const HOOK_ERROR = `this hook fails with no mutant active`
+// The error a file-level `afterAll` whose assertion is false (`hookFails`)
+// rethrows in place of the assertion's own message, so the baseline's text is
+// one the model knows.
+const FILE_HOOK_ERROR = `this file-level hook fails with no mutant active`
+/**
+ * Whether oracle file `file` runs a test, so that its file-level hooks run:
+ * Vitest runs no hook of a file whose every test is skipped, which the
+ * fixture's placeholder alone leaves (CodeRabbit's finding on #322). The
+ * tests that run: the plan's, the failing law's (a describe's hook may skip
+ * it, and the file's hooks still run), the failing owner's suite, the mid-run
+ * editor's, and the console test.
+ */
+const runsHooks = (plan, file) =>
+  plan.tests.some((t) => t.file === file) ||
+  holdsFailingLaw(plan, file) ||
+  (file === `b` && plan.fault === `brokenOwner`) ||
+  (plan.midrun && file === plan.midrunBy) ||
+  (file === `a` && plan.consoleOutput)
+/**
+ * Whether the history gives oracle file `file` a file-level `afterAll` whose
+ * assertion is false (`hookFails`): what the fixture writes, whether or not
+ * the hook runs.
+ */
+const hookFailsIn = (plan, file) =>
+  plan.hookAsserts === file && plan.hookFails === true
+/**
+ * Whether that failing hook runs, so the file is a broken owner file: the
+ * model's prediction, kept apart from what the fixture writes, so a Vitest
+ * that ran the hooks of an all-skipped file would fail the baseline the model
+ * owes (CodeRabbit's finding on #322).
+ */
+const brokenByHook = (plan, file) =>
+  hookFailsIn(plan, file) && runsHooks(plan, file)
 // How often a heavy failing law calls production: past the call floor
 // (check.mjs CALL_FLOOR, 100,000 site evaluations) in its own test.
 // A failing law that calls production past the call floor (#176, F1).
@@ -6055,6 +6128,10 @@ const SPIN_BOUND = 1_000_000
 const holdsFailingLaw = (plan, file) =>
   plan.failingLaw === file ||
   (plan.failingLaw === `both` && (file === `a` || file === `b`))
+/** Whether test file `file`'s file-level hooks assert: the history names it (`hookAsserts`), or a witness test of it does. */
+const holdsHookAssertion = (plan, file) =>
+  plan.hookAsserts === file ||
+  plan.tests.some((t) => t.file === file && t.hookAsserts)
 /** The failing law's name, as its file's tests name it. */
 const failingLawName = (plan) =>
   plan.failingLawHook === `none`
@@ -6104,7 +6181,10 @@ function blockingOf(plan) {
   return [`a`, `b`].flatMap((file) => {
     const owner = brokenOwner && file === `b`
     const law = holdsFailingLaw(plan, file)
-    if (!owner && !law) return []
+    // A file whose file-level hook fails is a broken owner file: it fails as
+    // a whole, as a file that did not load does, and names no law.
+    const hookBroken = brokenByHook(plan, file)
+    if (!owner && !law && !hookBroken) return []
     const broken = owner ? [`${BROKEN_SUITE} > fixed seed 999`] : []
     const failing = law ? [failingLawName(plan)] : []
     // File b's failing owner follows the plan's tests; the failing law is
@@ -6122,15 +6202,21 @@ function blockingOf(plan) {
     return [
       {
         file,
-        laws,
+        ...(hookBroken ? { broken: true } : { laws }),
         // How many of its tests fail, which the baseline counts.
         failed: broken.length + (lawFails ? 1 : 0),
-        hook: law && plan.failingLawHook !== `none` ? HOOK_ERROR : undefined,
+        // The error a file that fails outside its tests names: the module's
+        // (a file-level hook's) before a describe's hook's.
+        hook: hookBroken
+          ? FILE_HOOK_ERROR
+          : law && plan.failingLawHook !== `none`
+            ? HOOK_ERROR
+            : undefined,
         ...(first === undefined
-          ? // A describe's failing hook fails the file outside its tests:
-            // its owner replays the whole file (law 3), which runs every test
-            // of the file that ran.
-            law && ownsAnyFunction(plan, file)
+          ? // A describe's failing hook, or a failing file-level hook, fails
+            // the file outside its tests: its owner replays the whole file
+            // (law 3), which runs every test of the file that ran.
+            (law || hookBroken) && ownsAnyFunction(plan, file)
             ? { replayedFile: true }
             : {}
           : first === failingLawName(plan)
@@ -6208,7 +6294,8 @@ function frameworkTestsOf(plan) {
  * Each test file's baseline (law 14): its tests that ran and those skipped
  * (a file with no tests of the plan holds one skipped placeholder), how
  * many failed, and its failing test, or that it did not load, or that it
- * failed outside its tests (a describe's hook).
+ * failed outside its tests (a describe's hook, or a file-level hook that
+ * fails, whether or not its tests passed: a broken owner file, which loads).
  */
 function baselineOf(plan) {
   const failing = blockingOf(plan)
@@ -6220,7 +6307,8 @@ function baselineOf(plan) {
       (plan.midrun && file === plan.midrunBy ? 1 : 0) +
       (file === `a` && plan.consoleOutput ? 1 : 0)
     const entry = failing.find((f) => f.file === file)
-    const loads = entry === undefined || entry.laws !== undefined
+    const loads =
+      entry === undefined || entry.laws !== undefined || entry.broken === true
     // The failing owner's suite holds two tests and a third of its name, and
     // the failing law is one test more; a `beforeAll` that throws skips it.
     const owner = plan.fault === `brokenOwner` && file === `b`
@@ -6348,8 +6436,12 @@ function model(plan) {
   // console's, and the abort's), which judge no mutant, though each keeps
   // its file's mutants from blocking. A failing law is no test of the plan,
   // so the plan's tests judge as they would beside none.
+  // A broken owner file (a file-level hook that fails) loads and runs its
+  // tests, and judges nothing with them.
+  const judgesIn = (file) =>
+    runsTests(file) && failing.find((f) => f.file === file)?.broken !== true
   const passingIn = (file) =>
-    runsTests(file) ? entryOf(file).ran - entryOf(file).failed : 0
+    judgesIn(file) ? entryOf(file).ran - entryOf(file).failed : 0
   // Every test of an owner file, the plan's and the fixture's own
   // deterministic passing tests (`frameworkTestsOf`, #204).
   const census = [...plan.tests, ...frameworkTestsOf(plan)]
@@ -6358,7 +6450,7 @@ function model(plan) {
       (t) =>
         oracleFilesOf(plan).includes(t.file) &&
         owners(id).has(t.file) &&
-        runsTests(t.file),
+        judgesIn(t.file),
     )
   // An authored mutant (its copy records no reach) with no passing owner
   // test, that a failing law or a failing file of its owners holds, and no
@@ -6420,7 +6512,7 @@ function model(plan) {
     return new Map(
       spins || hang
         ? [...owners(fnId)]
-            .filter((file) => holdsFailingLaw(plan, file) && runsTests(file))
+            .filter((file) => holdsFailingLaw(plan, file) && judgesIn(file))
             .map((file) => [file, { at: plan.failingLawAt, work, hang }])
         : [],
     )
@@ -6716,6 +6808,32 @@ function model(plan) {
       probe: mutants.filter((m) => m.probe).length,
     },
   }
+}
+
+/**
+ * The names a test file imports from Vitest, each once: the hook that a
+ * failing law's describe throws from, `afterEach` for a test whose cleanup
+ * throws, `afterAll` and `beforeAll` for a file whose hooks assert
+ * (`hookAsserts`), `afterAll` for a file with a test whose work outlives it
+ * (`outlives`), `describe`, `expect`, `test`, and `vi` for a test
+ * that spies.
+ */
+const vitestImports = (plan, file) => {
+  const tests = plan.tests.filter((t) => t.file === file)
+  return [
+    ...new Set([
+      ...(holdsFailingLaw(plan, file) && plan.failingLawHook !== `none`
+        ? [plan.failingLawHook]
+        : []),
+      ...(tests.some((t) => t.cleanupThrows) ? [`afterEach`] : []),
+      ...(holdsHookAssertion(plan, file) ? [`afterAll`, `beforeAll`] : []),
+      ...(tests.some((t) => t.outlives) ? [`afterAll`] : []),
+      `describe`,
+      `expect`,
+      `test`,
+      ...(tests.some((t) => t.spies || t.timed === `spiedclock`) ? [`vi`] : []),
+    ]),
+  ]
 }
 
 /**
@@ -7228,7 +7346,7 @@ function oracleTestFile(plan, file, state = undefined) {
     ...(plan.childEnvironment === `client` && file === `b`
       ? [`// @vitest-environment client-marked`]
       : []),
-    `import { ${holdsFailingLaw(plan, file) && plan.failingLawHook !== `none` ? `${plan.failingLawHook}, ` : ``}${plan.tests.some((t) => t.file === file && t.cleanupThrows) ? `afterEach, ` : ``}describe, expect, test${plan.tests.some((t) => t.file === file && (t.spies || t.timed === `spiedclock`)) ? `, vi` : ``} } from 'vitest'`,
+    `import { ${vitestImports(plan, file).join(`, `)} } from 'vitest'`,
     ...(plan.tests.some((t) => t.file === file && t.shrinks)
       ? [`import fc from 'fast-check'`]
       : []),
@@ -7329,6 +7447,48 @@ function oracleTestFile(plan, file, state = undefined) {
       : file === `b`
         ? `strict`
         : `true`
+  // A file whose hooks assert (`hookAsserts`): a `beforeAll` and an `afterAll`
+  // at the file's level, each with an assertion outside any test; the
+  // `afterAll` runs after the file's last test has ended (issue #188). Each
+  // asserts something false and checks that the assertion threw, as it does
+  // alone: a capture that recorded it into a closed row throws another
+  // error, which the hook rethrows, and one that skipped the matcher outside
+  // a test throws nothing, which the hook reports. Neither hook calls the
+  // source under test. Where the history names the `afterAll` as failing
+  // (`hookFails`), it rethrows its assertion's failure as FILE_HOOK_ERROR, so
+  // the file fails outside its tests with a message the baseline names. The
+  // fixture writes that hook whether or not it runs: whether it runs is the
+  // model's prediction (`brokenByHook`), kept apart from the fixture.
+  if (holdsHookAssertion(plan, file))
+    out.push(
+      ...[`beforeAll`, `afterAll`].flatMap((hook) => [
+        `${hook}(() => {`,
+        `  let threw = false`,
+        `  try {`,
+        `    expect(shared.value).toBe(-1)`,
+        `  } catch (error) {`,
+        `    if ((error as { name?: string }).name !== 'AssertionError') throw error`,
+        ...(hook === `afterAll` && hookFailsIn(plan, file)
+          ? [`    throw new Error('${FILE_HOOK_ERROR}')`]
+          : [`    threw = true`]),
+        `  }`,
+        `  if (!threw) throw new Error('the assertion in ${hook} did not run')`,
+        `})`,
+      ]),
+    )
+  // A file with a test whose work outlives it (`outlives`): the test starts
+  // an observation it does not await, and the file's `afterAll`, which runs
+  // after its last test has ended, lets it finish and awaits it. Alone, no
+  // capture listens, so the observation is no call at all; a capture that
+  // recorded it into a closed row throws, and the `afterAll` fails the file.
+  if (plan.tests.some((t) => t.file === file && t.outlives))
+    out.push(
+      `const outliving: Array<{ release: () => void; done: Promise<void> }> = []`,
+      `afterAll(async () => {`,
+      `  for (const work of outliving) work.release()`,
+      `  await Promise.all(outliving.map((work) => work.done))`,
+      `})`,
+    )
   if (plan.failingLawAt === `start`) out.push(...failingLawLines(plan, file))
   plan.tests.forEach((t, index) => {
     if (t.file !== file) return
@@ -7421,6 +7581,11 @@ function oracleTestFile(plan, file, state = undefined) {
         t.channel === `expect`
           ? `    expect(${out}).toBeDefined()`
           : `    g.__oracleObserve?.('trace', ${out})`,
+        ...(t.outlives
+          ? [
+              `    { let release = () => {}; const started = new Promise<void>((r) => { release = r }); outliving.push({ release, done: started.then(() => { g.__oracleObserve?.('outlived', ${out}) }) }) }`,
+            ]
+          : []),
         ...(t.flaky
           ? [`    g.__oracleObserve?.('clock', performance.now())`]
           : []),
