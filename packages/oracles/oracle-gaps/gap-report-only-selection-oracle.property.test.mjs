@@ -25,12 +25,24 @@
  * authored-only and mixed-catalog states. Both properties calibrate wrong
  * observations. Each campaign has a two-second budget.
  *
+ * --gaps-of carries the gap keys of an earlier check. A carried key that names
+ * a generated mutant selects it; a carried key that names no mutant (its code
+ * was removed) selects nothing and never refuses, while a typed selector that
+ * names no mutant still refuses (Kyle Mathews, 2026-12-10).
+ *
  * Limits: six generated and four authored IDs; twelve selectors per request;
- * one --only occurrence in separate or inline form. Sampling, key assignment,
- * ambiguous display IDs and repeated --only are separate contracts. The CLI
- * integration controls check baseline ordering, unowned and stale outcomes.
+ * one --only occurrence in separate or inline form; up to four carried keys.
+ * Sampling, key assignment, ambiguous display IDs and repeated --only are
+ * separate contracts. The CLI integration controls check baseline ordering,
+ * unowned and stale outcomes.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import fc from 'fast-check'
@@ -50,11 +62,20 @@ const histories = fc.record({
   }),
   explicit: fc.boolean(),
   inline: fc.boolean(),
+  // Logical IDs whose gap keys an earlier check reported (--gaps-of); 6 and 7,
+  // and any ID past the generated count, name no mutant of this run.
+  carried: fc.option(
+    fc.array(fc.integer({ min: 0, max: 7 }), { minLength: 1, maxLength: 4 }),
+    { nil: undefined },
+  ),
 })
 const nameOf = (id) =>
   id < 0 ? `` : id < 6 ? `source.mjs:M${id + 1}` : `authored:patch-${id - 6}`
 const known = (h, id) =>
   (id >= 0 && id < h.operators) || (id >= 6 && id < 6 + h.authored)
+// The key an earlier check reported for logical ID `id`: the candidate's
+// statement key, so a carried key past the generated count names nothing.
+const carriedKey = (id) => `src/source.mjs#candidate${id}:+:return a + b`
 
 // Membership is a range rule over logical identities. No production catalog,
 // parser result, assigned key or selected output contributes to this model.
@@ -67,7 +88,12 @@ function model(h) {
     : {
         kind: `accepted`,
         ids: Array.from({ length: h.operators }, (_, id) => id)
-          .filter((id) => !h.explicit || h.requested.includes(id))
+          .filter((id) =>
+            !h.explicit && h.carried === undefined
+              ? true
+              : (h.explicit && h.requested.includes(id)) ||
+                (h.carried?.includes(id) ?? false),
+          )
           .map(nameOf),
       }
 }
@@ -79,6 +105,20 @@ function driver(h, observe) {
     writeFileSync(join(pkg, `package.json`), `{}`)
     writeFileSync(join(pkg, `src/source.mjs`), `export const value = 1\n`)
     const text = h.requested.map(nameOf).join(`,`)
+    const earlier = join(pkg, `earlier`)
+    if (h.carried !== undefined) {
+      mkdirSync(earlier)
+      writeFileSync(
+        join(earlier, `results.json`),
+        JSON.stringify({
+          options: { pkg: realpathSync.native(pkg) },
+          results: h.carried.map((id) => ({
+            key: carriedKey(id),
+            outcome: `survived`,
+          })),
+        }),
+      )
+    }
     const options = parseArgs([
       `--package`,
       pkg,
@@ -91,6 +131,7 @@ function driver(h, observe) {
       `--contexts`,
       `1`,
       ...(h.explicit ? (h.inline ? [`--only=${text}`] : [`--only`, text]) : []),
+      ...(h.carried === undefined ? [] : [`--gaps-of`, earlier]),
     ])
     const candidates = Array.from({ length: h.operators }, (_, id) => ({
       id: nameOf(id),
@@ -119,74 +160,105 @@ function driver(h, observe) {
 
 const constructed = [
   {
-    name: `unknown only`,
-    enters: [`unknown only`],
-    build: (h) => ({ ...h, explicit: true, requested: [10] }),
+    name: `carried keys`,
+    enters: [`carried keys`],
+    build: (h) => ({ ...h, explicit: false, operators: 3, carried: [0, 2] }),
   },
   {
-    name: `mixed unknown`,
-    enters: [`mixed unknown`],
-    build: (h) => ({ ...h, explicit: true, operators: 1, requested: [0, 10] }),
+    name: `carried key gone`,
+    enters: [`carried key gone`],
+    build: (h) => ({ ...h, explicit: false, operators: 1, carried: [0, 7] }),
   },
   {
-    name: `several unknowns`,
-    enters: [`several unknowns`],
-    build: (h) => ({ ...h, explicit: true, requested: [-1, 10] }),
+    name: `typed unknown beside carried keys`,
+    enters: [`typed unknown beside carried keys`],
+    build: (h) => ({ ...h, explicit: true, requested: [10], carried: [0] }),
   },
-  {
-    name: `empty`,
-    enters: [`empty`],
-    build: (h) => ({ ...h, explicit: true, inline: true, requested: [-1] }),
-  },
-  {
-    name: `absent`,
-    enters: [`absent`],
-    build: (h) => ({ ...h, explicit: false }),
-  },
-  {
-    name: `generated targets`,
-    enters: [`generated`],
-    build: (h) => ({ ...h, explicit: true, operators: 1, requested: [0, 0] }),
-  },
-  {
-    name: `authored`,
-    enters: [`authored`],
-    build: (h) => ({ ...h, authored: 1, explicit: true, requested: [6] }),
-  },
-  {
-    name: `authored without generated candidates`,
-    enters: [`no generated candidates`],
-    build: (h) => ({
-      ...h,
-      operators: 0,
-      authored: 1,
-      explicit: true,
-      requested: [6],
-    }),
-  },
-  {
-    name: `authored not loaded`,
-    enters: [`authored ID not loaded`],
-    build: (h) => ({ ...h, authored: 0, explicit: true, requested: [6] }),
-  },
-  {
-    name: `both catalogs`,
-    enters: [`both catalogs`],
-    build: (h) => ({
-      ...h,
-      operators: 1,
-      authored: 1,
-      explicit: true,
-      requested: [6, 0],
-    }),
-  },
-]
+].concat(
+  [
+    {
+      name: `unknown only`,
+      enters: [`unknown only`],
+      build: (h) => ({ ...h, explicit: true, requested: [10] }),
+    },
+    {
+      name: `mixed unknown`,
+      enters: [`mixed unknown`],
+      build: (h) => ({
+        ...h,
+        explicit: true,
+        operators: 1,
+        requested: [0, 10],
+      }),
+    },
+    {
+      name: `several unknowns`,
+      enters: [`several unknowns`],
+      build: (h) => ({ ...h, explicit: true, requested: [-1, 10] }),
+    },
+    {
+      name: `empty`,
+      enters: [`empty`],
+      build: (h) => ({ ...h, explicit: true, inline: true, requested: [-1] }),
+    },
+    {
+      name: `absent`,
+      enters: [`absent`],
+      build: (h) => ({ ...h, explicit: false }),
+    },
+    {
+      name: `generated targets`,
+      enters: [`generated`],
+      build: (h) => ({ ...h, explicit: true, operators: 1, requested: [0, 0] }),
+    },
+    {
+      name: `authored`,
+      enters: [`authored`],
+      build: (h) => ({ ...h, authored: 1, explicit: true, requested: [6] }),
+    },
+    {
+      name: `authored without generated candidates`,
+      enters: [`no generated candidates`],
+      build: (h) => ({
+        ...h,
+        operators: 0,
+        authored: 1,
+        explicit: true,
+        requested: [6],
+      }),
+    },
+    {
+      name: `authored not loaded`,
+      enters: [`authored ID not loaded`],
+      build: (h) => ({ ...h, authored: 0, explicit: true, requested: [6] }),
+    },
+    {
+      name: `both catalogs`,
+      enters: [`both catalogs`],
+      build: (h) => ({
+        ...h,
+        operators: 1,
+        authored: 1,
+        explicit: true,
+        requested: [6, 0],
+      }),
+    },
+  ].map((c) => ({ ...c, build: (h) => c.build({ ...h, carried: undefined }) })),
+)
 const reached = (h) => {
   const missing = h.requested.filter((id) => !known(h, id))
   const found = h.requested.filter((id) => known(h, id))
+  const carried = [
+    ...(h.carried === undefined ? [] : [`carried keys`]),
+    ...(h.carried?.some((id) => id >= h.operators) ? [`carried key gone`] : []),
+    ...(h.carried !== undefined && h.explicit && missing.length
+      ? [`typed unknown beside carried keys`]
+      : []),
+  ]
   return !h.explicit
-    ? [`absent`]
+    ? [...(h.carried === undefined ? [`absent`] : []), ...carried]
     : [
+        ...carried,
         ...(h.operators === 0 ? [`no generated candidates`] : []),
         ...(h.authored === 0 && h.requested.some((id) => id >= 6 && id < 10)
           ? [`authored ID not loaded`]
@@ -286,8 +358,8 @@ oracleProperty({
 oracleProperty({
   id: `oracle-gaps.only-known`,
   law: {
-    statement: `For every absent --only or request containing only known generated and loaded authored IDs, resolution accepts and selects exactly the requested generated mutants in their original order, or all generated mutants when absent.`,
-    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: preserve known target outcomes; README targeted-selection contract; docs/decisions/only-selection.md.`,
+    statement: `For every absent --only or request containing only known generated and loaded authored IDs, with or without keys that --gaps-of carries, resolution accepts and selects exactly the requested generated mutants and those the carried keys name, in their original order, or all generated mutants when both are absent; a carried key that names no mutant selects nothing.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-01: preserve known target outcomes; README targeted-selection contract; docs/decisions/only-selection.md. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-10: a typed --only name that is no mutant refuses; a key that --gaps-of carries and that is no mutant is not judged and does not refuse.`,
     limits: `Sampling and key assignment are separate existing contracts; authored execution, ownership and patch applicability are checked by CLI controls.`,
   },
   owns: [
@@ -327,6 +399,21 @@ oracleProperty({
       law: `known selection preserved`,
       corrupt: () => [
         { checkpoint: `selection`, value: { kind: `accepted`, ids: [] } },
+      ],
+    },
+    {
+      name: `gone carried key refused`,
+      history: { constructed: `carried key gone` },
+      law: `known selection preserved`,
+      corrupt: () => [
+        {
+          checkpoint: `selection`,
+          value: {
+            kind: `refused`,
+            message: `--only selectors do not name known mutants`,
+            fix: `Use valid IDs.`,
+          },
+        },
       ],
     },
   ],
