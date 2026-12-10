@@ -460,7 +460,7 @@ export function patchWorkerThreads(preload) {
     // prototype also keeps a key named __proto__ as ordinary environment data.
     const result = Object.create(null)
     if (ownOnly) {
-      for (const key of Object.keys(env)) result[key] = env[key]
+      for (const [key, value] of Object.entries(env)) result[key] = value
     } else {
       for (const key in env) result[key] = env[key]
     }

@@ -966,6 +966,9 @@ oracleProperty({
 // The grammar reconstructs inherited, own and null-prototype objects; removing
 // the prototype axis hides the defect. Values1..8 vary payloads, eval/file
 // varies startup, and shadowing distinguishes own values from inherited ones.
+// Getter mutations delete, hide, replace or add a later field during conversion.
+// Each launch creates a fresh environment, so the reference cannot consume the
+// actual launch's mutation. Object.entries rechecks fields during getter reads.
 // Non-object environment representations are outside this object's conversion
 // relation. SHARE_ENV remains in the separate ownership property.
 const workerEnvHistories = fc.record({
@@ -973,6 +976,7 @@ const workerEnvHistories = fc.record({
   eval: fc.boolean(),
   shadow: fc.boolean(),
   value: fc.integer({ min: 1, max: 8 }),
+  mutation: fc.constantFrom(`none`, `delete`, `hide`, `replace`, `add`),
 })
 async function workerEnvDriver(h, observe) {
   const dir = realpathSync.native(
@@ -983,15 +987,17 @@ async function workerEnvDriver(h, observe) {
     const kit = await copyWorkerRuntime(dir)
     const preload = join(dir, `empty.mjs`)
     fs.writeFileSync(preload, ``)
-    const body = `const {parentPort}=require('node:worker_threads');parentPort.postMessage({own:process.env.WORKER_OWN??null,base:process.env.WORKER_BASE??null,hidden:process.env.WORKER_HIDDEN??null});`
+    const body = `const {parentPort}=require('node:worker_threads');parentPort.postMessage({own:process.env.WORKER_OWN??null,base:process.env.WORKER_BASE??null,hidden:process.env.WORKER_HIDDEN??null,later:process.env.WORKER_LATER??null,added:process.env.WORKER_ADDED??null});`
     const worker = join(dir, `worker.cjs`)
     fs.writeFileSync(worker, body)
     const code = `const threads=await import('node:worker_threads');
 const Native=threads.Worker;
-const env=Object.assign(Object.create(${h.kind === `inherited` ? `{WORKER_BASE:'base'}` : h.kind === `null prototype` ? `null` : `Object.prototype`}),{WORKER_OWN:${JSON.stringify(String(h.value))}${h.shadow ? `,WORKER_BASE:'own'` : ``}});
+const makeEnv=()=>{const env=Object.assign(Object.create(${h.kind === `inherited` ? `{WORKER_BASE:'base'}` : h.kind === `null prototype` ? `null` : `Object.prototype`}),{WORKER_OWN:${JSON.stringify(String(h.value))}${h.shadow ? `,WORKER_BASE:'own'` : ``}});
+Object.defineProperty(env,'WORKER_OWN',{enumerable:true,get(){${h.mutation === `delete` ? `delete env.WORKER_LATER;` : h.mutation === `hide` ? `Object.defineProperty(env,'WORKER_LATER',{enumerable:false});` : h.mutation === `replace` ? `env.WORKER_LATER='changed';` : h.mutation === `add` ? `env.WORKER_ADDED='added';` : ``}return ${JSON.stringify(String(h.value))}}});
+env.WORKER_LATER='later';
 Object.defineProperty(env,'WORKER_HIDDEN',{value:'hidden',enumerable:false});
-Object.defineProperty(env,Symbol('ignored'),{enumerable:true,get(){throw new Error('Worker must not read symbol keys')}});
-const launch=Worker=>new Promise((resolve,reject)=>{let value;const w=new Worker(${JSON.stringify(h.eval ? body : worker)},{eval:${h.eval},env,execArgv:[]});w.on('message',m=>value=m);w.on('error',reject);w.on('exit',status=>resolve({status,value}));});
+Object.defineProperty(env,Symbol('ignored'),{enumerable:true,get(){throw new Error('Worker must not read symbol keys')}});return env;};
+const launch=Worker=>new Promise((resolve,reject)=>{let value;const w=new Worker(${JSON.stringify(h.eval ? body : worker)},{eval:${h.eval},env:makeEnv(),execArgv:[]});w.on('message',m=>value=m);w.on('error',reject);w.on('exit',status=>resolve({status,value}));});
 const reference=await launch(Native);
 const {patchWorkerThreads}=await import(${JSON.stringify(pathToFileURL(join(kit, `inputs.mjs`)).href)});
 patchWorkerThreads(${JSON.stringify(preload)});
@@ -1022,27 +1028,61 @@ oracleProperty({
   law: {
     statement: `Native launch wrappers preserve Node's argument-list overloads, user options and validation errors while adding only the runner context.`,
     authority: `Node worker_threads Worker options.env contract; README native source delivery preserves original behavior.`,
-    limits: `Object-valued Worker environments with own, inherited, shadowed and nonenumerable string fields, ignored enumerable symbol getters, null prototypes and eval/file startup. The independent native Worker supplies this host's conversion reference.`,
+    limits: `Object-valued Worker environments with own, inherited, shadowed and nonenumerable string fields, ignored enumerable symbol getters, null prototypes, getter deletion/hiding/replacement/addition of a later field and eval/file startup. The independent native Worker supplies this host's conversion reference.`,
   },
   histories: {
     arbitrary: workerEnvHistories,
     runs: 25,
     bases: 1,
     fixedSeeds: [20261210],
-    states: [`own`, `inherited`, `null prototype`],
-    constructed: [`own`, `inherited`, `null prototype`].map((kind) => ({
-      name: kind,
-      enters: [kind],
-      build: (h) => ({ ...h, kind, shadow: false }),
-    })),
+    states: [
+      `own`,
+      `inherited`,
+      `null prototype`,
+      `getter delete`,
+      `getter hide`,
+      `getter replace`,
+      `getter add`,
+    ],
+    constructed: [
+      ...[`own`, `inherited`, `null prototype`].map((kind) => ({
+        name: kind,
+        enters: [kind],
+        build: (h) => ({ ...h, kind, shadow: false }),
+      })),
+      ...[`delete`, `hide`, `replace`, `add`].map((mutation) => ({
+        name: `getter ${mutation}`,
+        enters: [`getter ${mutation}`],
+        build: (h) => ({ ...h, mutation }),
+      })),
+    ],
     fixed: [
       {
         name: `inherited unshadowed file`,
-        history: { kind: `inherited`, eval: false, shadow: false, value: 1 },
+        history: {
+          kind: `inherited`,
+          eval: false,
+          shadow: false,
+          value: 1,
+          mutation: `none`,
+        },
+      },
+      {
+        name: `getter removes later field`,
+        history: {
+          kind: `own`,
+          eval: false,
+          shadow: false,
+          value: 1,
+          mutation: `delete`,
+        },
       },
     ],
   },
-  reached: (h) => [h.kind],
+  reached: (h) => [
+    h.kind,
+    ...(h.mutation === `none` ? [] : [`getter ${h.mutation}`]),
+  ],
   // Node's separate unwrapped launch is the independent relation reference.
   model: (_h, trace) => trace[0]?.value.reference,
   driver: workerEnvDriver,
@@ -1061,6 +1101,22 @@ oracleProperty({
     ) ??
     pass,
   calibrations: [
+    {
+      name: `restore deleted key as undefined string`,
+      history: { constructed: `getter delete` },
+      law: `native launch fidelity`,
+      corrupt: (trace) =>
+        trace.map((r) => ({
+          ...r,
+          value: {
+            ...r.value,
+            actual: {
+              ...r.value.actual,
+              value: { ...r.value.actual.value, later: `undefined` },
+            },
+          },
+        })),
+    },
     {
       name: `leak inherited Worker field`,
       history: { constructed: `inherited` },

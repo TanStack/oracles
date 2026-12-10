@@ -312,3 +312,37 @@ or changed model rule was introduced, so the design-grammar triggers did not
 fire. The paired Node relation, constructed reach, corrupted-trace calibration,
 cleanup and source-delivery controls preserve ORC-001 through ORC-016 as
 applicable. Latest-head CI and Windows remain merge gates.
+
+## Fifth review: getter-driven environment changes
+
+Review6288720793 covers c3b0ed09 and adds C33. Reading an early environment
+getter can delete or hide a later field. A snapshot from Object.keys kept that
+field and copied it as undefined. Native Worker skips the removed or hidden
+field. The own-field copy now uses Object.entries, which rechecks each
+property's presence and enumerability during conversion.
+
+The existing Worker grammar now varies getters that delete, hide, replace or
+add a later field, with constructed histories for each mutation and a fixed
+deletion regression. Both independent native and wrapped launches build fresh
+environments, so the first launch cannot consume the second launch's mutation.
+The trace records the later and added fields. A calibration restores a deleted
+field as the string undefined. Existing prototype, shadowing, hidden-field,
+symbol-getter and eval/file histories remain, with the same25 generated runs
+and fixed/random campaigns. No existing model rule or check was weakened.
+
+The extended property reports eleven failures and21 passes on unchanged
+c3b0ed09. After the one-line copy repair, it and the unchanged subprocess
+relation pass all87 focused tests. The full native file passes213 tests on
+Arca. Both87-test instrumented baselines pass in64.0/63.9 seconds with zero
+nondeterministic tests. Registered run `d5734816b9af` kills all four related
+authored variants under `native launch fidelity`: dropping inherited subprocess
+fields, inheriting Worker fields, reading symbol getters, and copying a deleted
+Worker field. It reports zero gaps, zero unowned warnings and zero spin, idle
+or work-budget cuts. Root typecheck and PR shard accounting also pass.
+
+The final raw review total is33:32 fixed-now and C18 accepted-design. The seven
+independently discovered items remain separate. The fifth review repeats its
+single actionable inline item in its action list and repair prompt; those
+repetitions do not add findings. The raw33 inline IDs match the final ledger.
+The separate evidence snapshots above remain historical. Latest-head CI,
+including Windows, remains a merge gate.
