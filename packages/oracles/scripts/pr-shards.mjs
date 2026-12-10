@@ -118,6 +118,7 @@ const unmeasuredHistories = [
   'a file-level hook that fails beside another owner',
   'an all-skipped file whose failing hook does not run',
   'a file-level hook that fails beside a failing law in another owner',
+  "a file-level hook that fails beside its own file's failing law",
 ]
 const unmeasuredPrefix = {
   'oracle-gaps-determinism': 'constructed history: ',

@@ -6245,7 +6245,7 @@ function frameworkTestsOf(plan) {
  * (a file with no tests of the plan holds one skipped placeholder), how
  * many failed, and its failing test, or that it did not load, or that it
  * failed outside its tests (a describe's hook, or a file-level hook that
- * fails after its tests passed: a broken owner file, which loads).
+ * fails, whether or not its tests passed: a broken owner file, which loads).
  */
 function baselineOf(plan) {
   const failing = blockingOf(plan)
