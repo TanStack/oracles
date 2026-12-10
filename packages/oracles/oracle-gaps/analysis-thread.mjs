@@ -51,18 +51,15 @@ if (workerData?.role === role) {
       parentPort.postMessage({ id, progress: true, at: told })
     }
     try {
-      const { instrumented, mutants, declarations, owned } = analyze(
-        ts,
-        pkg,
-        sources,
-        testFiles,
-        progress,
-        { holdable: workerData.holdable === true },
-      )
+      const { instrumented, childInstrumented, mutants, declarations, owned } =
+        analyze(ts, pkg, sources, testFiles, progress, {
+          holdable: workerData.holdable === true,
+        })
       parentPort.postMessage({
         id,
         result: {
           instrumented,
+          childInstrumented,
           mutants,
           declarations,
           owned: owned.snapshot(

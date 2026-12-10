@@ -1,0 +1,18 @@
+[
+  {
+    "id": "delegated-metadata-discarded",
+    "source": "oracle-gaps/child-schemata-loader.mjs",
+    "find": "...loaded,",
+    "replace": "/* delegated fields discarded */",
+    "intent": "discard Node load-result metadata while retaining transformed source",
+    "author": "review_laws"
+  },
+  {
+    "id": "hashbang-eof-and-line-terminators",
+    "source": "oracle-gaps/child-schemata-loader.mjs",
+    "find": "/^(#![^\\r\\n\\u2028\\u2029]*)?/",
+    "replace": "/^(#![^\\n]*\\n)?/",
+    "intent": "restore a hashbang recognizer that rejects EOF and non-LF line terminators",
+    "author": "review_laws"
+  }
+]

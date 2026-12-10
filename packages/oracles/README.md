@@ -113,3 +113,65 @@ The rest of the hooks are older, and each is inert unless its variable is set:
 - `ORACLE_GAPS_TEST_WARM_PROBE` (a file path): the first config warm-up stands still on a service in the run's process group, which a stop signal ends, and holds the process 200 ms after the signal, as Vitest's handler does. The probe writes the service's pid to the path, so a test can stop the service by name (#139).
 
 </details>
+
+## Check the gap CLI itself
+
+The CLI component oracles declare the modules they judge. They run separately
+from the full end-to-end campaign. Start with paths and the native loader:
+
+```sh
+pnpm --filter @tanstack/oracles test:oracle-gaps:self
+pnpm --filter @tanstack/oracles test:oracle-gaps:self --diff-base origin/main
+```
+
+This focused command checks `paths.mjs` and the native loader. To sweep every
+CLI module with component ownership, including the shared switch and transport
+harness and capture reader, run:
+
+```sh
+pnpm --filter @tanstack/oracles test:oracle-gaps:self:all --contexts 4
+```
+
+The full component sweep includes every site of each selected module. Some
+modules also contain code the component owners do not judge; those sites remain
+explicit unowned warnings. A green ordinary test run is not a mutation sweep.
+
+To select another module directly, use `--package packages/oracles`,
+`--source oracle-gaps/<module>.mjs` and
+`--config oracle-gaps/vitest.fast-self.config.mjs`. The separate
+`vitest.config.mjs` includes the expensive end-to-end owner. Use
+`--diff-base <revision>` only when intentionally checking changed lines rather
+than the complete selected modules.
+
+The test harness passes an immutable source manifest and the selected mutant
+to Node children through its existing preload. A native ESM loader serves the
+instrumented module at its original URL, and workers inherit the same setup,
+including workers started by workers. Production files stay unchanged. Authored
+patches use a separate manifest for each patch. Child reach, infection, branch
+outcomes and work counts return to the test that started the process; a late
+child's events cannot become evidence for another test. Native modules bind the
+runtime of their owning manifest, so a nested gap check cannot replace the
+selection of a module that already loaded. The runner's copied runtime files
+retain their original source identity, including the capture setup and CommonJS
+preload. Hashbangs, directive prologues, and source string literals stay intact.
+
+Launching a native process or worker currently makes its test file ineligible
+for evidence reuse. The launch boundary records this before execution, even if
+the child discards the preload or cannot write telemetry. The native resolver
+also marks non-builtin resolutions as a second safety boundary. These units
+recompute for cold and daemon checks, so edits to exports maps, previously
+missing modules and native dependencies cannot reuse stale results. Tests that
+do not cross a native execution boundary retain their normal caching behavior.
+Native reuse can return once the full native input inventory is observable.
+
+The native loader substitutes ESM JavaScript only. Arbitrary CommonJS imports,
+native TypeScript and custom-loader formats keep their original source; the
+runner delivers selected code to its own copied runtime files before loading them.
+A child that discards
+`NODE_OPTIONS` also discards the preload. Start and await children within the
+test that judges them: a long-lived process keeps the mutant and test identity
+it received at startup. Child comparison operands are not included in survivor
+diagnostics, and abrupt process termination can lose its final partial work
+count. A child that exhausts its call budget exits and reports a cut. That cut is
+conservative: child clocks are not observed, so it cannot earn a count-only
+kill. The runner's backstop still bounds waits outside instrumented code.

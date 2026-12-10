@@ -14,7 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, posix as pathPosix } from 'node:path'
 
 /**
  * The forward-slash spelling of `path`, with a drive letter in capitals: a
@@ -124,11 +124,8 @@ export const realPathOf = (path) => posix(realpathSync.native(path))
  * drive letter's case, or a `\` from a join, does not decide it.
  */
 export function relativeWithin(dir, file) {
-  const base = posix(dir).replace(/\/+$/, ``)
-  const path = posix(file)
-  if (path === base) return `.`
-  if (!path.startsWith(`${base}/`)) return undefined
-  return path.slice(base.length + 1)
+  const rel = pathPosix.relative(posix(dir), posix(file))
+  return rel === `..` || rel.startsWith(`../`) ? undefined : rel || `.`
 }
 
 /** Whether `file` is `dir` or lies inside it. */

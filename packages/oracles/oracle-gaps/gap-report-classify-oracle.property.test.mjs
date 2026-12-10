@@ -13,6 +13,11 @@
  * against a small model in-process. The end-to-end oracle checks that real
  * runs produce such records.
  *
+ * Each production call's error, or a result whose required data cannot be
+ * consumed, is recorded before the driver derives reach and report facts.
+ * The completion check rejects it: valid run records owe a classification
+ * and report. Errors from the oracle's own helpers still escape as errors.
+ *
  * ## The law over records
  *
  * For one mutant, with the owner files of its function:
@@ -276,7 +281,72 @@
 import { createHash } from 'node:crypto'
 import fc from 'fast-check'
 import { oracleProperty, pass, violation } from '../src/oracle-property.ts'
-import {
+import * as rawCore from './classify.mjs'
+import { readSummary } from './gap-report-model-oracle.mjs'
+import * as rawReport from './report.mjs'
+
+// Valid record histories owe classifications and reports. Only errors from
+// the production calls are captured; an error in the oracle's own grammar,
+// model, or observation processing must still fail as a driver error.
+class ProductionCallError extends Error {
+  constructor(call, error) {
+    super(`${call}: ${String(error)}`, { cause: error })
+    this.call = call
+  }
+}
+function productionCalls(module, file) {
+  return Object.fromEntries(
+    Object.entries(module).map(([name, value]) => [
+      name,
+      typeof value !== `function`
+        ? value
+        : (...args) => {
+            try {
+              const result = value(...args)
+              // Check the data needed to consume the public result before
+              // deriving reach or report observations from it. Malformed
+              // results are recorded at the call boundary, so a missing
+              // field cannot become an unrelated driver/reach exception.
+              const record = result !== null && typeof result === `object`
+              const judgement = [
+                `outcomeOf`,
+                `judgeMutant`,
+                `judgeAuthored`,
+                `blockedOr`,
+              ].includes(name)
+              const listsLaws =
+                judgement &&
+                [
+                  `killed`,
+                  `agreement-only-kill`,
+                  `random-only-kill`,
+                  `unregistered-kill`,
+                ].includes(result?.outcome)
+              const valid =
+                (!judgement ||
+                  (record && typeof result.outcome === `string`)) &&
+                (!listsLaws || Array.isArray(result.laws)) &&
+                (name !== `passOf` ||
+                  (record && result.failed instanceof Map)) &&
+                (name !== `baselineOf` ||
+                  (record && result.nondeterministic instanceof Set)) &&
+                (name !== `targetsOf` ||
+                  (record &&
+                    Array.isArray(result.oracleTargets) &&
+                    Array.isArray(result.testTargets))) &&
+                (name !== `renderReport` || typeof result === `string`)
+              if (!valid) throw new TypeError(`returned a malformed result`)
+              return result
+            } catch (error) {
+              throw new ProductionCallError(`${file}#${name}`, error)
+            }
+          },
+    ]),
+  )
+}
+const core = productionCalls(rawCore, `classify.mjs`)
+const report = productionCalls(rawReport, `report.mjs`)
+const {
   baselineOf,
   judgeAuthored,
   judgeMutant,
@@ -285,10 +355,7 @@ import {
   outcomeOf,
   passOf,
   targetsOf,
-} from './classify.mjs'
-import * as core from './classify.mjs'
-import { readSummary } from './gap-report-model-oracle.mjs'
-import * as report from './report.mjs'
+} = core
 
 const MUTANTS = 4
 const AUTHORED = 2
@@ -750,15 +817,21 @@ const ENDS_RUN = [`setupError`, `runTimeout`, ...Object.keys(CUT_LAW)]
 // by count or state ended first), the built-in law of its first test cut by
 // count or by state, or a spin whose count could follow the clock (a test
 // whose row is clocked), which kills nothing and is a gap (M, 2026-11-16,
-// "Count-only kills").
+// "Count-only kills"). An excluded test judges no cut, including a
+// no-progress cut (C, 2026-11-24); that premise depends on flakiness rather
+// than the cut's label.
 function cutOf(h, fi, slot) {
   const kinds = h.files[fi].tests.map((t) => t.under[slot].kind)
   if (kinds.includes(`runTimeout`)) return { gap: `backstop` }
   const first = h.files[fi].tests.find((t) => CUT_LAW[t.under[slot].kind])
   if (first)
-    return first.under[slot].kind === `runSpin` &&
-      (first.clocked !== `none` || first.flaky)
-      ? { gap: `spin` }
+    return judgesNothing(h, {
+      fi,
+      ti: h.files[fi].tests.indexOf(first),
+      t: first,
+    }) ||
+      (first.under[slot].kind === `runSpin` && first.clocked !== `none`)
+      ? { gap: first.under[slot].kind === `runSpin` ? `spin` : `no progress` }
       : { law: CUT_LAW[first.under[slot].kind], t: first }
   if (kinds.includes(`timeoutMessage`) && !kinds.includes(`setupError`))
     return { gap: `backstop` }
@@ -975,15 +1048,17 @@ function judgedOutcome(h, mi, owners) {
     (x) =>
       (x.t.reaches[mi] || h.files[x.fi].background[mi]) && !judgesNothing(h, x),
   )
-  // A count cut whose copy the clock can reach (a spin gap) is indeterminate,
+  // A clock-sensitive count cut or an excluded test's idle cut is indeterminate,
   // whichever sibling tests ran before it: the label uses the cut's clocked
   // status alone (C 2026-11-23, "A count cut's label never depends on timing";
   // `timeout` is the backstop only, M-24).
-  const spinOpen = failure?.outcome === `timeout` && failure.detail === `spin`
-  if (failure && !spinOpen) return { ...failure, ownerFiles }
+  const cutOpen =
+    failure?.outcome === `timeout` &&
+    [`spin`, `no progress`].includes(failure.detail)
+  if (failure && !cutOpen) return { ...failure, ownerFiles }
   // A clocked count cut is indeterminate whatever the recorded rows show, a
   // changed observation included (the ruling of C 2026-11-23, as above).
-  const changed = spinOpen
+  const changed = cutOpen
     ? undefined
     : compared.find((x) =>
         [`changed`, `observedChanged`].includes(x.t.under[mi].kind),
@@ -1003,7 +1078,7 @@ function judgedOutcome(h, mi, owners) {
         `Make a law in \`${shownName(h, changed.fi, changed.ti)}\` reject the changed value.`,
       ],
     })
-  if (compared.length === 0 || spinOpen) {
+  if (compared.length === 0 || cutOpen) {
     // The message names every nondeterministic owner test that reached the
     // mutant, in report order, or, when none did, the line.
     const flaky = reachingTests(h, mi, owners, true).filter(({ t }) => t.flaky)
@@ -1094,7 +1169,10 @@ function judgedAuthored(h, ai, owners) {
   const { failure, ran } = failureOf(h, slot, tests)
   // A count cut whose copy the clock can reach is indeterminate (C 2026-11-23,
   // "A count cut's label never depends on timing"), as for an operator.
-  if (failure?.outcome === `timeout` && failure.detail === `spin`)
+  if (
+    failure?.outcome === `timeout` &&
+    [`spin`, `no progress`].includes(failure.detail)
+  )
     return { outcome: `survived`, class: `indeterminate` }
   if (failure) return failure
   const changed = ran.find(
@@ -1786,7 +1864,11 @@ function unitOf(h, fi, slot) {
         ? {}
         : {
             builtIn: [
-              { test: nameOf(h, fi, cutAt), route: f.tests[cutAt].route },
+              {
+                key: keyOf(h, fi, cutAt),
+                test: nameOf(h, fi, cutAt),
+                route: f.tests[cutAt].route,
+              },
             ],
           }),
     }
@@ -2001,6 +2083,15 @@ const infectingPlaces = (h, mi, owners) =>
   )
 
 async function driver(h, observe) {
+  try {
+    await classifyRecords(h, observe)
+  } catch (error) {
+    if (!(error instanceof ProductionCallError)) throw error
+    observe(`production-error`, { call: error.call, message: error.message })
+  }
+}
+
+async function classifyRecords(h, observe) {
   const oracleFiles = new Set(
     h.files.flatMap((f, fi) => (f.oracle ? [fileName(h, fi)] : [])),
   )
@@ -2012,11 +2103,19 @@ async function driver(h, observe) {
   )
   // A failing law's records leave the baseline (`passOf`), and its key
   // joins the tests that judge nothing, as check.mjs gives them.
-  const baseline = baselineOf(
-    first.rows,
-    second.rows,
-    [...(first.failing?.values() ?? [])].flat(),
-  )
+  let baseline
+  try {
+    baseline = baselineOf(
+      first.rows,
+      second.rows,
+      [...(first.failing?.values() ?? [])].flat(),
+    )
+  } catch (error) {
+    // Valid run records owe the pass lists below. Record a production error
+    // at that same checkpoint so the report-order law can reject it.
+    observe(`pass`, { error: String(error) })
+    return
+  }
   // The pass's lists that results.json and the refusal print (law 7).
   observe(`pass`, {
     failed: [...first.failed.keys()],
@@ -2495,6 +2594,13 @@ async function driver(h, observe) {
 
 // ## Comparison
 function check(h, observations, expected) {
+  const failed = observations.find((o) => o.checkpoint === `production-error`)
+  if (failed)
+    return violation(
+      `production-error`,
+      `valid records did not produce their classifications and report: ${failed.value.message}`,
+      `completion`,
+    )
   // The unmutated pass's lists, in report order (law 7).
   const unmutated = observations.find((o) => o.checkpoint === `pass`)?.value
   if (JSON.stringify(unmutated) !== JSON.stringify(expected.pass))
@@ -3291,6 +3397,18 @@ const corruptStdout = (change) => (trace) => {
 }
 const calibrations = [
   {
+    name: `valid records throw instead of producing their report`,
+    history: { constructed: `an unowned mutant` },
+    law: `completion`,
+    corrupt: (trace) => [
+      ...trace,
+      {
+        checkpoint: `production-error`,
+        value: { call: `report.mjs#renderReport`, message: `Error: no report` },
+      },
+    ],
+  },
+  {
     name: `the stdout ends without its completion line`,
     law: `stdout`,
     corrupt: corruptStdout((stdout) =>
@@ -3485,6 +3603,7 @@ const required = [
   `a key with backticks`,
   `authored not-observed`,
   `authored not-judged`,
+  `authored indeterminate`,
   `authored killed`,
   `authored random-only-kill`,
   `authored does-not-apply`,
@@ -4154,6 +4273,47 @@ const constructed = [
     effect: { kind: `changed` },
     authored: [{}],
   }),
+  // An authored copy has no infection measurement. Its clock-sensitive
+  // count cut and its flaky-test idle cut still owe indeterminate, and the
+  // report must print the directive even without nondeterministicBy.
+  single(
+    `an authored copy whose count can follow the clock`,
+    [`authored indeterminate`],
+    {
+      test: { clocked: `timer` },
+      effect: { kind: `runSpin` },
+      authored: [{}],
+    },
+  ),
+  single(
+    `an authored copy cut by an excluded test's lack of progress`,
+    [`authored indeterminate`],
+    {
+      test: { flaky: true },
+      effect: { kind: `runIdle` },
+      authored: [{}],
+    },
+  ),
+  single(
+    `an authored idle cut by a failing law beside a passing law`,
+    [`authored indeterminate`],
+    {
+      baseline: `test`,
+      effect: { kind: `runIdle` },
+      more: [plainTest()],
+      authored: [{}],
+    },
+  ),
+  // A clock flag disqualifies a count cut, not an unexcluded idle cut.
+  single(
+    `an authored clocked idle cut still judged by no progress`,
+    [`authored killed`],
+    {
+      test: { clocked: `timer` },
+      effect: { kind: `runIdle` },
+      authored: [{}],
+    },
+  ),
   single(`an authored mutant a verdict rejects`, [`authored killed`], {
     effect: { kind: `verdict` },
     authored: [{}],
@@ -4416,6 +4576,7 @@ const constructed = [
 ]
 
 oracleProperty({
+  owns: ['oracle-gaps/classify.mjs', 'oracle-gaps/report.mjs'],
   id: `oracle-gaps.report-classify`,
   law: {
     statement: `From the records of the runs that judged it, each mutant, operator or authored, gets the outcome the law assigns: kills only by law verdicts on reproducible routes, agreement-only, random-only, and unregistered kills, timeouts, crashes, framework and setup errors as gaps, survivors split into not-judged, indeterminate, extra-work, dead-code, outside-annotation, branch-never-taken, not-infected, not-observed, and not-distinguished, and ordinary tests for information only; a test whose property declares a work bound, whose work judges the mutant, and whose work (site evaluations, never time) passes the bound's ratio of its unmutated work reports a verdict under law work bound on its route, and a survivor whose work rose in such a test, with no changed observation, is extra-work, whose directive names that test, both counts, and the bound to declare that rejects it. Every gap has one directive message from its kind's fixed set, with no exit; a not-observed directive also directs a history where the mutated code computes something different, and a not-infected message never prints two different operand values alike. A message or list that names tests or files (a gap's Owners line, the files that failed with no mutant active, and the nondeterministic tests included) names them in report order, by test file path compared by code unit and within a file in the baseline's record order, whatever order the runner joined the baseline's files in, a mutant run wrote a file's records in, or the owners were declared in; an operator mutant's owner files run in that order, and a kill names laws of the first that kills. The summary lists every gap and unowned mutant once with consistent counts; the stdout summary and the streamed gap lines cover every gap once, each on one line with its code or intent cut at 60 characters, and the results keep the full text. Each failing oracle file's baseline replay command, read by a POSIX shell, runs exactly its first failing test under Vitest 4's and Vitest 5's name joins, and the whole file when no test failed.`,
@@ -4429,7 +4590,6 @@ oracleProperty({
     measured: [
       ...[
         `timeout`,
-        `indeterminate`,
         `unregistered-kill`,
         `crashed`,
         `framework-error`,

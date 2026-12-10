@@ -10506,6 +10506,21 @@ const CAPTURED_880625410 = {
 }
 
 oracleProperty({
+  owns: [
+    'oracle-gaps/index.mjs',
+    'oracle-gaps/check.mjs',
+    'oracle-gaps/daemon.mjs',
+    'oracle-gaps/evidence.mjs',
+    'oracle-gaps/inputs.mjs',
+    'oracle-gaps/capture-setup.mjs',
+    'oracle-gaps/child-writes.mjs',
+    'oracle-gaps/child-schemata.cjs',
+    'oracle-gaps/stream.mjs',
+    'oracle-gaps/authored.mjs',
+    'oracle-gaps/ending.mjs',
+    'oracle-gaps/overlap-hold.mjs',
+    'oracle-gaps/retention-hook.mjs',
+  ],
   id: `oracle-gaps.report`,
   law: {
     statement: `The gap report enumerates the promised operator mutants, leaves out exactly the probe-only code, discovers every oracle that owns a function's call tree and refuses broken ownership, judges each mutant only by its owners' tests on their registered routes and counts only law verdicts on reproducible routes as kills, which outrank a run that never ends, anchors each mutant by its function and normalized statement, lists every gap and unowned mutant once with consistent counts, keeps keys stable under unrelated edits, reports through one daemon per package what a cold run reports at every state of a sequence of edits, and bounds a mutant's copies by one work budget per mutant (site evaluations, never time) and names in each heartbeat a mutant that is running, in a file that runs it, leaves nothing in the package and writes nothing where Vitest's include could find it while it runs, leaves no process running once it is stopped, runs the package as Vitest does from any install path and any --source spelling: one instance of each workspace dependency, no refusal over an unbuildable devDependency, child processes for a native addon anywhere in the tree, a capture that a test's builtin spies cannot see, and a refusal of test.projects; leads its report with every test file's baseline, blocks only the mutants a failing oracle file owns and judges the rest, prints every line of its stream with the prefix oracle-gaps: and its kind, one decisive baseline line before any mutant, and a done line last, and every run that does not complete ends, cold or through the daemon, with a refusal that exits 2, prints a refused: block and one fix: directive with no stack trace, and writes the refusal to the run's output directory. A run with --diff-base runs every test file's baseline, judges only the mutants on lines changed since that commit, every line of a source git does not track included, each marked inDiff and judged as the run without it judges it, and says on its stream, in summary.md, and in results.json that the run is partial.`,

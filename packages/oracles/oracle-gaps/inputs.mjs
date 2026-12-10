@@ -450,11 +450,25 @@ export function patchWorkerThreads(preload) {
   const href = pathToFileURL(preload).href
   class Watched extends Base {
     constructor(file, options = {}) {
+      globalThis.__oracleGapsNativeClock?.()
       const env =
         options.env && typeof options.env === `object`
           ? {
               ...options.env,
-              ORACLE_GAPS_CHILD_WRITES: process.env.ORACLE_GAPS_CHILD_WRITES,
+              ...Object.fromEntries(
+                [
+                  `ORACLE_GAPS_CHILD_WRITES`,
+                  `ORACLE_GAPS_CHILD_SCHEMATA`,
+                  `ORACLE_GAPS_CHILD_MUTANT`,
+                  `ORACLE_GAPS_CHILD_TEST`,
+                  `ORACLE_GAPS_CHILD_PROBES`,
+                  `ORACLE_GAPS_CHILD_BUDGET`,
+                ].flatMap((key) =>
+                  process.env[key] === undefined
+                    ? []
+                    : [[key, process.env[key]]],
+                ),
+              ),
             }
           : options.env
       super(

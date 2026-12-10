@@ -14,6 +14,7 @@
 // #133 before merging", 2026-11-19; review of #133, F-2). An environment
 // variable is the CLI's to watch: the whole environment restarts the daemon.
 // The log is written through a file descriptor, which no wrapper watches.
+import './child-schemata.cjs'
 import { openSync, writeFileSync, writeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inputHash, patchWorkerThreads, watchReads } from './inputs.mjs'

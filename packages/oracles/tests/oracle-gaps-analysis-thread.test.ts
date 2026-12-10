@@ -102,6 +102,9 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     )
     expect(crossed.mutants).toEqual(own.mutants)
     expect([...crossed.instrumented]).toEqual([...own.instrumented])
+    // Native children must receive the same dedicated source transport after
+    // analysis moves to its worker thread.
+    expect(crossed.childInstrumented).toEqual(own.childInstrumented)
     expect([...crossed.declarations]).toEqual([...own.declarations])
     const answer = (
       owned: typeof own.owned,
