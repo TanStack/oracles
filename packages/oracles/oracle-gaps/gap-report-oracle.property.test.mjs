@@ -5695,8 +5695,13 @@ async function driver(plan, observe) {
     // every other test does no extra work (no loop, `callWork` or `work`), and
     // no field of the history spins on its own (`spinData`, `heavy`, a failing
     // law), so the run's spin is that test's (#185).
+    // A property test (`asProp`) or a shrinking one runs again and keeps its
+    // call count between runs, so its first part can pass the budget in a
+    // later run: it is not the two-part test.
     const laterPartSpinner = (t) =>
       t.flaky &&
+      !t.asProp &&
+      !t.shrinks &&
       t.loops > 0 &&
       t.loops < 30_000 &&
       t.then &&
