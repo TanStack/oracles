@@ -70,6 +70,15 @@ vi.mock('node:child_process', async (load) => ({
 }))
 
 const optional = (arbitrary) => fc.option(arbitrary, { nil: undefined })
+// --audit-reuse spellings and the fraction each one names (args.mjs usage).
+const fractions = {
+  0.5: 0.5,
+  '.25': 0.25,
+  '0.10': 0.1,
+  0.001: 0.001,
+  1: 1,
+  '1.0': 1,
+}
 const settings = fc
   .record({
     commit: fc.constant(host.commit),
@@ -80,6 +89,7 @@ const settings = fc
     prefix: optional(fc.constantFrom('ORACLE', 'APP_2', '_ZERO')),
     seedValue: optional(fc.integer({ min: -20, max: 20 })),
     pool: optional(fc.constantFrom('threads', 'forks')),
+    audit: optional(fc.constantFrom(...Object.keys(fractions))),
     diff: fc.boolean(),
     config: fc.boolean(),
     mutants: fc.boolean(),
@@ -99,6 +109,7 @@ const allDefaults = (h) => ({
   prefix: undefined,
   seedValue: undefined,
   pool: undefined,
+  audit: undefined,
   diff: false,
   config: false,
   mutants: false,
@@ -114,6 +125,7 @@ const allExplicit = (h) => ({
   prefix: 'APP_2',
   seedValue: 0,
   pool: 'forks',
+  audit: '0.10',
   diff: true,
   config: true,
   mutants: true,
@@ -138,6 +150,7 @@ const faults = [
   'mutants file',
   'tsconfig absent',
   'tsconfig directory',
+  'audit-reuse',
   'authored JSON',
   'authored fields',
   'authored duplicate',
@@ -174,6 +187,7 @@ function expectedSettings(h) {
     seed: h.seedValue === undefined ? undefined : String(h.seedValue),
     diffBase: h.diff ? { rev: 'HEAD', commit: h.commit } : undefined,
     pool: h.pool ?? 'threads',
+    auditReuse: h.audit === undefined ? undefined : fractions[h.audit],
     hasConfig: h.config,
     hasMutants: h.mutants,
     hasTsconfig: h.tsconfig,
@@ -211,6 +225,7 @@ function settingsDriver(h, observe) {
       ...(h.prefix === undefined ? [] : add('env-prefix', h.prefix)),
       ...(h.seedValue === undefined ? [] : add('seed', h.seedValue)),
       ...(h.pool === undefined ? [] : add('pool', h.pool)),
+      ...(h.audit === undefined ? [] : add('audit-reuse', h.audit)),
       ...(h.diff ? add('diff-base', 'HEAD') : []),
       ...(h.config ? add('config', './vitest.config.mjs') : []),
       ...(h.mutants ? add('mutants', join(pkg, 'authored')) : []),
@@ -299,6 +314,10 @@ function refusalDriver(h, observe) {
         break
       case 'tsconfig directory':
         add('tsconfig', 'authored')
+        break
+      case 'audit-reuse':
+        // A zero written as a fraction, and a fraction just above 1.
+        add('audit-reuse', { 0: '0.0', 1.5: '1.01' }[h.bad] ?? h.bad)
         break
       case 'authored JSON':
         writeFileSync(join(pkg, 'authored/bad.json'), '{')
@@ -429,6 +448,7 @@ oracleProperty({
     h.prefix === undefined &&
     h.seedValue === undefined &&
     h.pool === undefined &&
+    h.audit === undefined &&
     !h.diff &&
     !h.config &&
     !h.mutants &&
@@ -443,6 +463,7 @@ oracleProperty({
     h.prefix !== undefined &&
     h.seedValue !== undefined &&
     h.pool !== undefined &&
+    h.audit !== undefined &&
     h.diff &&
     h.config &&
     h.mutants &&
@@ -481,6 +502,17 @@ oracleProperty({
         trace.map((row) =>
           row.checkpoint === 'settings'
             ? { ...row, value: { ...row.value, contexts: undefined } }
+            : row,
+        ),
+    },
+    {
+      name: 'audit-reuse fraction lost',
+      history: { constructed: 'explicit settings' },
+      law: 'effective settings',
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === 'settings'
+            ? { ...row, value: { ...row.value, auditReuse: undefined } }
             : row,
         ),
     },
