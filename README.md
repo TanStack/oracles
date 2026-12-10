@@ -306,7 +306,18 @@ runs cold` and runs the check in its own process, which reports what the
 
   A check through the daemon reuses a run while its inputs are unchanged.
   Every read is an input (maintainer decision, 2026-11-16): the modules the
-  run loaded; the files its tests read through `fs` on any path, inside the
+  run loaded, a JS or TS module of the package by its code without its
+  comments and formatting, so a doc comment or a reformat leaves its runs
+  reusable (maintainer request, 2026-12-09). The comments that change what
+  runs stay in the key: Vitest's and Jest's environment pragmas, esbuild's
+  `@jsx` pragmas, and `@vite-ignore`. A module is keyed by its full text when
+  it does not parse, when it is under `node_modules`, and in every module
+  when the config has a plugin of its own that loads or transforms modules,
+  since such a plugin can read a comment. A setup file (`setupFiles`) stays
+  keyed by its text, so even a comment edit of it recomputes every run (a
+  limit). A test whose result depends on a
+  function's source text (`Function.prototype.toString`) or on a stack
+  trace's line numbers does not see a comment edit (a limit). The files its tests read through `fs` on any path, inside the
   package or outside it, `node_modules` included (`readFileSync`,
   `readFile`, `createReadStream`, and `fs/promises` `readFile`), each by the
   content that the run read; the files its tests stat, by their existence
