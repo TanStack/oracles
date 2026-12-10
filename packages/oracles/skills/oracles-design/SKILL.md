@@ -643,9 +643,12 @@ across runs; stop it when done with
 `oracle-gaps --stop-daemon --package <dir>` (it also exits after 30 idle
 minutes). To verify a fix for one or a few specific mutants quickly before
 running the full check, pass `--only <id,id>` (from the `<id>` in a `gap`
-line or the report's `rerun: --only <id>`): it runs only those mutants and
-their owners' baseline, and marks the run as partial, so finish with a full
-check without `--only`.
+line or the report's `rerun: --only <id>`, or one `Key` per `--only`): it runs
+only those mutants and their owners' baseline, and marks the run as
+partial. To rerun every gap of a check, pass `--gaps-of <dir>`, that
+check's output directory: it selects the gaps by their keys, which stay the
+same when a mutant before them is added or removed. Finish with a full
+check without `--only` or `--gaps-of`.
 
 ## 9. Report the evidence
 

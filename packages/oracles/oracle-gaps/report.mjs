@@ -81,25 +81,36 @@ export const diffNote = (diffBase, judged, all) =>
  */
 export function keyAndSelect(
   mutants,
-  { only, sample, sources },
+  { only, sample, sources, gapsOf },
   authored = [],
 ) {
   assignKeys(mutants)
   // Recognition is independent of ownership, patch applicability and sampling.
-  // A typo must not turn a targeted request into a successful empty check.
+  // A name typed with --only that is no mutant refuses the run: a typo must
+  // not turn a targeted request into a successful empty check (2026-12-01).
+  // A key that --gaps-of carried from an earlier check may name a gap whose
+  // code the fix removed: it is not judged, and the run notes it (check.mjs;
+  // Kyle Mathews, 2026-12-10). A mutant is named by its id or by its key.
   if (only) {
     const known = new Set([
-      ...mutants.map((m) => m.id),
-      ...authored.map((m) => `authored:${m.id}`),
+      ...mutants.flatMap((m) => [m.id, m.key]),
+      ...authored.flatMap((m) => [
+        `authored:${m.id}`,
+        authoredKey(m.source, m.id),
+      ]),
     ])
-    const unknown = [...only].filter((id) => !known.has(id))
+    const unknown = [...only].filter(
+      (name) => !known.has(name) && !gapsOf?.keys.has(name),
+    )
     if (unknown.length)
       throw new Refusal(
         `--only selectors do not name known mutants: ${unknown.map((id) => JSON.stringify(id)).join(`, `)}`,
-        `Use IDs from a full check of these sources (omit --only); for authored: IDs also pass --mutants <dir>.`,
+        `Use IDs or keys from a full check of these sources (omit --only); for authored: IDs also pass --mutants <dir>.`,
       )
   }
-  const queue = mutants.filter((m) => !only || only.has(m.id))
+  const queue = mutants.filter(
+    (m) => !only || only.has(m.id) || only.has(m.key),
+  )
   if (sample === undefined) return queue
   // A fixed-seed shuffle, so a survey samples the same mutants every run.
   let seed = 20251102
@@ -383,7 +394,7 @@ export function renderReport({
     `3. Re-plan the oracle around that law: its grammar or domain, model, observations, or comparison. Do not patch the line, except dead code, whose gap says to remove the code.`,
     `4. Run the check again.`,
     ``,
-    `Rerun one mutant with \`--only <id>\`.`,
+    `Rerun one mutant with \`--only <id>\`, or every gap of this report with \`--gaps-of <this report's directory>\`.`,
     ``,
     `## Gaps`,
     ``,

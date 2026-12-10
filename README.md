@@ -104,9 +104,14 @@ For npm releases, see [the release instructions](RELEASING.md).
   broken file by its path), `results.json` lists each failing file's
   `laws`, and the report says it is provisional. With
   `--only <id,...>`, the baseline runs only the owners of the selected
-  mutants. Every requested ID must name a generated mutant or an authored
-  mutant loaded with `--mutants`. Unknown IDs, a valid ID mixed with a typo,
-  and `--only=` refuse before baseline tests, naming the unmatched selectors.
+  mutants. `--only` takes a comma list of ids or one mutant's key, and each
+  `--only` adds its values. Every name given with `--only` must name a
+  generated mutant or an authored mutant loaded with `--mutants`: unknown
+  names, a valid name mixed with a typo, and `--only=` refuse before baseline
+  tests, naming the unmatched selectors. `--gaps-of <dir>` selects the gaps of
+  the check whose output directory is `<dir>`, by their keys, so a rerun after
+  closing gaps judges only those; a carried key that no longer names a mutant
+  is not judged, and the run notes it.
   The CLI uses Node's built-in argument parser. Values beginning with a dash
   use inline syntax, such as `--seed=-1` or `--source=--filename.ts`.
   Malformed commands print a clear error and exit 2. They do not recover
@@ -115,7 +120,9 @@ For npm releases, see [the release instructions](RELEASING.md).
   Known unowned targets retain their warnings; known stale authored patches
   retain `does-not-apply`. Omit `--only` for a full check.
   Generated IDs such as `file.mjs:M3` are positional: editing the source can
-  make an old ID name a different mutation. Obtain IDs from a current report.
+  make an old ID name a different mutation. Obtain IDs from a current report,
+  or use keys, which stay the same when a mutant before them is added or
+  removed.
   A `crashed` gap is not a kill: production threw where no law
   judged it, and the error is on the gap's Detail line in `summary.md` and
   in its `detail` in `results.json`. Record the error in the driver, and
