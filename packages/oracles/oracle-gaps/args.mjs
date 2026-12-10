@@ -152,30 +152,43 @@ function gapsIn(dir, named, pkg) {
  * only once argument resolution succeeds (Kyle Mathews, 2026-12-01).
  */
 export function parseArgs(argv, cwd = process.cwd()) {
+  const options = Object.fromEntries([
+    ...[...flags].map((name) => [name, { type: `boolean` }]),
+    ...[...valued].map((name) => [
+      name,
+      {
+        type: `string`,
+        // Each repeated --source or --only adds its values (#353).
+        multiple: name === `source` || name === `only`,
+      },
+    ]),
+  ])
   let args
   try {
-    args = parseNodeArgs({
-      args: argv,
-      options: Object.fromEntries([
-        ...[...flags].map((name) => [name, { type: `boolean` }]),
-        ...[...valued].map((name) => [
-          name,
-          {
-            type: `string`,
-            // Each repeated --source or --only adds its values (#353).
-            multiple: name === `source` || name === `only`,
-          },
-        ]),
-      ]),
-    }).values
+    args = parseNodeArgs({ args: argv, options }).values
   } catch (error) {
     if (
       typeof error?.code !== `string` ||
       !error.code.startsWith(`ERR_PARSE_ARGS_`)
     )
       throw error
+    // An unknown option is named as the command spells it, in the CLI's own
+    // words (oracle-gaps.report-typecheck), not in Node's.
+    const unknown =
+      error.code === `ERR_PARSE_ARGS_UNKNOWN_OPTION` &&
+      parseNodeArgs({
+        args: argv,
+        options,
+        strict: false,
+        tokens: true,
+      }).tokens.find(
+        (token) =>
+          token.kind === `option` && !Object.hasOwn(options, token.name),
+      )
     throw new Refusal(
-      error.message.split(`\n`)[0],
+      unknown
+        ? `unknown option ${unknown.rawName}`
+        : error.message.split(`\n`)[0],
       `Check oracle-gaps --help for supported options and their syntax.`,
     )
   }
