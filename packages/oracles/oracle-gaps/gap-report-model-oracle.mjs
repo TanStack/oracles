@@ -714,6 +714,13 @@ const NO_LATER_STEPS = Object.freeze([])
 // A history's no stop runs, one value for the same reason: a constructed
 // history whose stops are all constructed-only is taken back to it.
 const NO_STOPS = Object.freeze([])
+// A field that a drawn constant holds (NO_FAULTS, NO_LATER_STEPS), as a
+// history to be taken back names it: absent, or an empty array that a copy
+// made (a filed history read back), comes back as the constant itself.
+const orConstant = (value, constant) =>
+  value === undefined || (Array.isArray(value) && value.length === 0)
+    ? constant
+    : value
 // The later edits a history takes after its steps: only one without the
 // witness module that has steps.
 const laterStepsOf = (history) =>
@@ -722,6 +729,14 @@ const laterStepsOf = (history) =>
     : []
 // The input edits a history takes after its later edits, by the same rule.
 const NO_INPUT_STEPS = Object.freeze([])
+// The fields a drawn constant can hold, each with its constant. A new
+// frozen constant that `drawn` holds by reference goes here, or a filed
+// history that names it as an empty copy is refused again (#185).
+const drawnConstants = {
+  faults: NO_FAULTS,
+  laterSteps: NO_LATER_STEPS,
+  inputSteps: NO_INPUT_STEPS,
+}
 const inputStepsOf = (history) =>
   history.witness === false && history.steps != null
     ? (history.inputSteps ?? [])
@@ -1834,14 +1849,20 @@ const histories = drawn.map(
     const taken = { ...whole, stopRuns, steps }
     // A constructed history may hold a later edit or a fault among its
     // steps, which the steps grammar cannot draw: each moves to its own
-    // field. One that names no faults is read as the drawn constant.
+    // field. A history that names neither, or names them as an empty copy,
+    // reads as the drawn constant (orConstant; #185).
     const struck = (steps ?? []).filter((step) => faults.includes(step))
-    const faulted =
-      struck.length > 0
-        ? { ...taken, faults: struck }
-        : taken.faults === undefined
-          ? { ...taken, faults: NO_FAULTS }
-          : taken
+    const constants = Object.fromEntries(
+      Object.entries(drawnConstants).map(([field, constant]) => [
+        field,
+        orConstant(taken[field], constant),
+      ]),
+    )
+    const faulted = {
+      ...taken,
+      ...constants,
+      ...(struck.length > 0 ? { faults: struck } : {}),
+    }
     const later = (steps ?? []).filter((step) => laterEdits.includes(step))
     // An input edit in `steps` moves to `inputSteps` in the same way.
     const inputs = (steps ?? []).filter((step) => inputEdits.includes(step))
@@ -9014,6 +9035,7 @@ export {
   tokens,
   probeHelpers,
   sitesOf,
+  CALL_FLOOR,
   ownersOf,
   interpret,
   judge,

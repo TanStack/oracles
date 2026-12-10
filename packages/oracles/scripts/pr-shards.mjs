@@ -116,6 +116,7 @@ const unmeasuredHistories = [
   'a partial run that names each mutant in an --only of its own',
   'a run of the gaps of an earlier run (--gaps-of)',
   'a recheck after a comment-only edit of every source and oracle file',
+  "a flaky test's later part spins past the call budget",
 ]
 const unmeasuredPrefix = {
   'oracle-gaps-determinism': 'constructed history: ',
