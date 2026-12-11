@@ -118,6 +118,7 @@ const REPORTED = [
   `passAfterUrl`,
   `escaped`,
   `division`,
+  `postfixDivision`,
   `regexThenPass`,
 ]
 const UNREPORTED = [
@@ -182,6 +183,7 @@ const NAME_OF = {
   passAfterUrl: `pass`,
   escaped: `pass`,
   division: `pass`,
+  postfixDivision: `pass`,
   regexThenPass: `pass`,
 }
 
@@ -234,6 +236,8 @@ const CALL_SIDE = {
   passAfterUrl: `open('https://example.com/a') ?? pass`,
   escaped: `slugify('don\\'t // stop') ?? pass`,
   division: `scale(4 / 2) ?? pass`,
+  // After a postfix `++` or `--`, a `/` divides.
+  postfixDivision: `scale(n++ / 2) ?? pass`,
   none: `slugify('Hello, World!')`,
   quoted: `slugify('expect(pass) and fc.string()')`,
   template: 'slugify(`assert(x) // → y`)',

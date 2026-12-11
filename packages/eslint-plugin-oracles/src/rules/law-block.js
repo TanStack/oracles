@@ -30,7 +30,7 @@
  * starts with `*` loses it, as a JSDoc line does. A string that spans lines,
  * and a template literal's substitutions, are read as string text. A helper
  * reached through another name is not seen. A `/` after a closing bracket,
- * a name, or a number is a division; after an operator, opening
+ * a name, a number, or a postfix `++` or `--` is a division; after an operator, opening
  * punctuation, or nothing, it starts a regular expression literal, so a
  * literal after a keyword such as `return` is read as a division.
  */
@@ -49,6 +49,11 @@ const HELPERS = [
 // The characters after which a `/` starts a regular expression literal, not
 // a division: the start of the line, or an operator or opening punctuation.
 const BEFORE_REGEX = new Set(`(,=:[!&|?{};+-*%<>~^`)
+
+/** Whether a `/` after `before`, the code so far, starts a regular expression. */
+const startsRegex = (before) =>
+  // A postfix `++` or `--` ends an operand, so a `/` after it divides.
+  BEFORE_REGEX.has(before.at(-1) ?? `(`) && !/(\+\+|--)$/.test(before)
 
 /**
  * A line of code split at its first `//` outside a string or a regular
@@ -75,8 +80,7 @@ function splitLine(text) {
       return { code, comment: text.slice(i + 2) }
     else {
       if (char === `'` || char === `"` || char === '`') quote = char
-      else if (char === `/` && BEFORE_REGEX.has(code.trimEnd().at(-1) ?? `(`))
-        quote = char
+      else if (char === `/` && startsRegex(code.trimEnd())) quote = char
       code += char
     }
   }
