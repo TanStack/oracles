@@ -52,8 +52,11 @@ const BEFORE_REGEX = new Set(`(,=:[!&|?{};+-*%<>~^`)
 
 /** Whether a `/` after `before`, the code so far, starts a regular expression. */
 const startsRegex = (before) =>
-  // A postfix `++` or `--` ends an operand, so a `/` after it divides.
-  BEFORE_REGEX.has(before.at(-1) ?? `(`) && !/(\+\+|--)$/.test(before)
+  BEFORE_REGEX.has(before.at(-1) ?? `(`) &&
+  // A run of `+` or `-` pairs into postfix `++` or `--`, which end an
+  // operand, so a `/` after an even run divides, and one after an odd run
+  // (as in `n+++/re/`) starts a literal.
+  (/(\++|-+)$/.exec(before)?.[0].length ?? 1) % 2 === 1
 
 /**
  * A line of code split at its first `//` outside a string or a regular

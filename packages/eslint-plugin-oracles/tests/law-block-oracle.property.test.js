@@ -119,6 +119,8 @@ const REPORTED = [
   `escaped`,
   `division`,
   `postfixDivision`,
+  `decrementDivision`,
+  `postfixThenRegex`,
   `regexThenPass`,
 ]
 const UNREPORTED = [
@@ -184,6 +186,8 @@ const NAME_OF = {
   escaped: `pass`,
   division: `pass`,
   postfixDivision: `pass`,
+  decrementDivision: `pass`,
+  postfixThenRegex: `pass`,
   regexThenPass: `pass`,
 }
 
@@ -238,6 +242,10 @@ const CALL_SIDE = {
   division: `scale(4 / 2) ?? pass`,
   // After a postfix `++` or `--`, a `/` divides.
   postfixDivision: `scale(n++ / 2) ?? pass`,
+  decrementDivision: `scale(n-- / 2) ?? pass`,
+  // `n+++/'/` is `n++ +` and then a literal: an odd run of `+` ends in an
+  // operator.
+  postfixThenRegex: `scale(n+++/'/.test(v)) ?? pass`,
   none: `slugify('Hello, World!')`,
   quoted: `slugify('expect(pass) and fc.string()')`,
   template: 'slugify(`assert(x) // → y`)',
