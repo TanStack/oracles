@@ -43,9 +43,10 @@
  * - `prefix`: it reads the replay variables under the prefix that the line
  *   sets. When two prefixes have replay variables, it refuses and asks for
  *   `--env-prefix`, which selects one.
- * - `options`: a Vitest option before the file takes the word after it as
- *   its value and passes through, so the file is the first word after the
- *   options, even when that value names another test file; `--dir`, `--root`
+ * - `options`: a Vitest option before the file passes through; one whose
+ *   value can name a file (`--exclude`, `--dir`, `--reporter` and the like)
+ *   takes the word after it, so its value is never the file, and a boolean
+ *   option (`--no-isolate`) takes nothing; `--dir`, `--root`
  *   and `--project` apply to the config search too; `--config` names the config and skips the search; `--help`
  *   prints the usage; a file that no config includes is refused with a
  *   message that names `--config`.
@@ -582,6 +583,13 @@ describe(`oracle-replay`, () => {
     expect(output).toMatch(
       /oracle-replay: passed: fixture\.doubles in .*fixed\.oracle\.test\.ts/,
     )
+  }, 240_000)
+
+  it(`options: a boolean option before the file takes nothing`, () => {
+    const replay = runLine(withArgs(withFile(line, fixed), `--no-isolate`))
+    const output = textOf(replay)
+    expect(replay.status, output).toBe(0)
+    expect(output).toMatch(/oracle-replay: passed: fixture\.doubles/)
   }, 240_000)
 
   it(`options: --dir applies to the config search`, () => {

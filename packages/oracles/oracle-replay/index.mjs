@@ -107,6 +107,9 @@ const locate = (at) => {
   return undefined
 }
 const isFile = (at) => locate(at) !== undefined
+// The Vitest options whose value can be a path.
+const PATH_VALUED =
+  /^(?:--exclude|--dir|--root|--reporter|--outputFile(?:\.\w+)?|--setupFiles|--globalSetup|--project|--workspace|--related|--changed|--coverage\.[\w.]+)$/
 let prefix
 let config
 let file
@@ -118,17 +121,15 @@ for (let i = 0; i < argv.length; i++) {
     prefix = arg.slice(`--env-prefix=`.length)
   else if (arg === `--config` || arg === `-c`) config = argv[++i]
   else if (arg.startsWith(`--config=`)) config = arg.slice(`--config=`.length)
-  // A Vitest option takes the word after it as its value (`--reporter
-  // verbose`, `--exclude <file>`, `-t <pattern>`) unless it holds one
-  // (`--reporter=verbose`). The test file is the first other word.
+  // A Vitest option whose value can name a file takes the word after it
+  // (`--exclude <file>`, `--dir <dir>`, `--reporter <path>`), unless it holds
+  // one (`--exclude=<file>`), so its value is never the test file. Other
+  // options take nothing here: a boolean option (`--no-isolate`) must not
+  // swallow the file, and a value such as `-t`'s pattern names no file, so it
+  // travels on in place. The test file is the first word that names a file.
   else if (arg.startsWith(`-`)) {
     forwarded.push(arg)
-    if (
-      !arg.includes(`=`) &&
-      i + 1 < argv.length &&
-      !argv[i + 1].startsWith(`-`)
-    )
-      forwarded.push(argv[++i])
+    if (PATH_VALUED.test(arg) && i + 1 < argv.length) forwarded.push(argv[++i])
   } else if (file === undefined && isFile(arg)) file = arg
   else forwarded.push(arg)
 }
