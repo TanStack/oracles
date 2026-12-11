@@ -107,6 +107,12 @@ requires a contract in each law block.
 accept every property id. Call `configureOracles` only to change that, in a
 Vitest setup file that runs before any oracle module is imported.
 
+An `oracleProperty` id names one law in its file. Two laws in one file can't
+share an id, and two files can. Don't keep a list of ids: a failing unit
+prints a `Replay:` line, and `oracle-replay` runs it and fails unless that law
+ran. A list that every oracle file imports also makes every new law change an
+input of every gap-report result, so a later run computes them all again.
+
 **Where oracle files go.** Put oracle files in a test directory, named
 `*oracle*.test.ts`, for example `tests/parse.oracle.property.test.ts`. If the
 repository's main runner is not Vitest, check that it does not also pick up

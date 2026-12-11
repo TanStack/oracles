@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { asyncDefaultReportMessage, defaultReportMessage } from 'fast-check'
 import { replayConfig } from './oracle-environment.js'
+import { runningTestFile } from './oracle-test-file.js'
 import type { RunDetails } from 'fast-check'
 
 export type OracleReplayWitness = {
@@ -9,6 +10,11 @@ export type OracleReplayWitness = {
   path: string | undefined
   numRuns: number
   failed: boolean
+  /**
+   * The test file that ran it, as Vitest names it. An id names one law in its
+   * file, so a guarded replay counts only a run in the file it names.
+   */
+  file?: string
 }
 
 function witnessChannel(
@@ -38,7 +44,16 @@ function witnessChannel(
 // write nor its failure may replace the run's own report.
 function appendWitness(channel: string, witness: OracleReplayWitness): void {
   try {
-    appendFileSync(channel, `${JSON.stringify(witness)}\n`)
+    // The record is only serialized; the running test file joins the line,
+    // so each witness names the file whose run it records.
+    const line = JSON.stringify(witness)
+    const file = runningTestFile()
+    appendFileSync(
+      channel,
+      file === undefined
+        ? `${line}\n`
+        : `${line.slice(0, -1)},"file":${JSON.stringify(file)}}\n`,
+    )
   } catch {
     // An unwritable channel selects no witness.
   }

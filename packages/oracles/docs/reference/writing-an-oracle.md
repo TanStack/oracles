@@ -14,7 +14,7 @@ Reference for the current JavaScript/TypeScript integration. Start with one smal
 
 ## Register a law
 
-- `oracleProperty`: property identity, law statement, authority and limits.
+- `oracleProperty`: property identity, law statement, authority and limits. The `id` names one law in its file: two laws in one file can't share it, and two files can. No list of ids is needed.
 - `owns`: the production source or functions the oracle judges.
 - Explicit configuration through `configureOracles` when defaults need changing.
 

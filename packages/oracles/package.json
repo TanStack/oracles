@@ -1,6 +1,6 @@
 {
   "name": "@tanstack/oracles",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "Oracle-based testing: laws, generated histories, independent models, and gap reports",
   "author": "Kyle Mathews",
   "license": "MIT",
@@ -48,7 +48,8 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "oracle-gaps": "./oracle-gaps/index.mjs"
+    "oracle-gaps": "./oracle-gaps/index.mjs",
+    "oracle-replay": "./oracle-replay/index.mjs"
   },
   "files": [
     "dist",
@@ -56,6 +57,7 @@
     "skills",
     "docs",
     "oracle-gaps",
+    "oracle-replay",
     "!oracle-gaps/**/*.property.test.mjs",
     "!oracle-gaps/gap-report-model-oracle.mjs",
     "!oracle-gaps/vitest.config.mjs",

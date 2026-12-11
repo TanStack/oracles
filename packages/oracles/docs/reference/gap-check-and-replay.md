@@ -32,8 +32,12 @@ pnpm exec oracle-gaps --package <package-dir> --source <src/file.ts> --seed <n>
 
 ## Replay a failure
 
-- Seed, path, property and unit selection with the configured environment prefix.
-- Copy the exact replay line from the report before changing expectations.
+- Every failure prints a command of one form: `<launcher> oracle-replay <test file> -t '<pattern>'`. The file is relative to the repository's root. The launcher is the package manager that ran the tests: `pnpm exec` under pnpm, `yarn run` under yarn, and `npx --no --` under npm or an unknown package manager. `--no` stops npx from downloading a package, and `--` passes every argument on to the command.
+- A failing campaign unit prints it as its `Replay:` line, after the seed, path, property and unit under the configured environment prefix. That line replays the counterexample. Every other failure prints it as its `Rerun:` line, without these variables: an enumerated history, a fixed history and a fixed-seed unit. That line reruns the test.
+- Run the line as printed, from any directory of the repository where the package manager finds the package's bin. That is a project that depends on `@tanstack/oracles`. `oracle-replay` uses the nearest Vitest config file, from the test file's directory up, that includes the file. `--config` names another config.
+- A replay exits 0 only when that law ran at that seed and path in that file and passed. A rerun exits 0 only when at least one test that the pattern selects ran in that file and none failed. A run that ran nothing exits nonzero and says `never ran`. A wrong or renamed id gives this result. So does a law that moved to another file, or a config that the failing run did not use.
+- `oracle-replay` does not replay a Playwright test.
+- Copy the exact replay line before changing expectations.
 - Keep a useful counterexample as a regression history after diagnosis.
 
 ## Reports and exit statuses
