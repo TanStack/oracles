@@ -1,0 +1,753 @@
+{
+  "base": "8b8a3d1ee4dcfffcc331069c9d2026e39d054902",
+  "sha256": {
+    "packages/oracles/oracle-gaps/schemata.mjs": "4d797a8f0f82d573653114cd94f6ee8406512acffbf2e93632b53d788fee0c85",
+    "packages/oracles/oracle-gaps/mutation-switch.cjs": "b36cb50d612d2d41d5d31c393599f711cd84813a3f72c46dc3daf9ffdc3767df",
+    "packages/oracles/oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs": "d073bc39de41ed3f210b9a497c85b5a1000cca8bf9316c84dcbfcb3184846918",
+    "packages/oracles/oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs": "44fd88db07dc36c816b635bd14c7f3a7f9daa3fe07dede8688d4cf1f7ddeb8cb",
+    "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": "c3233c848077be7f57e300f9ca71f49ddc411cb642059764ff38e4b2e828655d"
+  },
+  "integration": [
+    {
+      "name": "cold",
+      "results": [
+        {
+          "id": "date.mjs:M4",
+          "outcome": "killed",
+          "laws": ["valid date"]
+        },
+        {
+          "id": "date.mjs:M5",
+          "outcome": "killed",
+          "laws": ["valid date"]
+        }
+      ],
+      "evidence": {
+        "reused": 0,
+        "computed": 4,
+        "cut": 0,
+        "idle": 0,
+        "spin": 0,
+        "rerun": 0,
+        "unchanged": 0,
+        "budget": 0
+      }
+    },
+    {
+      "name": "warm-first",
+      "results": [
+        {
+          "id": "date.mjs:M4",
+          "outcome": "killed",
+          "laws": ["valid date"]
+        },
+        {
+          "id": "date.mjs:M5",
+          "outcome": "killed",
+          "laws": ["valid date"]
+        }
+      ],
+      "evidence": {
+        "reused": 0,
+        "computed": 4,
+        "cut": 0,
+        "idle": 0,
+        "spin": 0,
+        "rerun": 0,
+        "unchanged": 0,
+        "budget": 0
+      }
+    },
+    {
+      "name": "warm-reused",
+      "results": [
+        {
+          "id": "date.mjs:M4",
+          "outcome": "killed",
+          "laws": ["valid date"]
+        },
+        {
+          "id": "date.mjs:M5",
+          "outcome": "killed",
+          "laws": ["valid date"]
+        }
+      ],
+      "evidence": {
+        "reused": 4,
+        "computed": 0,
+        "cut": 0,
+        "idle": 0,
+        "spin": 0,
+        "rerun": 0,
+        "unchanged": 0,
+        "budget": 0
+      }
+    }
+  ],
+  "focusedCheck": {
+    "command": "node packages/oracles/oracle-gaps/index.mjs --package packages/oracles --config oracle-gaps/.scratch-370/config.mjs --source oracle-gaps/schemata.mjs,oracle-gaps/mutation-switch.cjs --mutants packages/oracles/tests/mutants/issue-370 --diff-base origin/main --contexts 2 --no-store",
+    "run": {
+      "id": "7eaf0e46df68",
+      "inputs": "2 source files, 3 oracle files, 0 ordinary test files, 3 authored mutants, seed (none), pool threads; a partial run (--only, --sample, or --diff-base)"
+    },
+    "scope": "Changed lines; logical/coercion validity histories plus logical-token-fidelity and optional-call-scope. Complete selected campaigns, fixed and random. Not the whole source mutation set or full existing oracle suite.",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 35,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 95,
+        "failed": 0,
+        "skipped": 33300
+      },
+      {
+        "file": "oracle-gaps/gap-report-mutant-validity-scope-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 18,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "outcomes": {
+      "killed": 81
+    },
+    "results": [
+      {
+        "id": "oracle-gaps/schemata.mjs:M1089",
+        "key": "oracle-gaps/schemata.mjs#regroupable:binary-swap:const regroupable = ( node ) => ts . isBinaryExpression ( node ) && [ `&&` , `||` ] . includes ( node . operatorToken . getText ( file ) )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1090",
+        "key": "oracle-gaps/schemata.mjs#regroupable:value-undefined:const regroupable = ( node ) => ts . isBinaryExpression ( node ) && [ `&&` , `||` ] . includes ( node . operatorToken . getText ( file ) )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1091",
+        "key": "oracle-gaps/schemata.mjs#regroupable:value-undefined:const regroupable = ( node ) => ts . isBinaryExpression ( node ) && [ `&&` , `||` ] . includes ( node . operatorToken . getText ( file ) )~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1092",
+        "key": "oracle-gaps/schemata.mjs#regroupable:value-undefined:const regroupable = ( node ) => ts . isBinaryExpression ( node ) && [ `&&` , `||` ] . includes ( node . operatorToken . getText ( file ) )~3",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1093",
+        "key": "oracle-gaps/schemata.mjs#binarySite:value-undefined:const op = node . operatorToken . getText ( file )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1094",
+        "key": "oracle-gaps/schemata.mjs#binarySite:binary-swap:const swap = comparisons . get ( op ) ?? logical . get ( op )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1095",
+        "key": "oracle-gaps/schemata.mjs#binarySite:value-undefined:const swap = comparisons . get ( op ) ?? logical . get ( op )",
+        "outcome": "killed",
+        "laws": [
+          "no site is skipped on the basis of types, and a skipped site equals the original on every input"
+        ],
+        "by": [
+          "oracle-gaps.report-mutant-validity > a coerced program: number: function f(c: boolean, p: number, q: number) {\n  if (c || p < q) return 1;\n  return 1;\n}"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1096",
+        "key": "oracle-gaps/schemata.mjs#binarySite:value-undefined:const swap = comparisons . get ( op ) ?? logical . get ( op )~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1097",
+        "key": "oracle-gaps/schemata.mjs#nullish:binary-swap:const nullish = ( n ) => ts . isBinaryExpression ( n ) && n . operatorToken . kind === ts . SyntaxKind . QuestionQuestionToken",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1098",
+        "key": "oracle-gaps/schemata.mjs#nullish:value-undefined:const nullish = ( n ) => ts . isBinaryExpression ( n ) && n . operatorToken . kind === ts . SyntaxKind . QuestionQuestionToken",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1099",
+        "key": "oracle-gaps/schemata.mjs#nullish:binary-swap:const nullish = ( n ) => ts . isBinaryExpression ( n ) && n . operatorToken . kind === ts . SyntaxKind . QuestionQuestionToken~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1100",
+        "key": "oracle-gaps/schemata.mjs#binarySite:if-true:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1101",
+        "key": "oracle-gaps/schemata.mjs#binarySite:if-false:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1102",
+        "key": "oracle-gaps/schemata.mjs#binarySite:binary-swap:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1103",
+        "key": "oracle-gaps/schemata.mjs#binarySite:drop-not:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1104",
+        "key": "oracle-gaps/schemata.mjs#binarySite:binary-swap:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: valid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1105",
+        "key": "oracle-gaps/schemata.mjs#binarySite:binary-swap:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined~3",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1106",
+        "key": "oracle-gaps/schemata.mjs#binarySite:binary-swap:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined~4",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1107",
+        "key": "oracle-gaps/schemata.mjs#binarySite:value-undefined:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1108",
+        "key": "oracle-gaps/schemata.mjs#binarySite:value-undefined:if ( ! swap || ( op === `??` && ( nullish ( node . parent ) || nullish ( node . left ) ) ) ) return undefined~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1109",
+        "key": "oracle-gaps/schemata.mjs#binarySite:value-undefined:const evidence = evidenceOf ( node )",
+        "outcome": "killed",
+        "laws": [
+          "every emitted mutant that is not dead code differs from the original on some input"
+        ],
+        "by": [
+          "oracle-gaps.report-mutant-validity > a logical operator on one variable twice: function f(a: number, b: number, c: number) {\n  return a && a;\n}"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1110",
+        "key": "oracle-gaps/schemata.mjs#binarySite:return-undefined:return add ( node . operatorToken , `binary-swap` , op , swap , evidence , evidence ? undefined : outsideOf ( node ) , )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1111",
+        "key": "oracle-gaps/schemata.mjs#binarySite:value-undefined:return add ( node . operatorToken , `binary-swap` , op , swap , evidence , evidence ? undefined : outsideOf ( node ) , )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1112",
+        "key": "oracle-gaps/schemata.mjs#binarySite:value-undefined:return add ( node . operatorToken , `binary-swap` , op , swap , evidence , evidence ? undefined : outsideOf ( node ) , )~2",
+        "outcome": "killed",
+        "laws": [
+          "a mutant carries the outside-annotation label exactly when an annotation excludes every input that distinguishes it"
+        ],
+        "by": [
+          "oracle-gaps.report-mutant-validity > a coerced program: number: function f(c: boolean, p: number, q: number) {\n  if (c || p < q) return 1;\n  return 1;\n}"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1113",
+        "key": "oracle-gaps/schemata.mjs#flatten:if-true:if ( ! regroupable ( node ) ) { atoms . push ( emit ( node ) ) return }",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1114",
+        "key": "oracle-gaps/schemata.mjs#flatten:if-false:if ( ! regroupable ( node ) ) { atoms . push ( emit ( node ) ) return }",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1115",
+        "key": "oracle-gaps/schemata.mjs#flatten:drop-not:if ( ! regroupable ( node ) ) { atoms . push ( emit ( node ) ) return }",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1116",
+        "key": "oracle-gaps/schemata.mjs#flatten:value-undefined:if ( ! regroupable ( node ) ) { atoms . push ( emit ( node ) ) return }",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1117",
+        "key": "oracle-gaps/schemata.mjs#flatten:delete-call:atoms . push ( emit ( node ) )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1118",
+        "key": "oracle-gaps/schemata.mjs#flatten:value-undefined:atoms . push ( emit ( node ) )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1119",
+        "key": "oracle-gaps/schemata.mjs#flatten:value-undefined:const op = node . operatorToken . getText ( file )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1120",
+        "key": "oracle-gaps/schemata.mjs#flatten:value-undefined:const id = binarySite ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1121",
+        "key": "oracle-gaps/schemata.mjs#flatten:delete-call:flatten ( node . left )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1122",
+        "key": "oracle-gaps/schemata.mjs#flatten:delete-call:operators . push ( { id , op } )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1123",
+        "key": "oracle-gaps/schemata.mjs#flatten:field-drop:operators . push ( { id , op } )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1124",
+        "key": "oracle-gaps/schemata.mjs#flatten:field-drop:operators . push ( { id , op } )~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1125",
+        "key": "oracle-gaps/schemata.mjs#flatten:delete-call:flatten ( node . right )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1126",
+        "key": "oracle-gaps/schemata.mjs#logicalText:delete-call:flatten ( root )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1127",
+        "key": "oracle-gaps/schemata.mjs#precedence:binary-swap:const precedence = ( op ) => ( op === `&&` ? 2 : 1 )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1128",
+        "key": "oracle-gaps/schemata.mjs#reduce:value-undefined:const { id , op } = pending . pop ( )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1129",
+        "key": "oracle-gaps/schemata.mjs#reduce:value-undefined:const right = values . pop ( )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1130",
+        "key": "oracle-gaps/schemata.mjs#reduce:value-undefined:const value = `(${ values . pop ( ) } $ { op } $ { right } ) `",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1131",
+        "key": "oracle-gaps/schemata.mjs#reduce:delete-call:values . push ( `${ G } . v ( ( $ { G } . m ( $ { id } ) , $ { value } ) ) `)",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1132",
+        "key": "oracle-gaps/schemata.mjs#variant:value-undefined:for ( const [ i , site ] of operators . entries ( ) ) { const op = site === selected ? logical . get ( site . op ) : site . op while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( ) pending . push ( { id : site . id , op } ) values . push ( atoms [ i + 1 ] ) }",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1133",
+        "key": "oracle-gaps/schemata.mjs#variant:binary-swap:const op = site === selected ? logical . get ( site . op ) : site . op",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1134",
+        "key": "oracle-gaps/schemata.mjs#variant:value-undefined:const op = site === selected ? logical . get ( site . op ) : site . op",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1135",
+        "key": "oracle-gaps/schemata.mjs#variant:loop-false:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1136",
+        "key": "oracle-gaps/schemata.mjs#variant:binary-swap:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1137",
+        "key": "oracle-gaps/schemata.mjs#variant:binary-swap:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1138",
+        "key": "oracle-gaps/schemata.mjs#variant:value-undefined:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1139",
+        "key": "oracle-gaps/schemata.mjs#variant:value-undefined:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1140",
+        "key": "oracle-gaps/schemata.mjs#variant:delete-call:reduce ( )",
+        "outcome": "killed",
+        "laws": ["bounded work"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1141",
+        "key": "oracle-gaps/schemata.mjs#variant:delete-call:pending . push ( { id : site . id , op } )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1142",
+        "key": "oracle-gaps/schemata.mjs#variant:field-drop:pending . push ( { id : site . id , op } )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1143",
+        "key": "oracle-gaps/schemata.mjs#variant:field-drop:pending . push ( { id : site . id , op } )~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1144",
+        "key": "oracle-gaps/schemata.mjs#variant:delete-call:values . push ( atoms [ i + 1 ] )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1145",
+        "key": "oracle-gaps/schemata.mjs#variant:arithmetic-swap:values . push ( atoms [ i + 1 ] )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1146",
+        "key": "oracle-gaps/schemata.mjs#variant:loop-false:while ( pending . length ) reduce ( )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1147",
+        "key": "oracle-gaps/schemata.mjs#variant:delete-call:reduce ( )~2",
+        "outcome": "killed",
+        "laws": ["bounded work"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1148",
+        "key": "oracle-gaps/schemata.mjs#variant:return-undefined:return values [ 0 ]",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1149",
+        "key": "oracle-gaps/schemata.mjs#logicalText:return-undefined:return operators . reduceRight ( ( otherwise , site ) => `${ G } . v ( $ { G } . is ( $ { site . id } ) ? $ { variant ( site ) } : $ { otherwise } ) `,\n      variant(undefined),\n    )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1150",
+        "key": "oracle-gaps/schemata.mjs#logicalText:value-undefined:return operators . reduceRight ( ( otherwise , site ) => `${ G } . v ( $ { G } . is ( $ { site . id } ) ? $ { variant ( site ) } : $ { otherwise } ) `,\n      variant(undefined),\n    )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1151",
+        "key": "oracle-gaps/schemata.mjs#logicalText:value-undefined:return operators . reduceRight ( ( otherwise , site ) => `${ G } . v ( $ { G } . is ( $ { site . id } ) ? $ { variant ( site ) } : $ { otherwise } ) `,\n      variant(undefined),\n    )~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1152",
+        "key": "oracle-gaps/schemata.mjs#logicalText:value-undefined:return operators . reduceRight ( ( otherwise , site ) => `${ G } . v ( $ { G } . is ( $ { site . id } ) ? $ { variant ( site ) } : $ { otherwise } ) `,\n      variant(undefined),\n    )~3",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1156",
+        "key": "oracle-gaps/schemata.mjs#emitNode:if-true:if ( regroupable ( node ) ) return superGuarded ( node ) ? node . getText ( file ) : logicalText ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1157",
+        "key": "oracle-gaps/schemata.mjs#emitNode:if-false:if ( regroupable ( node ) ) return superGuarded ( node ) ? node . getText ( file ) : logicalText ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1158",
+        "key": "oracle-gaps/schemata.mjs#emitNode:value-undefined:if ( regroupable ( node ) ) return superGuarded ( node ) ? node . getText ( file ) : logicalText ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1159",
+        "key": "oracle-gaps/schemata.mjs#emitNode:return-undefined:return superGuarded ( node ) ? node . getText ( file ) : logicalText ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1160",
+        "key": "oracle-gaps/schemata.mjs#emitNode:value-undefined:return superGuarded ( node ) ? node . getText ( file ) : logicalText ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: super and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1161",
+        "key": "oracle-gaps/schemata.mjs#emitNode:value-undefined:return superGuarded ( node ) ? node . getText ( file ) : logicalText ( node )~2",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: super and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1162",
+        "key": "oracle-gaps/schemata.mjs#emitNode:value-undefined:return superGuarded ( node ) ? node . getText ( file ) : logicalText ( node )~3",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1163",
+        "key": "oracle-gaps/schemata.mjs#emitNode:if-true:if ( ts . isBinaryExpression ( node ) ) ids . binary = binarySite ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1164",
+        "key": "oracle-gaps/schemata.mjs#emitNode:if-false:if ( ts . isBinaryExpression ( node ) ) ids . binary = binarySite ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: valid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1165",
+        "key": "oracle-gaps/schemata.mjs#emitNode:value-undefined:if ( ts . isBinaryExpression ( node ) ) ids . binary = binarySite ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: valid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M1166",
+        "key": "oracle-gaps/schemata.mjs#emitNode:value-undefined:ids . binary = binarySite ( node )",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: valid nullish"
+        ]
+      },
+      {
+        "id": "oracle-gaps/mutation-switch.cjs:M24",
+        "key": "oracle-gaps/mutation-switch.cjs#default:return-undefined:return { is : ( id ) => id === active , m ( id ) { hit ( id ) infect ( id ) return id === active } , v : ( value ) => value , cmp ( id , a , b , op ) { hit ( id ) if ( active === null ) operand ( id , a , b ) if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id ) return compare ( id === active ? swapped [ op ] : op , a , b ) } , not ( id , value ) { hit ( id ) infect ( id ) return id === active ? value : ! value } , b ( id , value ) { hit ( id ) infect ( id ) return id === active ? ! value : value } , chain ( id , value , inner ) { hit ( id ) const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner shortCircuited = undefined if ( value !== undefined && value !== null ) return value shortCircuited = id if ( skipped ) return value infect ( id ) if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)\n      return value\n    },\n    // Preserve the existing source-keyed protocol. Its reentrant and async\n    // evaluation limitation remains tracked by TanStack/oracles#162.\n    open(key) {\n      const runs = callRuns.get(key)\n      if (runs) runs.push(false)\n      else callRuns.set(key, [false])\n    },\n    ran(key) {\n      const runs = callRuns.get(key)\n      if (runs?.length) runs[runs.length - 1] = true\n      return NO_ARGUMENTS\n    },\n    // Records whether the condition was truthy or falsy, then applies a forced\n    // value if one of this ` if `'s two mutants is active.\n    cond(idTrue, idFalse, value) {\n      hit(idTrue)\n      hit(idFalse)\n      infect(value ? idFalse : idTrue)\n      outcome(idTrue, Boolean(value))\n      if (active === idTrue) return true\n      if (active === idFalse) return false\n      return value\n    },\n  }",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/mutation-switch.cjs:M25",
+        "key": "oracle-gaps/mutation-switch.cjs#is:field-drop:return { is : ( id ) => id === active , m ( id ) { hit ( id ) infect ( id ) return id === active } , v : ( value ) => value , cmp ( id , a , b , op ) { hit ( id ) if ( active === null ) operand ( id , a , b ) if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id ) return compare ( id === active ? swapped [ op ] : op , a , b ) } , not ( id , value ) { hit ( id ) infect ( id ) return id === active ? value : ! value } , b ( id , value ) { hit ( id ) infect ( id ) return id === active ? ! value : value } , chain ( id , value , inner ) { hit ( id ) const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner shortCircuited = undefined if ( value !== undefined && value !== null ) return value shortCircuited = id if ( skipped ) return value infect ( id ) if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)\n      return value\n    },\n    // Preserve the existing source-keyed protocol. Its reentrant and async\n    // evaluation limitation remains tracked by TanStack/oracles#162.\n    open(key) {\n      const runs = callRuns.get(key)\n      if (runs) runs.push(false)\n      else callRuns.set(key, [false])\n    },\n    ran(key) {\n      const runs = callRuns.get(key)\n      if (runs?.length) runs[runs.length - 1] = true\n      return NO_ARGUMENTS\n    },\n    // Records whether the condition was truthy or falsy, then applies a forced\n    // value if one of this ` if `'s two mutants is active.\n    cond(idTrue, idFalse, value) {\n      hit(idTrue)\n      hit(idFalse)\n      infect(value ? idFalse : idTrue)\n      outcome(idTrue, Boolean(value))\n      if (active === idTrue) return true\n      if (active === idFalse) return false\n      return value\n    },\n  }",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "oracle-gaps/mutation-switch.cjs:M26",
+        "key": "oracle-gaps/mutation-switch.cjs#is:binary-swap:return { is : ( id ) => id === active , m ( id ) { hit ( id ) infect ( id ) return id === active } , v : ( value ) => value , cmp ( id , a , b , op ) { hit ( id ) if ( active === null ) operand ( id , a , b ) if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id ) return compare ( id === active ? swapped [ op ] : op , a , b ) } , not ( id , value ) { hit ( id ) infect ( id ) return id === active ? value : ! value } , b ( id , value ) { hit ( id ) infect ( id ) return id === active ? ! value : value } , chain ( id , value , inner ) { hit ( id ) const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner shortCircuited = undefined if ( value !== undefined && value !== null ) return value shortCircuited = id if ( skipped ) return value infect ( id ) if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)\n      return value\n    },\n    // Preserve the existing source-keyed protocol. Its reentrant and async\n    // evaluation limitation remains tracked by TanStack/oracles#162.\n    open(key) {\n      const runs = callRuns.get(key)\n      if (runs) runs.push(false)\n      else callRuns.set(key, [false])\n    },\n    ran(key) {\n      const runs = callRuns.get(key)\n      if (runs?.length) runs[runs.length - 1] = true\n      return NO_ARGUMENTS\n    },\n    // Records whether the condition was truthy or falsy, then applies a forced\n    // value if one of this ` if `'s two mutants is active.\n    cond(idTrue, idFalse, value) {\n      hit(idTrue)\n      hit(idFalse)\n      infect(value ? idFalse : idTrue)\n      outcome(idTrue, Boolean(value))\n      if (active === idTrue) return true\n      if (active === idFalse) return false\n      return value\n    },\n  }",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "authored:logical-grouping-frozen",
+        "key": "oracle-gaps/schemata.mjs#authored:logical-grouping-frozen",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "authored:dispatch-counted-as-site",
+        "key": "oracle-gaps/mutation-switch.cjs#authored:dispatch-counted-as-site",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": ["oracle-gaps.logical-token-fidelity > fixed seed 370: first and"]
+      },
+      {
+        "id": "authored:invalid-nullish-edits-emitted",
+        "key": "oracle-gaps/schemata.mjs#authored:invalid-nullish-edits-emitted",
+        "outcome": "killed",
+        "laws": ["token fidelity"],
+        "by": [
+          "oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish"
+        ]
+      }
+    ],
+    "vitestConfig": {
+      "root": "packages/oracles/oracle-gaps",
+      "include": [
+        "gap-report-logical-fidelity-oracle.property.test.mjs",
+        "gap-report-mutant-validity-oracle.property.test.mjs",
+        "gap-report-mutant-validity-scope-oracle.property.test.mjs"
+      ],
+      "testNamePattern": "logical-token-fidelity|optional-call-scope|a logical operator|a coerced program|report-static.*(?:derived|probe)",
+      "maxWorkers": 1,
+      "environment": "node"
+    }
+  },
+  "typecheck": {
+    "newOracle": "pass",
+    "existingOracleDependencyGraph": {
+      "baselineDiagnostics": 48,
+      "currentDiagnostics": 48,
+      "addedDiagnostics": 0,
+      "normalization": "Original and modified oracle file names and shifted source lines normalized; diagnostic messages and multiplicities compared."
+    }
+  }
+}

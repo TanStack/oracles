@@ -613,6 +613,7 @@ const holdsFor = (a, op, b) =>
             : a !== b
 function switchFor(active) {
   return {
+    is: (id) => id === active,
     m: (id) => id === active,
     v: (value) => value,
     cmp: (id, a, b, op) => holdsFor(a, id === active ? opposite[op] : op, b),

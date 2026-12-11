@@ -1957,7 +1957,10 @@ function textModel(program) {
           runs.every((run, i) => !typed[i] || sameRun(run, original[i])),
         dead: !distinct,
         zeroDistinct: false,
-        ...(site.operator === `return-undefined` ? { runs: digest(runs) } : {}),
+        ...(site.operator === `return-undefined` ||
+        (site.operator === `binary-swap` && TEXT_LOGICAL.includes(site.marker))
+          ? { runs: runVector(runs) }
+          : {}),
       }
     }),
   }
@@ -3133,17 +3136,14 @@ const zeroDomainOf = (program) =>
     ? domainOf(program).filter(([, a]) => a === 0)
     : ZERO_DOMAIN[program.type]
 
-// A digest of a mutant's runs over the domain, each its result and its reads
-// of `g`, for the refinement of a `return-undefined` site: its mutant must
-// keep the returned expression's effects, as the model's does.
-function digest(runs) {
-  let hash = 2166136261
-  for (const char of runs.map((r) => `${shown(r.result)}:${r.reads}`).join(` `))
-    hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0
-  return hash.toString(16)
+// A complete run vector preserves which input produced each result and read
+// count. A distinguishability bit can agree for two different mutants; a hash
+// can collide. Logical and return-undefined refinement compare every entry.
+function runVector(runs) {
+  return JSON.stringify(runs.map((r) => [shown(r.result), r.reads]))
 }
 function modelRuns(program, change) {
-  return digest(
+  return runVector(
     domainOf(program).map((input) => {
       const counter = { reads: 0 }
       const before = effects.count
@@ -3188,7 +3188,8 @@ function model(program) {
           site.change.node.kind === `cmp` &&
           ORDERING.includes(site.change.node.op) &&
           differs(zeroDomainOf(program), site.change),
-        ...(site.operator === `return-undefined`
+        ...(site.operator === `return-undefined` ||
+        (site.change.kind === `flip` && site.change.node.kind === `logic`)
           ? { runs: modelRuns(program, site.change) }
           : {}),
       }
@@ -3213,6 +3214,7 @@ const load = (code) => {
 }
 function switchFor(active) {
   return {
+    is: (id) => id === active,
     m: (id) => id === active,
     v: (value) => value,
     cmp: (id, a, b, op) => COMPARE[id === active ? BOUNDARY[op] : op](a, b),
@@ -3389,7 +3391,10 @@ async function textDriver(program, observe) {
       differs: !same(runs),
       evidence: mutant.evidence,
       ...(mutant.outside ? { outside: mutant.outside } : {}),
-      ...(mutant.operator === `return-undefined` ? { runs: digest(runs) } : {}),
+      ...(mutant.operator === `return-undefined` ||
+      (mutant.operator === `binary-swap` && LOGICAL.includes(mutant.original))
+        ? { runs: runVector(runs) }
+        : {}),
     })
   }
   observe(`instrumented`, { clean, emitted })
@@ -3417,7 +3422,10 @@ function driver(program, observe) {
       differs: !sameRuns(runs, original),
       evidence: mutant.evidence,
       ...(mutant.outside ? { outside: mutant.outside } : {}),
-      ...(mutant.operator === `return-undefined` ? { runs: digest(runs) } : {}),
+      ...(mutant.operator === `return-undefined` ||
+      (mutant.operator === `binary-swap` && LOGICAL.includes(mutant.original))
+        ? { runs: runVector(runs) }
+        : {}),
     }
   })
   observe(`instrumented`, { clean, emitted })
@@ -3543,7 +3551,7 @@ function check(program, observations, expected) {
     if (site.runs !== undefined && mutant.runs !== site.runs)
       return violation(
         `instrumented`,
-        `emitted ${where}: its runs and reads differ from the model's, which evaluates the returned expression and then returns undefined`,
+        `emitted ${where}: its runs and reads differ from the model's, on the same input at the same position in the run vector`,
         LAW_REFINE,
       )
     if (site.label && !mutant.outside)
@@ -3669,7 +3677,7 @@ oracleProperty({
   law: {
     statement: `No mutant is skipped or marked dead code on the basis of types (maintainer decision, 2026-11-11). Over the inputs JavaScript allows (each declared type's values, and foreign ties: a string beside the number of its digits, null beside a zero, a number beside a bigint, -0 beside 0, and an object whose valueOf has an effect; with the free global g counting its reads), every emitted mutant that is not marked dead code differs from the program on some input (law 1), no site of the operator contract is skipped (law 2), and a site is marked dead code exactly when no input distinguishes it. A mutant carries the outside-annotation label exactly when an annotation excludes every input that distinguishes it, in the first family and the coerced programs, and carries none elsewhere. A return-undefined mutant's runs and reads equal the model's, which evaluates the returned expression and then returns undefined. Erasing a hostile program's types changes none of its sites and no dead-code mark, every dead-code mark there holds on its inputs, and a returned undefined that a declaration binds is a site. Every emitted mutant's run agrees with the model, and a boundary hint sits only on a site that a history of 0 and -0 distinguishes.`,
     authority: `The maintainer's decision of 2026-11-11, relayed by the coordinator after the fifth soundness review: the gap CLI never skips a mutant, and never marks it dead code, on the basis of types; a mutant the type analysis judges undetectable by inputs of the declared types is a survivor in its own class, whose directive names the distinguishing input; an argument typed any counts as an input the types allow. The frozen design v20's decision of 2026-11-10 that anything an oracle can't possibly detect is an invalid mutant (freeze.md, "Undetectable mutants are invalid"). The dead-code and boundary evidence follow the coordinator's revision and the review of PR #8. The F17 operators follow the coordinator's F17 brief (2026-11-10).`,
-    limits: `A finite domain: each type's values, a fixed set of foreign ties, and one free name. A small grammar, without property reads, calls, getters beyond g, or equal branches with a non-operand expression. A clamp at type bigint is left out. Dead code is tagged only under a pure condition where no ordering comparison runs or not because of the site. The label law requires a label in the first family and the coerced programs, and forbids one everywhere else; the narrowed family's narrowings and the optional chains are not labelled. The sixth review's dimensions are small generated programs judged by running their text: a dead-zone read in a parameter default or a loop head, each binding form of \`undefined\`, a sloppy script with or without a direct \`eval\` or a \`with\`, a returned call, and a coerced comparison at five annotations. The optional chains read one property of a parameter, a local, a wrapper's property, or a literal constant. The returned values are one return of a name, \`void a\`, \`void g\`, or \`undefined\`. Only a return-undefined site's runs are compared in full with the model's. The hostile programs are fixed texts with chosen inputs, compared with their own text with the types erased, as operators and marks; their dead-code marks are judged on their inputs only. Its mutants are applied as text, and an optional chain's \`?.\` is found as the first after the access's start, which a nested chain would misplace. The settled comparison of a text program has blind spots, none of which reaches a defect in today's grammar (the ninth review): an iterator is compared for at most eight steps; only \`next()\` is driven, never \`return()\`, \`throw()\`, or a \`finally\`; a rejection or a throw compares by its error's name, not its message, and a thrown value that is no error by its kind alone, so \`throw 1\` and \`throw 2\` are alike; a fulfilled object compares by its kind; a thenable is awaited as a promise is; and a rejection that floats unhandled is not compared. A run that does not settle within two seconds fails its test.`,
+    limits: `A finite domain: each type's values, a fixed set of foreign ties, and one free name. A small grammar, without property reads, calls, getters beyond g, or equal branches with a non-operand expression. A clamp at type bigint is left out. Dead code is tagged only under a pure condition where no ordering comparison runs or not because of the site. The label law requires a label in the first family and the coerced programs, and forbids one everywhere else; the narrowed family's narrowings and the optional chains are not labelled. The sixth review's dimensions are small generated programs judged by running their text: a dead-zone read in a parameter default or a loop head, each binding form of \`undefined\`, a sloppy script with or without a direct \`eval\` or a \`with\`, a returned call, and a coerced comparison at five annotations. The optional chains read one property of a parameter, a local, a wrapper's property, or a literal constant. The returned values are one return of a name, \`void a\`, \`void g\`, or \`undefined\`. Logical swaps and return-undefined sites compare a complete vector of runs with the model, without hashing. The hostile programs are fixed texts with chosen inputs, compared with their own text with the types erased, as operators and marks; their dead-code marks are judged on their inputs only. Its mutants are applied as text, and an optional chain's \`?.\` is found as the first after the access's start, which a nested chain would misplace. The settled comparison of a text program has blind spots, none of which reaches a defect in today's grammar (the ninth review): an iterator is compared for at most eight steps; only \`next()\` is driven, never \`return()\`, \`throw()\`, or a \`finally\`; a rejection or a throw compares by its error's name, not its message, and a thrown value that is no error by its kind alone, so \`throw 1\` and \`throw 2\` are alike; a fulfilled object compares by its kind; a thenable is awaited as a promise is; and a rejection that floats unhandled is not compared. A run that does not settle within two seconds fails its test.`,
   },
   // Enumerated: every program of the grammar is one history, in order.
   histories: { enumerated: histories, states: REQUIRED_STATES },

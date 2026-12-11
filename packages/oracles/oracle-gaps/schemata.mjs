@@ -1041,6 +1041,81 @@ export function instrument(ts, path, text, source, offset = 0) {
         ? swapOutside(node)
         : undefined
 
+  const regroupable = (node) =>
+    ts.isBinaryExpression(node) &&
+    [`&&`, `||`].includes(node.operatorToken.getText(file))
+
+  function binarySite(node) {
+    const op = node.operatorToken.getText(file)
+    const swap = comparisons.get(op) ?? logical.get(op)
+    // ?? cannot mix with &&/|| without parentheses. In a valid source's
+    // unparenthesized ?? chain, only a parent or left child can be another ??.
+    const nullish = (n) =>
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+    if (!swap || (op === `??` && (nullish(node.parent) || nullish(node.left))))
+      return undefined
+    const evidence = evidenceOf(node)
+    return add(
+      node.operatorToken,
+      `binary-swap`,
+      op,
+      swap,
+      evidence,
+      evidence ? undefined : outsideOf(node),
+    )
+  }
+
+  // Reparse a logical region before wrapping its operands. Swapping a token
+  // can change the region's grouping: a || b && c is not (a || b) && c.
+  // Atomic operands are already instrumented, and parentheses terminate a
+  // region, so explicit grouping and mutations inside those atoms stay intact.
+  function logicalText(root) {
+    const atoms = []
+    const operators = []
+    function flatten(node) {
+      if (!regroupable(node)) {
+        atoms.push(emit(node))
+        return
+      }
+      const op = node.operatorToken.getText(file)
+      const id = binarySite(node)
+      flatten(node.left)
+      operators.push({ id, op })
+      flatten(node.right)
+    }
+    flatten(root)
+    function variant(selected) {
+      const values = [atoms[0]]
+      const pending = []
+      const precedence = (op) => (op === `&&` ? 2 : 1)
+      function reduce() {
+        const { id, op } = pending.pop()
+        const right = values.pop()
+        const value = `(${values.pop()} ${op} ${right})`
+        values.push(`${G}.v((${G}.m(${id}), ${value}))`)
+      }
+      for (const [i, site] of operators.entries()) {
+        const op = site === selected ? logical.get(site.op) : site.op
+        // JavaScript's && binds tighter than ||; both associate left.
+        while (
+          pending.length &&
+          precedence(pending.at(-1).op) >= precedence(op)
+        )
+          reduce()
+        pending.push({ id: site.id, op })
+        values.push(atoms[i + 1])
+      }
+      while (pending.length) reduce()
+      return values[0]
+    }
+    return operators.reduceRight(
+      (otherwise, site) =>
+        `${G}.v(${G}.is(${site.id}) ? ${variant(site)} : ${otherwise})`,
+      variant(undefined),
+    )
+  }
+
   // Emit `node` with its children's instrumented text spliced in, then wrap
   // the node itself if it is a mutation site. Sites are numbered before their
   // children, matching the order of the earlier per-file runner.
@@ -1054,20 +1129,10 @@ export function instrument(ts, path, text, source, offset = 0) {
     }
   }
   function emitNode(node) {
+    if (regroupable(node))
+      return superGuarded(node) ? node.getText(file) : logicalText(node)
     const ids = {}
-    if (ts.isBinaryExpression(node)) {
-      const op = node.operatorToken.getText(file)
-      const swap = comparisons.get(op) ?? logical.get(op)
-      if (swap)
-        ids.binary = add(
-          node.operatorToken,
-          `binary-swap`,
-          op,
-          swap,
-          evidenceOf(node),
-          evidenceOf(node) ? undefined : outsideOf(node),
-        )
-    }
+    if (ts.isBinaryExpression(node)) ids.binary = binarySite(node)
     if (
       ts.isBinaryExpression(node) &&
       arithmetic.has(node.operatorToken.kind) &&
