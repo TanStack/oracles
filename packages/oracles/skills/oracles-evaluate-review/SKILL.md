@@ -34,8 +34,9 @@ For every item, keep three judgments apart:
 Use only these dispositions: `fixed-now`, `confirmed-open`, `stale` (with the
 surviving idea recorded), `refuted` (with evidence), `accepted-design` (only
 for behavior an adopted law or decision covers, cited), `design-decision`
-(with the exact question), and `duplicate` (linked, with its unique details
-kept). There is no `skip`.
+(with the exact question), `advisory` (an optional suggestion, with the
+reason the choice can stay open), and `duplicate` (linked, with its unique
+details kept). There is no `skip`.
 
 Deferral is rare. A confirmed, in-scope defect stays `confirmed-open` until it
 is fixed, unless the developer agrees to postpone it. A deferral records the open
@@ -44,7 +45,14 @@ condition for resuming.
 
 ## 2. Sort the findings
 
-For each confirmed behavioral finding, decide which kind it is.
+Separate the reviewer's observation from their proposed remedy. “I would
+serialize these calls” might accompany a real lost-write bug. Investigate
+the loss under the adopted law. Serialization is one possible repair.
+Record a standalone preference as `advisory` when the task can proceed and
+no adopted obligation is at stake. A claimed violation or reported mutation
+gap still needs investigation.
+
+For each remaining behavioral finding, decide which kind it is.
 
 - **An enforcement gap: fix it, do not ask.** The adopted law is right, but
   the oracle does not enforce it or production breaks it. The cause is a
@@ -65,7 +73,7 @@ stop for it. Name the law in the ledger and the evidence.
 
 ## 3. Plan the oracle changes for the whole review
 
-Before you work on single findings, look at all of them together. Findings
+Plan repairs for confirmed defects and enforcement gaps together. Findings
 that look separate often share one missing history dimension, schedule,
 driver path, or observation.
 
@@ -159,7 +167,7 @@ Before the final report:
 4. Recheck every law and sibling failure against the final model, histories,
    driver, checkpoints, and calibration.
 5. Check the totals: raw items = fixed-now + confirmed-open + stale +
-   refuted + accepted-design + design-decision + duplicate (+ any agreed
+   refuted + accepted-design + design-decision + advisory + duplicate (+ any agreed
    deferral).
 
 ## 8. Report
@@ -178,6 +186,7 @@ Lead with the law changes that need a decision. Then:
   gap.
 
 If the developer asks whether the pull request is ready, give a separate verdict:
-`ready`, `not ready` (a confirmed in-scope defect or an open decision blocks
-it), `readiness unproven` (a decisive witness is missing), or `not assessed`.
+`ready`, `not ready` (a confirmed in-scope defect or a decision this change
+depends on blocks it), `readiness unproven` (a decisive witness is missing),
+or `not assessed`.
 A complete ledger and a green run do not make a pull request ready.

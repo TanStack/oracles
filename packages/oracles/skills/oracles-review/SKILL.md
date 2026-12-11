@@ -94,12 +94,13 @@ search is your main job.
 - **A limit that hides in-scope work.** A stated limit excludes a legal case
   that the law promises. Check that each limit excludes exactly what its
   reason covers.
-- **A dismissed survivor.** A surviving mutant is called equivalent,
-  unobservable, or out of scope, or is called invalid and treated as closed.
-  That is an exit, and a finding. The survivor shows a missing history,
-  observation, or law, dead code, or a framework bug. Reporting a suspected
-  invalid mutant as a framework bug, with its key and evidence, is correct and
-  is not an exit.
+- **A dismissed survivor.** Calling a surviving mutant equivalent,
+  unobservable, out of scope, or invalid cannot close its gap. Look for
+  missing histories, observations, or laws, dead code, or a framework bug.
+  Report a suspected invalid mutant with its key and evidence. If the
+  adopted law permits the alternative outcome, follow `oracles-design`
+  step 8. Report the key, clause, and history and keep the gap open.
+  Forbidding that outcome to kill the mutant would break the contract.
 - **An invariant guard without a witness.** A throw for a contradictory
   collaborator signal or an impossible state has no history that reaches it.
   Require a history step that simulates the contradictory signal.
@@ -142,9 +143,12 @@ Ask these questions of every model and grammar:
 - **Did the domain shrink?** A changed filter, validity predicate, or grammar
   bound removes histories from the claim. That is a contract change, and it
   needs its own reason (ORC-004).
-- **Does the oracle keep the contract's freedoms?** Where the contract allows
-  several outcomes, the model must predict the allowed set. An oracle that
-  accepts only the current implementation's choice is a finding.
+- **Would the oracle reject a good implementation?** Try a plausible alternative
+  where the check demands an exact order, count, or representation. Trace both
+  outcomes at the promised checkpoint. If both honor the contract and one
+  fails, show that history as a defect in the check. If an adopted law itself
+  rules out an attractive alternative, explain what the alternative buys as a
+  design proposal. Keep enforcing the law while that proposal is considered.
 
 When you can, use a fresh reviewer for an independent challenge. Give it the
 work, the sources, and the task, but not the author's preferred verdict.
@@ -168,8 +172,9 @@ For each finding, give:
 - **Defects and proposals stay separate.** A defect breaks an accepted
   contract. A proposal changes the contract. A proposal must name the
   external standard or engineering reason behind it, and its cost. Existing
-  behavior does not prove itself correct, and a preference does not prove a
-  violation.
+  behavior does not prove itself correct. Give implementation suggestions as
+  advice. Make a blocking finding only when you can name the obligation the
+  change fails or the decision it actually depends on.
 - **Setup failures and timeouts are not kills.** Nor are they evidence that a
   law rejected a mutant.
 
