@@ -1,5 +1,15 @@
 # @tanstack/oracles
 
+## 0.0.7
+
+### Patch Changes
+
+- Fix `oracle-gaps` failing a file whose file-level `afterAll` asserts. The capture harness hashes each assertion into the running test's row, and the row closes when its test ends. An assertion in a file-level hook runs after the last test, outside any test, so the harness updated a closed hash and threw `Digest already called` out of the hook. Vitest then failed a file whose every test passed, and the gap report blocked every mutant the file owns. The harness now records no assertion outside a test. The assertion itself still runs, so a failing hook assertion still fails the file. Under the gap check such an assertion is no verdict: a file whose file-level hook fails judges nothing. ([#322](https://github.com/TanStack/oracles/pull/322))
+
+- Let the gap CLI check its own modules across native Node child processes, workers, and copied harness files. Add normalized Node path containment and bounded capture-log reads. Add component oracles and self-check commands for use from a repository checkout. Preserve loader context and source headers during runtime delivery, and prevent clock-dependent native work from earning work-bound kills. ([#441](https://github.com/TanStack/oracles/pull/441))
+
+- Every failure now prints one form of command: `<launcher> oracle-replay <test file> -t '…'`, with the file relative to the repository's root. The launcher is the package manager that ran the tests: `pnpm exec`, `yarn run` or `npx --no --`. A campaign unit's `Replay:` line sets the seed and path before it, and every other failure's `Rerun:` line has no variables. The command uses the nearest Vitest config file that includes the test file. A replay exits 0 only when that law ran in that file and passed. A rerun exits 0 only when a test that the pattern selects ran in that file and passed. A run that ran nothing exits nonzero with `never ran`: a wrong or renamed id, or a law that moved to another file, gives this result. So a project no longer needs a list of its law ids to catch a replay that selects nothing. An `oracleProperty` id now names one law in its file: a second law with the same id in one file fails that file's load. Two files may share an id. ([#445](https://github.com/TanStack/oracles/pull/445))
+
 ## 0.0.6
 
 ### Patch Changes
