@@ -113,12 +113,17 @@
  *   an enumerated property's included; these come after every other load
  *   error of the property. A failing unit prints its replay command, `Replay:
  *   ${prefix}_SEED=... ${prefix}_PATH=... ${prefix}_PROPERTY=... ${prefix}_UNIT=...
- *   vitest run -t '...'`, which names the random unit of its own name: a
+ *   oracle-replay <test file> -t '...'`, which names the unit's test file,
+ *   relative to the directory the run started in, and the random unit of its
+ *   own name (maintainer decision, 2026-12-10: a replay names its file, and
+ *   `oracle-replay` finds the Vitest config that includes it): a
  *   fixed-seed unit's replay runs that random unit with the fixed seed, which
  *   draws the same stream. A fixed-seed unit whose failing example is a drawn
  *   base names the run's random seed instead, at which the random unit runs
- *   that base at the same index, and its report says which base it was. Run with the project's test command in place of
- *   `vitest run`, it runs only that unit and reproduces the counterexample. A
+ *   that base at the same index, and its report says which base it was. Run as
+ *   printed (with the package manager's exec, such as `pnpm exec`, when
+ *   `oracle-replay` is not on the PATH), it runs only that unit, reproduces
+ *   the counterexample, and exits 0 only when that unit ran and passed. A
  *   failing random unit's violation prints the same command as its rerun
  *   line, and a failing fixed-seed unit prints `Rerun: -t '...'`, which reruns
  *   it, shrinking included.
@@ -293,9 +298,11 @@
  * through `oracleProperty` (maintainer decision, 2026-11-11).
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { inspect, isDeepStrictEqual, types } from 'node:util'
 import fc from 'fast-check'
+import * as vitestApi from 'vitest'
 import { describe, expect, it, vi } from 'vitest'
 import {
   assertRegisteredOracleProperty,
@@ -872,6 +879,7 @@ export function oracleProperty<const THistory, TExpected, TPlan = THistory>(
   // entries exist; an enumerated source has no random campaign to check it.
   assertRegisteredOracleProperty(options.id)
   const { id, histories, owns, work } = options
+  assertUniqueInFile(id)
   if (
     owns !== undefined &&
     !(
@@ -2339,7 +2347,7 @@ function rerunPatternOf(task: NamedTask): string {
 }
 
 function rerunOf(task: NamedTask): Command {
-  return commandOf([], undefined, rerunPatternOf(task))
+  return commandOf([], replayCommand(), rerunPatternOf(task), replayFileArgs())
 }
 
 /**
@@ -2361,7 +2369,15 @@ function commandOf(
   env: ReadonlyArray<readonly [name: string, value: string, quote: boolean]>,
   command: string | undefined,
   pattern: string,
+  args: ReadonlyArray<string> = [],
 ): Command {
+  // A word that the shell reads as itself needs no quotes. PowerShell reads
+  // `,` as an array and `@` as a splat or a here-string; cmd splits words at
+  // `,`, `;` and `=` and expands `%` and `!`; POSIX shells read all of these
+  // as themselves.
+  const plain = (text: string) => /^[\w./@%+=:,-]+$/.test(text)
+  const psPlain = (text: string) => /^[\w./\\:+=-]+$/.test(text)
+  const cmdPlain = (text: string) => /^[\w./\\:+-]+$/.test(text)
   // PowerShell reads the ASCII single quote and U+2018 to U+201B as quotes:
   // inside a single-quoted word each is doubled.
   const psQuoted = (text: string) =>
@@ -2383,11 +2399,15 @@ function commandOf(
           `${name}=${quote ? shellQuoted(value) : value}`,
       ),
       command,
+      ...args.map((arg) => (plain(arg) ? arg : shellQuoted(arg))),
       `-t ${shellQuoted(pattern)}`,
     ]),
     powershell: words([
       ...env.map(([name, value]) => `$env:${name}=${psQuoted(value)};`),
-      command,
+      // Windows PowerShell drops a bare `--` before a native command; quoted,
+      // every PowerShell passes it on.
+      command?.replace(/(^| )--(?= |$)/, `$1'--'`),
+      ...args.map((arg) => (psPlain(arg) ? arg : psQuoted(arg))),
       `-t ${psQuoted(pattern)}`,
     ]),
     cmd: cmdWords(
@@ -2397,9 +2417,47 @@ function commandOf(
       }),
       // An absent command is nothing in cmd too, not a text without a form.
       command ?? ``,
+      ...args.map((arg) =>
+        cmdPlain(arg) ? arg : /["%!]/.test(arg) ? undefined : cmdQuoted(arg),
+      ),
       `-t ${cmdQuoted(pattern)}`,
     ),
   }
+}
+
+/**
+ * The command that runs the package's bin, through the package manager that
+ * ran the tests (npm and pnpm name it to every child in
+ * `npm_config_user_agent`): `pnpm exec`, whose shims npx cannot run on
+ * Windows; `yarn run`; or `npx --no --`, which never downloads a package and
+ * passes every argument on (npm itself reads `-t` and `--config` otherwise).
+ */
+function replayCommand(): string {
+  const agent = process.env.npm_config_user_agent ?? ``
+  return agent.startsWith(`pnpm/`)
+    ? `pnpm exec oracle-replay`
+    : agent.startsWith(`yarn/`)
+      ? `yarn run oracle-replay`
+      : `npx --no -- oracle-replay`
+}
+
+/**
+ * The test file a printed command names: the running file, relative to its
+ * repository's root (the nearest directory with a `.git` entry), so the line
+ * runs as printed from any directory of the repository, on any machine
+ * (maintainer decision, 2026-12-10). Outside a repository it is relative to
+ * the directory the run started in; outside a test file it names none.
+ */
+function replayFileArgs(): ReadonlyArray<string> {
+  const path = expect.getState().testPath
+  if (path === undefined) return []
+  // A path that starts with `-` would read as an option.
+  const word = (at: string) => (at.startsWith(`-`) ? `./${at}` : at)
+  for (let dir = dirname(path); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, `.git`))) return [word(relative(dir, path))]
+    if (dirname(dir) === dir) break
+  }
+  return [word(relative(process.cwd(), path) || path)]
 }
 
 /** The lines that print a command under `label`: one per shell on Windows. */
@@ -2716,8 +2774,9 @@ function generatedTests<THistory, TExpected, TPlan>(
                 [oracleEnvName(`PROPERTY`), id, true],
                 [oracleEnvName(`UNIT`), replayed.name, true],
               ],
-              `vitest run`,
+              replayCommand(),
               rerunPatternOf(replayed),
+              replayFileArgs(),
             )
       // A random unit's violation names its replay as its rerun, so it is
       // built again, once, now that the path is known; without a path it
@@ -2856,6 +2915,44 @@ function generatedTests<THistory, TExpected, TPlan>(
     randomUnits.map(({ name }) => name),
   )
   return tests
+}
+
+// The ids that each file's collection has registered. An id names one law in
+// its file, and only there (maintainer decision, 2026-12-10: unique within a
+// file, not across the repository), so a replay that names the file and the
+// id selects exactly one law. Each collection of a file is a new file task,
+// so a file collected again in the same worker starts with no ids.
+//
+// Vitest 5 exports `getCurrentSuite` from `vitest`, whose collector names the
+// file task; Vitest 4 exports it only from `vitest/suite`, which Vitest 5 does
+// not have, so there the ids are kept by the file's path instead. A worker
+// collects a path once in each module graph (Vitest reruns start a new one,
+// and the gap report gives each copy its own path), so the two agree.
+const currentSuite = (
+  vitestApi as unknown as { getCurrentSuite?: () => { file?: object } }
+).getCurrentSuite
+const idsInFile = new WeakMap<object, Set<string>>()
+const idsInPath = new Map<string, Set<string>>()
+
+function assertUniqueInFile(id: string): void {
+  let file: object | undefined
+  try {
+    file = currentSuite?.().file
+  } catch {
+    file = undefined
+  }
+  const path = expect.getState().testPath
+  // Outside a file's collection there is no file to be unique in.
+  if (file === undefined && path === undefined) return
+  const ids =
+    file !== undefined
+      ? (idsInFile.get(file) ?? idsInFile.set(file, new Set()).get(file)!)
+      : (idsInPath.get(path!) ?? idsInPath.set(path!, new Set()).get(path!)!)
+  if (ids.has(id))
+    throw new Error(
+      `oracleProperty ${id}: another oracleProperty in this file has this id. An id names one law in its file; give this law its own id.`,
+    )
+  ids.add(id)
 }
 
 // A collect-only run (ORACLE_MANIFEST set) records each registration, so the
