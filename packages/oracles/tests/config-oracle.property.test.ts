@@ -5,6 +5,12 @@
  * for the process, and reads the replay environment under them. Its contract,
  * from `oracle-config.ts`:
  *
+ * ```ts
+ * configureOracles({ envPrefix: `APP_ORACLE` }) // → every later read uses APP_ORACLE_SEED and the rest
+ * readOracleRunConfig() // → the replay selection read when the configuration was set
+ * configureOracles({ envPrefix: `OTHER` }) // → throws when it changes a replay or calibration value already read from the environment
+ * ```
+ *
  * - Every later read uses that configuration: replay selection, the registry
  *   check, and the variable names that carry the prefix.
  * - The replay environment (the replay selection and the calibration
@@ -297,6 +303,11 @@ const selectionChange = `a configuration that would change a read selection`
 
 oracleProperty<History, Array<Result>>({
   id: `self-oracle.configuration`,
+  owns: [
+    `src/oracle-config.ts`,
+    `src/oracle-environment.ts#oracleDefaultsRead`,
+    `src/oracle-environment.ts#changesReadSelection`,
+  ],
   law: {
     statement: `Every oracle read uses the one configuration in force, the replay environment is read once under it, and a first configureOracles that changes the defaults after any read throws.`,
     authority: `the configureOracles contract in packages/oracles/src/oracle-config.ts (read once at configuration or first use; configure before oracles read)`,

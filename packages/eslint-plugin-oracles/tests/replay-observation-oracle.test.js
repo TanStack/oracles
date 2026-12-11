@@ -9,6 +9,11 @@
  * serialization hooks can receive the record without a binding reference.
  * This boundary owns only that distinction, not all no-disabled syntax.
  *
+ * ```ts
+ * eslint.lintText(serializedReplayWitnessRecord) // → no report: a finite witness record is output data
+ * eslint.lintText(oneRunOptionsWithNoFixedHistory) // → no-disabled reports the budget
+ * ```
+ *
  * The finite source grammar varies location, annotation, value use, type-only
  * queries, JSON bindings and record spelling. Its intent model knows whether
  * the authored program is exclusively
@@ -288,6 +293,7 @@ const expectedAndObserved = (observed, expected) =>
 // two calibrations, a missing report and a spurious one, feed the same check.
 oracleProperty({
   id: `lint.replay-observation`,
+  owns: [`src/rules/no-disabled.js#isSerializedReplayWitness`],
   law: LAW,
   histories: programs,
   model: expectedReports,

@@ -3,8 +3,10 @@
  * its owning manifest. Installing another native runtime cannot change the
  * switch already bound to a loaded module, including when the source is shared.
  *
+ * ```ts
  * copyRuntimeSource(original, copy, manifest) // → copy executes selected source
  * install(secondManifest); first.run() // → first manifest's selected result
+ * ```
  *
  * Source location and runtime identity are separate: a copied CommonJS file
  * runs through require, an ES module through import, and a worker receives its

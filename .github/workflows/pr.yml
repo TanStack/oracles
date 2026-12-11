@@ -136,7 +136,7 @@ jobs:
       # packages (test:oracle-gaps:fast): the static oracle in three shards,
       # and the classify, probe-form, mutant-validity, and path-spelling
       # oracles, with the object-literal dispatch oracle, in a fourth. The
-      # subprocess protocol oracle also runs there. The dispatch oracle is outside the static shards' name patterns, so it
+      # subprocess protocol oracle and the owns reader's oracle also run there. The dispatch oracle is outside the static shards' name patterns, so it
       # runs whole here. Packed with the first static shard, that job ran
       # 8m10s and 9m08s on #122's CI, within a minute of the limit, so it
       # runs apart.
@@ -145,7 +145,7 @@ jobs:
             exec pnpm run test:oracle-gaps:transport
           fi
           if [ "$SHARD" = 4 ]; then
-            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload
+            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload gap-report-declarations
           fi
           pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static "$SHARD")"
         working-directory: packages/oracles
@@ -351,6 +351,7 @@ jobs:
 
           oracleProperty({
             id: `fixture ’ & | < > ( ) ^ replay`,
+            owns: [`src/fixture.ts`],
             law: {
               statement: `a fixture that always fails, so its replay lines are printed.`,
               authority: `the CI witness for the per-shell replay lines`,
@@ -378,6 +379,7 @@ jobs:
 
           oracleProperty({
             id: `fixture Q"1 replay`,
+            owns: [`src/fixture.ts`],
             law: {
               statement: `a fixture that always fails, so its replay lines are printed.`,
               authority: `the CI witness for the per-shell replay lines`,
@@ -405,6 +407,7 @@ jobs:
 
           oracleProperty({
             id: `fixture 100% done!`,
+            owns: [`src/fixture.ts`],
             law: {
               statement: `a fixture that always fails, so its replay lines are printed.`,
               authority: `the CI witness for the per-shell replay lines`,

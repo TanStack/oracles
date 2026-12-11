@@ -3,6 +3,12 @@
  * one expression statement of this exact form, and every other mention of
  * `__oracleProbe` is reported:
  *
+ * ```ts
+ * eslint.lintText(probeInTheExactForm) // → no report in production source
+ * eslint.lintText(probeWithALetGuard) // → reported where the form breaks
+ * eslint.lintText(nearMissProbeInATestFile) // → no report: only production source is read
+ * ```
+ *
  *   const probing = typeof process === 'undefined' ? false : process.env.NODE_ENV !== 'production'
  *   ...
  *   probing && globalThis.__oracleProbe?.(name, condition)
@@ -333,6 +339,7 @@ const constructed = [
 // model, driver, and check.
 oracleProperty({
   id: PROPERTY_CENSUS,
+  owns: [`src/rules/probe-form.js`],
   law: LAW,
   histories: [
     censusProgram(),
@@ -355,6 +362,7 @@ oracleProperty({
 
 oracleProperty({
   id: PROPERTY,
+  owns: [`src/rules/probe-form.js`],
   law: LAW,
   histories: {
     arbitrary: programArbitrary,

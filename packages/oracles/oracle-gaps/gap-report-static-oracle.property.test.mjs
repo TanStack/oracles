@@ -12,6 +12,13 @@
  * history costs tens of milliseconds and a campaign a few seconds. The
  * end-to-end oracle keeps the laws that need real test runs.
  *
+ * ```ts
+ * analyze(ts, pkg, sources, testFiles) // → the operator mutants, the probe-only code, and each function's owners
+ * analyze(ts, pkg, sources, [fileWithANonLiteralOwnsList]) // → refuses the run
+ * keyAndSelect(mutants, { only, sample, sources }) // → each mutant's stable key
+ * parseArgs([`--package`, dir, `--source`, `src/x.ts`]) // → the run's options
+ * ```
+ *
  * Laws, checked in this order:
  *
  * - **Refusal.** An owns entry that names no function, an entry that names a
@@ -1977,8 +1984,7 @@ oracleProperty({
 // the driver reports each kind the plan holds, and the per-line check that
 // a mutant was generated for each declaration is what ties that to production.
 // The `~n` suffix of a repeated anchor, the function part of a key, and
-// ownership are not judged here. The gap check cannot judge the gap CLI's own
-// sources: no owns entry names them, so the check refuses.
+// ownership are not judged here.
 
 const anchorKinds = [
   `parameter`,

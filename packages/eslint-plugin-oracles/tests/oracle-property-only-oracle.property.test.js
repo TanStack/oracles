@@ -10,6 +10,13 @@
  * framework implementation module is exempt from every report about its own
  * uses, since `oracleProperty` itself runs `fc.assert`.
  *
+ * ```ts
+ * eslint.lintText(rawFastCheckAssertCampaign) // → rawCampaign
+ * eslint.lintText(fastCheckVitestPropRegistration) // → rawProperty
+ * eslint.lintText(importOfCreateOracleReach) // → legacyImport
+ * eslint.lintText(anyOracleFile, settingsWithLegacyCampaigns) // → removedSetting at line 1
+ * ```
+ *
  * The removed setting. `settings.oracles.legacyCampaigns` once exempted the
  * files it listed. It is removed. A configuration that still sets it, to any
  * value (an empty list, a list of entries, or a value that is not a list),
@@ -420,6 +427,7 @@ const withCampaign = (generated, method = `assert`) => [
 
 oracleProperty({
   id: `lint.oracle-property-only`,
+  owns: [`src/rules/oracle-property-only.js`],
   law: {
     statement: `In an oracle file, a raw fast-check campaign (fc.assert, fc.check, or a .prop registration, through fast-check or @fast-check/vitest) and an import of createOracleReach or runOracleCampaign are reported, and no configuration exempts the file; an implementation module is exempt from its own uses. A disable directive (eslint-disable, or a block for oracle/oracle-property-only) does not silence the rule. A settings.oracles.legacyCampaigns value that is set, whatever it holds, is reported once at line 1 as removed and exempts nothing; a non-array implementationModules is reported at line 1; both reports are owed in an implementation module too. The rule never throws on a program that parses.`,
     authority: `Maintainer decision (2026-11-09): oracleProperty is the only campaign API in @tanstack/oracles; its header in packages/oracles/src/oracle-property.ts: constructed histories make a state's reach required, and a raw campaign has none. Maintainer decision (2026-11-10): "remove legacyCampaigns, as that's another out for agents". Frozen principle P8: lint rules never throw.`,

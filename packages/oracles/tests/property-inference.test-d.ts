@@ -58,6 +58,7 @@ export function checkOraclePropertyInference(): void {
   //    `arbitrary` without interfering with `THistory` inference.
   oracleProperty({
     id: `type.generated`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       arbitrary: variantArbitrary,
@@ -184,6 +185,7 @@ export function checkOraclePropertyInference(): void {
   //    `TPlan` without polluting inference.
   oracleProperty({
     id: `type.resolved`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       arbitrary: variantArbitrary,
@@ -267,6 +269,7 @@ export function checkOraclePropertyInference(): void {
   ]
   oracleProperty({
     id: `type.enumerated`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: { enumerated: enumeratedList, states: [`seen`] },
     label: (history) => {
@@ -289,6 +292,7 @@ export function checkOraclePropertyInference(): void {
   //    `build` callbacks.
   oracleProperty<VariantHistory, boolean>({
     id: `type.explicit`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       arbitrary: variantArbitrary,
@@ -320,6 +324,7 @@ export function checkOraclePropertyInference(): void {
   //    mismatched callback/calibration parameter types are still rejected.
   oracleProperty({
     id: `type.error.constructed-discriminant`,
+    owns: [`src/oracle-property.ts`],
     law,
     // @ts-expect-error invalid union literal returned from constructed[].build
     histories: {
@@ -344,6 +349,7 @@ export function checkOraclePropertyInference(): void {
 
   oracleProperty({
     id: `type.error.constructed-tuple`,
+    owns: [`src/oracle-property.ts`],
     law,
     // @ts-expect-error wrong tuple length returned from constructed[].build
     histories: {
@@ -366,6 +372,7 @@ export function checkOraclePropertyInference(): void {
 
   oracleProperty({
     id: `type.error.fixed-discriminant`,
+    owns: [`src/oracle-property.ts`],
     law,
     // @ts-expect-error invalid union literal in fixed[].history
     histories: {
@@ -391,6 +398,7 @@ export function checkOraclePropertyInference(): void {
 
   oracleProperty({
     id: `type.error.fixed-tuple`,
+    owns: [`src/oracle-property.ts`],
     law,
     // @ts-expect-error wrong tuple length in fixed[].history
     histories: {
@@ -424,6 +432,7 @@ export function checkOraclePropertyInference(): void {
   //    (Unsound, and kept as main's behavior: see the PR's break notes.)
   oracleProperty({
     id: `type.compat.callbacks`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       arbitrary: variantArbitrary,
@@ -451,6 +460,7 @@ export function checkOraclePropertyInference(): void {
   //    `resolve`: compiles on main, and still compiles here.
   oracleProperty({
     id: `type.compat.annotated-model`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: { arbitrary: variantArbitrary, runs: 10, fixedSeeds: [1] },
     model: (plan: Extract<VariantHistory, { kind: `a` }>) => plan.mode,
@@ -464,6 +474,7 @@ export function checkOraclePropertyInference(): void {
   //    literal, and `build` accepts that view).
   oracleProperty({
     id: `type.zero-arg-literal`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       arbitrary: variantArbitrary,
@@ -482,11 +493,25 @@ export function checkOraclePropertyInference(): void {
     check: () => pass,
   })
 
+  // 8b. `owns` is required (Decision by Kyle Mathews (GitHub KyleAMathews),
+  //     2026-12-09: every oracle owns code), so a property without it does
+  //     not compile.
+  // @ts-expect-error `owns` is missing
+  oracleProperty({
+    id: `type.error.owns-missing`,
+    law,
+    histories: { arbitrary: variantArbitrary, runs: 10, fixedSeeds: [1] },
+    model: (plan) => plan.kind,
+    driver: () => {},
+    check: () => pass,
+  })
+
   // 9. The break (accepted by the maintainers, 2026-11-23). A history that a
   //    literal in `enumerated` infers is read-only, so mutating it no longer
   //    compiles. The migration copies the array before it mutates it.
   oracleProperty({
     id: `type.break.literal-mutated`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [
@@ -505,6 +530,7 @@ export function checkOraclePropertyInference(): void {
 
   oracleProperty({
     id: `type.break.literal-migrated`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [
@@ -539,6 +565,7 @@ export function checkOraclePropertyInference(): void {
   })
   oracleProperty({
     id: `type.fn.correct`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       arbitrary: fnArbitrary,
@@ -563,6 +590,7 @@ export function checkOraclePropertyInference(): void {
   })
   oracleProperty({
     id: `type.error.fn-number`,
+    owns: [`src/oracle-property.ts`],
     law,
     // @ts-expect-error a number where a function-valued field is required
     histories: {
@@ -588,6 +616,7 @@ export function checkOraclePropertyInference(): void {
   })
   oracleProperty({
     id: `type.error.fn-string`,
+    owns: [`src/oracle-property.ts`],
     law,
     // @ts-expect-error a string where a function-valued field is required
     histories: {
@@ -613,6 +642,7 @@ export function checkOraclePropertyInference(): void {
   })
   oracleProperty({
     id: `type.error.fn-nested`,
+    owns: [`src/oracle-property.ts`],
     law,
     // @ts-expect-error a number in a nested function-valued field
     histories: {
@@ -638,6 +668,7 @@ export function checkOraclePropertyInference(): void {
   })
   oracleProperty({
     id: `type.error.fn-method`,
+    owns: [`src/oracle-property.ts`],
     law,
     // @ts-expect-error a number where a method is required
     histories: {
@@ -668,6 +699,7 @@ export function checkOraclePropertyInference(): void {
   //     or without NoInfer, so `fixed` has no NoInfer.)
   oracleProperty({
     id: `type.fixed.mutable`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       arbitrary: variantArbitrary,
@@ -692,6 +724,7 @@ export function checkOraclePropertyInference(): void {
   //     parameter. The migration copies the array.
   oracleProperty({
     id: `type.break.mutable-parameter`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [
@@ -709,6 +742,7 @@ export function checkOraclePropertyInference(): void {
   })
   oracleProperty({
     id: `type.break.mutable-parameter-migrated`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [
@@ -728,6 +762,7 @@ export function checkOraclePropertyInference(): void {
   //     own read-only array; the migration copies it inside the branch.
   oracleProperty({
     id: `type.break.union-branch`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [
@@ -748,6 +783,7 @@ export function checkOraclePropertyInference(): void {
   })
   oracleProperty({
     id: `type.break.union-branch-migrated`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [
@@ -768,6 +804,7 @@ export function checkOraclePropertyInference(): void {
   //     migration copies the array.
   oracleProperty({
     id: `type.break.constrained-generic`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [
@@ -785,6 +822,7 @@ export function checkOraclePropertyInference(): void {
   })
   oracleProperty({
     id: `type.break.constrained-generic-migrated`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [
@@ -803,6 +841,7 @@ export function checkOraclePropertyInference(): void {
   // 15. Unbroken: a generic with no array constraint keeps the read-only type.
   oracleProperty({
     id: `type.generic-identity`,
+    owns: [`src/oracle-property.ts`],
     law,
     histories: {
       enumerated: [

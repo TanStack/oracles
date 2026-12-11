@@ -7328,11 +7328,10 @@ function oracleTestFile(plan, file, state = undefined) {
       plan.declaration === `both`
         ? entries.filter((_, i) => i % 2 === part)
         : entries
+    // A list the reader cannot read: a `let`, which the file may assign
+    // again before the call (declarations.mjs reads through a `const` only).
     return file === `b` && plan.fault === `nonLiteral`
-      ? [
-          `const OWNS_${part} = [${list.join(`, `)}]`,
-          call(name, `OWNS_${part}`),
-        ]
+      ? [`let OWNS_${part} = [${list.join(`, `)}]`, call(name, `OWNS_${part}`)]
       : [call(name, `[${list.join(`, `)}]`)]
   })
   const stubs = declares.map((name) =>

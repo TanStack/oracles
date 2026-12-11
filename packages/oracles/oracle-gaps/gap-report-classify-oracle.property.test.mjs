@@ -13,6 +13,12 @@
  * against a small model in-process. The end-to-end oracle checks that real
  * runs produce such records.
  *
+ * ```ts
+ * outcomeOf(ownerRejectsByLawOnAFixedSeed) // → `killed`
+ * outcomeOf(ownerRejectsOnARandomSeedOnly) // → `random-only-kill`
+ * outcomeOf(everyOwnerRunTimedOut) // → `timeout`
+ * ```
+ *
  * Each production call's error, or a result whose required data cannot be
  * consumed, is recorded before the driver derives reach and report facts.
  * The completion check rejects it: valid run records owe a classification

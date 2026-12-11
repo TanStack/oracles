@@ -10,6 +10,12 @@
  * run out. A released task's promise settles like the promise it wraps, and
  * the same choices give the same release order every time.
  *
+ * ```ts
+ * scheduleFrom([1, 0]) // → releases the oldest task of queue 1, then of queue 0
+ * scheduleFrom([]) // → releases the oldest task overall at each step
+ * scheduleFrom([-1]) // → throws: the choice names no queue
+ * ```
+ *
  * A choice names a queue only when it is a nonnegative integer. A negative or
  * fractional choice, or one that is not finite, names no queue, so the rule
  * above cannot apply to it: it is a caller's breach, and `scheduleFrom`
@@ -185,6 +191,7 @@ function checkSchedule(
 
 oracleProperty({
   id: `self-oracle.scheduler`,
+  owns: [`src/oracle-property.ts#scheduleFrom`],
   law: {
     statement: `A data schedule releases the oldest task of the queue its next choice names, the oldest task overall once the choices run out, and settles each task like the promise it wraps; a choice that is not a nonnegative integer names no queue, and scheduleFrom throws when called with one.`,
     authority: `the scheduleFrom contract in the header of packages/oracles/src/oracle-property.ts; fail fast on a contract breach (TanStack DB AGENTS.md, "Separate valid edge cases from contract contradictions")`,

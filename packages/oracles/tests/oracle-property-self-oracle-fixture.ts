@@ -1,6 +1,10 @@
 /**
  * Synthetic properties for the oracleProperty self-oracle.
  *
+ * ```ts
+ * syntheticProperty(spec) // → one oracleProperty whose every outcome the self-oracle's model predicts
+ * ```
+ *
  * `syntheticProperty(spec)` registers one `oracleProperty` whose parts are
  * small enough that the self-oracle's own model can predict every outcome.
  * A history is a list of one to three integers:
@@ -1161,9 +1165,10 @@ const workOf = (spec: SyntheticSpec) =>
         }
 
 // `owns`, the literal list the gap report reads, in the shape the spec names.
-const ownsOf = (spec: SyntheticSpec) =>
+// A spec without one leaves it out, which only plain JavaScript or a cast can.
+const ownsOf = (spec: SyntheticSpec): { owns: ReadonlyArray<string> } =>
   spec.ownsMode === undefined
-    ? {}
+    ? ({} as { owns: ReadonlyArray<string> })
     : {
         owns:
           spec.ownsMode === `list`

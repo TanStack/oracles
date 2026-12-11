@@ -7,6 +7,12 @@
  * process, and compares what Vitest reports with what an independent model
  * predicts. The laws, each judged per test or per probe:
  *
+ * ```ts
+ * oracleProperty({ id, owns, law, histories, model, driver, check }) // → its units, fixed histories, calibrations, and determinism tests
+ * oracleProperty({ id, law, histories, model, driver, check }) // → fails to load: owns is missing
+ * oracleProperty({ ...options, id: `unregistered` }) // → fails to load
+ * ```
+ *
  * - `registration`: a property registers its campaigns' units, fixed histories, calibrations, and
  *   determinism tests, exactly: for each fixed seed N, `fixed seed N: <name>` for each constructed
  *   history and then `fixed seed N: generated`; `random seed: <name>` for each constructed history
@@ -18,8 +24,9 @@
  *   oracle property, another property in its file has its id (an id names one law in its file:
  *   maintainer decision, 2026-12-10; tests/oracle-replay-command.test.ts judges it), a required state has no constructed history, a constructed history names an
  *   undeclared state, a fixed or constructed history is one the arbitrary cannot take back (law
- *   `membership`), `owns` is not a non-empty literal list of strings (the gap report reads it
- *   statically), or a work bound's `ratio` is not a finite number of at least 1 (a smaller one would
+ *   `membership`), `owns` is missing or is not a non-empty literal list of strings (every oracle
+ *   owns code, and the gap report reads the list statically; Decision by Kyle Mathews (GitHub
+ *   KyleAMathews), 2026-12-09: `owns` is required), or a work bound's `ratio` is not a finite number of at least 1 (a smaller one would
  *   reject a mutant that does no more work than the unmodified code). When several of the named load
  *   errors apply, the declaration's shape reports first, in this order: an unregistered id, then an
  *   id that another property in the file has (analyst-chosen, 2026-12-10), then `owns`, then `work`, then `predict` on an enumerated source
@@ -913,13 +920,15 @@ const draft: fc.Arbitrary<Draft> = fc.record({
       ),
     },
   ),
-  // `owns` is read statically by the gap report, so it must be a literal list of strings.
+  // `owns` is required, and read statically by the gap report, so it must be
+  // a literal list of strings. A property without one fails to load, so it is
+  // rare here: most drafts must load to reach the other laws.
   ownsMode: fc.oneof(
-    { weight: 6, arbitrary: fc.constant(`none` as const) },
-    { weight: 4, arbitrary: fc.constant(`list` as const) },
+    { weight: 10, arbitrary: fc.constant(`list` as const) },
     {
       weight: 1,
       arbitrary: fc.constantFrom(
+        `none` as const,
         `empty` as const,
         `string` as const,
         `bad entry` as const,
@@ -2299,9 +2308,10 @@ function predictSpec(
   if (spec.unregistered) return { loads: false }
   // Load errors report the declaration's shape first (law `registration`), in
   // the order oracleProperty checks it: `owns`, then a `predict` on an
-  // enumerated source. `owns` must be a literal list of strings, which the gap
-  // report reads.
+  // enumerated source. `owns` is required, and must be a literal list of
+  // strings, which the gap report reads.
   if (
+    spec.ownsMode === undefined ||
     spec.ownsMode === `empty` ||
     spec.ownsMode === `string` ||
     spec.ownsMode === `bad entry`
@@ -7115,7 +7125,7 @@ function checkSuite(
       if (seen.loaded)
         return violation(
           `run`,
-          `${spec.id} loaded, but its id is unregistered, a required state has no constructed history, a constructed history names an undeclared state, two of its tests would share a name, a fixed or constructed history is one the arbitrary cannot take back, \`owns\` is not a non-empty literal list of strings, a work bound's ratio is not a finite number of at least 1, or a history is not data`,
+          `${spec.id} loaded, but its id is unregistered, a required state has no constructed history, a constructed history names an undeclared state, two of its tests would share a name, a fixed or constructed history is one the arbitrary cannot take back, \`owns\` is missing or is not a non-empty literal list of strings, a work bound's ratio is not a finite number of at least 1, or a history is not data`,
           law,
         )
       if (seen.loadErrors.length !== 1 || seen.loadCauses.length !== 1)
@@ -8304,7 +8314,7 @@ const generatedDraft = (overrides: Partial<Draft>): Draft => ({
   overReport: false,
   noisyProbe: false,
   predictMode: `match`,
-  ownsMode: `none`,
+  ownsMode: `list`,
   workMode: `none`,
   clock: false,
   form: `plain`,
@@ -11221,6 +11231,11 @@ oracleProperty({
         `a probe-bound state needs predict`,
         [`registration-error`],
         generatedDraft({ probe: `agree`, predictMode: `missing` }),
+      ),
+      fixedHistory(
+        `owns left out fails to load`,
+        [`registration-error`],
+        generatedDraft({ ownsMode: `none` }),
       ),
       fixedHistory(
         `owns given as an empty list fails to load`,

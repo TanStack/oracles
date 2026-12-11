@@ -1,19 +1,27 @@
-// Native children must not turn uncertain work into a kill, or erase a
-// behavioral verdict that the owning law recorded before a later child cut.
-// This oracle owns the capture/preload boundary and checks the real CLI's
-// selected-mutant report, after both clean baselines and the mutant complete.
-//
-// A child reading Date.now can do the same public work while its site count
-// changes. Counting its sites does not prove that its work was independent of
-// clocks. Conversely, a changed return value remains a behavioral violation.
-//
-// The twenty-three histories exhaust clocked/unclocked work-only and value mutations,
-// plus the two orders of a behavioral verdict and a child budget cut. The
-// independent model predicts kill certainty from that causal order; it never
-// calls the production classifier. Child process startup, loading, mutation,
-// attribution, baseline selection and report classification are all real.
-// Existing worker witnesses cover receiving this preload in file, eval and
-// nested workers. Persistent children and concurrent tests are not generated.
+/**
+ * Native children must not turn uncertain work into a kill, or erase a
+ * behavioral verdict that the owning law recorded before a later child cut.
+ * This oracle owns the capture/preload boundary and checks the real CLI's
+ * selected-mutant report, after both clean baselines and the mutant complete.
+ *
+ * ```sh
+ * oracle-gaps --package pkg --source source.mjs // → a child's work-only mutant that reads Date.now: no kill
+ * oracle-gaps --package pkg --source source.mjs // → a changed return value: a kill, kept when a child budget cut comes after it
+ * oracle-gaps --package pkg --source source.mjs // → a child budget cut before the verdict: no kill
+ * ```
+ *
+ * A child reading Date.now can do the same public work while its site count
+ * changes. Counting its sites does not prove that its work was independent of
+ * clocks. Conversely, a changed return value remains a behavioral violation.
+ *
+ * The twenty-three histories exhaust clocked/unclocked work-only and value mutations,
+ * plus the two orders of a behavioral verdict and a child budget cut. The
+ * independent model predicts kill certainty from that causal order; it never
+ * calls the production classifier. Child process startup, loading, mutation,
+ * attribution, baseline selection and report classification are all real.
+ * Existing worker witnesses cover receiving this preload in file, eval and
+ * nested workers. Persistent children and concurrent tests are not generated.
+ */
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
