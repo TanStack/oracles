@@ -478,8 +478,9 @@ kill until the check rejects the recorded error.
 ## 7. Run the gap check
 
 The gap check is also how you run the oracles. Every line it prints
-starts with `oracle-gaps: <kind>`. It runs every test file first and prints
-one line for each (`oracle-gaps: baseline pass <file>: …`, or `baseline
+starts with `oracle-gaps: <kind>`. It first runs the oracle files that own
+the `--source` code (ordinary tests only with `--ordinary`) and prints one
+line for each (`oracle-gaps: baseline pass <file>: …`, or `baseline
 fail <file>`, followed by indented lines with the failing law, its
 counterexample, and a replay command), then one decisive line: `baseline all
 <n> oracle files pass`, or `baseline <k> of <n> oracle files failed
