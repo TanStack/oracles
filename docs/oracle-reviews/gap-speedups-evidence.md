@@ -33,7 +33,7 @@ The end-to-end oracle `oracle-gaps.report` changed its law 14 and its law statem
 
 ## Gap check
 
-`node oracle-gaps/index.mjs --package packages/oracles --config oracle-gaps/vitest.self.config.mjs --source oracle-gaps/plan.mjs,oracle-gaps/schedule.mjs`: 149 mutants, 141 killed, 8 gaps. Every `plan.mjs` mutant is killed. The 8 gaps are in `schedule.mjs#runPacked`'s ordering comparator: the schedule law makes the order free, so no law sees a slower order. Kyle Mathews accepted these gaps for now; the cost law that closes them (a virtual-clock makespan, which also rejects a scheduler that serializes the work) is open.
+From the repository root, `node packages/oracles/oracle-gaps/index.mjs --package packages/oracles --config oracle-gaps/vitest.self.config.mjs --source oracle-gaps/plan.mjs,oracle-gaps/schedule.mjs`: 149 mutants, 141 killed, 8 gaps. Every `plan.mjs` mutant is killed. The 8 gaps are in `schedule.mjs#runPacked`'s ordering comparator: the schedule law makes the order free, so no law sees a slower order. Kyle Mathews accepted these gaps for now; the cost law that closes them (a virtual-clock makespan, which also rejects a scheduler that serializes the work) is open.
 
 ## Checklist (ORC) outcomes for the three new oracle files
 

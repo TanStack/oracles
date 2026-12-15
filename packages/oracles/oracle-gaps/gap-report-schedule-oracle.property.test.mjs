@@ -80,6 +80,8 @@ const model = (h) => {
         ? { rejected: failureOf(first) }
         : { results: h.pieces.map((_, index) => resultOf(index)) },
     starts: h.pieces.map(() => 1),
+    // Every piece settled before the call did.
+    settled: h.pieces.map((_, index) => index),
     oneAtATime: true,
     ownContexts: true,
   }
@@ -247,6 +249,9 @@ oracleProperty({
         }),
       )
     }
+    // The pieces that settled before the call did.
+    const settledPieces = new Set()
+    let settled = null
     let outcome
     const call = runPacked(items, contexts, run, (item) =>
       item.expected === null ? undefined : item.expected,
@@ -254,11 +259,13 @@ oracleProperty({
       // A dense copy: a result left unset (a piece that never ran) stays
       // visible as null, where a sparse array is no observation data.
       (results) => {
+        settled = [...settledPieces].sort((a, b) => a - b)
         outcome = Array.isArray(results)
           ? { results: Array.from(results, (result) => result ?? null) }
           : { notAnArray: typeof results }
       },
       (error) => {
+        settled = [...settledPieces].sort((a, b) => a - b)
         outcome = {
           rejected: error instanceof Error ? error.message : String(error),
         }
@@ -272,6 +279,7 @@ oracleProperty({
       const next = pending.shift()
       now = next.at
       running.set(next.context, running.get(next.context) - 1)
+      settledPieces.add(next.index)
       if (h.pieces[next.index].fails)
         next.reject(new Error(failureOf(next.index)))
       else next.resolve(resultOf(next.index))
@@ -280,6 +288,7 @@ oracleProperty({
     if (outcome !== undefined) await call
     observe(`result`, outcome ?? { unsettled: true })
     observe(`starts`, starts)
+    observe(`settled`, settled)
     observe(`one at a time`, oneAtATime)
     observe(`own contexts`, ownContexts)
     for (const state of reachOf(h)) observe(`reach`, state)
@@ -290,6 +299,7 @@ oracleProperty({
     return (
       differs(`result`, LAW, seen(`result`), expected.result) ??
       differs(`starts`, LAW, seen(`starts`), expected.starts) ??
+      differs(`settled`, LAW, seen(`settled`), expected.settled) ??
       differs(
         `one at a time`,
         LAW,
@@ -349,6 +359,16 @@ oracleProperty({
           row.checkpoint === `result`
             ? { ...row, value: { rejected: failureOf(1) } }
             : row,
+        ),
+    },
+    {
+      // A rejection at the first failure, while the slowest piece still runs.
+      name: `a rejection before every piece settled`,
+      history: { constructed: `a later failure finishes first` },
+      law: LAW,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `settled` ? { ...row, value: [1, 2] } : row,
         ),
     },
   ],

@@ -2908,10 +2908,14 @@ export default async (env) => {
       const done = await runPacked(
         [...files.map((file) => ({ file })), ...checks],
         contexts.map((_, index) => index),
-        (item, index) =>
-          item.checks
+        // A check whose caller has gone starts no more work: each item
+        // still queued ends at once, and the pass rejects.
+        (item, index) => {
+          stopIfGone()
+          return item.checks
             ? checkSelections(item.checks, index)
-            : unit(contexts[index], item.file, `unmutated:${pass}`, true),
+            : unit(contexts[index], item.file, `unmutated:${pass}`, true)
+        },
         expectedSeconds(pass),
       )
       const { units, rows, failed, failing, passing } = passOf([

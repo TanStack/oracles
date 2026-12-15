@@ -688,13 +688,27 @@ const builtInOf = (verdicts, file = FILE) =>
   }))
 // A copy's built-in verdicts after the count-only rule, as the model states
 // it: a spin keeps them when each is unclocked and counted; null: none.
-const keptBuiltIn = (cause, verdicts, work, file = FILE) => {
+const keptBuiltIn = (cause, verdicts, counts, file = FILE) => {
   if (verdicts === null) return null
   if (cause !== `spin`) return builtInOf(verdicts, file)
-  return verdicts.every((v) => !v.clocked && work.includes(v.slot))
+  return verdicts.every((v) => !v.clocked && counts(v.slot))
     ? builtInOf(verdicts, file)
     : null
 }
+// The copy a count-only history gives: cut, with its verdicts if any.
+const spinUnitOf = (h) => ({
+  file: FILE,
+  timedOut: true,
+  seconds: 2,
+  spunBy: keyOf(FILE, 0),
+  cause: h.cause,
+  ...(h.builtIn === null ? {} : { builtIn: builtInOf(h.builtIn) }),
+})
+// A unit as data: a field set to undefined is a field the unit lacks.
+const dataOf = (unit) =>
+  Object.fromEntries(
+    Object.entries(unit).filter(([, value]) => value !== undefined),
+  )
 const workKeys = (slots, files = [FILE]) =>
   new Set(files.flatMap((file) => slots.map((slot) => keyOf(file, slot))))
 
@@ -705,7 +719,10 @@ const spinReach = (h) => {
     states.push(`a spin with no verdicts`)
   if (h.cause === `spin` && h.builtIn?.length === 0)
     states.push(`a spin with an empty list`)
-  if (h.cause === `spin` && keptBuiltIn(h.cause, h.builtIn, h.work)?.length)
+  if (
+    h.cause === `spin` &&
+    keptBuiltIn(h.cause, h.builtIn, (slot) => h.work.includes(slot))?.length
+  )
     states.push(`a spin keeps its verdicts`)
   if (h.cause === `spin` && h.builtIn?.some((v) => v.clocked))
     states.push(`a clocked verdict`)
@@ -793,28 +810,20 @@ oracleProperty({
       },
     ],
   },
-  model: (h) => ({
-    unit: {
-      file: FILE,
-      cause: h.cause,
-      builtIn: keptBuiltIn(h.cause, h.builtIn, h.work),
-    },
-  }),
-  driver: guarded((h, observe) => {
-    const unit = countOnly(
-      {
-        file: FILE,
-        timedOut: true,
-        cause: h.cause,
-        ...(h.builtIn === null ? {} : { builtIn: builtInOf(h.builtIn) }),
-      },
-      workKeys(h.work),
+  // The copy as given, its built-in verdicts kept or dropped by the rule.
+  model: (h) => {
+    const kept = keptBuiltIn(h.cause, h.builtIn, (slot) =>
+      h.work.includes(slot),
     )
-    observe(`unit`, {
-      file: unit.file,
-      cause: unit.cause,
-      builtIn: unit.builtIn ?? null,
-    })
+    return {
+      unit: dataOf({
+        ...spinUnitOf(h),
+        builtIn: kept === null ? undefined : kept,
+      }),
+    }
+  },
+  driver: guarded((h, observe) => {
+    observe(`unit`, dataOf(countOnly(spinUnitOf(h), workKeys(h.work))))
     for (const state of spinReach(h)) observe(`reach`, state)
   }),
   check: (_h, trace, expected) =>
@@ -826,19 +835,28 @@ oracleProperty({
       name: `a clocked spin kills`,
       history: { constructed: `a clocked verdict` },
       law: COUNT_ONLY,
-      corrupt: (trace) =>
+      corrupt: (trace, h) =>
+        trace.map((row) =>
+          row.checkpoint === `unit`
+            ? { ...row, value: dataOf(spinUnitOf(h)) }
+            : row,
+        ),
+    },
+    {
+      // Another field of the copy changed with the verdicts.
+      name: `a cut loses its spinning test`,
+      history: { constructed: `a clocked verdict` },
+      law: COUNT_ONLY,
+      corrupt: (trace, h) =>
         trace.map((row) =>
           row.checkpoint === `unit`
             ? {
                 ...row,
-                value: {
-                  file: FILE,
-                  cause: `spin`,
-                  builtIn: builtInOf([
-                    { slot: 1, clocked: false },
-                    { slot: 2, clocked: true },
-                  ]),
-                },
+                value: dataOf({
+                  ...spinUnitOf(h),
+                  spunBy: undefined,
+                  builtIn: undefined,
+                }),
               }
             : row,
         ),
@@ -884,11 +902,23 @@ const copyArbitrary = fc.record({
 const walkArbitrary = fc.record({
   copies: fc.array(copyArbitrary, { maxLength: 5 }),
   budget: fc.integer({ min: 0, max: 150 }),
-  work: fc.uniqueArray(fc.integer({ min: 0, max: 3 }), { maxLength: 4 }),
-  failing: fc.uniqueArray(fc.integer({ min: 0, max: 3 }), { maxLength: 2 }),
+  // The baseline's count-only tests and failing laws, by test key: file f's
+  // test t is f * 4 + t, so one test name can count in one file only.
+  work: fc.uniqueArray(fc.integer({ min: 0, max: 11 }), { maxLength: 8 }),
+  failing: fc.uniqueArray(fc.integer({ min: 0, max: 11 }), { maxLength: 4 }),
 })
 
 const copyFile = (i) => FILES[i % FILES.length]
+// The key of copy i's test `slot`, as the history numbers it.
+const keyAt = (i, slot) => (i % FILES.length) * 4 + slot
+const keysOf = (ids) =>
+  new Set(ids.map((id) => keyOf(FILES[Math.floor(id / 4)], id % 4)))
+// Whether copy i's test `slot` counts work, and whether it is a failing law.
+const countsAt = (h, i, slot) => h.work.includes(keyAt(i, slot))
+const failingAt = (h, i, slot) => h.failing.includes(keyAt(i, slot))
+// The same test name counts, or fails, in another file only.
+const elsewhere = (ids, i, slot) =>
+  FILES.some((_, f) => f !== i % FILES.length && ids.includes(f * 4 + slot))
 
 // The unit the check would hold for copy `i` of kind `kind`.
 const unitOf = (copy, i, kind) => {
@@ -936,10 +966,10 @@ const unitOf = (copy, i, kind) => {
 const walkModel = (h) => {
   const counted = []
   const reruns = []
-  const work = (copy) =>
+  const work = (copy, i) =>
     copy.rows.reduce(
       (sum, r) =>
-        sum + (h.work.includes(r.slot) && !r.clocked ? (r.calls ?? 0) : 0),
+        sum + (countsAt(h, i, r.slot) && !r.clocked ? (r.calls ?? 0) : 0),
       0,
     )
   let total = 0
@@ -953,26 +983,27 @@ const walkModel = (h) => {
     if (kind === `missing` || kind === `skipped`)
       return { counted, overBudget: false, missing: i, reruns }
     const cut = kind === `spin` || kind === `stalls`
-    const view = {
-      id: i,
-      builtIn: cut
+    // The copy's unit, its verdicts after the count-only rule.
+    const given = unitOf(copy, i, kind)
+    const kept =
+      kind === `spin`
         ? keptBuiltIn(
-            kind === `spin` ? `spin` : `no progress`,
+            `spin`,
             copy.builtIn,
-            h.work,
+            (slot) => countsAt(h, i, slot),
             copyFile(i),
           )
-        : null,
-    }
+        : given.builtIn
+    const view = dataOf({ ...given, builtIn: kept ?? undefined })
     if (
-      (cut && h.failing.includes(copy.spunBy)) ||
+      (cut && failingAt(h, i, copy.spunBy)) ||
       kind === `backstop` ||
       kind === `vitest limit`
     ) {
       counted.push(view)
       break
     }
-    total += work(copy)
+    total += work(copy, i)
     if (total > h.budget) {
       counted.push({
         file: copyFile(i),
@@ -981,7 +1012,7 @@ const walkModel = (h) => {
         cause: `work budget`,
         builtIn: copy.rows
           .filter(
-            (r) => h.work.includes(r.slot) && !r.clocked && (r.calls ?? 0) > 0,
+            (r) => countsAt(h, i, r.slot) && !r.clocked && (r.calls ?? 0) > 0,
           )
           .map((r) => ({ test: testOf(r.slot), route: r.route })),
       })
@@ -1003,7 +1034,7 @@ const walkReach = (h) => {
     states.push(`a kill ends the walk`)
   if (
     (ended === `spin` || ended === `stalls`) &&
-    h.failing.includes(h.copies[last].spunBy) &&
+    failingAt(h, last, h.copies[last].spunBy) &&
     last < kinds.length - 1
   )
     states.push(`a failing law's cut ends the walk`)
@@ -1013,7 +1044,7 @@ const walkReach = (h) => {
       .some(
         (kind, i) =>
           (kind === `spin` || kind === `stalls`) &&
-          !h.failing.includes(h.copies[i].spunBy),
+          !failingAt(h, i, h.copies[i].spunBy),
       )
   )
     states.push(`a cut by a passing test goes on`)
@@ -1032,11 +1063,11 @@ const walkReach = (h) => {
     h.copies
       .slice(0, last + 1)
       .reduce(
-        (sum, c) =>
+        (sum, c, i) =>
           sum +
           c.rows.reduce(
             (s, r) =>
-              s + (h.work.includes(r.slot) && !r.clocked ? (r.calls ?? 0) : 0),
+              s + (countsAt(h, i, r.slot) && !r.clocked ? (r.calls ?? 0) : 0),
             0,
           ),
         0,
@@ -1048,20 +1079,46 @@ const walkReach = (h) => {
   if (
     result.overBudget &&
     h.copies[last].rows.some(
-      (r) => !h.work.includes(r.slot) || r.clocked || r.calls === 0,
+      (r) => !countsAt(h, last, r.slot) || r.clocked || r.calls === 0,
     )
   )
     states.push(`a budget cut leaves out uncounted tests`)
   if (
     h.copies
       .slice(0, last + 1)
-      .some((c) =>
+      .some((c, i) =>
         c.rows.some(
-          (r) => (r.clocked || !h.work.includes(r.slot)) && (r.calls ?? 0) > 0,
+          (r) => (r.clocked || !countsAt(h, i, r.slot)) && (r.calls ?? 0) > 0,
         ),
       )
   )
     states.push(`uncounted work`)
+  // The same test name counts, or is a failing law, in another file only.
+  if (
+    h.copies
+      .slice(0, last + 1)
+      .some((c, i) =>
+        c.rows.some(
+          (r) =>
+            !r.clocked &&
+            (r.calls ?? 0) > 0 &&
+            !countsAt(h, i, r.slot) &&
+            elsewhere(h.work, i, r.slot),
+        ),
+      )
+  )
+    states.push(`a test of the same name counts in another file`)
+  if (
+    kinds
+      .slice(0, last)
+      .some(
+        (kind, i) =>
+          (kind === `spin` || kind === `stalls`) &&
+          !failingAt(h, i, h.copies[i].spunBy) &&
+          elsewhere(h.failing, i, h.copies[i].spunBy),
+      )
+  )
+    states.push(`a law of the same name fails in another file`)
   if (result.reruns.length > 0 && result.missing === null)
     states.push(`a skipped copy runs again`)
   if (result.missing !== null && h.copies[result.missing].kind === `missing`)
@@ -1125,6 +1182,8 @@ oracleProperty({
       `a kill past the budget`,
       `a budget cut leaves out uncounted tests`,
       `uncounted work`,
+      `a test of the same name counts in another file`,
+      `a law of the same name fails in another file`,
       `a skipped copy runs again`,
       `a missing copy`,
       `a rerun with no unit`,
@@ -1170,7 +1229,7 @@ oracleProperty({
           ],
           budget: 100,
           work: [1],
-          failing: [2],
+          failing: [6],
         }),
       },
       {
@@ -1220,7 +1279,7 @@ oracleProperty({
             runs(),
           ],
           budget: 50,
-          work: [0, 3],
+          work: [0, 4, 7],
           failing: [],
         }),
       },
@@ -1236,7 +1295,7 @@ oracleProperty({
             runs(),
           ],
           budget: 50,
-          work: [0],
+          work: [0, 4],
           failing: [],
         }),
       },
@@ -1256,6 +1315,49 @@ oracleProperty({
           budget: 50,
           work: [1],
           failing: [2],
+        }),
+      },
+      {
+        // File b's test of the same name as file a's counted one does not
+        // count: its calls would pass the budget.
+        name: `a test of the same name counts in another file`,
+        enters: [
+          `a test of the same name counts in another file`,
+          `a kill ends the walk`,
+          `several counted copies`,
+          `uncounted work`,
+        ],
+        build: () => ({
+          copies: [
+            runs([counts(0, 40)]),
+            runs([counts(0, 40)]),
+            runs([], { kind: `kills` }),
+            runs(),
+          ],
+          budget: 50,
+          work: [0],
+          failing: [],
+        }),
+      },
+      {
+        // File a's stall names its test t0, a failing law only in file b: the
+        // walk goes on to the kill.
+        name: `a law of the same name fails in another file`,
+        enters: [
+          `a law of the same name fails in another file`,
+          `a cut by a passing test goes on`,
+          `a kill ends the walk`,
+          `several counted copies`,
+        ],
+        build: () => ({
+          copies: [
+            runs([], { kind: `stalls`, spunBy: 0 }),
+            runs([], { kind: `kills` }),
+            runs(),
+          ],
+          budget: 100,
+          work: [],
+          failing: [4],
         }),
       },
       {
@@ -1320,10 +1422,8 @@ oracleProperty({
       })),
       {
         budget: h.budget,
-        work: workKeys(h.work, FILES),
-        failingLaws: new Set(
-          FILES.flatMap((file) => h.failing.map((slot) => keyOf(file, slot))),
-        ),
+        work: keysOf(h.work),
+        failingLaws: keysOf(h.failing),
         kills: (unit) => unit.kill === true,
         rerun: async (index) => {
           reruns.push(index)
@@ -1332,14 +1432,7 @@ oracleProperty({
         },
       },
     )
-    observe(
-      `counted`,
-      counted.units.map((unit) =>
-        unit.cause === `work budget`
-          ? unit
-          : { id: unit.id, builtIn: unit.builtIn ?? null },
-      ),
-    )
+    observe(`counted`, counted.units.map(dataOf))
     observe(`over budget`, counted.overBudget)
     observe(`missing`, counted.missing ?? null)
     observe(`reruns`, reruns)
@@ -1372,7 +1465,10 @@ oracleProperty({
           row.checkpoint === `counted`
             ? {
                 ...row,
-                value: [walkModel(h).counted[0], { id: 1, builtIn: null }],
+                value: [
+                  walkModel(h).counted[0],
+                  unitOf(h.copies[1], 1, `kills`),
+                ],
               }
             : row,
         ),
@@ -1387,7 +1483,27 @@ oracleProperty({
           row.checkpoint === `counted`
             ? {
                 ...row,
-                value: [...walkModel(h).counted, { id: 1, builtIn: null }],
+                value: [
+                  ...walkModel(h).counted,
+                  unitOf(h.copies[1], 1, `kills`),
+                ],
+              }
+            : row,
+        ),
+    },
+    {
+      // The backstop's copy kept at its place, but no longer cut.
+      name: `a backstop that is no longer cut`,
+      history: { constructed: `the backstop ends the walk` },
+      law: COUNTED,
+      corrupt: (trace, h) =>
+        trace.map((row) =>
+          row.checkpoint === `counted`
+            ? {
+                ...row,
+                value: walkModel(h).counted.map((unit) =>
+                  dataOf({ ...unit, timedOut: undefined }),
+                ),
               }
             : row,
         ),
