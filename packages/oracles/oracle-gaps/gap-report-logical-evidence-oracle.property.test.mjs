@@ -146,7 +146,9 @@ function model(h) {
         h.holder === `identical` &&
         h.tail === `compare` &&
         !changed[0] &&
-        changed[1],
+        changed[1]
+          ? `an object whose \`valueOf\` has an effect`
+          : undefined,
     }
   })
 }
@@ -330,7 +332,7 @@ oracleProperty({
         !found ||
         (site.changed && found.evidence === `dead code`) ||
         (site.requiredDead && found.evidence !== `dead code`) ||
-        (site.outside && !found.outside)
+        (site.outside && found.outside !== site.outside)
       )
         return violation(
           `evidence`,
@@ -341,6 +343,21 @@ oracleProperty({
     return pass
   },
   calibrations: [
+    {
+      name: `coercion label names the wrong input class`,
+      history: { constructed: `coercing holder` },
+      law: `logical evidence`,
+      corrupt: (trace) =>
+        trace.map((r) => ({
+          ...r,
+          value: Array.isArray(r.value)
+            ? r.value.map((row) => ({
+                ...row,
+                outside: `a string of the literal's digits`,
+              }))
+            : r.value,
+        })),
+    },
     {
       name: `an effectful global read is mistaken for a local identity`,
       history: { constructed: `global getter` },

@@ -138,7 +138,7 @@ jobs:
       # oracles, with the object-literal dispatch oracle, in a fourth. The
       # subprocess protocol oracle and the owns reader oracle also run there. The dispatch oracle is outside the static shards' name patterns, so it
       # runs whole here. Logical mutation oracles run through their focused
-      # gap check and require all eight authored controls to be killed. Packed with the first static shard, that job ran
+      # gap check and require all nine authored controls to be killed. Packed with the first static shard, that job ran
       # 8m10s and 9m08s on #122's CI, within a minute of the limit, so it
       # runs apart.
       - run: |

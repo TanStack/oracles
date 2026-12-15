@@ -70,5 +70,14 @@
     "intent": "Treat effectful global getter reads as stable locals",
     "author": "self-generated neighboring negative control",
     "expectedLaw": "logical evidence"
+  },
+  {
+    "id": "logical-marker-path",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "while (text.includes(regionPrefix) || source.includes(regionPrefix))",
+    "replace": "while (text.includes(regionPrefix))",
+    "intent": "Restore collision between source-keyed optional helpers and logical markers",
+    "author": "CodeRabbit review6354818242 regression control",
+    "expectedLaw": "optional program fidelity"
   }
 ]

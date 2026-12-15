@@ -249,3 +249,26 @@ at `ef99779e`. That merge preserves the new declarations-oracle selections
 alongside the logical controls. Post-merge lint and checkJs pass. The three
 new oracle headers use fenced contract examples for main's law-block rule.
 The broad gap run remains stopped under the decision above.
+
+## Final review enforcement repairs
+
+Review 6354818242 identified four further gaps. Executed probes confirmed each
+one before edits. The metadata oracle now checks the object-coercion label
+exactly and rejects a wrong nonempty label. Optional-program traces record
+whether a method receives its original receiver, keeping argument counts.
+The helper journal includes two opens, one completion and three consumptions,
+with separate result and infection calibrations.
+
+Marker-like source paths caused instrumentation to throw even for a simple
+optional call. The extended oracle failed under `optional program fidelity`
+on unchanged production. Marker selection now avoids the source pathname as
+well as the file text. The focused gate passes 257 units and kills nine
+authored controls, including restoration of the path collision. Plain paths
+and multiple marker suffixes remain in the grammar. Broad mutation closure
+remains intentionally incomplete under the recorded maintainer decision.
+
+The final review check also passed all 332 units in the complete edited
+logical/subprocess files, with no skips or nondeterminism, and killed all nine
+selected controls. This final focused validation follows the main merge and
+review fixes. The larger baseline and source-wide partial results remain
+historical evidence, with their original scope.

@@ -395,6 +395,12 @@ const optionalInputs = [
   `throws`,
 ]
 const optionalArbitrary = fc.record({
+  sourcePath: fc.constantFrom(
+    `optional.js`,
+    `src/__oracleLogical_0__.mjs`,
+    `src/__oracleLogical_999__.mjs`,
+    `src/__oracleLogical__12__.mjs`,
+  ),
   expression: fc.constantFrom(...optionalExpressions),
   sequence: fc.array(fc.constantFrom(...optionalInputs), {
     minLength: 1,
@@ -418,7 +424,7 @@ function optionalRuns(f, sequence) {
               : {
                   c: { d: 1 },
                   b(...args) {
-                    effects.push([`call`, args.length])
+                    effects.push([`call`, args.length, this === a])
                     if (kind === `throws`) throw new RangeError(`call`)
                     return kind === `returns null`
                       ? null
@@ -464,22 +470,27 @@ function optionalProgramModel(h) {
   ].map((text) => optionalRuns(new Function(`${text};return f`)(), h.sequence))
 }
 function optionalProgramDriver(h, observe) {
-  const source = optionalSource(h)
-  const emitted = instrument(ts, `/optional.js`, source, `optional.js`)
-  const sites = emitted.mutants.filter((m) => m.operator === `optional-chain`)
-  const runs = [null, ...sites.map((m) => m.number)].map((active) => {
-    const f = new Function(`globalThis`, `${emitted.code};return f`)({
-      __oracleGaps: mutationSwitch({
-        active,
-        hit() {},
-        infect() {},
-        outcome() {},
-      }),
+  try {
+    const source = optionalSource(h)
+    const emitted = instrument(ts, `/${h.sourcePath}`, source, h.sourcePath)
+    const sites = emitted.mutants.filter((m) => m.operator === `optional-chain`)
+    const runs = [null, ...sites.map((m) => m.number)].map((active) => {
+      const f = new Function(`globalThis`, `${emitted.code};return f`)({
+        __oracleGaps: mutationSwitch({
+          active,
+          hit() {},
+          infect() {},
+          outcome() {},
+        }),
+      })
+      return optionalRuns(f, h.sequence)
     })
-    return optionalRuns(f, h.sequence)
-  })
-  observe(`optional programs`, runs)
+    observe(`optional programs`, runs)
+  } catch (error) {
+    observe(`optional programs`, { error: error.name, message: error.message })
+  }
 }
+
 oracleProperty({
   id: `oracle-gaps.subprocess-optional-program`,
   owns: [
@@ -490,7 +501,7 @@ oracleProperty({
   law: {
     statement: `For every sequential optional-chain program in this grammar, inactive instrumentation preserves its completion, returned reference identity and ordered call effects; each selected optional-read mutation preserves the literal token edit's observations.`,
     authority: `schemata.mjs optional-chain contract: a?.b becomes a.b, and the shared switch preserves the original JavaScript value except at the selected operator. Existing mutant-validity refinement law.`,
-    limits: `Six left-spine optional property/call shapes; one to three sequential invocations, including reuse after a throw; nullish receivers, absent methods, throwing methods and nullish/reference results. Exception names are compared, as in the existing validity model. Reentrant/async evaluation and direct unpaired helper calls are excluded.`,
+    limits: `Six left-spine optional property/call shapes; one to three sequential invocations, including reuse after a throw; nullish receivers, absent methods, throwing methods and nullish/reference results. Exception names are compared, as in the existing validity model. Plain and marker-like source paths vary independently. Reentrant/async evaluation and direct unpaired helper calls are excluded.`,
   },
   histories: {
     arbitrary: optionalArbitrary,
@@ -534,6 +545,16 @@ oracleProperty({
         }),
       },
       {
+        name: `marker-like source path`,
+        enters: [],
+        build: (h) => ({
+          ...h,
+          sourcePath: `src/__oracleLogical_999__.mjs`,
+          expression: `a.b?.()?.c`,
+          sequence: [`returns object`],
+        }),
+      },
+      {
         name: `empty injected arguments`,
         enters: [],
         build: (h) => ({
@@ -554,6 +575,21 @@ oracleProperty({
       expected,
     ) ?? pass,
   calibrations: [
+    {
+      name: `an optional method loses its receiver`,
+      history: { constructed: `empty injected arguments` },
+      law: `optional program fidelity`,
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: /** @type {ReturnType<typeof optionalProgramModel>} */ (
+            row.value
+          ).map((run) => ({
+            ...run,
+            effects: run.effects.map((effect) => [effect[0], effect[1], false]),
+          })),
+        })),
+    },
     {
       name: `a skipped optional call throws`,
       history: { constructed: `call skipped` },
@@ -584,7 +620,10 @@ oracleProperty({
           ...row,
           value: /** @type {ReturnType<typeof optionalProgramModel>} */ (
             row.value
-          ).map((run) => ({ ...run, effects: [[`call`, 1]] })),
+          ).map((run) => ({
+            ...run,
+            effects: run.effects.map((effect) => [effect[0], 1, effect[2]]),
+          })),
         })),
     },
     {
@@ -763,6 +802,18 @@ oracleProperty({
         ]),
       },
       {
+        name: `latest completed frame is consumed`,
+        enters: [],
+        build: protocolCommands([
+          { method: `open` },
+          { method: `open` },
+          { method: `ran` },
+          { method: `chain` },
+          { method: `chain` },
+          { method: `chain` },
+        ]),
+      },
+      {
         name: `consumed records cannot reappear`,
         enters: [],
         build: protocolCommands([
@@ -797,6 +848,34 @@ oracleProperty({
       expected,
     ) ?? pass,
   calibrations: [
+    {
+      name: `chain consumes the wrong completed frame`,
+      law: `optional helper protocol`,
+      history: { constructed: `latest completed frame is consumed` },
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: Array.isArray(row.value)
+            ? row.value.map((command, i, commands) =>
+                i === 3 ? { ...command, result: commands[4].result } : command,
+              )
+            : row.value,
+        })),
+    },
+    {
+      name: `chain loses infection after a completed frame`,
+      law: `optional helper protocol`,
+      history: { constructed: `latest completed frame is consumed` },
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: Array.isArray(row.value)
+            ? row.value.map((command, i) =>
+                i === 3 ? { ...command, callbacks: [[`hit`, 1]] } : command,
+              )
+            : row.value,
+        })),
+    },
     {
       name: `ran adds an argument`,
       law: `optional helper protocol`,

@@ -1084,9 +1084,10 @@ export function instrument(ts, path, text, source, offset = 0) {
     [`&&`, `||`].includes(node.operatorToken.getText(file))
   // Delayed regions keep a nested operand's alternatives out of an already
   // selected outer variant: only one site can be active. The marker prefix
-  // occurs nowhere in source, including strings and escaped identifiers.
+  // occurs nowhere in source text or its path, including escaped identifiers.
   let regionPrefix = `__oracleLogical_`
-  while (text.includes(regionPrefix)) regionPrefix += `_`
+  while (text.includes(regionPrefix) || source.includes(regionPrefix))
+    regionPrefix += `_`
   const regionPattern = new RegExp(`${regionPrefix}(\\d+)__`, `g`)
   const regions = []
 
