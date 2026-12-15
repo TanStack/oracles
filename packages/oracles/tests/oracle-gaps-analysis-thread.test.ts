@@ -111,8 +111,8 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       source: string,
       position: number,
     ) => {
-      const { name, owners } = owned.at(source, position)
-      return [name, [...owners].sort()]
+      const { name, owners, listed } = owned.at(source, position)
+      return [name, [...owners].sort(), [...listed].sort()]
     }
     for (const source of [...sources, ...asked]) {
       const text = readFileSync(join(pkg, source), `utf8`)
@@ -132,7 +132,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
       )
     // The fixture's ownership is not trivial: some unit has owners and some
     // has none.
-    expect(answer(own.owned, `src/x.ts`, 0)).toEqual([`<module>`, []])
+    expect(answer(own.owned, `src/x.ts`, 0)).toEqual([`<module>`, [], []])
     expect(own.owned.ownsAny(`src/y.ts`)).toBe(true)
     expect(own.owned.ownsAny(`src/w.ts`)).toBe(false)
     // A source the snapshot does not hold has no answer: it throws rather
@@ -150,6 +150,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     const text = readFileSync(join(pkg, `src/z.ts`), `utf8`)
     expect(answer(crossed.owned, `src/z.ts`, text.indexOf(`return`))).toEqual([
       `alone`,
+      [join(pkg, `tests/alone.oracle.test.ts`)],
       [join(pkg, `tests/alone.oracle.test.ts`)],
     ])
   })

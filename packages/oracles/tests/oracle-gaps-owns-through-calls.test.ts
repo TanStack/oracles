@@ -342,8 +342,16 @@ describe(`gap report ownership through the call trees`, () => {
       // A function in its text that no name refers to: a property of an
       // object that nothing names.
       expect(at(`=> 15`)).toEqual(owner)
+      for (const snippet of [`return 11`, `=> 12`, `=> 15`])
+        expect(
+          ownershipAt(pkg, [`src/n.ts`], testFile, `src/n.ts`, snippet).listed,
+        ).toEqual(owner)
       // `after` starts where `outer` ends, with no space between them.
       expect(at(`return 13`)).toEqual(new Set())
+      expect(
+        ownershipAt(pkg, [`src/n.ts`], testFile, `src/n.ts`, `return 13`)
+          .listed,
+      ).toEqual(new Set())
       expect(at(`false : even`)).toEqual(owner)
       expect(at(`: 14`)).toEqual(owner)
     } finally {

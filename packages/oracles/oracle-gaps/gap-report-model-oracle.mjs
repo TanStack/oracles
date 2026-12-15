@@ -4933,6 +4933,23 @@ function listingOwnersOf(plan) {
     ...plan.functions.map((fn) => [fn.id, new Set(fn.owners)]),
     ...(plan.data ?? []).map((data) => [data.id, new Set(data.owners)]),
   ])
+  // A function entry lists every function lexically defined in its text.
+  // Static references outside that text remain reach-only.
+  for (const fn of plan.functions)
+    if (fn.id.includes(`>`)) {
+      let parent = fn.id.slice(0, fn.id.lastIndexOf(`>`))
+      while (parent) {
+        const inherited = direct.get(parent)
+        if (inherited)
+          direct.set(
+            fn.id,
+            new Set([...(direct.get(fn.id) ?? []), ...inherited]),
+          )
+        const split = parent.lastIndexOf(`>`)
+        if (split < 0) break
+        parent = parent.slice(0, split)
+      }
+    }
   const inLibrary = new Set(
     plan.functions.filter((fn) => fn.file !== SOURCE).map((fn) => fn.id),
   )
@@ -6711,8 +6728,9 @@ function model(plan) {
       : owners(site.fnId).size === 0
         ? `uncovered`
         : blockedAt(site, kindOf(site))
-    const kind =
-      judged === `killed` || listingOwners(site.fnId).size > 0
+    const kind = site.probe
+      ? undefined
+      : judged === `killed` || listingOwners(site.fnId).size > 0
         ? judged
         : `uncovered`
     return {

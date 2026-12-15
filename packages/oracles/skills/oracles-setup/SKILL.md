@@ -291,7 +291,7 @@ On an upgrade, replace everything between the markers and keep the rest
 of the file.
 
 ```md
-<!-- BEGIN @tanstack/oracles (template 4) -->
+<!-- BEGIN @tanstack/oracles (template 5) -->
 
 ## Oracle tests
 
@@ -463,8 +463,9 @@ the fix, then run the gap check again for a full report.
 Put the oracle's `owns` list on its `oracleProperty` call: it is required, and
 registration fails without it. An entry is a file
 (`src/index.ts`) or one function in it (`src/index.ts#parse`, or
-`src/x.ts#Class.method`). A function entry owns that function and its static
-call tree, including the module-level data it reads. An unnamed default
+`src/x.ts#Class.method`). A function entry lists that function and every
+function defined in its text, and reaches its static call tree for kill credit,
+including the module-level data it reads. An unnamed default
 export is `src/index.ts#default`; a named one keeps its name
 (`src/index.ts#pLimit`). For a first oracle, own only the function it covers.
 If the gap check refuses with "no oracle file", the oracle is not

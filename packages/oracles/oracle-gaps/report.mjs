@@ -409,7 +409,17 @@ export function renderReport({
       lines.push(
         `### ${group}: ${rows.length} ${rows.length === 1 ? `mutant` : `mutants`}`,
         ``,
-        ...rows.map((r) => `- Uncovered: ${codeSpan(r.key)}`),
+        ...rows.flatMap((r) => [
+          `- Uncovered: ${codeSpan(r.key)}`,
+          ...(r.failedBy?.length
+            ? [
+                `  - Reached by failing laws (not kills): ${r.failedBy.join(`, `)}`,
+              ]
+            : []),
+          ...(r.detectedOutcome && r.detectedOutcome !== `uncovered`
+            ? [`  - Reached outcome (not a kill): ${r.detectedOutcome}`]
+            : []),
+        ]),
         ``,
       )
     }

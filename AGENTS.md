@@ -1,4 +1,4 @@
-<!-- BEGIN @tanstack/oracles (template 4) -->
+<!-- BEGIN @tanstack/oracles (template 5) -->
 
 ## Oracle tests
 
@@ -44,8 +44,10 @@ optimization project.
   path of its own (never a fixed path under `/tmp`), and read the new lines
   every few seconds, acting on a failure first. Stop a
   run only by the process ID you recorded, never by name.
-- **Green is not done.** A gap is a change to the owned code that no law
-  notices. There are no equivalent mutants: never call one equivalent.
+- **Green is not done.** A gap is a change to code a property lists that no
+  law notices. Code no property lists is uncovered design: report it and ask
+  whether to design it now. Never narrow an `owns` list to remove a gap.
+  There are no equivalent mutants: never call one equivalent.
   Widen the histories or the check until the oracle sees it, and keep going
   until a bug or a design question turns up.
 - **Report classes of bugs:** the rule broken, and the measured share of

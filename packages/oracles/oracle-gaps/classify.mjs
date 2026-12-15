@@ -507,14 +507,17 @@ function reachingIn(rows, targets) {
 export function applyObligation(result, listed) {
   return result.outcome === `killed` || listed.size > 0
     ? result
-    : { outcome: `uncovered` }
+    : {
+        ...result,
+        detectedOutcome: result.class ?? result.outcome,
+        outcome: `uncovered`,
+      }
 }
 
 export function judgeMutant(
   mutant,
   { owners, listed, targets, units, baseline },
 ) {
-  if (owners.size === 0) return { outcome: `uncovered` }
   if (targets.oracleKeys.length === 0)
     return applyObligation({ outcome: `unreached` }, listed)
   const rows = new Map(units.flatMap((u) => u.rows ?? []))
@@ -671,14 +674,17 @@ export function blockersOf(
  * rest). A kill stands.
  */
 export const blockedOr = (judged, blockers) =>
-  blockers.length === 0 ||
-  judged.outcome === `killed` ||
-  judged.outcome === `uncovered`
+  blockers.length === 0 || judged.outcome === `killed`
     ? judged
-    : {
-        outcome: `blocked`,
-        blockedBy: [...blockers].sort((a, b) => byPath(fileOf(a), fileOf(b))),
-      }
+    : judged.outcome === `uncovered`
+      ? {
+          ...judged,
+          failedBy: [...blockers].sort((a, b) => byPath(fileOf(a), fileOf(b))),
+        }
+      : {
+          outcome: `blocked`,
+          blockedBy: [...blockers].sort((a, b) => byPath(fileOf(a), fileOf(b))),
+        }
 
 /** Whether the ordinary tests run, for information: only for a survivor. */
 export const needsOrdinary = (result, targets) =>

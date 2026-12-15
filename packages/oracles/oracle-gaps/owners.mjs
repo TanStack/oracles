@@ -382,7 +382,8 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
           continue
         }
         const seen = new Set()
-        // Owning a function owns its whole text, every function defined in it
+        const listed = new Set()
+        // Listing a function reaches its whole text, every function defined in it
         // whether or not anything calls it (a gap there often marks dead
         // code), and what its text refers to outside it (maintainer
         // decision, 2026-11-08).
@@ -406,9 +407,27 @@ export function ownership(ts, program, pkg, oracles, progress = () => {}) {
             walk(functions[at])
           for (const next of referencesFrom(fn)) walk(next)
         }
+        // Listing a function lists every function defined in its text, called
+        // or not (maintainer decision, 2026-11-08). References outside that
+        // text earn kill credit through `walk`, but do not create obligations.
+        const listText = (fn) => {
+          if (listed.has(fn)) return
+          listed.add(fn)
+          list(fn, oracle)
+          if (ts.isVariableDeclaration(fn.node)) return
+          const functions = functionsOf(
+            posix(relative(pkg, fn.node.getSourceFile().fileName)),
+          )
+          for (
+            let at = functions.indexOf(fn) + 1;
+            at < functions.length && functions[at].start < fn.end;
+            at += 1
+          )
+            listText(functions[at])
+        }
         for (const fn of functionsOf(source))
           if (fn.name === entryFunction) {
-            list(fn, oracle)
+            listText(fn)
             walk(fn)
           }
         progress()
@@ -453,17 +472,15 @@ export function ownershipView(snapshot) {
     source,
     units,
     sourceOwners,
-    sourceListings = sourceOwners,
+    sourceListings,
   ] of snapshot.sources) {
     functions.set(
       source,
-      units.map(
-        ({ owners: unitOwners, listed: unitListings = unitOwners, ...fn }) => {
-          if (unitOwners.length > 0) owners.set(fn, new Set(unitOwners))
-          if (unitListings.length > 0) listings.set(fn, new Set(unitListings))
-          return fn
-        },
-      ),
+      units.map(({ owners: unitOwners, listed: unitListings, ...fn }) => {
+        if (unitOwners.length > 0) owners.set(fn, new Set(unitOwners))
+        if (unitListings.length > 0) listings.set(fn, new Set(unitListings))
+        return fn
+      }),
     )
     if (sourceOwners.length > 0) owners.set(source, new Set(sourceOwners))
     if (sourceListings.length > 0) listings.set(source, new Set(sourceListings))

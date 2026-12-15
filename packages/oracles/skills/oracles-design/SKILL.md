@@ -438,8 +438,9 @@ Techniques: [guide § Histories](../../docs/guide.md#histories).
   - A method of an object that a function returns (`createEmitter().emit`)
     has no name of its own. Own it through the enclosing function
     (`src/index.ts#createEmitter`).
-    That entry also reaches the sibling methods. Their kills count; survivors
-    are uncovered unless another property lists them.
+    That entry lists every method defined in the enclosing function's text;
+    their survivors are gaps. Static references outside that text earn kill
+    credit without creating obligations.
   - The tree follows what the TypeScript checker resolves. A call whose
     target is typed only by an interface or a type parameter (`this.#queue.filter`
     where `#queue: QueueType`) reaches no function body, so it is not followed.

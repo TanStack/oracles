@@ -37,8 +37,9 @@
  * - **Probe-only code.** Each mutant is marked as probe code exactly when the
  *   model says its site is probe-only code.
  * - **Ownership.** A mutant's function has reachable owners exactly when the
- *   model says it is not `uncovered`, and listing owners exactly when an entry
- *   names that function or names its whole file. Module-level data is a unit of its own, named
+ *   model's call trees contain it, and listing owners exactly when an entry
+ *   names that function, an enclosing function whose text defines it, or its
+ *   whole file. A snapshot round trip preserves both sets. Module-level data is a unit of its own, named
  *   by its variable: owned through the functions that read it, by an owns
  *   entry that names it, or by a whole-file entry, and what its initializer
  *   holds is in its tree (F10). An `owns` key inside an assertion's
@@ -118,6 +119,7 @@ import { fileURLToPath } from 'node:url'
 import fc from 'fast-check'
 import { oracleProperty, pass, violation } from '../src/oracle-property.ts'
 import { analyze, isRunnerCopy } from './analysis.mjs'
+import { ownershipView } from './owners.mjs'
 import {
   ASSERTION_FORMS,
   DERIVED,
@@ -181,6 +183,7 @@ function analyzeFixture(dir, files, plan) {
     )
     const outputs = defaultOutputsOf(dir, sources)
     const { mutants, owned, instrumented } = analyze(ts, dir, sources, tests)
+    const crossed = ownershipView(owned.snapshot(sources, tests))
     // A run's keys come from the whole mutant list, whatever its selection
     // (--only, --sample). The full run's keys are the reference, read before
     // any selection runs; a selected run must key each mutant it selects the
@@ -193,7 +196,11 @@ function analyzeFixture(dir, files, plan) {
       operator: m.operator,
       probe: m.probeGuard === true,
       owned: owned.at(m.source, m.position).owners.size > 0,
-      listed: (owned.at(m.source, m.position).listed?.size ?? 0) > 0,
+      listed: owned.at(m.source, m.position).listed.size > 0,
+      owners: [...owned.at(m.source, m.position).owners].sort(),
+      listings: [...owned.at(m.source, m.position).listed].sort(),
+      crossedOwners: [...crossed.at(m.source, m.position).owners].sort(),
+      crossedListings: [...crossed.at(m.source, m.position).listed].sort(),
       key: m.key,
     }))
     const only = new Set(mutants.filter((_, i) => i % 2 === 0).map((m) => m.id))
@@ -1273,6 +1280,23 @@ function check(plan, observations, expected) {
         `${siteOf(m)}: listing is ${m.listed}, owed ${owed.listed}`,
         `ownership`,
       )
+  for (const [, m] of pairs)
+    if (
+      JSON.stringify(m.crossedOwners) !== JSON.stringify(m.owners) ||
+      JSON.stringify(m.crossedListings) !== JSON.stringify(m.listings)
+    )
+      return violation(
+        `static`,
+        `${siteOf(m)}: ownership changed across the worker snapshot`,
+        `ownership`,
+        {
+          actual: {
+            owners: m.crossedOwners,
+            listed: m.crossedListings,
+          },
+          expected: { owners: m.owners, listed: m.listings },
+        },
+      )
   for (const [owed, m] of pairs)
     if (m.key !== owed.key)
       return violation(
@@ -1567,6 +1591,7 @@ const required = [
 
 oracleProperty({
   owns: [
+    'oracle-gaps/owners.mjs',
     'oracle-gaps/analysis.mjs#analyze',
     'oracle-gaps/analysis.mjs#isRunnerCopy',
     'oracle-gaps/args.mjs#parseArgs',
