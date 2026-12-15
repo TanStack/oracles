@@ -451,19 +451,20 @@ Techniques: [guide § Histories](../../docs/guide.md#histories).
     `index.js#default`. A named one keeps its name: `export default function
 pLimit` is `index.js#pLimit`. `exports.name = fn` is named `name`.
   - Module-level data (`const UNIT_MS = {...}`) is its own unit, named by its
-    variable. An owned function that reads it owns it, and what its
-    initializer refers to. An entry can also name it: `src/index.ts#UNIT_MS`.
+    variable. A listed function that reads it reaches it and what its
+    initializer refers to, which earns kill credit without listing those
+    units. An entry can list the data directly: `src/index.ts#UNIT_MS`.
     Methods and function properties defined inside an object literal
     (`const handlers = { a() {}, b: () => ... }`) are units of their own: a
-    static property read (`handlers.a()`, `handlers['a']()`) owns only `a`
+    static property read (`handlers.a()`, `handlers['a']()`) reaches only `a`
     and leaves the sibling methods uncovered. Naming the variable directly in
     `owns` (`src/index.ts#handlers`) owns the variable's own non-function
     sites and no method. Indexing the object dynamically (`handlers[method]()`),
     passing it as a whole value (`dispatch(handlers)`, `Object.values(handlers)`),
     or spreading it (`{ ...handlers }`) brings every function defined inside
-    its initializer into the caller's tree, so owning the dispatch entry point
-    (`src/index.ts#handleInputChunk`) owns the whole dispatch table. Module
-    functions that the initializer names by shorthand (`{ helper }`) are owned
+    its initializer into the caller's tree, so listing the dispatch entry point
+    (`src/index.ts#handleInputChunk`) reaches the whole dispatch table. Module
+    functions that the initializer names by shorthand (`{ helper }`) are reached
     whenever the literal is reached, by a static read or an owns entry as well,
     as `{ helper: helper }` is; the module-data rule in
     `gap-report-oracle.property.test.mjs` (lines 70-75) is the reason. The
@@ -557,9 +558,10 @@ Techniques: [guide § Evidence](../../docs/guide.md#evidence).
 
 ## 8. Close every gap
 
-Run the gap check on every changed source file, including files no oracle lists,
-then work from its report. Pass an unlisted file with at least one owned file,
-because a run that selects only unlisted files is refused. Exit 2 is a
+Run the gap check on affected owned code and every changed source file,
+including files no oracle lists, then work from its report. Pass an unlisted
+file with at least one owned file, because a run that selects only unlisted
+files is refused. Exit 2 is a
 refusal: do what its `fix:` line says. Exit 3 is a CLI bug: report it with
 `<out>/error.log`, and do not change the oracle. Every gap
 comes with one instruction. Do what it says, within the rules below.

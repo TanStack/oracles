@@ -531,9 +531,9 @@ If your shell does not keep variables between commands, write the path and
 the process ID to a file in the probe's scratch directory (its `mktemp -d`
 directory), never to a shared fixed path.
 
-Run the gap check on every changed source file, including files no oracle lists.
-Pass an unlisted file with at least one owned file, because a run that selects
-only unlisted files is refused:
+Run the gap check on affected owned code and every changed source file,
+including files no oracle lists. Pass an unlisted file with at least one owned
+file, because a run that selects only unlisted files is refused:
 
 ```sh
 pnpm exec oracle-gaps --package <package dir> --source <src/file.ts> \
