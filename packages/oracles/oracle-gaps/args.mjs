@@ -130,7 +130,8 @@ export function parseArgs(argv, cwd = process.cwd()) {
   } catch (error) {
     // Every refusal is written to its run's output directory (law 12): the one
     // the arguments name, or the default one the run would have used.
-    if (error instanceof Refusal) error.out = outDirOf(args, cwd)
+    if (error instanceof Refusal)
+      /** @type {Refusal & {out?: string}} */ (error).out = outDirOf(args, cwd)
     throw error
   }
 }

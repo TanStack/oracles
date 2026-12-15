@@ -15,6 +15,18 @@ pnpm exec oracle-gaps --package <package-dir> --source <src/file.ts> --seed <n>
 - Include configuration discovery, environment prefix, daemon use and report location.
 - Document the main flags with defaults and links to less common controls.
 
+## Logical operator mutations
+
+A logical `binary-swap` means replacing the reported operator token and
+parsing the expression again. For example, changing the first `&&` in
+`a && b && c` produces `a || (b && c)`. Explicit parentheses in the source
+remain in effect. The generated program preserves the edited expression's
+short-circuiting and evaluates each operand only when that expression would.
+
+Invalid edits are omitted. Changing either `??` in `a ?? b ?? c` to `&&`
+would mix nullish and logical operators without parentheses, which JavaScript
+forbids. The corresponding edits in `a ?? (b ?? c)` are valid and remain sites.
+
 ## Read the baseline first
 
 - Each test file’s result, failing law, counterexample and replay command.

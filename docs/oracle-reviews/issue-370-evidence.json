@@ -1,0 +1,1622 @@
+{
+  "issue": "https://github.com/TanStack/oracles/issues/370",
+  "base": "8b8a3d1ee4dcfffcc331069c9d2026e39d054902",
+  "initialImplementation": {
+    "commit": "e4c0ef59ed679f506fd22831169c8f76b21c6ce8",
+    "record": "git show e4c0ef59:docs/oracle-reviews/issue-370-evidence.json",
+    "scope": "Historical partial check: 148 baseline tests, 81 selected kills, 33300 validity histories skipped; its ignored scratch config is superseded by committed configurations and recipes below."
+  },
+  "parentCommit": "e4c0ef59ed679f506fd22831169c8f76b21c6ce8",
+  "contentIdentity": "sha256 below; uncommitted review repair at time of runs",
+  "sha256": {
+    ".github/workflows/pr.yml": "285693fccca5e65938777fe053b644cbd2d156965a16ed923c3f46c23e998fd2",
+    "docs/oracle-reviews/issue-370-integration.mjs": "75893829da054afa67cd669956074d5f50f2f40c2c341236b19c546f2580a570",
+    "docs/oracle-reviews/issue-370-probes.mjs": "085054cc67111bf24afe761a05d771c0c40c2c1713e42e0a52a32e690f6c4ce9",
+    "packages/oracles/oracle-gaps/args.mjs": "00dcad180c14f72ebef06b572e08aba3dbdfbafd8a1b79fb63e6f78f9d01d57f",
+    "packages/oracles/oracle-gaps/ending.mjs": "6bf4fd05eb4c0520479ff9e5425a90c3e39b38c6abf7e07209eb74cf7bcd36bb",
+    "packages/oracles/oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs": "5709c5d2b5b58414958be9aa50a8512a29a9ad8d68431ffc466d483820d7a2f5",
+    "packages/oracles/oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs": "13f9faf70a6eec10d5aebaf30f55c507ee823e3e82062bf61fcca3eec276135c",
+    "packages/oracles/oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs": "2faf141cd730c39742150c20ca9fd2bfbb40066d224976854e3902f92da66a2f",
+    "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "3dd9b772d4691209edd955371a398044feb817add3a6aed05d1d4d74b52c2f86",
+    "packages/oracles/oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs": "b4b0f9231f9dcb822f7258e63e17c60a0e353f0beb2d61a103ac9f35bb1166a5",
+    "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": "07dc7328575f562ba82275539964e4eddcaf040697db1f8468dadb20b7eb4e46",
+    "packages/oracles/oracle-gaps/gap-report-subprocess-oracle.property.test.mjs": "a490da3b2226d681dfdc1fbcfad33dddce366750792e541b7e2a317d8703917c",
+    "packages/oracles/oracle-gaps/logical-mutants/review-controls.json": "59a8a1685d79e8e087eaa7fea3082e2712a420b9f6325ef8111db37083d00094",
+    "packages/oracles/oracle-gaps/report.mjs": "fa2d351f4868012ac3f659f8d3221c6a4ef72cbe58d892d7745cbcd1cc066a70",
+    "packages/oracles/oracle-gaps/schemata.mjs": "3977b846afd7f716f7c3bfdd0fd9ebad81aaafe5fa6c58cfa3be64ffa8bbc0aa",
+    "packages/oracles/oracle-gaps/vitest.logical-self.config.mjs": "97c9d4afe5c4421c38131a47bf1b92ba4a1bffc770d27944089cb8d23c99d216",
+    "packages/oracles/package.json": "35c25f2f65dbbb3d12691ee1674fbb163c74ebe1b8af2950d6fbafcca77688ed",
+    "packages/oracles/oracle-gaps/vitest.logical-validation.config.mjs": "ec9988944f1409111356d1bd090f7d4d9dd714ff37ad19abeda807f88bb3caf0"
+  },
+  "decisions": {
+    "reach": "per-site logical counts; ordered operand effects",
+    "focusedTestTimeoutMs": 5000,
+    "sourceGrowthBound": "128 * source.length * (mutationSites + 1)",
+    "existingTypeDebt": "repair all 48 existing diagnostics in this PR",
+    "optionalHelperKeys": "Preserve and test tolerant missing/consumed-key behavior; source-level reentrancy remains #162."
+  },
+  "red": {
+    "productionCommit": "e4c0ef59ed679f506fd22831169c8f76b21c6ce8",
+    "oracleContent": "Historical oracle revision with 20 metadata units and current optional-helper properties; metadata grammar subsequently strengthened to 26 units. The reproducible recipe runs the latest strengthened revision.",
+    "recipe": "issue-370-logical-fidelity.md: Reproduce RED on immutable production",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "failure": "oracle-gaps.logical-evidence > fixed seed 370: regrouped local: OracleViolation: oracle-gaps.logical-evidence violated at checkpoint \"evidence\" (law: logical evidence).",
+        "laws": [
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: regrouped local",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: coercing holder",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: effectful holder",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: generated",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: regrouped local",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: coercing holder",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: effectful holder",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: generated",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > calibration: distinguishable local marked dead",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > calibration: coercion label removed"
+        ],
+        "passed": 10,
+        "failed": 10,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 59,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "failure": "oracle-gaps.logical-source-growth > fixed seed 370: nested and: OracleViolation: oracle-gaps.logical-source-growth violated at checkpoint \"emitted\" (law: source growth).",
+        "laws": [
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > fixed seed 370: nested and",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > fixed seed 370: nested call",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > fixed seed 370: generated",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > random seed: nested and",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > random seed: nested call",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > random seed: generated",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > calibration: nested variants multiply"
+        ],
+        "passed": 8,
+        "failed": 7,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 143,
+        "failed": 0,
+        "skipped": 75
+      }
+    ],
+    "failureOutput": [
+      "oracle-gaps: baseline fail oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs: 10 of 20 tests failed",
+      "  failing: ` oracle-gaps.logical-evidence > fixed seed 370: regrouped local `: ` OracleViolation: oracle-gaps.logical-evidence violated at checkpoint \"evidence\" (law: logical evidence). `",
+      "  law: ` logical evidence ` at ` evidence `: ` Evidence disagrees with the literal edit at 39 `",
+      "  counterexample: ` {\"op\":\"&&\",\"repeats\":2,\"grouped\":false,\"prefix\":\"none\",\"tail\":\"b\",\"holder\":\"return\",\"annotated\":false,\"a\":true,\"b\":false,\"c\":false,\"p\":0,\"q\":0} `",
+      "  replay: vitest run --config oracle-gaps/vitest.logical-self.config.mjs oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs -t '^oracle-gaps\\.logical-evidence(?: | > )fixed seed 370: regrouped local$'",
+      "oracle-gaps: baseline fail oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs: 7 of 15 tests failed",
+      "  failing: ` oracle-gaps.logical-source-growth > fixed seed 370: nested and `: ` OracleViolation: oracle-gaps.logical-source-growth violated at checkpoint \"emitted\" (law: source growth). `",
+      "  law: ` source growth ` at ` emitted `: ` emitted code exceeds the deterministic size bound `",
+      "  counterexample: ` {\"depth\":6,\"first\":\"&&\",\"second\":\"&&\",\"call\":false} `",
+      "  replay: vitest run --config oracle-gaps/vitest.logical-self.config.mjs oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs -t '^oracle-gaps\\.logical-source-growth(?: | > )fixed seed 370: nested and$'",
+      "3. Re-plan the oracle around that law: its grammar or domain, model, observations, or comparison. Do not patch the line, except dead code, whose gap says to remove the code."
+    ]
+  },
+  "focusedGreen": {
+    "command": "pnpm --filter @tanstack/oracles run test:oracle-gaps:logical",
+    "run": {
+      "id": "0359b51c91a1",
+      "inputs": "2 source files, 4 oracle files, 0 ordinary test files, 8 authored mutants, seed (none), pool threads; a partial run (--only, --sample, or --diff-base)"
+    },
+    "scope": "All 247 current focused units and eight authored controls, all killed under their expected laws; selected mutation run, not whole-source closure.",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 30,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 59,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 143,
+        "failed": 0,
+        "skipped": 75
+      }
+    ],
+    "provisional": false,
+    "nondeterministic": [],
+    "outcomes": {
+      "killed": 8
+    },
+    "killsByLaw": {
+      "token fidelity": 3,
+      "logical evidence": 3,
+      "source growth": 1,
+      "runtime semantics": 1
+    },
+    "killedKeys": [
+      "oracle-gaps/schemata.mjs#authored:logical-original-grouping",
+      "oracle-gaps/schemata.mjs#authored:logical-false-dead",
+      "oracle-gaps/schemata.mjs#authored:logical-nested-duplication",
+      "oracle-gaps/schemata.mjs#authored:logical-invalid-nullish",
+      "oracle-gaps/mutation-switch.cjs#authored:logical-dispatch-callback",
+      "oracle-gaps/schemata.mjs#authored:logical-drop-valid-nullish",
+      "oracle-gaps/schemata.mjs#authored:logical-lost-group-identity",
+      "oracle-gaps/schemata.mjs#authored:logical-effectful-global-identity"
+    ],
+    "mutants": 8,
+    "killed": 8,
+    "gaps": 0
+  },
+  "classShareProbe": {
+    "command": "node docs/oracle-reviews/issue-370-probes.mjs",
+    "results": {
+      "base": "8b8a3d1ee4dcfffcc331069c9d2026e39d054902",
+      "reviewed": "e4c0ef59ed679f506fd22831169c8f76b21c6ce8",
+      "chainShare": {
+        "base": {
+          "flat": {
+            "pairs": 2496,
+            "failures": 228,
+            "share": 0.09134615384615384
+          },
+          "parenthesized": {
+            "pairs": 2496,
+            "failures": 0,
+            "share": 0
+          }
+        },
+        "current": {
+          "flat": {
+            "pairs": 2496,
+            "failures": 0,
+            "share": 0
+          },
+          "parenthesized": {
+            "pairs": 2496,
+            "failures": 0,
+            "share": 0
+          }
+        }
+      },
+      "sizes": {
+        "base": [
+          {
+            "depth": 4,
+            "source": 75,
+            "emitted": 3576
+          },
+          {
+            "depth": 6,
+            "source": 99,
+            "emitted": 14856
+          },
+          {
+            "depth": 8,
+            "source": 123,
+            "emitted": 59976
+          }
+        ],
+        "reviewed": [
+          {
+            "depth": 4,
+            "source": 75,
+            "emitted": 21216
+          },
+          {
+            "depth": 6,
+            "source": 99,
+            "emitted": 194880
+          },
+          {
+            "depth": 8,
+            "source": 123,
+            "emitted": 1757856
+          }
+        ],
+        "current": [
+          {
+            "depth": 4,
+            "source": 75,
+            "emitted": 3816
+          },
+          {
+            "depth": 6,
+            "source": 99,
+            "emitted": 7336
+          },
+          {
+            "depth": 8,
+            "source": 123,
+            "emitted": 11944
+          }
+        ]
+      }
+    }
+  },
+  "integration": {
+    "command": "node docs/oracle-reviews/issue-370-integration.mjs",
+    "results": [
+      {
+        "name": "cold",
+        "results": [
+          {
+            "id": "date.mjs:M4",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          },
+          {
+            "id": "date.mjs:M5",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          }
+        ],
+        "evidence": {
+          "reused": 0,
+          "computed": 4,
+          "cut": 0,
+          "idle": 0,
+          "spin": 0,
+          "rerun": 0,
+          "unchanged": 0,
+          "budget": 0
+        }
+      },
+      {
+        "name": "warm-first",
+        "results": [
+          {
+            "id": "date.mjs:M4",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          },
+          {
+            "id": "date.mjs:M5",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          }
+        ],
+        "evidence": {
+          "reused": 0,
+          "computed": 4,
+          "cut": 0,
+          "idle": 0,
+          "spin": 0,
+          "rerun": 0,
+          "unchanged": 0,
+          "budget": 0
+        }
+      },
+      {
+        "name": "warm-reused",
+        "results": [
+          {
+            "id": "date.mjs:M4",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          },
+          {
+            "id": "date.mjs:M5",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          }
+        ],
+        "evidence": {
+          "reused": 4,
+          "computed": 0,
+          "cut": 0,
+          "idle": 0,
+          "spin": 0,
+          "rerun": 0,
+          "unchanged": 0,
+          "budget": 0
+        }
+      }
+    ]
+  },
+  "typecheck": {
+    "command": "node_modules/.bin/tsc --noEmit --allowJs --checkJs --allowImportingTsExtensions --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck packages/oracles/oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs packages/oracles/oracle-gaps/gap-report-subprocess-oracle.property.test.mjs packages/oracles/oracle-gaps/gap-report-logical-*-oracle.property.test.mjs",
+    "diagnostics": 0,
+    "repairedExisting": 48,
+    "additionalEditedSubprocessDiagnostics": 11,
+    "runtimeAstControl": {
+      "args.mjs": true,
+      "ending.mjs": true,
+      "report.mjs": true,
+      "gap-report-model-oracle.mjs": true,
+      "gap-report-static-oracle.property.test.mjs": true
+    }
+  },
+  "fullOwnerCheck": {
+    "status": "stopped at maintainer request on 2026-12-15; broad mutation closure intentionally incomplete",
+    "decision": "Kyle Mathews: skip the gap run and send this PR. Preserve partial findings as open coverage work.",
+    "command": "NODE_OPTIONS=--max-old-space-size=16384 node packages/oracles/oracle-gaps/index.mjs --package packages/oracles --config oracle-gaps/vitest.fast-self.config.mjs --source oracle-gaps/schemata.mjs,oracle-gaps/mutation-switch.cjs,oracle-gaps/args.mjs,oracle-gaps/ending.mjs,oracle-gaps/report.mjs --contexts 2 --no-store",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-analysis-termination-oracle.property.test.mjs",
+        "passed": 21,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-capture-oracle.property.test.mjs",
+        "passed": 73,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-capture-records-oracle.property.test.mjs",
+        "passed": 133,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-classify-oracle.property.test.mjs",
+        "passed": 313,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "passed": 30,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "passed": 59,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "passed": 15,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs",
+        "passed": 33397,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-mutant-validity-scope-oracle.property.test.mjs",
+        "passed": 18,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-native-preload-oracle.property.test.mjs",
+        "passed": 54,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-native-telemetry-oracle.property.test.mjs",
+        "passed": 213,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-path-operations-oracle.property.test.mjs",
+        "passed": 81,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-path-spelling-oracle.property.test.mjs",
+        "passed": 31,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-probe-form-oracle.property.test.mjs",
+        "passed": 48,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-runtime-source-oracle.property.test.mjs",
+        "passed": 91,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-session-oracle.property.test.mjs",
+        "passed": 138,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-static-oracle-dispatch.property.test.mjs",
+        "passed": 32,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+        "passed": 215,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "passed": 218,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-transport-oracle.property.test.mjs",
+        "passed": 42,
+        "failed": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-typecheck-oracle.property.test.mjs",
+        "passed": 27,
+        "failed": 0
+      }
+    ],
+    "passed": 35249,
+    "nondeterministic": 0,
+    "partialResults": 16,
+    "partialOutcomes": {
+      "killed": 13,
+      "survived": 1,
+      "unreached": 2
+    },
+    "openGaps": [
+      {
+        "id": "oracle-gaps/schemata.mjs:M16",
+        "key": "oracle-gaps/schemata.mjs#isAnchor:binary-swap:return ( ts . isStatement ( node ) || ts . isParameter ( node ) || ts . isPropertyDeclaration ( node ) || ts . isEnumMember ( node ) || ts . isDecorator ( node ) || ts . isHeritageClause ( node ) || ( ts . isComputedPropertyName ( node ) && ( ts . isClassElement ( node . parent ) || ts . isMethodDeclaration ( node . parent ) || ts . isAccessor ( node . parent ) ) ) )~8",
+        "source": "oracle-gaps/schemata.mjs",
+        "function": "isAnchor",
+        "line": 99,
+        "operator": "binary-swap",
+        "original": "||",
+        "replacement": "&&",
+        "outcome": "survived"
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M19",
+        "key": "oracle-gaps/schemata.mjs#isAnchor:value-undefined:return ( ts . isStatement ( node ) || ts . isParameter ( node ) || ts . isPropertyDeclaration ( node ) || ts . isEnumMember ( node ) || ts . isDecorator ( node ) || ts . isHeritageClause ( node ) || ( ts . isComputedPropertyName ( node ) && ( ts . isClassElement ( node . parent ) || ts . isMethodDeclaration ( node . parent ) || ts . isAccessor ( node . parent ) ) ) )~9",
+        "source": "oracle-gaps/schemata.mjs",
+        "function": "isAnchor",
+        "line": 99,
+        "operator": "value-undefined",
+        "original": "ts.isMethodDeclaration(node.parent)",
+        "replacement": "undefined",
+        "outcome": "unreached"
+      },
+      {
+        "id": "oracle-gaps/schemata.mjs:M20",
+        "key": "oracle-gaps/schemata.mjs#isAnchor:value-undefined:return ( ts . isStatement ( node ) || ts . isParameter ( node ) || ts . isPropertyDeclaration ( node ) || ts . isEnumMember ( node ) || ts . isDecorator ( node ) || ts . isHeritageClause ( node ) || ( ts . isComputedPropertyName ( node ) && ( ts . isClassElement ( node . parent ) || ts . isMethodDeclaration ( node . parent ) || ts . isAccessor ( node . parent ) ) ) )~10",
+        "source": "oracle-gaps/schemata.mjs",
+        "function": "isAnchor",
+        "line": 100,
+        "operator": "value-undefined",
+        "original": "ts.isAccessor(node.parent)",
+        "replacement": "undefined",
+        "outcome": "unreached"
+      }
+    ],
+    "longRunning": [
+      "oracle-gaps/schemata.mjs:M8 exceeded five hours in the probe-form oracle",
+      "oracle-gaps/schemata.mjs:M24 exceeded 29 minutes in the probe-form oracle"
+    ],
+    "exit": "130: stopped by SIGINT to the recorded process ID",
+    "scope": "All21baselinefiles passed on latest source. Sixteen mutants produced results before stopping:13 killed,1survived,2unreached. This is not a complete mutation check.",
+    "earlierAttempt": "Previous repair snapshot aborted at the default4GiB Node heap after76minutes."
+  },
+  "originalTokenRed": {
+    "productionCommit": "8b8a3d1ee4dcfffcc331069c9d2026e39d054902",
+    "oracleContent": "Current source hashes in sha256; historical schemata replaced in isolated worker checkout",
+    "recipe": "issue-370-logical-fidelity.md: Reproduce RED on immutable production",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "failure": "oracle-gaps.logical-evidence > fixed seed 370: regrouped local: OracleViolation: oracle-gaps.logical-evidence violated at checkpoint \"evidence\" (law: logical evidence).",
+        "laws": [
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: regrouped local",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: coercing holder",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: effectful holder",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: generated",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: regrouped local",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: coercing holder",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: effectful holder",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: generated",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > calibration: distinguishable local marked dead",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > calibration: coercion label removed"
+        ],
+        "passed": 10,
+        "failed": 10,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "failure": "oracle-gaps.logical-token-fidelity > fixed seed 370: first and: OracleViolation: oracle-gaps.logical-token-fidelity violated at checkpoint \"completed\" (law: token fidelity).",
+        "laws": [
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: first and",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: last or",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: date",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: invalid nullish",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: mixed operators",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: throwing operand",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: mixed nullish validity",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: nested regions",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: inner mutants",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: marker collision",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > fixed seed 370: generated",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: first and",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: last or",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: date",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: invalid nullish",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: mixed operators",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: throwing operand",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: mixed nullish validity",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: nested regions",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: inner mutants",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: marker collision",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > random seed: generated",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > calibration: changed mutant completion",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > calibration: extra operand effect",
+          "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs > oracle-gaps.logical-token-fidelity > calibration: lost logical site"
+        ],
+        "passed": 34,
+        "failed": 25,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "failure": "oracle-gaps.logical-source-growth > fixed seed 370: nested call: OracleViolation: oracle-gaps.logical-source-growth violated at checkpoint \"emitted\" (law: source growth).",
+        "laws": [
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > fixed seed 370: nested call",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > fixed seed 370: generated",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > random seed: nested call",
+          "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs > oracle-gaps.logical-source-growth > random seed: generated"
+        ],
+        "passed": 11,
+        "failed": 4,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 143,
+        "failed": 0,
+        "skipped": 75
+      }
+    ],
+    "failureOutput": [
+      "oracle-gaps: baseline fail oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs: 10 of 20 tests failed",
+      "  failing: ` oracle-gaps.logical-evidence > fixed seed 370: regrouped local `: ` OracleViolation: oracle-gaps.logical-evidence violated at checkpoint \"evidence\" (law: logical evidence). `",
+      "  law: ` logical evidence ` at ` evidence `: ` Evidence disagrees with the literal edit at 39 `",
+      "  counterexample: ` {\"op\":\"&&\",\"repeats\":2,\"grouped\":false,\"prefix\":\"none\",\"tail\":\"b\",\"holder\":\"return\",\"annotated\":false,\"a\":true,\"b\":false,\"c\":false,\"p\":0,\"q\":0} `",
+      "  replay: vitest run --config oracle-gaps/vitest.logical-self.config.mjs oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs -t '^oracle-gaps\\.logical-evidence(?: | > )fixed seed 370: regrouped local$'",
+      "oracle-gaps: baseline fail oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs: 25 of 59 tests failed",
+      "  failing: ` oracle-gaps.logical-token-fidelity > fixed seed 370: first and `: ` OracleViolation: oracle-gaps.logical-token-fidelity violated at checkpoint \"completed\" (law: token fidelity). `",
+      "  law: ` token fidelity ` at ` completed `: ` the observed value differs from the owed value `",
+      "  counterexample: ` {\"kind\":\"chain\",\"operators\":[\"&&\",\"&&\"],\"grouping\":\"flat\",\"depth\":1,\"atom\":\"read\",\"atomMutations\":false,\"marker\":false,\"values\":[true,false,false,false,false],\"day\":28} `",
+      "  replay: vitest run --config oracle-gaps/vitest.logical-self.config.mjs oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs -t '^oracle-gaps\\.logical-token-fidelity(?: | > )fixed seed 370: first and$'",
+      "oracle-gaps: baseline fail oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs: 4 of 15 tests failed",
+      "  failing: ` oracle-gaps.logical-source-growth > fixed seed 370: nested call `: ` OracleViolation: oracle-gaps.logical-source-growth violated at checkpoint \"emitted\" (law: source growth). `",
+      "  law: ` source growth ` at ` emitted `: ` emitted code exceeds the deterministic size bound `",
+      "  counterexample: ` {\"depth\":6,\"first\":\"||\",\"second\":\"&&\",\"call\":false} `",
+      "  replay: vitest run --config oracle-gaps/vitest.logical-self.config.mjs oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs -t '^oracle-gaps\\.logical-source-growth(?: | > )fixed seed 370: nested call$'",
+      "3. Re-plan the oracle around that law: its grammar or domain, model, observations, or comparison. Do not patch the line, except dead code, whose gap says to remove the code."
+    ]
+  },
+  "sourceSharingSequence": "Source sharing was drafted as a semantic refactor with the strengthened fidelity baseline passing before and after. The numerical growth law was approved afterward; its immutable historical RED and restored-duplication mutant demonstrate the size defect, not RED-first chronology for that refactor. Full shared-key mutation comparison remains open.",
+  "fullSwitch": {
+    "command": "node packages/oracles/oracle-gaps/index.mjs --package packages/oracles --config oracle-gaps/vitest.logical-validation.config.mjs --source oracle-gaps/mutation-switch.cjs --contexts 1 --no-store",
+    "run": {
+      "id": "f15d02d40c4d",
+      "inputs": "1 source files, 4 oracle files, 0 ordinary test files, 0 authored mutants, seed (none), pool threads"
+    },
+    "scope": "All 322 units in the edited logical/subprocess files, no skips; all116 runtime-source mutants killed. Emitter-source mutations judged separately.",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 30,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 59,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 218,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "provisional": false,
+    "nondeterministic": [],
+    "outcomes": {
+      "killed": 116
+    },
+    "killsByLaw": {
+      "optional program fidelity": 16,
+      "runtime semantics": 78,
+      "token fidelity": 15,
+      "optional helper protocol": 7
+    },
+    "killedKeys": [
+      "oracle-gaps/mutation-switch.cjs#default:value-undefined:const NO_ARGUMENTS = Object . freeze ( [ ] )",
+      "oracle-gaps/mutation-switch.cjs#primitive:binary-swap:const primitive = ( value ) => value === null || ( typeof value !== 'object' && typeof value !== 'function' )",
+      "oracle-gaps/mutation-switch.cjs#primitive:binary-swap:const primitive = ( value ) => value === null || ( typeof value !== 'object' && typeof value !== 'function' )~2",
+      "oracle-gaps/mutation-switch.cjs#primitive:binary-swap:const primitive = ( value ) => value === null || ( typeof value !== 'object' && typeof value !== 'function' )~3",
+      "oracle-gaps/mutation-switch.cjs#primitive:binary-swap:const primitive = ( value ) => value === null || ( typeof value !== 'object' && typeof value !== 'function' )~4",
+      "oracle-gaps/mutation-switch.cjs#primitive:binary-swap:const primitive = ( value ) => value === null || ( typeof value !== 'object' && typeof value !== 'function' )~5",
+      "oracle-gaps/mutation-switch.cjs#default:field-drop:const swapped = { '===' : `!==` , '!==' : `===` , '<' : `<=` , '<=' : `<` , '>=' : `>` , }",
+      "oracle-gaps/mutation-switch.cjs#default:field-drop:const swapped = { '===' : `!==` , '!==' : `===` , '<' : `<=` , '<=' : `<` , '>=' : `>` , }~2",
+      "oracle-gaps/mutation-switch.cjs#default:field-drop:const swapped = { '===' : `!==` , '!==' : `===` , '<' : `<=` , '<=' : `<` , '>=' : `>` , }~3",
+      "oracle-gaps/mutation-switch.cjs#default:field-drop:const swapped = { '===' : `!==` , '!==' : `===` , '<' : `<=` , '<=' : `<` , '>=' : `>` , }~4",
+      "oracle-gaps/mutation-switch.cjs#default:field-drop:const swapped = { '===' : `!==` , '!==' : `===` , '<' : `<=` , '<=' : `<` , '>=' : `>` , }~5",
+      "oracle-gaps/mutation-switch.cjs#compare:return-undefined:return a === b",
+      "oracle-gaps/mutation-switch.cjs#compare:binary-swap:return a === b",
+      "oracle-gaps/mutation-switch.cjs#compare:return-undefined:return a !== b",
+      "oracle-gaps/mutation-switch.cjs#compare:binary-swap:return a !== b",
+      "oracle-gaps/mutation-switch.cjs#compare:return-undefined:return a < b",
+      "oracle-gaps/mutation-switch.cjs#compare:binary-swap:return a < b",
+      "oracle-gaps/mutation-switch.cjs#compare:return-undefined:return a <= b",
+      "oracle-gaps/mutation-switch.cjs#compare:binary-swap:return a <= b",
+      "oracle-gaps/mutation-switch.cjs#compare:return-undefined:return a > b",
+      "oracle-gaps/mutation-switch.cjs#compare:binary-swap:return a > b",
+      "oracle-gaps/mutation-switch.cjs#compare:return-undefined:return a >= b",
+      "oracle-gaps/mutation-switch.cjs#compare:binary-swap:return a >= b",
+      "oracle-gaps/mutation-switch.cjs#default:return-undefined:return { is : ( id ) => id === active , m ( id ) { hit ( id ) infect ( id ) return id === active } , v : ( value ) => value , cmp ( id , a , b , op ) { hit ( id ) if ( active === null ) operand ( id , a , b ) if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id ) return compare ( id === active ? swapped [ op ] : op , a , b ) } , not ( id , value ) { hit ( id ) infect ( id ) return id === active ? value : ! value } , b ( id , value ) { hit ( id ) infect ( id ) return id === active ? ! value : value } , chain ( id , value , inner ) { hit ( id ) const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner shortCircuited = undefined if ( value !== undefined && value !== null ) return value shortCircuited = id if ( skipped ) return value infect ( id ) if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)\n      return value\n    },\n    // Preserve the existing source-keyed protocol. Its reentrant and async\n    // evaluation limitation remains tracked by TanStack/oracles#162.\n    open(key) {\n      const runs = callRuns.get(key)\n      if (runs) runs.push(false)\n      else callRuns.set(key, [false])\n    },\n    ran(key) {\n      const runs = callRuns.get(key)\n      if (runs?.length) runs[runs.length - 1] = true\n      return NO_ARGUMENTS\n    },\n    // Records whether the condition was truthy or falsy, then applies a forced\n    // value if one of this ` if `'s two mutants is active.\n    cond(idTrue, idFalse, value) {\n      hit(idTrue)\n      hit(idFalse)\n      infect(value ? idFalse : idTrue)\n      outcome(idTrue, Boolean(value))\n      if (active === idTrue) return true\n      if (active === idFalse) return false\n      return value\n    },\n  }",
+      "oracle-gaps/mutation-switch.cjs#is:field-drop:return { is : ( id ) => id === active , m ( id ) { hit ( id ) infect ( id ) return id === active } , v : ( value ) => value , cmp ( id , a , b , op ) { hit ( id ) if ( active === null ) operand ( id , a , b ) if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id ) return compare ( id === active ? swapped [ op ] : op , a , b ) } , not ( id , value ) { hit ( id ) infect ( id ) return id === active ? value : ! value } , b ( id , value ) { hit ( id ) infect ( id ) return id === active ? ! value : value } , chain ( id , value , inner ) { hit ( id ) const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner shortCircuited = undefined if ( value !== undefined && value !== null ) return value shortCircuited = id if ( skipped ) return value infect ( id ) if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)\n      return value\n    },\n    // Preserve the existing source-keyed protocol. Its reentrant and async\n    // evaluation limitation remains tracked by TanStack/oracles#162.\n    open(key) {\n      const runs = callRuns.get(key)\n      if (runs) runs.push(false)\n      else callRuns.set(key, [false])\n    },\n    ran(key) {\n      const runs = callRuns.get(key)\n      if (runs?.length) runs[runs.length - 1] = true\n      return NO_ARGUMENTS\n    },\n    // Records whether the condition was truthy or falsy, then applies a forced\n    // value if one of this ` if `'s two mutants is active.\n    cond(idTrue, idFalse, value) {\n      hit(idTrue)\n      hit(idFalse)\n      infect(value ? idFalse : idTrue)\n      outcome(idTrue, Boolean(value))\n      if (active === idTrue) return true\n      if (active === idFalse) return false\n      return value\n    },\n  }",
+      "oracle-gaps/mutation-switch.cjs#is:binary-swap:return { is : ( id ) => id === active , m ( id ) { hit ( id ) infect ( id ) return id === active } , v : ( value ) => value , cmp ( id , a , b , op ) { hit ( id ) if ( active === null ) operand ( id , a , b ) if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id ) return compare ( id === active ? swapped [ op ] : op , a , b ) } , not ( id , value ) { hit ( id ) infect ( id ) return id === active ? value : ! value } , b ( id , value ) { hit ( id ) infect ( id ) return id === active ? ! value : value } , chain ( id , value , inner ) { hit ( id ) const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner shortCircuited = undefined if ( value !== undefined && value !== null ) return value shortCircuited = id if ( skipped ) return value infect ( id ) if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)\n      return value\n    },\n    // Preserve the existing source-keyed protocol. Its reentrant and async\n    // evaluation limitation remains tracked by TanStack/oracles#162.\n    open(key) {\n      const runs = callRuns.get(key)\n      if (runs) runs.push(false)\n      else callRuns.set(key, [false])\n    },\n    ran(key) {\n      const runs = callRuns.get(key)\n      if (runs?.length) runs[runs.length - 1] = true\n      return NO_ARGUMENTS\n    },\n    // Records whether the condition was truthy or falsy, then applies a forced\n    // value if one of this ` if `'s two mutants is active.\n    cond(idTrue, idFalse, value) {\n      hit(idTrue)\n      hit(idFalse)\n      infect(value ? idFalse : idTrue)\n      outcome(idTrue, Boolean(value))\n      if (active === idTrue) return true\n      if (active === idFalse) return false\n      return value\n    },\n  }",
+      "oracle-gaps/mutation-switch.cjs#m:delete-call:hit ( id )",
+      "oracle-gaps/mutation-switch.cjs#m:delete-call:infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#m:return-undefined:return id === active",
+      "oracle-gaps/mutation-switch.cjs#m:binary-swap:return id === active",
+      "oracle-gaps/mutation-switch.cjs#v:field-drop:return { is : ( id ) => id === active , m ( id ) { hit ( id ) infect ( id ) return id === active } , v : ( value ) => value , cmp ( id , a , b , op ) { hit ( id ) if ( active === null ) operand ( id , a , b ) if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id ) return compare ( id === active ? swapped [ op ] : op , a , b ) } , not ( id , value ) { hit ( id ) infect ( id ) return id === active ? value : ! value } , b ( id , value ) { hit ( id ) infect ( id ) return id === active ? ! value : value } , chain ( id , value , inner ) { hit ( id ) const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner shortCircuited = undefined if ( value !== undefined && value !== null ) return value shortCircuited = id if ( skipped ) return value infect ( id ) if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)\n      return value\n    },\n    // Preserve the existing source-keyed protocol. Its reentrant and async\n    // evaluation limitation remains tracked by TanStack/oracles#162.\n    open(key) {\n      const runs = callRuns.get(key)\n      if (runs) runs.push(false)\n      else callRuns.set(key, [false])\n    },\n    ran(key) {\n      const runs = callRuns.get(key)\n      if (runs?.length) runs[runs.length - 1] = true\n      return NO_ARGUMENTS\n    },\n    // Records whether the condition was truthy or falsy, then applies a forced\n    // value if one of this ` if `'s two mutants is active.\n    cond(idTrue, idFalse, value) {\n      hit(idTrue)\n      hit(idFalse)\n      infect(value ? idFalse : idTrue)\n      outcome(idTrue, Boolean(value))\n      if (active === idTrue) return true\n      if (active === idFalse) return false\n      return value\n    },\n  }",
+      "oracle-gaps/mutation-switch.cjs#cmp:delete-call:hit ( id )",
+      "oracle-gaps/mutation-switch.cjs#cmp:if-true:if ( active === null ) operand ( id , a , b )",
+      "oracle-gaps/mutation-switch.cjs#cmp:if-false:if ( active === null ) operand ( id , a , b )",
+      "oracle-gaps/mutation-switch.cjs#cmp:binary-swap:if ( active === null ) operand ( id , a , b )",
+      "oracle-gaps/mutation-switch.cjs#cmp:delete-call:operand ( id , a , b )",
+      "oracle-gaps/mutation-switch.cjs#cmp:if-true:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#cmp:if-false:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#cmp:binary-swap:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#cmp:binary-swap:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )~2",
+      "oracle-gaps/mutation-switch.cjs#cmp:binary-swap:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )~3",
+      "oracle-gaps/mutation-switch.cjs#cmp:binary-swap:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )~4",
+      "oracle-gaps/mutation-switch.cjs#cmp:drop-not:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#cmp:value-undefined:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#cmp:drop-not:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )~2",
+      "oracle-gaps/mutation-switch.cjs#cmp:value-undefined:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )~2",
+      "oracle-gaps/mutation-switch.cjs#cmp:binary-swap:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )~5",
+      "oracle-gaps/mutation-switch.cjs#cmp:value-undefined:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )~3",
+      "oracle-gaps/mutation-switch.cjs#cmp:value-undefined:if ( active === null && ( ! primitive ( a ) || ! primitive ( b ) || compare ( op , a , b ) !== compare ( swapped [ op ] , a , b ) ) ) infect ( id )~4",
+      "oracle-gaps/mutation-switch.cjs#cmp:delete-call:infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#cmp:return-undefined:return compare ( id === active ? swapped [ op ] : op , a , b )",
+      "oracle-gaps/mutation-switch.cjs#cmp:value-undefined:return compare ( id === active ? swapped [ op ] : op , a , b )",
+      "oracle-gaps/mutation-switch.cjs#cmp:binary-swap:return compare ( id === active ? swapped [ op ] : op , a , b )",
+      "oracle-gaps/mutation-switch.cjs#not:delete-call:hit ( id )",
+      "oracle-gaps/mutation-switch.cjs#not:delete-call:infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#not:return-undefined:return id === active ? value : ! value",
+      "oracle-gaps/mutation-switch.cjs#not:binary-swap:return id === active ? value : ! value",
+      "oracle-gaps/mutation-switch.cjs#not:drop-not:return id === active ? value : ! value",
+      "oracle-gaps/mutation-switch.cjs#b:delete-call:hit ( id )",
+      "oracle-gaps/mutation-switch.cjs#b:delete-call:infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#b:return-undefined:return id === active ? ! value : value",
+      "oracle-gaps/mutation-switch.cjs#b:binary-swap:return id === active ? ! value : value",
+      "oracle-gaps/mutation-switch.cjs#b:drop-not:return id === active ? ! value : value",
+      "oracle-gaps/mutation-switch.cjs#chain:delete-call:hit ( id )",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner~2",
+      "oracle-gaps/mutation-switch.cjs#chain:value-undefined:const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner",
+      "oracle-gaps/mutation-switch.cjs#chain:optional-chain:const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner",
+      "oracle-gaps/mutation-switch.cjs#chain:bool-flip:const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner~3",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner~4",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:const skipped = typeof inner === `string` ? callRuns . get ( inner ) ?. pop ( ) === false : inner !== undefined && shortCircuited === inner~5",
+      "oracle-gaps/mutation-switch.cjs#chain:if-true:if ( value !== undefined && value !== null ) return value",
+      "oracle-gaps/mutation-switch.cjs#chain:if-false:if ( value !== undefined && value !== null ) return value",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:if ( value !== undefined && value !== null ) return value",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:if ( value !== undefined && value !== null ) return value~2",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:if ( value !== undefined && value !== null ) return value~3",
+      "oracle-gaps/mutation-switch.cjs#chain:return-undefined:return value",
+      "oracle-gaps/mutation-switch.cjs#chain:if-true:if ( skipped ) return value",
+      "oracle-gaps/mutation-switch.cjs#chain:if-false:if ( skipped ) return value",
+      "oracle-gaps/mutation-switch.cjs#chain:return-undefined:return value~2",
+      "oracle-gaps/mutation-switch.cjs#chain:delete-call:infect ( id )",
+      "oracle-gaps/mutation-switch.cjs#chain:if-true:if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)",
+      "oracle-gaps/mutation-switch.cjs#chain:if-false:if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)",
+      "oracle-gaps/mutation-switch.cjs#chain:binary-swap:if ( id === active ) throw new TypeError ( `Cannot read properties of ${ value } `)",
+      "oracle-gaps/mutation-switch.cjs#chain:return-undefined:return value~3",
+      "oracle-gaps/mutation-switch.cjs#open:value-undefined:const runs = callRuns . get ( key )",
+      "oracle-gaps/mutation-switch.cjs#open:if-true:if ( runs ) runs . push ( false ) else callRuns . set ( key , [ false ] )",
+      "oracle-gaps/mutation-switch.cjs#open:if-false:if ( runs ) runs . push ( false ) else callRuns . set ( key , [ false ] )",
+      "oracle-gaps/mutation-switch.cjs#open:delete-call:runs . push ( false )",
+      "oracle-gaps/mutation-switch.cjs#open:bool-flip:runs . push ( false )",
+      "oracle-gaps/mutation-switch.cjs#open:delete-call:callRuns . set ( key , [ false ] )",
+      "oracle-gaps/mutation-switch.cjs#open:bool-flip:callRuns . set ( key , [ false ] )",
+      "oracle-gaps/mutation-switch.cjs#ran:value-undefined:const runs = callRuns . get ( key )",
+      "oracle-gaps/mutation-switch.cjs#ran:if-true:if ( runs ?. length ) runs [ runs . length - 1 ] = true",
+      "oracle-gaps/mutation-switch.cjs#ran:if-false:if ( runs ?. length ) runs [ runs . length - 1 ] = true",
+      "oracle-gaps/mutation-switch.cjs#ran:optional-chain:if ( runs ?. length ) runs [ runs . length - 1 ] = true",
+      "oracle-gaps/mutation-switch.cjs#ran:arithmetic-swap:runs [ runs . length - 1 ] = true",
+      "oracle-gaps/mutation-switch.cjs#ran:bool-flip:runs [ runs . length - 1 ] = true",
+      "oracle-gaps/mutation-switch.cjs#ran:return-undefined:return NO_ARGUMENTS",
+      "oracle-gaps/mutation-switch.cjs#cond:delete-call:hit ( idTrue )",
+      "oracle-gaps/mutation-switch.cjs#cond:delete-call:hit ( idFalse )",
+      "oracle-gaps/mutation-switch.cjs#cond:delete-call:infect ( value ? idFalse : idTrue )",
+      "oracle-gaps/mutation-switch.cjs#cond:delete-call:outcome ( idTrue , Boolean ( value ) )",
+      "oracle-gaps/mutation-switch.cjs#cond:value-undefined:outcome ( idTrue , Boolean ( value ) )",
+      "oracle-gaps/mutation-switch.cjs#cond:if-true:if ( active === idTrue ) return true",
+      "oracle-gaps/mutation-switch.cjs#cond:if-false:if ( active === idTrue ) return true",
+      "oracle-gaps/mutation-switch.cjs#cond:binary-swap:if ( active === idTrue ) return true",
+      "oracle-gaps/mutation-switch.cjs#cond:return-undefined:return true",
+      "oracle-gaps/mutation-switch.cjs#cond:bool-flip:return true",
+      "oracle-gaps/mutation-switch.cjs#cond:if-true:if ( active === idFalse ) return false",
+      "oracle-gaps/mutation-switch.cjs#cond:if-false:if ( active === idFalse ) return false",
+      "oracle-gaps/mutation-switch.cjs#cond:binary-swap:if ( active === idFalse ) return false",
+      "oracle-gaps/mutation-switch.cjs#cond:return-undefined:return false",
+      "oracle-gaps/mutation-switch.cjs#cond:bool-flip:return false",
+      "oracle-gaps/mutation-switch.cjs#cond:return-undefined:return value"
+    ],
+    "mutants": 116,
+    "killed": 116,
+    "gaps": 0
+  },
+  "changedLines": {
+    "command": "node packages/oracles/oracle-gaps/index.mjs --package packages/oracles --config oracle-gaps/vitest.logical-self.config.mjs --source oracle-gaps/schemata.mjs,oracle-gaps/mutation-switch.cjs --mutants packages/oracles/oracle-gaps/logical-mutants --diff-base e4c0ef59ed679f506fd22831169c8f76b21c6ce8 --contexts 1 --no-store",
+    "run": {
+      "id": "7b387b656b26",
+      "inputs": "2 source files, 4 oracle files, 0 ordinary test files, 8 authored mutants, seed (none), pool threads; a partial run (--only, --sample, or --diff-base)"
+    },
+    "scope": "88 selected changed-line mutants on schemata and mutation-switch, including authored controls on changed lines; current247-unit grammar and eight-control directory.",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 30,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 59,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 143,
+        "failed": 0,
+        "skipped": 75
+      }
+    ],
+    "provisional": false,
+    "nondeterministic": [],
+    "outcomes": {
+      "killed": 88
+    },
+    "killsByLaw": {
+      "logical evidence": 59,
+      "token fidelity": 26,
+      "bounded work": 2,
+      "source growth": 1
+    },
+    "killedKeys": [
+      "oracle-gaps/schemata.mjs#localIdentity:value-undefined:const inner = bare ( expression )",
+      "oracle-gaps/schemata.mjs#localIdentity:if-true:if ( ts . isIdentifier ( inner ) ) return localBinding ( inner ) ? inner . text : undefined",
+      "oracle-gaps/schemata.mjs#localIdentity:if-false:if ( ts . isIdentifier ( inner ) ) return localBinding ( inner ) ? inner . text : undefined",
+      "oracle-gaps/schemata.mjs#localIdentity:value-undefined:if ( ts . isIdentifier ( inner ) ) return localBinding ( inner ) ? inner . text : undefined",
+      "oracle-gaps/schemata.mjs#localIdentity:return-undefined:return localBinding ( inner ) ? inner . text : undefined",
+      "oracle-gaps/schemata.mjs#localIdentity:value-undefined:return localBinding ( inner ) ? inner . text : undefined",
+      "oracle-gaps/schemata.mjs#localIdentity:if-true:if ( ! ts . isBinaryExpression ( inner ) || ! logical . has ( inner . operatorToken . getText ( file ) ) ) return",
+      "oracle-gaps/schemata.mjs#localIdentity:if-false:if ( ! ts . isBinaryExpression ( inner ) || ! logical . has ( inner . operatorToken . getText ( file ) ) ) return",
+      "oracle-gaps/schemata.mjs#localIdentity:binary-swap:if ( ! ts . isBinaryExpression ( inner ) || ! logical . has ( inner . operatorToken . getText ( file ) ) ) return",
+      "oracle-gaps/schemata.mjs#localIdentity:drop-not:if ( ! ts . isBinaryExpression ( inner ) || ! logical . has ( inner . operatorToken . getText ( file ) ) ) return",
+      "oracle-gaps/schemata.mjs#localIdentity:value-undefined:if ( ! ts . isBinaryExpression ( inner ) || ! logical . has ( inner . operatorToken . getText ( file ) ) ) return",
+      "oracle-gaps/schemata.mjs#localIdentity:drop-not:if ( ! ts . isBinaryExpression ( inner ) || ! logical . has ( inner . operatorToken . getText ( file ) ) ) return~2",
+      "oracle-gaps/schemata.mjs#localIdentity:value-undefined:if ( ! ts . isBinaryExpression ( inner ) || ! logical . has ( inner . operatorToken . getText ( file ) ) ) return~2",
+      "oracle-gaps/schemata.mjs#localIdentity:value-undefined:if ( ! ts . isBinaryExpression ( inner ) || ! logical . has ( inner . operatorToken . getText ( file ) ) ) return~3",
+      "oracle-gaps/schemata.mjs#localIdentity:value-undefined:const left = localIdentity ( inner . left )",
+      "oracle-gaps/schemata.mjs#localIdentity:return-undefined:return left !== undefined && left === localIdentity ( inner . right ) ? left : undefined",
+      "oracle-gaps/schemata.mjs#localIdentity:binary-swap:return left !== undefined && left === localIdentity ( inner . right ) ? left : undefined",
+      "oracle-gaps/schemata.mjs#localIdentity:binary-swap:return left !== undefined && left === localIdentity ( inner . right ) ? left : undefined~2",
+      "oracle-gaps/schemata.mjs#localIdentity:binary-swap:return left !== undefined && left === localIdentity ( inner . right ) ? left : undefined~3",
+      "oracle-gaps/schemata.mjs#localIdentity:value-undefined:return left !== undefined && left === localIdentity ( inner . right ) ? left : undefined",
+      "oracle-gaps/schemata.mjs#evidenceOf:value-undefined:const name = localIdentity ( node )",
+      "oracle-gaps/schemata.mjs#evidenceOf:if-true:if ( name !== undefined ) { let tail = node while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent } if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE }",
+      "oracle-gaps/schemata.mjs#evidenceOf:if-false:if ( name !== undefined ) { let tail = node while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent } if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE }",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:if ( name !== undefined ) { let tail = node while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent } if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE }",
+      "oracle-gaps/schemata.mjs#evidenceOf:loop-false:while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent }",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent }",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent }~2",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent }~3",
+      "oracle-gaps/schemata.mjs#evidenceOf:value-undefined:while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent }",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:while ( op === `&&` && ts . isBinaryExpression ( tail . parent ) && tail . parent . operatorToken . kind === ts . SyntaxKind . AmpersandAmpersandToken ) { if ( localIdentity ( tail . parent . right ) !== name ) break tail = tail . parent }~4",
+      "oracle-gaps/schemata.mjs#evidenceOf:if-true:if ( localIdentity ( tail . parent . right ) !== name ) break",
+      "oracle-gaps/schemata.mjs#evidenceOf:if-false:if ( localIdentity ( tail . parent . right ) !== name ) break",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:if ( localIdentity ( tail . parent . right ) !== name ) break",
+      "oracle-gaps/schemata.mjs#evidenceOf:value-undefined:if ( localIdentity ( tail . parent . right ) !== name ) break",
+      "oracle-gaps/schemata.mjs#evidenceOf:if-true:if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE",
+      "oracle-gaps/schemata.mjs#evidenceOf:if-false:if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE~2",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE~3",
+      "oracle-gaps/schemata.mjs#evidenceOf:drop-not:if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE",
+      "oracle-gaps/schemata.mjs#evidenceOf:value-undefined:if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE",
+      "oracle-gaps/schemata.mjs#evidenceOf:binary-swap:if ( op !== `&&` || ! ts . isBinaryExpression ( tail . parent ) || tail . parent . operatorToken . kind !== ts . SyntaxKind . AmpersandAmpersandToken ) return DEAD_CODE~4",
+      "oracle-gaps/schemata.mjs#evidenceOf:return-undefined:return DEAD_CODE",
+      "oracle-gaps/schemata.mjs#instrument:loop-false:while ( text . includes ( regionPrefix ) ) regionPrefix += `_`",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:while ( text . includes ( regionPrefix ) ) regionPrefix += `_`",
+      "oracle-gaps/schemata.mjs#logicalText:delete-call:regions . push ( { atoms , operators } )",
+      "oracle-gaps/schemata.mjs#logicalText:field-drop:regions . push ( { atoms , operators } )",
+      "oracle-gaps/schemata.mjs#logicalText:field-drop:regions . push ( { atoms , operators } )~2",
+      "oracle-gaps/schemata.mjs#logicalText:return-undefined:return marker",
+      "oracle-gaps/schemata.mjs#precedence:binary-swap:const precedence = ( op ) => ( op === `&&` ? 2 : 1 )",
+      "oracle-gaps/schemata.mjs#reduce:value-undefined:const { id , op } = pending . pop ( )",
+      "oracle-gaps/schemata.mjs#reduce:value-undefined:const right = values . pop ( )",
+      "oracle-gaps/schemata.mjs#reduce:value-undefined:const value = `(${ values . pop ( ) } $ { op } $ { right } ) `",
+      "oracle-gaps/schemata.mjs#reduce:delete-call:values . push ( `${ G } . v ( ( $ { G } . m ( $ { id } ) , $ { value } ) ) `)",
+      "oracle-gaps/schemata.mjs#logicalVariant:value-undefined:for ( const [ i , site ] of operators . entries ( ) ) { const op = site === selected ? logical . get ( site . op ) : site . op while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( ) pending . push ( { id : site . id , op } ) values . push ( atoms [ i + 1 ] ) }",
+      "oracle-gaps/schemata.mjs#logicalVariant:binary-swap:const op = site === selected ? logical . get ( site . op ) : site . op",
+      "oracle-gaps/schemata.mjs#logicalVariant:value-undefined:const op = site === selected ? logical . get ( site . op ) : site . op",
+      "oracle-gaps/schemata.mjs#logicalVariant:loop-false:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )",
+      "oracle-gaps/schemata.mjs#logicalVariant:binary-swap:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )",
+      "oracle-gaps/schemata.mjs#logicalVariant:binary-swap:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )~2",
+      "oracle-gaps/schemata.mjs#logicalVariant:value-undefined:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )",
+      "oracle-gaps/schemata.mjs#logicalVariant:value-undefined:while ( pending . length && precedence ( pending . at ( - 1 ) . op ) >= precedence ( op ) ) reduce ( )~2",
+      "oracle-gaps/schemata.mjs#logicalVariant:delete-call:reduce ( )",
+      "oracle-gaps/schemata.mjs#logicalVariant:delete-call:pending . push ( { id : site . id , op } )",
+      "oracle-gaps/schemata.mjs#logicalVariant:field-drop:pending . push ( { id : site . id , op } )",
+      "oracle-gaps/schemata.mjs#logicalVariant:field-drop:pending . push ( { id : site . id , op } )~2",
+      "oracle-gaps/schemata.mjs#logicalVariant:delete-call:values . push ( atoms [ i + 1 ] )",
+      "oracle-gaps/schemata.mjs#logicalVariant:arithmetic-swap:values . push ( atoms [ i + 1 ] )",
+      "oracle-gaps/schemata.mjs#logicalVariant:loop-false:while ( pending . length ) reduce ( )",
+      "oracle-gaps/schemata.mjs#logicalVariant:delete-call:reduce ( )~2",
+      "oracle-gaps/schemata.mjs#logicalVariant:return-undefined:return values [ 0 ]",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:const template = emit ( file )",
+      "oracle-gaps/schemata.mjs#expand:value-undefined:const expand = ( code , mode ) => code . replace ( regionPattern , ( _marker , index ) => regions [ Number ( index ) ] [ mode ] , )",
+      "oracle-gaps/schemata.mjs#expand:value-undefined:const expand = ( code , mode ) => code . replace ( regionPattern , ( _marker , index ) => regions [ Number ( index ) ] [ mode ] , )~2",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:const originalAtoms = region . atoms . map ( ( atom ) => expand ( atom , `original` ) )",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:const originalAtoms = region . atoms . map ( ( atom ) => expand ( atom , `original` ) )~2",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:const switchedAtoms = region . atoms . map ( ( atom ) => expand ( atom , `switched` ) )",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:const switchedAtoms = region . atoms . map ( ( atom ) => expand ( atom , `switched` ) )~2",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:region . original = logicalVariant ( region . operators , undefined , originalAtoms )",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:region . switched = region . operators . reduceRight ( ( otherwise , site ) => `${ G } . v ( $ { G } . is ( $ { site . id } ) ? $ { logicalVariant ( region . operators , site , originalAtoms ) } : $ { otherwise } ) `,\n      logicalVariant(region.operators, undefined, switchedAtoms),\n    )",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:region . switched = region . operators . reduceRight ( ( otherwise , site ) => `${ G } . v ( $ { G } . is ( $ { site . id } ) ? $ { logicalVariant ( region . operators , site , originalAtoms ) } : $ { otherwise } ) `,\n      logicalVariant(region.operators, undefined, switchedAtoms),\n    )~2",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:region . switched = region . operators . reduceRight ( ( otherwise , site ) => `${ G } . v ( $ { G } . is ( $ { site . id } ) ? $ { logicalVariant ( region . operators , site , originalAtoms ) } : $ { otherwise } ) `,\n      logicalVariant(region.operators, undefined, switchedAtoms),\n    )~3",
+      "oracle-gaps/schemata.mjs#instrument:value-undefined:const code = expand ( template , `switched` )",
+      "oracle-gaps/schemata.mjs#authored:logical-original-grouping",
+      "oracle-gaps/schemata.mjs#authored:logical-false-dead",
+      "oracle-gaps/schemata.mjs#authored:logical-nested-duplication",
+      "oracle-gaps/schemata.mjs#authored:logical-lost-group-identity",
+      "oracle-gaps/schemata.mjs#authored:logical-effectful-global-identity"
+    ],
+    "mutants": 88,
+    "killed": 88,
+    "gaps": 0
+  },
+  "firstBroadBaseline": {
+    "status": "first complete baseline only; determinism and source mutations still running",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-analysis-termination-oracle.property.test.mjs",
+        "passed": 21,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-capture-oracle.property.test.mjs",
+        "passed": 73,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-capture-records-oracle.property.test.mjs",
+        "passed": 133,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-classify-oracle.property.test.mjs",
+        "passed": 313,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "passed": 19,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "passed": 59,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "passed": 15,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs",
+        "passed": 33397,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-mutant-validity-scope-oracle.property.test.mjs",
+        "passed": 18,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-native-preload-oracle.property.test.mjs",
+        "passed": 54,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-native-telemetry-oracle.property.test.mjs",
+        "passed": 213,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-path-operations-oracle.property.test.mjs",
+        "passed": 81,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-path-spelling-oracle.property.test.mjs",
+        "passed": 31,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-probe-form-oracle.property.test.mjs",
+        "passed": 48,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-runtime-source-oracle.property.test.mjs",
+        "passed": 91,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-session-oracle.property.test.mjs",
+        "passed": 138,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-static-oracle-dispatch.property.test.mjs",
+        "passed": 32,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+        "passed": 215,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "passed": 174,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-transport-oracle.property.test.mjs",
+        "passed": 42,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-typecheck-oracle.property.test.mjs",
+        "passed": 27,
+        "skipped": 0
+      }
+    ]
+  },
+  "currentBroadBaseline": {
+    "status": "current-code first baseline complete; determinism, selection validation and whole-source mutations still running",
+    "baseline": [
+      {
+        "file": "oracle-gaps/gap-report-analysis-termination-oracle.property.test.mjs",
+        "passed": 21,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-capture-oracle.property.test.mjs",
+        "passed": 73,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-capture-records-oracle.property.test.mjs",
+        "passed": 133,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-classify-oracle.property.test.mjs",
+        "passed": 313,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "passed": 20,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "passed": 59,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "passed": 15,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs",
+        "passed": 33397,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-mutant-validity-scope-oracle.property.test.mjs",
+        "passed": 18,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-native-preload-oracle.property.test.mjs",
+        "passed": 54,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-native-telemetry-oracle.property.test.mjs",
+        "passed": 213,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-path-operations-oracle.property.test.mjs",
+        "passed": 81,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-path-spelling-oracle.property.test.mjs",
+        "passed": 31,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-probe-form-oracle.property.test.mjs",
+        "passed": 48,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-runtime-source-oracle.property.test.mjs",
+        "passed": 91,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-session-oracle.property.test.mjs",
+        "passed": 138,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-static-oracle-dispatch.property.test.mjs",
+        "passed": 32,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-static-oracle.property.test.mjs",
+        "passed": 215,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "passed": 218,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-transport-oracle.property.test.mjs",
+        "passed": 42,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-typecheck-oracle.property.test.mjs",
+        "passed": 27,
+        "skipped": 0
+      }
+    ],
+    "totalPassed": 35239,
+    "skipped": 0
+  },
+  "initialMetadataTdd": {
+    "productionCommit": "e4c0ef59ed679f506fd22831169c8f76b21c6ce8",
+    "failed": 10,
+    "tests": 19,
+    "checkpoint": "evidence",
+    "law": "logical evidence",
+    "sequence": "Original metadata RED recorded before the production guard repair; the current strengthened-family rerun is recorded separately below."
+  },
+  "repeatedGroupRegression": {
+    "status": "fixed; RED-before-repair and current focused/file/changed-line GREEN; whole-source evidence remains pending",
+    "cause": "Suppressing every inner && identity loses valid evidence when the rest of the explicit group repeats the same stable local",
+    "red": [
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "failure": "oracle-gaps.logical-evidence > fixed seed 370: explicit boundary with 3 reads: OracleViolation: oracle-gaps.logical-evidence violated at checkpoint \"evidence\" (law: logical evidence).",
+        "laws": [
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: explicit boundary with 3 reads",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: explicit boundary with 4 reads",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > fixed seed 370: generated",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: explicit boundary with 3 reads",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: explicit boundary with 4 reads",
+          "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs > oracle-gaps.logical-evidence > random seed: generated"
+        ],
+        "passed": 20,
+        "failed": 6,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 59,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 143,
+        "failed": 0,
+        "skipped": 75
+      }
+    ],
+    "green": [
+      {
+        "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 26,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 59,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+        "ordinary": false,
+        "replays": true,
+        "passed": 143,
+        "failed": 0,
+        "skipped": 75
+      }
+    ],
+    "scope": "Current metadata grammar, lengths two through four; RED ran before refining local identity recognition; GREEN sample selects one unrelated mutant and is not closure.",
+    "controls": [
+      "logical-lost-group-identity",
+      "logical-effectful-global-identity"
+    ]
+  },
+  "latestIntegration": {
+    "command": "node docs/oracle-reviews/issue-370-integration.mjs",
+    "results": [
+      {
+        "name": "cold",
+        "results": [
+          {
+            "id": "date.mjs:M4",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          },
+          {
+            "id": "date.mjs:M5",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          }
+        ],
+        "evidence": {
+          "reused": 0,
+          "computed": 4,
+          "cut": 0,
+          "idle": 0,
+          "spin": 0,
+          "rerun": 0,
+          "unchanged": 0,
+          "budget": 0
+        }
+      },
+      {
+        "name": "warm-first",
+        "results": [
+          {
+            "id": "date.mjs:M4",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          },
+          {
+            "id": "date.mjs:M5",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          }
+        ],
+        "evidence": {
+          "reused": 0,
+          "computed": 4,
+          "cut": 0,
+          "idle": 0,
+          "spin": 0,
+          "rerun": 0,
+          "unchanged": 0,
+          "budget": 0
+        }
+      },
+      {
+        "name": "warm-reused",
+        "results": [
+          {
+            "id": "date.mjs:M4",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          },
+          {
+            "id": "date.mjs:M5",
+            "outcome": "killed",
+            "laws": ["valid date"]
+          }
+        ],
+        "evidence": {
+          "reused": 4,
+          "computed": 0,
+          "cut": 0,
+          "idle": 0,
+          "spin": 0,
+          "rerun": 0,
+          "unchanged": 0,
+          "budget": 0
+        }
+      }
+    ]
+  },
+  "mainIntegration": {
+    "mergeCommit": "4aeb9702",
+    "mainCommit": "ef99779e3cee77c93fa87e4792f38e0084d294ac",
+    "priorValidationCommit": "266bbe92e4855d1b66f926bd2aa27d6942bea129",
+    "changes": "Preserved both logical controls and main declarations-oracle CI selection. Added fenced contract examples to satisfy main law-block lint rule.",
+    "verification": "Post-merge lint and checkJs pass. Broad gap validation remains stopped by maintainer decision. Recorded test/mutant results precede this merge.",
+    "sourceSha256": {
+      ".github/workflows/pr.yml": "96e1a25a5815caced2067741eb4021d7e7a55274146c7f33cfe73503950b0c28",
+      "docs/oracle-reviews/issue-370-integration.mjs": "75893829da054afa67cd669956074d5f50f2f40c2c341236b19c546f2580a570",
+      "docs/oracle-reviews/issue-370-probes.mjs": "085054cc67111bf24afe761a05d771c0c40c2c1713e42e0a52a32e690f6c4ce9",
+      "packages/oracles/oracle-gaps/args.mjs": "00dcad180c14f72ebef06b572e08aba3dbdfbafd8a1b79fb63e6f78f9d01d57f",
+      "packages/oracles/oracle-gaps/ending.mjs": "6bf4fd05eb4c0520479ff9e5425a90c3e39b38c6abf7e07209eb74cf7bcd36bb",
+      "packages/oracles/oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs": "a19e754862268305b48b2f57a56f1ef85f86bda183d0f2377c04d86bc44fab27",
+      "packages/oracles/oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs": "f0ec46ffdb216a50a735b4fed582ed7af1706b3e85aa394e7022d0703fb41f6b",
+      "packages/oracles/oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs": "53de28abc068060689ba34fe7cd9be4ff2b6011f230779f41304bb74e97d00e3",
+      "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "431b9ad73d2b12fa7839e9a4651325071fcf8994a46ee6378f5a33890b87ad4e",
+      "packages/oracles/oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs": "c621676f4a147fca344454aa4209a57de134c7a6257ced1e8de525953df7f606",
+      "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": "eb6308e224530a1a5a04385b76c51591cd853cd5023fdf98f24fa8893679fa9e",
+      "packages/oracles/oracle-gaps/gap-report-subprocess-oracle.property.test.mjs": "516cdf349e8e4fa55b5db930ffeb9ce0481f5ae5b76e2a9c34e0bb5b35f23135",
+      "packages/oracles/oracle-gaps/logical-mutants/review-controls.json": "59a8a1685d79e8e087eaa7fea3082e2712a420b9f6325ef8111db37083d00094",
+      "packages/oracles/oracle-gaps/report.mjs": "fa2d351f4868012ac3f659f8d3221c6a4ef72cbe58d892d7745cbcd1cc066a70",
+      "packages/oracles/oracle-gaps/schemata.mjs": "3977b846afd7f716f7c3bfdd0fd9ebad81aaafe5fa6c58cfa3be64ffa8bbc0aa",
+      "packages/oracles/oracle-gaps/vitest.logical-self.config.mjs": "97c9d4afe5c4421c38131a47bf1b92ba4a1bffc770d27944089cb8d23c99d216",
+      "packages/oracles/package.json": "64c0a17ec5b2f230370b118ad5ef207089d8a4c88f1052a08da3619960e10ee3",
+      "packages/oracles/oracle-gaps/vitest.logical-validation.config.mjs": "ec9988944f1409111356d1bd090f7d4d9dd714ff37ad19abeda807f88bb3caf0"
+    }
+  },
+  "codeRabbitRepair": {
+    "reviewId": 6354818242,
+    "reviewedCommit": "c1f3bc1cde2a51d1122a44ebe2b067a2df5add05",
+    "findings": [
+      "Exact object-coercion label rather than nonempty outside text",
+      "Optional-method receiver observation alongside argument count",
+      "Deterministic mixed-completion frame-consumption history with independent result/infection calibrations",
+      "Choose logical marker prefix absent from both text and source pathname"
+    ],
+    "preEditProbes": {
+      "wrongNonemptyLabel": "Old check accepts it; strengthened check rejects it",
+      "lostReceiver": "Old native projection cannot distinguish lost this across8inputshapes; new projection does",
+      "oldestFrameConsumption": "All5oldconstructed helper histories miss oldest-first consumption; open/open/ran/chain/chain/chain distinguishes it",
+      "pathCollision": "Paths containing0and999 markers throw for simple optional calls while plain paths pass"
+    },
+    "red": {
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 59,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "failure": "oracle-gaps.subprocess-optional-program > fixed seed 370: call skipped: OracleViolation: oracle-gaps.subprocess-optional-program violated at checkpoint \"optional programs\" (law: optional program fidelity).",
+          "laws": [
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > fixed seed 370: call skipped",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > fixed seed 370: call returned undefined",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > fixed seed 370: reuse after throw",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > fixed seed 370: marker-like source path",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > fixed seed 370: empty injected arguments",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > fixed seed 370: generated",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > random seed: call returned undefined",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > random seed: reuse after throw",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > random seed: marker-like source path",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > random seed: empty injected arguments",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > random seed: generated",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > calibration: an optional method loses its receiver",
+            "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs > oracle-gaps.subprocess-optional-program > calibration: injected arguments change the call effect"
+          ],
+          "passed": 139,
+          "failed": 13,
+          "skipped": 75
+        }
+      ],
+      "scope": "Strengthened optional-program oracle against unchanged production; named optional program fidelity failure before source guard repair"
+    },
+    "focusedGreen": {
+      "run": {
+        "id": "abd6874bf456",
+        "inputs": "2 source files, 4 oracle files, 0 ordinary test files, 9 authored mutants, seed (none), pool threads; a partial run (--only, --sample, or --diff-base)"
+      },
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 31,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 59,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 152,
+          "failed": 0,
+          "skipped": 75
+        }
+      ],
+      "provisional": false,
+      "nondeterministic": [],
+      "controls": [
+        {
+          "id": "authored:logical-original-grouping",
+          "outcome": "killed",
+          "laws": ["token fidelity"]
+        },
+        {
+          "id": "authored:logical-false-dead",
+          "outcome": "killed",
+          "laws": ["logical evidence"]
+        },
+        {
+          "id": "authored:logical-nested-duplication",
+          "outcome": "killed",
+          "laws": ["source growth"]
+        },
+        {
+          "id": "authored:logical-invalid-nullish",
+          "outcome": "killed",
+          "laws": ["token fidelity"]
+        },
+        {
+          "id": "authored:logical-dispatch-callback",
+          "outcome": "killed",
+          "laws": ["runtime semantics"]
+        },
+        {
+          "id": "authored:logical-drop-valid-nullish",
+          "outcome": "killed",
+          "laws": ["token fidelity"]
+        },
+        {
+          "id": "authored:logical-lost-group-identity",
+          "outcome": "killed",
+          "laws": ["logical evidence"]
+        },
+        {
+          "id": "authored:logical-effectful-global-identity",
+          "outcome": "killed",
+          "laws": ["logical evidence"]
+        },
+        {
+          "id": "authored:logical-marker-path",
+          "outcome": "killed",
+          "laws": ["optional program fidelity"]
+        }
+      ]
+    },
+    "sourceSha256": {
+      ".github/workflows/pr.yml": "0353b4f8c3348a433762a675057779be79455c4cb1dd641ff6918767048fe710",
+      "docs/oracle-reviews/issue-370-integration.mjs": "75893829da054afa67cd669956074d5f50f2f40c2c341236b19c546f2580a570",
+      "docs/oracle-reviews/issue-370-probes.mjs": "085054cc67111bf24afe761a05d771c0c40c2c1713e42e0a52a32e690f6c4ce9",
+      "packages/oracles/oracle-gaps/args.mjs": "00dcad180c14f72ebef06b572e08aba3dbdfbafd8a1b79fb63e6f78f9d01d57f",
+      "packages/oracles/oracle-gaps/ending.mjs": "6bf4fd05eb4c0520479ff9e5425a90c3e39b38c6abf7e07209eb74cf7bcd36bb",
+      "packages/oracles/oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs": "5c953223aac56d040ed209f4feb2c44c12f28b836f3f02ff727c0434c22347ba",
+      "packages/oracles/oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs": "f0ec46ffdb216a50a735b4fed582ed7af1706b3e85aa394e7022d0703fb41f6b",
+      "packages/oracles/oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs": "53de28abc068060689ba34fe7cd9be4ff2b6011f230779f41304bb74e97d00e3",
+      "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "431b9ad73d2b12fa7839e9a4651325071fcf8994a46ee6378f5a33890b87ad4e",
+      "packages/oracles/oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs": "c621676f4a147fca344454aa4209a57de134c7a6257ced1e8de525953df7f606",
+      "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": "eb6308e224530a1a5a04385b76c51591cd853cd5023fdf98f24fa8893679fa9e",
+      "packages/oracles/oracle-gaps/gap-report-subprocess-oracle.property.test.mjs": "f423bb6bd95c5cb2c632018888fbe361a019fd9d80bb0744671f56ab4119fbb8",
+      "packages/oracles/oracle-gaps/logical-mutants/review-controls.json": "63d9707214a9ea0511ed3274e7eed19d8ce2c0202c3b0d93c19046bdf8453bf1",
+      "packages/oracles/oracle-gaps/report.mjs": "fa2d351f4868012ac3f659f8d3221c6a4ef72cbe58d892d7745cbcd1cc066a70",
+      "packages/oracles/oracle-gaps/schemata.mjs": "3c6210f42b36ed08dddc55189990a01b568522cb9d80fc1d1df81699c45f70af",
+      "packages/oracles/oracle-gaps/vitest.logical-self.config.mjs": "97c9d4afe5c4421c38131a47bf1b92ba4a1bffc770d27944089cb8d23c99d216",
+      "packages/oracles/package.json": "bdeb73182d36cdfb20f5db6b70d5e30ce0ad1ca9ac14e79d193294db3a3317ff",
+      "packages/oracles/oracle-gaps/vitest.logical-validation.config.mjs": "ec9988944f1409111356d1bd090f7d4d9dd714ff37ad19abeda807f88bb3caf0"
+    },
+    "scope": "Focused controls and calibrations only. Broad source mutation run remains stopped by maintainer decision.",
+    "fullEditedFiles": {
+      "run": {
+        "id": "14cb692d0224",
+        "inputs": "2 source files, 4 oracle files, 0 ordinary test files, 9 authored mutants, seed (none), pool threads; a partial run (--only, --sample, or --diff-base)"
+      },
+      "baseline": [
+        {
+          "file": "oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 31,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "file": "oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 59,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "file": "oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "file": "oracle-gaps/gap-report-subprocess-oracle.property.test.mjs",
+          "ordinary": false,
+          "replays": true,
+          "passed": 227,
+          "failed": 0,
+          "skipped": 0
+        }
+      ],
+      "provisional": false,
+      "nondeterministic": [],
+      "controls": [
+        {
+          "id": "authored:logical-original-grouping",
+          "outcome": "killed",
+          "laws": ["token fidelity"]
+        },
+        {
+          "id": "authored:logical-false-dead",
+          "outcome": "killed",
+          "laws": ["logical evidence"]
+        },
+        {
+          "id": "authored:logical-nested-duplication",
+          "outcome": "killed",
+          "laws": ["source growth"]
+        },
+        {
+          "id": "authored:logical-invalid-nullish",
+          "outcome": "killed",
+          "laws": ["token fidelity"]
+        },
+        {
+          "id": "authored:logical-dispatch-callback",
+          "outcome": "killed",
+          "laws": ["runtime semantics"]
+        },
+        {
+          "id": "authored:logical-drop-valid-nullish",
+          "outcome": "killed",
+          "laws": ["token fidelity"]
+        },
+        {
+          "id": "authored:logical-lost-group-identity",
+          "outcome": "killed",
+          "laws": ["logical evidence"]
+        },
+        {
+          "id": "authored:logical-effectful-global-identity",
+          "outcome": "killed",
+          "laws": ["logical evidence"]
+        },
+        {
+          "id": "authored:logical-marker-path",
+          "outcome": "killed",
+          "laws": ["optional program fidelity"]
+        }
+      ],
+      "scope": "332 units across four complete edited logical/subprocess files, no skips; nine selected authored controls all killed. No broad gap run."
+    }
+  }
+}

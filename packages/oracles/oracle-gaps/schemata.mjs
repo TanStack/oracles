@@ -9,9 +9,10 @@ import { nativeSourceOf } from './native-source.mjs'
 //
 // Operators, in the order the sites are numbered:
 // - `binary-swap`: `===`↔`!==`, `<`↔`<=`, `>`↔`>=`, `&&`↔`||`, `??`→`&&`.
-//   Every site is emitted. Evidence (`evidenceOf`) marks two cases: `dead code`
-//   when no input distinguishes the mutant (a logical operator on one local
-//   name, or a site in a pure condition whose ternary or `if` has identical
+//   Emit only edits that remain syntactically valid: an unparenthesized ??
+//   chain cannot mix with &&. Evidence (`evidenceOf`) marks two cases: `dead code`
+//   when no input distinguishes the mutant (a repeated local whose edited
+//   region keeps the same result, or a pure condition whose ternary or `if` has identical
 //   branches), and the hint `boundary: -0` on an ordering swap whose branches
 //   are its two operands and whose tie can be zero (never a skip).
 // - `drop-not`: `!x` → `x`, with the same evidence as a binary swap.
@@ -52,8 +53,13 @@ import { nativeSourceOf } from './native-source.mjs'
 // as usual. Elsewhere a `$` name is an ordinary name.
 //
 // Comparisons and `!` go through helpers that evaluate each operand once.
-// `&&`, `||`, and `??` must keep short-circuiting, so both variants are
-// written out and the switch picks one. Every replacement starts with an
+// Logical swaps mean literal token edits, including changes to precedence.
+// `&&` and `||` regions share their nested original forms: only one mutant
+// is active, so an outer variant needs no nested logical alternatives.
+// Callback-free `is` dispatch selects a variant; evaluated operators record
+// reach in that variant. Explicit parentheses end a region. Valid `??` swaps
+// use a per-node choice because their parentheses already fix the grouping.
+// Every replacement starts with an
 // identifier, so it cannot join the previous line under automatic semicolon
 // insertion.
 
@@ -1014,19 +1020,51 @@ export function instrument(ts, path, text, source, offset = 0) {
         ts.isBigIntLiteral(init))
     )
   }
+  // Logical combinations of one stable local read keep that exact value.
+  // Calls, property reads and globals cannot use this identity: reading them
+  // again can have an effect or return a different value.
+  const localIdentity = (expression) => {
+    const inner = bare(expression)
+    if (ts.isIdentifier(inner))
+      return localBinding(inner) ? inner.text : undefined
+    if (
+      !ts.isBinaryExpression(inner) ||
+      !logical.has(inner.operatorToken.getText(file))
+    )
+      return
+    const left = localIdentity(inner.left)
+    return left !== undefined && left === localIdentity(inner.right)
+      ? left
+      : undefined
+  }
   const evidenceOf = (node) => {
     const op = ts.isBinaryExpression(node)
       ? node.operatorToken.getText(file)
       : undefined
     if (op !== undefined && logical.has(op)) {
-      const [left, right] = [operandText(node.left), operandText(node.right)]
-      if (
-        left !== undefined &&
-        left === right &&
-        ts.isIdentifier(bare(node.left)) &&
-        localBinding(bare(node.left))
-      )
-        return DEAD_CODE
+      const name = localIdentity(node)
+      if (name !== undefined) {
+        // Lowering && to || can bypass every following && operand until a
+        // parenthesis boundary. The identity holds only if those are the
+        // same stable local too.
+        let tail = node
+        while (
+          op === `&&` &&
+          ts.isBinaryExpression(tail.parent) &&
+          tail.parent.operatorToken.kind ===
+            ts.SyntaxKind.AmpersandAmpersandToken
+        ) {
+          if (localIdentity(tail.parent.right) !== name) break
+          tail = tail.parent
+        }
+        if (
+          op !== `&&` ||
+          !ts.isBinaryExpression(tail.parent) ||
+          tail.parent.operatorToken.kind !==
+            ts.SyntaxKind.AmpersandAmpersandToken
+        )
+          return DEAD_CODE
+      }
     }
     if (deadUnderHolder(node) === `dead`) return DEAD_CODE
     if (op !== undefined && ordering.has(op)) return boundaryHint(node)
@@ -1041,6 +1079,84 @@ export function instrument(ts, path, text, source, offset = 0) {
         ? swapOutside(node)
         : undefined
 
+  const regroupable = (node) =>
+    ts.isBinaryExpression(node) &&
+    [`&&`, `||`].includes(node.operatorToken.getText(file))
+  // Delayed regions keep a nested operand's alternatives out of an already
+  // selected outer variant: only one site can be active. The marker prefix
+  // occurs nowhere in source text or its path, including escaped identifiers.
+  let regionPrefix = `__oracleLogical_`
+  while (text.includes(regionPrefix) || source.includes(regionPrefix))
+    regionPrefix += `_`
+  const regionPattern = new RegExp(`${regionPrefix}(\\d+)__`, `g`)
+  const regions = []
+
+  function binarySite(node) {
+    const op = node.operatorToken.getText(file)
+    const swap = comparisons.get(op) ?? logical.get(op)
+    // ?? cannot mix with &&/|| without parentheses. In a valid source's
+    // unparenthesized ?? chain, only a parent or left child can be another ??.
+    const nullish = (n) =>
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+    if (!swap || (op === `??` && (nullish(node.parent) || nullish(node.left))))
+      return undefined
+    const evidence = evidenceOf(node)
+    return add(
+      node.operatorToken,
+      `binary-swap`,
+      op,
+      swap,
+      evidence,
+      evidence ? undefined : outsideOf(node),
+    )
+  }
+
+  // Reparse a logical region before wrapping its operands. Swapping a token
+  // can change the region's grouping: a || b && c is not (a || b) && c.
+  // Atomic operands are already instrumented, and parentheses terminate a
+  // region, so explicit grouping and mutations inside those atoms stay intact.
+  function logicalText(root) {
+    const atoms = []
+    const operators = []
+    function flatten(node) {
+      if (!regroupable(node)) {
+        atoms.push(emit(node))
+        return
+      }
+      const op = node.operatorToken.getText(file)
+      const id = binarySite(node)
+      flatten(node.left)
+      operators.push({ id, op })
+      flatten(node.right)
+    }
+    flatten(root)
+    const marker = `${regionPrefix}${regions.length}__`
+    regions.push({ atoms, operators })
+    return marker
+  }
+  function logicalVariant(operators, selected, atoms) {
+    const values = [atoms[0]]
+    const pending = []
+    const precedence = (op) => (op === `&&` ? 2 : 1)
+    function reduce() {
+      const { id, op } = pending.pop()
+      const right = values.pop()
+      const value = `(${values.pop()} ${op} ${right})`
+      values.push(`${G}.v((${G}.m(${id}), ${value}))`)
+    }
+    for (const [i, site] of operators.entries()) {
+      const op = site === selected ? logical.get(site.op) : site.op
+      // JavaScript's && binds tighter than ||; both associate left.
+      while (pending.length && precedence(pending.at(-1).op) >= precedence(op))
+        reduce()
+      pending.push({ id: site.id, op })
+      values.push(atoms[i + 1])
+    }
+    while (pending.length) reduce()
+    return values[0]
+  }
+
   // Emit `node` with its children's instrumented text spliced in, then wrap
   // the node itself if it is a mutation site. Sites are numbered before their
   // children, matching the order of the earlier per-file runner.
@@ -1054,20 +1170,10 @@ export function instrument(ts, path, text, source, offset = 0) {
     }
   }
   function emitNode(node) {
+    if (regroupable(node))
+      return superGuarded(node) ? node.getText(file) : logicalText(node)
     const ids = {}
-    if (ts.isBinaryExpression(node)) {
-      const op = node.operatorToken.getText(file)
-      const swap = comparisons.get(op) ?? logical.get(op)
-      if (swap)
-        ids.binary = add(
-          node.operatorToken,
-          `binary-swap`,
-          op,
-          swap,
-          evidenceOf(node),
-          evidenceOf(node) ? undefined : outsideOf(node),
-        )
-    }
+    if (ts.isBinaryExpression(node)) ids.binary = binarySite(node)
     if (
       ts.isBinaryExpression(node) &&
       arithmetic.has(node.operatorToken.kind) &&
@@ -1326,7 +1432,25 @@ export function instrument(ts, path, text, source, offset = 0) {
     return `${G}.chain(${id}, (${G}.open(${inner}), ${value}), ${inner})`
   }
 
-  const code = emit(file)
+  const template = emit(file)
+  const expand = (code, mode) =>
+    code.replace(
+      regionPattern,
+      (_marker, index) => regions[Number(index)][mode],
+    )
+  // Children are registered before their containing region, so both forms
+  // are available without recursively rebuilding any child alternatives.
+  for (const region of regions) {
+    const originalAtoms = region.atoms.map((atom) => expand(atom, `original`))
+    const switchedAtoms = region.atoms.map((atom) => expand(atom, `switched`))
+    region.original = logicalVariant(region.operators, undefined, originalAtoms)
+    region.switched = region.operators.reduceRight(
+      (otherwise, site) =>
+        `${G}.v(${G}.is(${site.id}) ? ${logicalVariant(region.operators, site, originalAtoms)} : ${otherwise})`,
+      logicalVariant(region.operators, undefined, switchedAtoms),
+    )
+  }
+  const code = expand(template, `switched`)
   return {
     code: code.replaceAll(G, `globalThis.__oracleGaps`),
     childCode: code.replaceAll(G, `globalThis.__oracleGapsChild`),

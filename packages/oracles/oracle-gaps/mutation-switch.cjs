@@ -3,7 +3,7 @@ module.exports = function mutationSwitch({
   active,
   hit,
   infect,
-  operand = () => {},
+  operand = (_id, _a, _b) => {},
   outcome,
 }) {
   const callRuns = new Map()
@@ -36,6 +36,9 @@ module.exports = function mutationSwitch({
     }
   }
   return {
+    // Dispatching a whole expression is not an evaluation of any site.
+    // Only the helpers inside the selected expression record reach and work.
+    is: (id) => id === active,
     m(id) {
       hit(id)
       infect(id)

@@ -428,7 +428,13 @@ const argumentHistories = fc.tuple(histories, badArguments, matcherOwns).map(
     matcherOwns: matcher,
   }),
   (value) => {
-    const { badArguments: bad, matcherOwns: matcher, ...history } = value
+    const {
+      badArguments: bad,
+      matcherOwns: matcher,
+      ...history
+    } = /** @type {ReturnType<typeof histories.generate>['value'] & {badArguments: ReturnType<typeof badArguments.generate>['value'], matcherOwns: ReturnType<typeof matcherOwns.generate>['value']}} */ (
+      value
+    )
     return [history, bad, matcher]
   },
 )
@@ -620,6 +626,7 @@ const holdsFor = (a, op, b) =>
             : a !== b
 function switchFor(active) {
   return {
+    is: (id) => id === active,
     m: (id) => id === active,
     v: (value) => value,
     cmp: (id, a, b, op) => holdsFor(a, id === active ? opposite[op] : op, b),
@@ -760,6 +767,7 @@ const ownedStates = {
 // Functions that share a name, accessors, and a class-field arrow, by the
 // model's own id, which the driver finds from the mutant's line. Each says
 // whether its mutants must be owned to reach the state.
+/** @type {Record<string, [boolean, string]>} */
 const namedStates = {
   'W8.run': [true, `a class method beside a same-named literal method owned`],
   'W8.other>run': [
@@ -1136,7 +1144,10 @@ function checkDerived(plan, observed) {
   for (const mutant of observed.mutants)
     for (const [i, x] of DERIVED_INPUTS.entries()) {
       const run = mutant.runs[i]
-      if (run.error !== undefined || run.tag !== owed[i].tag)
+      if (
+        run.error !== undefined ||
+        run.tag !== /** @type {{tag?: string}} */ (owed[i]).tag
+      )
         return violation(
           `derived`,
           `under mutant ${mutant.number} the class for ${x} ${run.error ?? `has tag ${JSON.stringify(run.tag)}`}`,
@@ -1232,7 +1243,8 @@ function check(plan, observations, expected) {
     if (broken) return broken
   }
   const owedMutants = expected.refused?.runtime
-    ? model({ ...plan, fault: `none` }).mutants
+    ? /** @type {{mutants: unknown[]}} */ (model({ ...plan, fault: `none` }))
+        .mutants
     : expected.mutants
   const actual = withOrdinals(got.mutants)
   if (

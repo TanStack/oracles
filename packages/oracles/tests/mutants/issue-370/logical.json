@@ -1,0 +1,26 @@
+[
+  {
+    "id": "logical-grouping-frozen",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "const precedence = (op) => (op === `&&` ? 2 : 1)",
+    "replace": "const precedence = () => 1",
+    "intent": "retain left grouping when a first && token becomes ||, restoring the issue #370 witness",
+    "author": "issue-370-implementation-session"
+  },
+  {
+    "id": "dispatch-counted-as-site",
+    "source": "oracle-gaps/mutation-switch.cjs",
+    "find": "is: (id) => id === active,",
+    "replace": "is(id) { hit(id); return id === active },",
+    "intent": "record sites and work during variant selection even when short-circuiting skips their expressions",
+    "author": "issue-370-implementation-session"
+  },
+  {
+    "id": "invalid-nullish-edits-emitted",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "op === `??` &&",
+    "replace": "false &&",
+    "intent": "emit token edits that illegally mix nullish and logical operators without parentheses",
+    "author": "issue-370-implementation-session"
+  }
+]
