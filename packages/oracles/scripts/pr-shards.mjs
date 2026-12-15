@@ -407,7 +407,7 @@ export const partitions = {
         `calibration: a refusal exits 1, as a crash does`,
         `calibration: a refusal names another cause`,
         `calibration: a refusal prints a stack trace, as a crash does`,
-        `calibration: an owned mutant is reported unowned`,
+        `calibration: an owned mutant is reported uncovered`,
         `determinism: constructed history: an owns that is not a literal in a chai assertion refuses nothing`,
         `determinism: constructed history: an owns that is not a literal in a node-assert-namespace assertion refuses nothing`,
         `determinism: constructed history: bad arguments: badMutantJson`,
@@ -827,7 +827,7 @@ export const partitions = {
         ],
         ...[
           'calibration: a refusal gives no fix',
-          'calibration: an owned mutant is reported unowned',
+          'calibration: an owned mutant is reported uncovered',
           'determinism: constructed history: a declaration fault: nonLiteral',
           'determinism: constructed history: a plain-parameter derived class',
           'determinism: constructed history: an owns that is not a literal in a expect assertion refuses nothing',

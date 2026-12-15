@@ -80,8 +80,9 @@ Agents working here have drifted from the block above in specific ways; each rul
 - **A law is an `oracleProperty` that owns the code it judges.** A whole-program dry run, a ledger or log audit, or an
   end-to-end "calibration" run is not a substitute: it is slow, and the gap check cannot see it. Move decision logic
   into pure functions that the laws own, and keep one integration run for the wiring only.
-- **Unowned production code is a gap.** Run the gap check over every source file you changed, not one. A function no
-  law owns is either given a law or deleted. Do not leave old code beside its replacement.
+- **Uncovered code is reported, not hidden.** Run the gap check over every source file you changed, not one. Code no
+  law lists is uncovered: say so, and leave it only when the developer chooses to. Never narrow an `owns` list to
+  remove a gap. Do not leave old code beside its replacement.
 - **The design-grammar trigger is not optional.** When one boundary has more than five laws, a law predicts no new
   case, or the model has more than one branch per law, read
   `packages/oracles/docs/instruments/design-grammar.md` and do its parts list before you write the model, as

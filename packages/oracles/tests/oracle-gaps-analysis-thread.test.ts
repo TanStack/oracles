@@ -63,7 +63,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
         `  get() { return this.value }`,
         `  set(v: number) { this.value = v }`,
         `}`,
-        `export function unowned() { return 2 }`,
+        `export function uncovered() { return 2 }`,
         ``,
       ].join(`\n`),
       'src/y.ts': `export function helper() {\n  return 3\n}\nexport const other = () => 4\n`,
@@ -136,7 +136,7 @@ describe(`gap report analysis thread`, { timeout: 30_000 }, () => {
     expect(own.owned.ownsAny(`src/y.ts`)).toBe(true)
     expect(own.owned.ownsAny(`src/w.ts`)).toBe(false)
     // A source the snapshot does not hold has no answer: it throws rather
-    // than reading as unowned.
+    // than reading as uncovered.
     expect(() => crossed.owned.at(`src/nowhere.ts`, 0)).toThrow(
       /holds no source src\/nowhere\.ts/,
     )

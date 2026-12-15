@@ -488,7 +488,7 @@ function reachingIn(rows, targets) {
 
 /**
  * An operator mutant's outcome from the units of its owner files. A mutant
- * with no owner is `unowned`, and one that no owner test reached is
+ * with no owner is `uncovered`, and one that no owner test reached is
  * `unreached`. A survivor gets one class from what the run measured (the
  * classes are in the design's decision 11): `not-judged` (a changed value
  * no law rejected), `indeterminate` (only nondeterministic tests reached
@@ -504,9 +504,19 @@ function reachingIn(rows, targets) {
  * (infected, and no recorded observation changed; `infectedBy` names the
  * test that infected it).
  */
-export function judgeMutant(mutant, { owners, targets, units, baseline }) {
-  if (owners.size === 0) return { outcome: `unowned` }
-  if (targets.oracleKeys.length === 0) return { outcome: `unreached` }
+export function applyObligation(result, listed) {
+  return result.outcome === `killed` || listed.size > 0
+    ? result
+    : { outcome: `uncovered` }
+}
+
+export function judgeMutant(
+  mutant,
+  { owners, listed, targets, units, baseline },
+) {
+  if (owners.size === 0) return { outcome: `uncovered` }
+  if (targets.oracleKeys.length === 0)
+    return applyObligation({ outcome: `unreached` }, listed)
   const rows = new Map(units.flatMap((u) => u.rows ?? []))
   const compared = reachingIn(rows, targets).filter(
     (k) => !baseline.leftOut.has(k),
@@ -550,9 +560,9 @@ export function judgeMutant(mutant, { owners, targets, units, baseline }) {
     open.nondeterministicBy = targets.oracleKeys.filter((k) =>
       baseline.nondeterministic.has(k),
     )
-    return open
+    return applyObligation(open, listed)
   }
-  if (result.outcome !== `survived`) return result
+  if (result.outcome !== `survived`) return applyObligation(result, listed)
   result.changedTests = changedIn(rows, compared, baseline)
   const roseIn = inReportOrder(
     compared.filter((k) => rose(k)),
@@ -603,7 +613,7 @@ export function judgeMutant(mutant, { owners, targets, units, baseline }) {
       result.infectedBy = infectedBy
     }
   }
-  return result
+  return applyObligation(result, listed)
 }
 
 /**
@@ -661,7 +671,9 @@ export function blockersOf(
  * rest). A kill stands.
  */
 export const blockedOr = (judged, blockers) =>
-  blockers.length === 0 || judged.outcome === `killed`
+  blockers.length === 0 ||
+  judged.outcome === `killed` ||
+  judged.outcome === `uncovered`
     ? judged
     : {
         outcome: `blocked`,
@@ -685,7 +697,7 @@ export const judgeOrdinary = (units) =>
  * instrumented, so no `if` outcomes or infections are measured for it: a
  * survivor is `not-judged` (a changed observation) or `not-observed`.
  */
-export function judgeAuthored(units, baseline) {
+export function judgeAuthored(units, baseline, listed) {
   const result = {
     ...outcomeOf(units, baseline.leftOut),
     seconds: units.reduce((sum, u) => sum + u.seconds, 0),
@@ -698,9 +710,9 @@ export function judgeAuthored(units, baseline) {
   ) {
     const open = { ...result, outcome: `survived`, class: `indeterminate` }
     delete open.detail
-    return open
+    return applyObligation(open, listed)
   }
-  if (result.outcome !== `survived`) return result
+  if (result.outcome !== `survived`) return applyObligation(result, listed)
   const rows = new Map(units.flatMap((u) => u.rows ?? []))
   result.changedTests = changedIn(
     rows,
@@ -713,5 +725,5 @@ export function judgeAuthored(units, baseline) {
   // changed observations are measured: the rest is `not-observed`, the patch
   // changed the code.
   result.class = result.changedTests.length > 0 ? `not-judged` : `not-observed`
-  return result
+  return applyObligation(result, listed)
 }

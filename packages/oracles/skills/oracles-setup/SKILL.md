@@ -336,8 +336,10 @@ optimization project.
   path of its own (never a fixed path under `/tmp`), and read the new lines
   every few seconds, acting on a failure first. Stop a
   run only by the process ID you recorded, never by name.
-- **Green is not done.** A gap is a change to the owned code that no law
-  notices. There are no equivalent mutants: never call one equivalent.
+- **Green is not done.** A gap is a change to code a property lists that no
+  law notices. Code no property lists is uncovered design: report it and ask
+  whether to design it now. Never narrow an `owns` list to remove a gap.
+  There are no equivalent mutants: never call one equivalent.
   Widen the histories or the check until the oracle sees it, and keep going
   until a bug or a design question turns up.
 - **Report classes of bugs:** the rule broken, and the measured share of
@@ -538,9 +540,9 @@ pnpm exec oracle-gaps --package <package dir> --source <src/file.ts> \
 Add `--config <file>` (relative to the package) when the oracle Vitest config
 is not Vite's default name. The baseline prints which config it used.
 
-- `--source` selects files. `owns` can name a single function in a file, so
-  the report judges only the owned functions. Code in the file that no oracle
-  owns appears as unowned warnings.
+- `--source` selects files. `owns` can list a single function in a file. Its
+  call tree still earns kills, but survivors outside listed functions appear
+  as uncovered warnings rather than gaps.
 - Pass `--seed`, so the baseline and every mutant run the same histories.
   The report goes to a directory in the OS temp directory, and its path is
   printed at the end. Nothing is written into the repository.
