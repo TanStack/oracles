@@ -557,7 +557,9 @@ Techniques: [guide § Evidence](../../docs/guide.md#evidence).
 
 ## 8. Close every gap
 
-Run the gap check on the owned code, then work from its report. Exit 2 is a
+Run the gap check on every changed source file, including files no oracle lists,
+then work from its report. Pass an unlisted file with at least one owned file,
+because a run that selects only unlisted files is refused. Exit 2 is a
 refusal: do what its `fix:` line says. Exit 3 is a CLI bug: report it with
 `<out>/error.log`, and do not change the oracle. Every gap
 comes with one instruction. Do what it says, within the rules below.

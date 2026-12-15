@@ -114,7 +114,7 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { dirname, join, sep } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import fc from 'fast-check'
 import { oracleProperty, pass, violation } from '../src/oracle-property.ts'
@@ -1273,11 +1273,33 @@ function check(plan, observations, expected) {
         `${siteOf(m)}: reachable is ${m.owned}, owed ${owed.reachable}`,
         `ownership`,
       )
+  const ownerIds = (files) =>
+    files.map((file) => basename(file).replace(/\.test\.[^.]+$/, ``)).sort()
+  for (const [owed, m] of pairs)
+    if (
+      !owed.probe &&
+      JSON.stringify(ownerIds(m.owners)) !== JSON.stringify(owed.owners)
+    )
+      return violation(
+        `static`,
+        `${siteOf(m)}: owners ${JSON.stringify(ownerIds(m.owners))}, owed ${JSON.stringify(owed.owners)}`,
+        `ownership`,
+      )
   for (const [owed, m] of pairs)
     if (!owed.probe && m.listed !== owed.listed)
       return violation(
         `static`,
         `${siteOf(m)}: listing is ${m.listed}, owed ${owed.listed}`,
+        `ownership`,
+      )
+  for (const [owed, m] of pairs)
+    if (
+      !owed.probe &&
+      JSON.stringify(ownerIds(m.listings)) !== JSON.stringify(owed.listings)
+    )
+      return violation(
+        `static`,
+        `${siteOf(m)}: listings ${JSON.stringify(ownerIds(m.listings))}, owed ${JSON.stringify(owed.listings)}`,
         `ownership`,
       )
   for (const [, m] of pairs)
@@ -1448,6 +1470,17 @@ const calibrations = [
       const m = v.mutants.find((x) => !x.probe && x.listed)
       if (!m) return false
       m.listed = false
+    }),
+  },
+  {
+    name: `one of a mutant's owners is omitted from both ownership views`,
+    history: { constructed: `every static state` },
+    law: `ownership`,
+    corrupt: corrupt(`static`, (v) => {
+      const m = v.mutants.find((x) => !x.probe && x.owners.length > 1)
+      if (!m) return false
+      m.owners.shift()
+      m.crossedOwners.shift()
     }),
   },
   {

@@ -686,9 +686,10 @@ export const blockedOr = (judged, blockers) =>
           blockedBy: [...blockers].sort((a, b) => byPath(fileOf(a), fileOf(b))),
         }
 
-/** Whether the ordinary tests run, for information: only for a survivor. */
-export const needsOrdinary = (result, targets) =>
-  (result.outcome === `survived` || result.outcome === `unreached`) &&
+/** Whether the ordinary tests run, for information: only for an owned non-kill. */
+export const needsOrdinary = (result, targets, owners) =>
+  owners.size > 0 &&
+  [`survived`, `unreached`, `uncovered`].includes(result.outcome) &&
   targets.testKeys.length > 0
 
 /**

@@ -3530,7 +3530,7 @@ export default async (env) => {
       }
       const ordinary = []
       for (const st of states)
-        if (needsOrdinary(st.result, st.targets))
+        if (needsOrdinary(st.result, st.targets, st.owners))
           ordinary.push({ ...st, units: [], done: false, ordinary: true })
       await runOwners(
         slot,

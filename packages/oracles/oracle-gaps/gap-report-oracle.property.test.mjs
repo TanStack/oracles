@@ -2975,6 +2975,11 @@ function readRunIn(dir, out, status, stderr, cli, stdout, derived) {
   }
 }
 
+const reportedKind = (result) =>
+  result?.outcome === `uncovered`
+    ? `uncovered`
+    : (result?.class ?? result?.outcome ?? result?.kind)
+
 /**
  * Law 9: the daemon checks each state of the steps, and the same state is
  * run cold. A cold run is deterministic, so a state seen before (after
@@ -3508,7 +3513,7 @@ async function incremental(dir, plan, cli, copy, observe, states) {
                     const r = coldRun?.report?.results.find(
                       (x) => x.id === d.id,
                     )
-                    return r && (r.class ?? r.outcome)
+                    return reportedKind(r)
                   })(),
                 })),
               }
@@ -5165,7 +5170,7 @@ async function driver(plan, observe) {
         baselineFiles: partial.baselineFiles,
         mutants: partial.mutants.map((m) => ({
           key: m.key,
-          kind: m.class ?? m.outcome,
+          kind: reportedKind(m),
         })),
         // An internal error's error.log (readRun reads it for a run that
         // exits 3), for the violation's message. Only then, as for `cold`.
@@ -5216,7 +5221,7 @@ async function driver(plan, observe) {
             key: m.key,
             authored: m.authored,
             inDiff: m.inDiff,
-            kind: m.class ?? m.outcome,
+            kind: reportedKind(m),
           })),
         })
         // Law 16 through the daemon (292-6): the same check, once the cold
@@ -5243,7 +5248,7 @@ async function driver(plan, observe) {
               key: m.key,
               authored: m.authored,
               inDiff: m.inDiff,
-              kind: m.class ?? m.outcome,
+              kind: reportedKind(m),
             })),
           })
           if (daemonRun.exit === 0)
@@ -5279,7 +5284,7 @@ async function driver(plan, observe) {
               key: m.key,
               authored: m.authored,
               inDiff: m.inDiff,
-              kind: m.class ?? m.outcome,
+              kind: reportedKind(m),
             })),
           })
           if (diffOnly.exit === 0)
@@ -5317,14 +5322,14 @@ async function driver(plan, observe) {
         const authoredOf = cli.mutants.filter((m) => m.authored)
         if (
           run.exit === 0 &&
-          authoredOf.some((m) => (m.class ?? m.outcome) === `does-not-apply`)
+          authoredOf.some((m) => reportedKind(m) === `does-not-apply`)
         )
           states.add(
             `a run with --diff-base and an authored mutant that does not apply`,
           )
         // An authored mutant that applies on a changed line.
         const applied = authoredOf.filter(
-          (m) => (m.class ?? m.outcome) !== `does-not-apply`,
+          (m) => reportedKind(m) !== `does-not-apply`,
         )
         if (
           run.exit === 0 &&
@@ -5977,7 +5982,7 @@ async function driver(plan, observe) {
             (x) =>
               x.outcome !== `does-not-apply` &&
               m.outcome !== `does-not-apply` &&
-              (x.class ?? x.outcome) !== (m.class ?? m.outcome),
+              reportedKind(x) !== reportedKind(m),
           )
         )
           states.add(`two authored mutants judged apart`)
@@ -6201,10 +6206,7 @@ async function driver(plan, observe) {
       // first function runs with 0 there; its tests pass a truthy input): the
       // background row infects the site, the mutant runs, and the module
       // throws as it loads, an error outside any test.
-      if (
-        m.operator === `optional-chain` &&
-        (m.class ?? m.outcome) === `setup-error`
-      )
+      if (m.operator === `optional-chain` && reportedKind(m) === `setup-error`)
         states.add(
           `a plain read in place of ?. on an object absent only at load set up an error`,
         )
@@ -7206,7 +7208,7 @@ function check(plan, observations, expected) {
       )
   for (const [owed, got] of pairs) {
     if (owed.probe) continue
-    const kind = got.class ?? got.outcome
+    const kind = reportedKind(got)
     if (kind !== owed.kind)
       return violation(
         `cli`,
@@ -7271,7 +7273,7 @@ function check(plan, observations, expected) {
     )
   for (const owed of expected.authoredAll) {
     const got = authoredGot.find((m) => m.key === owed.key)
-    const kind = got && (got.class ?? got.outcome)
+    const kind = reportedKind(got)
     if (kind !== owed.kind)
       return violation(
         `cli`,
@@ -7551,7 +7553,7 @@ function check(plan, observations, expected) {
         `the CLI did not complete on the edited source (exit ${moved.exit}): ${moved.stderr ?? `no results`}`,
         `completion`,
       )
-    const describe = (m) => `${m.key} ${m.class ?? m.outcome} ${m.probe}`
+    const describe = (m) => `${m.key} ${reportedKind(m)} ${m.probe}`
     const before = cli.mutants.map(describe).sort()
     const keys = new Set(cli.mutants.map((m) => m.key))
     const after = moved.mutants
@@ -7677,7 +7679,7 @@ function stdoutGapBreach(stdoutGaps, results) {
   const reported = results.filter(
     (r) =>
       r.probeGuard !== true &&
-      ![`killed`, `uncovered`].includes(r.class ?? r.outcome),
+      ![`killed`, `uncovered`].includes(reportedKind(r)),
   )
   const byId = new Map(reported.map((m) => [m.id, m]))
   const lined = new Set()
@@ -7698,7 +7700,7 @@ function stdoutGapBreach(stdoutGaps, results) {
       }
     lined.add(read.id)
     const owed = {
-      kind: gap.class ?? gap.outcome,
+      kind: reportedKind(gap),
       line: gap.line === undefined ? `?` : String(gap.line),
       cause: gap.outcome === `timeout` ? gap.detail : undefined,
     }
@@ -8093,7 +8095,7 @@ function leadBreach(plan, cli, observations, expected) {
         `baseline lead`,
         { actual: partial.baselineFiles, expected: files },
       )
-    const full = new Map(cli.mutants.map((m) => [m.key, m.class ?? m.outcome]))
+    const full = new Map(cli.mutants.map((m) => [m.key, reportedKind(m)]))
     const differs = partial.mutants.find((m) => full.get(m.key) !== m.kind)
     if (differs)
       return violation(
@@ -8132,7 +8134,7 @@ function diffBaseBreach(cli, observations, expected, checkpoint = `diff base`) {
       checkpoint,
     )
   const judged = (mutants) =>
-    mutants.map((m) => `${m.key} ${m.class ?? m.outcome ?? m.kind}`).sort()
+    mutants.map((m) => `${m.key} ${reportedKind(m)}`).sort()
   const owed = judged(cli.mutants.filter((m) => reported.has(m.key)))
   const diffed = judged(run.mutants)
   if (JSON.stringify(diffed) !== JSON.stringify(owed))
@@ -8538,7 +8540,7 @@ calibrations.push(
           key: other.key,
           authored: false,
           inDiff: true,
-          kind: other.class ?? other.outcome,
+          kind: reportedKind(other),
         })
         return value
       })(trace)
@@ -8577,7 +8579,7 @@ calibrations.push(
           key: other.key,
           authored: other.authored,
           inDiff: false,
-          kind: other.class ?? other.outcome,
+          kind: reportedKind(other),
         })
         return value
       })(trace)

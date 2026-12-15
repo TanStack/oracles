@@ -409,7 +409,9 @@ export function renderReport({
       lines.push(
         `### ${group}: ${rows.length} ${rows.length === 1 ? `mutant` : `mutants`}`,
         ``,
-        ...rows.flatMap((r) => [
+      )
+      for (const r of rows)
+        lines.push(
           `- Uncovered: ${codeSpan(r.key)}`,
           ...(r.failedBy?.length
             ? [
@@ -419,9 +421,8 @@ export function renderReport({
           ...(r.detectedOutcome && r.detectedOutcome !== `uncovered`
             ? [`  - Reached outcome (not a kill): ${r.detectedOutcome}`]
             : []),
-        ]),
-        ``,
-      )
+        )
+      lines.push(``)
     }
   }
   const byLaw = new Map()

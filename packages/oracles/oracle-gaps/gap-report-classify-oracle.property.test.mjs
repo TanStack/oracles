@@ -2469,7 +2469,7 @@ async function classifyRecords(h, observe) {
         `nondeterministic test`,
         reachingPlaces(h, mi, owners).filter((p) => p.t.flaky),
       )
-    if (needsOrdinary(result, targets))
+    if (needsOrdinary(result, targets, owners))
       result.testOutcome = judgeOrdinary(
         targets.testTargets.map((file) => unitOf(h, fileIndex(file), mi)),
       )
@@ -3045,6 +3045,26 @@ function check(h, observations, expected) {
       `report completeness`,
       { actual: text, expected: [...uncoveredFns] },
     )
+  const expectedFailedBy = expected.outcomes
+    .filter((o) => !o.probe && o.outcome === `uncovered` && o.failedBy?.length)
+    .map(
+      (o) =>
+        `  - Reached by failing laws (not kills): ${o.failedBy.join(`, `)}`,
+    )
+    .sort()
+  const actualFailedBy = text
+    .split(`\n`)
+    .filter((line) =>
+      line.startsWith(`  - Reached by failing laws (not kills): `),
+    )
+    .sort()
+  if (JSON.stringify(actualFailedBy) !== JSON.stringify(expectedFailedBy))
+    return violation(
+      `classified`,
+      `summary.md does not retain the owed failing-law evidence on uncovered warnings`,
+      `report completeness`,
+      { actual: actualFailedBy, expected: expectedFailedBy },
+    )
   const uncoveredLines = stdout
     .split(`\n`)
     .filter((line) => line.startsWith(`oracle-gaps: note uncovered `))
@@ -3594,6 +3614,22 @@ const calibrations = [
       const o = v.outcomes.find((x) => x.class === `not-infected`)
       if (!o) return false
       o.class = `not-observed`
+    }),
+  },
+  {
+    name: `an uncovered warning omits its failing-law evidence`,
+    history: {
+      constructed: `a reached-only mutant whose law fails its baseline`,
+    },
+    law: `report completeness`,
+    corrupt: corrupt((v) => {
+      const line = v.summaryText
+        ?.split(`\n`)
+        .find((row) =>
+          row.startsWith(`  - Reached by failing laws (not kills): `),
+        )
+      if (line === undefined) return false
+      v.summaryText = v.summaryText.replace(`${line}\n`, ``)
     }),
   },
   {

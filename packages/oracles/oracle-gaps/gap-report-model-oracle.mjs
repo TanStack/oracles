@@ -6714,6 +6714,7 @@ function model(plan) {
     `not-distinguished`,
     `indeterminate`,
     `unreached`,
+    `uncovered`,
   ])
   // A timeout's cause (the backstop), and the built-in law of a kill that one
   // decided (`judge`).
@@ -6745,6 +6746,8 @@ function model(plan) {
       probe: site.probe,
       reachable: owners(site.fnId).size > 0,
       listed: listingOwners(site.fnId).size > 0,
+      owners: [...owners(site.fnId)].sort(),
+      listings: [...listingOwners(site.fnId)].sort(),
       kind,
       cause:
         kind === `timeout`
@@ -6755,7 +6758,10 @@ function model(plan) {
           ? detailOf(ownerTests(site.fnId), { site: site.id }).builtIn
           : undefined,
       ordinaryOutcome:
-        plan.ordinary && survivorKinds.has(kind) && ordinaryReaches(site),
+        plan.ordinary &&
+        owners(site.fnId).size > 0 &&
+        survivorKinds.has(kind) &&
+        ordinaryReaches(site),
     }
   })
   // Each authored mutant is judged alone, against the original source with
