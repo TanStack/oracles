@@ -1338,5 +1338,32 @@
         }
       }
     ]
+  },
+  "mainIntegration": {
+    "mergeCommit": "4aeb9702",
+    "mainCommit": "ef99779e3cee77c93fa87e4792f38e0084d294ac",
+    "priorValidationCommit": "266bbe92e4855d1b66f926bd2aa27d6942bea129",
+    "changes": "Preserved both logical controls and main declarations-oracle CI selection. Added fenced contract examples to satisfy main law-block lint rule.",
+    "verification": "Post-merge lint and checkJs pass. Broad gap validation remains stopped by maintainer decision. Recorded test/mutant results precede this merge.",
+    "sourceSha256": {
+      ".github/workflows/pr.yml": "96e1a25a5815caced2067741eb4021d7e7a55274146c7f33cfe73503950b0c28",
+      "docs/oracle-reviews/issue-370-integration.mjs": "75893829da054afa67cd669956074d5f50f2f40c2c341236b19c546f2580a570",
+      "docs/oracle-reviews/issue-370-probes.mjs": "085054cc67111bf24afe761a05d771c0c40c2c1713e42e0a52a32e690f6c4ce9",
+      "packages/oracles/oracle-gaps/args.mjs": "00dcad180c14f72ebef06b572e08aba3dbdfbafd8a1b79fb63e6f78f9d01d57f",
+      "packages/oracles/oracle-gaps/ending.mjs": "6bf4fd05eb4c0520479ff9e5425a90c3e39b38c6abf7e07209eb74cf7bcd36bb",
+      "packages/oracles/oracle-gaps/gap-report-logical-evidence-oracle.property.test.mjs": "a19e754862268305b48b2f57a56f1ef85f86bda183d0f2377c04d86bc44fab27",
+      "packages/oracles/oracle-gaps/gap-report-logical-fidelity-oracle.property.test.mjs": "f0ec46ffdb216a50a735b4fed582ed7af1706b3e85aa394e7022d0703fb41f6b",
+      "packages/oracles/oracle-gaps/gap-report-logical-growth-oracle.property.test.mjs": "53de28abc068060689ba34fe7cd9be4ff2b6011f230779f41304bb74e97d00e3",
+      "packages/oracles/oracle-gaps/gap-report-model-oracle.mjs": "431b9ad73d2b12fa7839e9a4651325071fcf8994a46ee6378f5a33890b87ad4e",
+      "packages/oracles/oracle-gaps/gap-report-mutant-validity-oracle.property.test.mjs": "c621676f4a147fca344454aa4209a57de134c7a6257ced1e8de525953df7f606",
+      "packages/oracles/oracle-gaps/gap-report-static-oracle.property.test.mjs": "eb6308e224530a1a5a04385b76c51591cd853cd5023fdf98f24fa8893679fa9e",
+      "packages/oracles/oracle-gaps/gap-report-subprocess-oracle.property.test.mjs": "516cdf349e8e4fa55b5db930ffeb9ce0481f5ae5b76e2a9c34e0bb5b35f23135",
+      "packages/oracles/oracle-gaps/logical-mutants/review-controls.json": "59a8a1685d79e8e087eaa7fea3082e2712a420b9f6325ef8111db37083d00094",
+      "packages/oracles/oracle-gaps/report.mjs": "fa2d351f4868012ac3f659f8d3221c6a4ef72cbe58d892d7745cbcd1cc066a70",
+      "packages/oracles/oracle-gaps/schemata.mjs": "3977b846afd7f716f7c3bfdd0fd9ebad81aaafe5fa6c58cfa3be64ffa8bbc0aa",
+      "packages/oracles/oracle-gaps/vitest.logical-self.config.mjs": "97c9d4afe5c4421c38131a47bf1b92ba4a1bffc770d27944089cb8d23c99d216",
+      "packages/oracles/package.json": "64c0a17ec5b2f230370b118ad5ef207089d8a4c88f1052a08da3619960e10ee3",
+      "packages/oracles/oracle-gaps/vitest.logical-validation.config.mjs": "ec9988944f1409111356d1bd090f7d4d9dd714ff37ad19abeda807f88bb3caf0"
+    }
   }
 }

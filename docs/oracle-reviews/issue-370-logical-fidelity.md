@@ -243,3 +243,9 @@ gaps in `schemata.mjs#isAnchor`. `M16` changes the OR at line 99 and survived.
 `ts.isAccessor(node.parent)`; neither was reached by its owners. These are
 retained as open coverage work. The focused runtime and changed-line results
 above remain passing evidence, without a claim of full source mutation closure.
+
+The passing test and mutant results precede the final merge of `origin/main`
+at `ef99779e`. That merge preserves the new declarations-oracle selections
+alongside the logical controls. Post-merge lint and checkJs pass. The three
+new oracle headers use fenced contract examples for main's law-block rule.
+The broad gap run remains stopped under the decision above.
