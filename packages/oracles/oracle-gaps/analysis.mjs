@@ -5,7 +5,6 @@
 // function each mutant belongs to. It reads only files, so the CLI's own
 // oracle checks it in-process.
 import { createHash } from 'node:crypto'
-import { createRequire } from 'node:module'
 import {
   existsSync,
   readFileSync,
@@ -16,25 +15,13 @@ import {
 import { basename, dirname, join } from 'node:path'
 import { packagePath } from './args.mjs'
 import { isWithin, posix, relativeWithin } from './paths.mjs'
+import { declarationsOf } from './declarations.mjs'
 import { Refusal } from './ending.mjs'
-import { ownership, readOwns, splitEntry } from './owners.mjs'
+import { ownership, splitEntry } from './owners.mjs'
 import { instrument } from './schemata.mjs'
 
-/**
- * The TypeScript the analysis reads with: the compiler and standard libraries
- * copied into dist by the build, without executable metadata or a runtime
- * dependency. An unbuilt source checkout uses the development alias. Neither
- * path resolves the target package's TypeScript. check.mjs refuses a copy
- * with no compiler API before starting the analysis worker.
- */
-export const cliTypeScript = () =>
-  createRequire(import.meta.url)(
-    existsSync(
-      new URL(`../dist/typescript/lib/typescript.cjs`, import.meta.url),
-    )
-      ? `../dist/typescript/lib/typescript.cjs`
-      : `typescript-for-tanstack-oracles`,
-  )
+// The TypeScript the analysis reads with (declarations.mjs).
+export { cliTypeScript } from './declarations.mjs'
 
 /**
  * Whether a path is a runner copy of a test file (check.mjs, runBatch), this
@@ -289,13 +276,14 @@ export function analyze(
 ) {
   if (holdable) holdAnalysis(progress)
   const relative = (file) => relativeWithin(pkg, file) ?? posix(file)
-  // An oracle file is a test file that calls `oracleProperty`, or passes a
-  // literal `owns` list to any call, such as a wrapper's (owners.mjs).
+  // An oracle file is a test file that calls `oracleProperty`, or passes an
+  // object with an `owns` key to a call outside an assertion's arguments,
+  // such as a wrapper's (declarations.mjs).
   const declarations = new Map()
   for (const file of testFiles) {
-    const declared = readOwns(ts, file, readFileSync(file, `utf8`))
+    const declared = declarationsOf(posix(file), readFileSync(file, `utf8`), ts)
     progress()
-    if (!declared.declares) continue
+    if (!declared.oracleFile) continue
     if (declared.problem)
       throw new Refusal(
         `${relative(file)}: ${declared.problem}`,

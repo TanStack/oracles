@@ -4,8 +4,10 @@
  * mutant preserves that edit's value, exception, ordered operand effects and
  * evaluated logical sites. Invalid token edits are omitted.
  *
- * instrument('a && b && c'); run(firstSwap, true, true, false) // → true
- * instrument('a || b || c'); run(lastSwap, true, true, false) // → true
+ * ```js
+ * instrument('a && b && c') // → first swap returns true for [true, true, false]
+ * instrument('a || b || c') // → last swap returns true for [true, true, false]
+ * ```
  *
  * Wrapping a subtree can freeze a grouping that the token edit changes.
  * Node parses the independently edited source for the model; a separate

@@ -8,6 +8,12 @@
  * file and the test files of its package, and checks the real CLI against a
  * small model.
  *
+ * ```sh
+ * oracle-gaps --package pkg --source src/x.ts // → each owned mutant judged by its owners' tests
+ * oracle-gaps --package pkg --source src/x.ts // → one gap line per mutant no law notices, then one done line
+ * oracle-gaps --package pkg --source src/missing.ts // → done refused, exit 2
+ * ```
+ *
  * Laws, checked in this order:
  *
  * 1. **Enumeration.** The report runs exactly the operator mutants that the
@@ -11875,10 +11881,6 @@ oracleProperty({
         build: (generated) => ({
           ...generated,
           witness: `capture`,
-          // A drawn `spinData` makes file b's verdict test spin where it would judge,
-          // so owner b's kills cannot happen; the other histories that need those kills
-          // pin the field the same way.
-          spinData: false,
           wholeFile: `none`,
           fault: `none`,
           // No gate input: its states are the daemon-input histories', and the

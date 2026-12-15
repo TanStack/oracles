@@ -32,6 +32,12 @@ export default [
       },
     },
   },
+  {
+    // A second key of the same name hides the first at run time, while the
+    // gap check reads both owns lists, as happened when two branches each
+    // added one to the same oracleProperty call.
+    rules: { 'no-dupe-keys': `error` },
+  },
   oraclePlugin.configs.recommended,
   // The preset's own ignores (tool config files) are kept.
   {

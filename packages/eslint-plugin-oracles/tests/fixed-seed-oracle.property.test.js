@@ -3,6 +3,12 @@
  * campaign's parameters declare a fixed seed in one of these forms, and each
  * form is judged alike:
  *
+ * ```ts
+ * eslint.lintText(`return { seed: 2118, numRuns: 1 }`) // → no report: a literal seed is a witness
+ * eslint.lintText(`return oracleFixedSeed(mutableSeed, { numRuns: 1 })`) // → no-disabled: singleRun
+ * eslint.lintText(`return { seed: Date.now(), numRuns: 100 }`) // → replayable-seed: ambientSeed, and no-disabled: literalRuns
+ * ```
+ *
  *   { seed, numRuns }                                  the object form
  *   oracleFixedSeed(seed, { numRuns })                 the declaration
  *   const parameters = oracleFixedSeed(seed, { … })    held in a constant
@@ -334,6 +340,7 @@ const driver = (program, observe) => {
 // The census lints every combination once; it is a fixed list, not generated.
 oracleProperty({
   id: PROPERTY_CENSUS,
+  owns: [`src/rules/no-disabled.js`, `src/rules/replayable-seed.js`],
   law: LAW,
   histories: censusPrograms(),
   label: (program) => `census: binding ${program.binding}`,
@@ -344,6 +351,7 @@ oracleProperty({
 
 oracleProperty({
   id: PROPERTY,
+  owns: [`src/rules/no-disabled.js`, `src/rules/replayable-seed.js`],
   law: LAW,
   histories: {
     arbitrary: programArbitrary,

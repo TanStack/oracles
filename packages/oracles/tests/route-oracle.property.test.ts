@@ -7,6 +7,12 @@
  * one vocabulary, `OracleRoute` in `oracle-route.ts`, which every runner and
  * `oracleRoute` use:
  *
+ * ```ts
+ * oracleRouteOf(oracleFixedSeed(7)) // → `fixed seed`
+ * oracleRouteOf({ seed: 7 }) // → `random seed`: a seed set by hand is not declared
+ * oracleRouteOf({ seed: 7, path: `0:1` }) // → `fixed history`
+ * ```
+ *
  * - `fixed seed`: a campaign whose seed was declared fixed: in code, with
  *   `oracleFixedSeed`, or by a seed-only replay that reseeds a campaign;
  * - `fixed history`: one written or recorded history, a path replay included;
@@ -285,6 +291,7 @@ const losesDeclaration = (calls: ReadonlyArray<Call>) => {
 
 oracleProperty<History, Array<string | null>>({
   id: `self-oracle.route`,
+  owns: [`src/oracle-route.ts`],
   law: {
     statement: `The route registered when a campaign runs describes that campaign in the one route vocabulary and never claims more reproducibility than it has: fixed seed only for a seed the framework declared fixed and the parameters still carry, fixed history only with a path, random seed otherwise; one classifier serves every test.`,
     authority: `the gap report's route contract (OracleRoute in packages/oracles/src/oracle-route.ts); coordinator decisions for TanStack/oracles#1, 2026-11-08 (findings F2, R1b-4, R1b-7, R1b-8, R1c-1, R1c-2, R1c-9)`,

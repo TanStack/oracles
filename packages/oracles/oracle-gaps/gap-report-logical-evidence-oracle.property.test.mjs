@@ -3,8 +3,10 @@
  * expression. A dead-code mark must survive every admitted distinguishing
  * input; a primitive annotation must not hide an object's coercion effect.
  *
+ * ```js
  * instrument('a && a && b') // → the first swap is distinguishable
  * instrument('(a && a) && b') // → the inner repeated-name swap is dead
+ * ```
  *
  * Lowering an inner && to || can bypass the rest of an unparenthesized chain.
  * Equality of that node's two operands therefore does not establish equality

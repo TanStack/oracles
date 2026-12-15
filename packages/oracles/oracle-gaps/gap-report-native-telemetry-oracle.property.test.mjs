@@ -3,8 +3,10 @@
  * outcomes and counted work under its owning task. The checkpoint is the
  * child's completed log, including a deliberate fixture-budget cut.
  *
+ * ```ts
  * scope.runtime.m(site) // → selected boolean plus site telemetry
  * scope.runtime.cond(yes, no, value) // → value plus branch telemetry
+ * ```
  *
  * Repeating a site need not repeat a reach event, but every non-probe call
  * contributes work. A final short batch must survive process exit. A probe

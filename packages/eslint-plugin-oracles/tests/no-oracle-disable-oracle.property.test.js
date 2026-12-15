@@ -13,6 +13,12 @@
  * A comment that ESLint does not read as a directive is not reported, and
  * neither is a description that names an oracle rule.
  *
+ * ```ts
+ * eslint.lintText(nextLineDirectiveNamingAnOracleRule) // → one report, on the directive's line
+ * eslint.lintText(blanketBlockDirective) // → one report, at the file's start
+ * eslint.lintText(descriptionThatNamesAnOracleRule) // → no report
+ * ```
+ *
  * Where the report sits. A directive that names this rule itself, or that has
  * no rule list, is reported at the file's start, because the directive
  * covers its own line (and, when it is a block directive, every later line) and
@@ -574,6 +580,7 @@ const constructed = [
 
 oracleProperty({
   id: `lint.no-oracle-disable`,
+  owns: [`src/rules/no-oracle-disable.js`],
   law: {
     statement: `Every ESLint directive that would silence an oracle/* rule is reported once, in an oracle file and in production source, whatever its spelling: the line, next-line, and block forms; a bare, single-quoted, or double-quoted rule name; names separated with or without a space; a description; a block split over two lines; a list that names only oracle rules, only other rules, or both, including oracle/no-oracle-disable itself; and a blanket directive with no list. An inline config comment that names an oracle rule is reported. A report sits on the directive's line, or at the file's start (line 1, column 0, the same under either parser) when the directive names this rule, has no list, or lies under an earlier block directive. A comment that ESLint does not read as a directive, and a description that names an oracle rule, are not reported. The rule never throws on a program that parses.`,
     authority: `P8 of the frozen v20 design grammar: lint rules cannot be disabled inline, and the maintainer chose option b, a plugin rule that reports a directive that would silence an oracle rule; blanket directives are reported wherever ESLint lets the report through, and a self-naming directive is reported at the file's start. P10: a harness failure is never charged to the rule. The directive grammar is ESLint's.`,

@@ -95,7 +95,11 @@ be replaced before anything is committed.
 
 To upgrade, install both packages with `@latest` again. Then do step 4 and
 step 5 again (copy each pointer's `name` and `description` again, since they
-can change), and rerun the gap check (step 7).
+can change), run the lint, and rerun the gap check (step 7). An upgrade can
+add a lint rule or a required option: fix each report and each load error in
+the oracle files, as `oracles-design` says, before the gap check. For
+example, `owns` became required on `oracleProperty`, and `oracle/law-block`
+requires a contract in each law block.
 
 ## 3. Configure
 
@@ -454,7 +458,8 @@ oracle fails, the gap check blocks the mutants it owns and judges the rest,
 in a provisional report. Follow `oracles-design` step 7's defect path for
 the fix, then run the gap check again for a full report.
 
-Put the oracle's `owns` list on its `oracleProperty` call. An entry is a file
+Put the oracle's `owns` list on its `oracleProperty` call: it is required, and
+registration fails without it. An entry is a file
 (`src/index.ts`) or one function in it (`src/index.ts#parse`, or
 `src/x.ts#Class.method`). A function entry owns that function and its static
 call tree, including the module-level data it reads. An unnamed default

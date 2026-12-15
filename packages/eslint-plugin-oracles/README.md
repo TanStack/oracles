@@ -25,15 +25,17 @@ elsewhere, add `oracle/probe-form` with your own glob.
 
 ## Rules
 
-| Rule                          | Reports                                                                                                                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oracle/no-disabled`          | An oracle test that stops running: `.only`, a skipped body, a switch-off condition, or one run with no fixed history.                                                   |
-| `oracle/no-unit-test`         | A test in an oracle file that reaches no declared check or model: an ordinary unit test.                                                                                |
-| `oracle/no-oracle-disable`    | A directive comment that would silence an oracle rule. Oracle rules cannot be disabled inline.                                                                          |
-| `oracle/oracle-property-only` | A raw campaign (`fc.assert`, `fc.check`, or a `.prop` registration) or a legacy campaign API in an oracle file. Only `oracleProperty` declares a generated-history law. |
-| `oracle/pure-model`           | A model, check, or reach classifier that reads a clock, ambient randomness, or a timer.                                                                                 |
-| `oracle/probe-form`           | A state probe in production code that is not in the one form the production build strips.                                                                               |
-| `oracle/replayable-seed`      | A property seed that the shared replay variables cannot select.                                                                                                         |
+| Rule                          | Reports                                                                                                                                                                                                           |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oracle/law-block`            | An oracle file without a law block (a block comment before its first statement), a law block without a contract (a fence of `call // → result` lines), or a contract line that calls an assertion or test helper. |
+| `oracle/owns`                 | An `oracleProperty` call with no `owns` list or only empty ones: no argument, or options that show none, read as the gap check reads them (`@tanstack/oracles/declarations`).                                     |
+| `oracle/no-disabled`          | An oracle test that stops running: `.only`, a skipped body, a switch-off condition, or one run with no fixed history.                                                                                             |
+| `oracle/no-unit-test`         | A test in an oracle file that reaches no declared check or model: an ordinary unit test.                                                                                                                          |
+| `oracle/no-oracle-disable`    | A directive comment that would silence an oracle rule. Oracle rules cannot be disabled inline.                                                                                                                    |
+| `oracle/oracle-property-only` | A raw campaign (`fc.assert`, `fc.check`, or a `.prop` registration) or a legacy campaign API in an oracle file. Only `oracleProperty` declares a generated-history law.                                           |
+| `oracle/pure-model`           | A model, check, or reach classifier that reads a clock, ambient randomness, or a timer.                                                                                                                           |
+| `oracle/probe-form`           | A state probe in production code that is not in the one form the production build strips.                                                                                                                         |
+| `oracle/replayable-seed`      | A property seed that the shared replay variables cannot select.                                                                                                                                                   |
 
 The decided bans on snapshot matchers (B1), `fc.pre` (B3), production imports
 in a model (B4), and identical comparison operands (B7) are not rules yet.

@@ -12,6 +12,12 @@
  * whichever separator spells them, and a drive letter's case does not decide
  * it.
  *
+ * ```ts
+ * instrument(ts, 'C:\\pkg\\src\\x.ts', text, source) // → the mutant ids of instrument(ts, 'C:/pkg/src/x.ts', text, source)
+ * relativeWithin('C:\\pkg', 'c:/pkg/src/x.ts') // → 'src/x.ts'
+ * relativeWithin('C:/pkg', 'C:/other/x.ts') // → undefined
+ * ```
+ *
  * Law 1 (enumeration): for every source text and every spelling of its path,
  * the instrumenter yields the same mutant descriptors as for the forward-slash
  * spelling. Law 2 (relation): `relativeWithin(dir, file)` is the forward-slash

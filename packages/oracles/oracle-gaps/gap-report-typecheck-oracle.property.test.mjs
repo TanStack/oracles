@@ -8,6 +8,12 @@
  * for it. This oracle states what the report owes for one package and checks
  * the real CLI against a small model.
  *
+ * ```sh
+ * oracle-gaps --package pkg --source src/math.ts // → a note per type error in a covered oracle file, exit 0
+ * oracle-gaps --package pkg --source src/math.ts // → a note per oracle file no tsconfig covers, exit 0
+ * oracle-gaps --package pkg --source src/math.ts --typecheck // → done refused, exit 2
+ * ```
+ *
  * Law (maintainer decision of 2026-11-23, decisions-register.md, "Type errors
  * are reported, never blocking": "type errors shouldn't block a run but we
  * can just put them in the output"):
@@ -555,6 +561,7 @@ const construct = (state, layout, error, flag = false, daemon = false) => ({
 
 oracleProperty({
   id: `oracle-gaps.report-typecheck`,
+  owns: [`oracle-gaps/typecheck.mjs`],
   law: {
     statement: `The gap report names each uncovered TypeScript oracle file and each TypeScript error in a covered oracle file, on both streams, in its summary, and in results.json. Such findings never change the exit status, and --typecheck is not an option.`,
     authority: `The maintainer's decision of 2026-11-23 ("Type errors are reported, never blocking", decisions-register.md), and the frozen P10 (one diagnostic per failure, the done line last, matching the exit code) and P12.`,

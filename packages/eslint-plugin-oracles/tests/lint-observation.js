@@ -10,6 +10,7 @@
  *
  * This is a runner utility, not an oracle: it holds no expected answer.
  */
+import tsParser from '@typescript-eslint/parser'
 
 /**
  * Runs `lint`, which returns a lint run's messages. Returns `{ messages }` on a
@@ -36,4 +37,35 @@ export async function lintChargedAsync(lint) {
 function charged(error) {
   if (error?.ruleId === undefined) throw error
   return { threw: String(error) }
+}
+
+/**
+ * One lint of a rendered TypeScript oracle file with one plugin rule alone:
+ * `{ messages }`, the rule's reports, or `{ threw }` when the rule threw. A
+ * file that does not parse is a renderer bug, so it throws.
+ */
+export function lintWithRule(linter, name, rule, code) {
+  const run = lintCharged(() =>
+    linter.verify(
+      code,
+      [
+        {
+          files: [`**/*.ts`],
+          languageOptions: { parser: tsParser },
+          plugins: { oracle: { rules: { [name]: rule } } },
+          rules: { [`oracle/${name}`]: `error` },
+        },
+      ],
+      { filename: `packages/example/tests/slug-oracle.property.test.ts` },
+    ),
+  )
+  if (run.threw !== undefined) return run
+  const fatal = run.messages.find((message) => message.fatal)
+  if (fatal)
+    throw new Error(`the rendered file does not parse: ${fatal.message}`)
+  return {
+    messages: run.messages.filter(
+      (message) => message.ruleId === `oracle/${name}`,
+    ),
+  }
 }

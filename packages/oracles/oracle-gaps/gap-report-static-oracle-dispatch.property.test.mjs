@@ -17,6 +17,12 @@
  * function of that name is owned on its own account, and the property is owned
  * only through the rules above.
  *
+ * ```ts
+ * D[key]() // → in an owned function: every member of D owned
+ * f(D) // → in an owned function: every member of D owned
+ * D.a() // → in an owned function: D.a owned, D.b unowned
+ * ```
+ *
  * The rule is an application of the ownership law of owners.mjs (P6, R6, I10):
  * ownership is the static call tree of each `owns` entry, unioned over the
  * oracle files, and a reference is an edge. Which member a dynamic lookup calls

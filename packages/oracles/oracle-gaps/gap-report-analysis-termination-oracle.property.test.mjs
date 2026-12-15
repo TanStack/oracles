@@ -3,8 +3,10 @@
  * lockfile exists or is absent from the complete ancestor chain. Lockfile
  * presence changes dependency identity, not the meaning of a local function.
  *
+ * ```ts
  * analyze(ts, pkg, ['src/sut.ts'], [owner]) // → declared function owned
  * analyze(ts, pkgWithoutLockfile, ['src/sut.ts'], [owner]) // → same ownership
+ * ```
  *
  * The model uses the explicit entry declaration, not the analyzer's graph.
  * Histories generate two exported independent constant-return functions, one

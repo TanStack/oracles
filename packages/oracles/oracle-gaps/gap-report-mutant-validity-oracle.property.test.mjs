@@ -10,6 +10,11 @@
  * that the annotations exclude the input. An unsound type analysis now only
  * mislabels a survivor; it never hides one.
  *
+ * ```ts
+ * instrument(ts, path, source) // → each mutant not marked dead differs on an input JavaScript allows
+ * instrument(ts, path, `function f(n: number) { return n > 0 }`) // → no site skipped for its types
+ * ```
+ *
  * Law 1: every emitted mutant that is not marked dead code differs from the
  * original function on some input that JavaScript allows. Law 2: no site of
  * the operator contract is skipped (the contract's own syntactic exclusions,

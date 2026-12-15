@@ -242,6 +242,7 @@ jobs:
 
           oracleProperty({
             id: `fixture ’ & | < > ( ) ^ replay`,
+            owns: [`src/fixture.ts`],
             law: {
               statement: `a fixture that always fails, so its replay lines are printed.`,
               authority: `the CI witness for the per-shell replay lines`,
@@ -269,6 +270,7 @@ jobs:
 
           oracleProperty({
             id: `fixture Q"1 replay`,
+            owns: [`src/fixture.ts`],
             law: {
               statement: `a fixture that always fails, so its replay lines are printed.`,
               authority: `the CI witness for the per-shell replay lines`,
@@ -296,6 +298,7 @@ jobs:
 
           oracleProperty({
             id: `fixture 100% done!`,
+            owns: [`src/fixture.ts`],
             law: {
               statement: `a fixture that always fails, so its replay lines are printed.`,
               authority: `the CI witness for the per-shell replay lines`,

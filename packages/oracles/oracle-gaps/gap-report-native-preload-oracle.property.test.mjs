@@ -3,8 +3,10 @@
  * Requiring it again under that same context preserves the installation
  * shortcut; a different context still installs its own loader.
  *
+ * ```ts
  * require(preload) // → owning manifest/context reach Node's loader initializer
  * requireAgain(sameContext) // → less registration work than a fresh context
+ * ```
  *
  * Manifest, log, task, activation, probes and budget distinguish contexts.
  * The driver reloads a real copied CommonJS preload, wraps node:module.register

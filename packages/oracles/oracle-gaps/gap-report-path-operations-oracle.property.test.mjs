@@ -3,10 +3,12 @@
  * session ownership. Each result is checked where the caller observes it;
  * file publication is also checked while a write is incomplete.
  *
+ * ```ts
  * relativeWithin('/a', '/a/b') // → 'b'
  * isWithin('/a', '/ab') // → false
  * writeWhole(file, text) // → readers see the old or complete new bytes
  * removeSession(pkg, pid) // → preserves another live owner's directory
+ * ```
  *
  * Segment arrays predict membership independently of Node's relative-path
  * implementation. A controlled process query supplies live, gone and denied

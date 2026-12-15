@@ -1,7 +1,9 @@
+import lawBlock from './rules/law-block.js'
 import noDisabled from './rules/no-disabled.js'
 import noOracleDisable from './rules/no-oracle-disable.js'
 import noUnitTest from './rules/no-unit-test.js'
 import oraclePropertyOnly from './rules/oracle-property-only.js'
+import owns from './rules/owns.js'
 import probeForm from './rules/probe-form.js'
 import pureModel from './rules/pure-model.js'
 import replayableSeed from './rules/replayable-seed.js'
@@ -48,10 +50,12 @@ const configFiles = [
 const plugin = {
   meta: { name: `eslint-plugin-oracle` },
   rules: {
+    'law-block': lawBlock,
     'no-disabled': noDisabled,
     'no-oracle-disable': noOracleDisable,
     'no-unit-test': noUnitTest,
     'oracle-property-only': oraclePropertyOnly,
+    owns,
     'pure-model': pureModel,
     'probe-form': probeForm,
     'replayable-seed': replayableSeed,
@@ -66,10 +70,12 @@ plugin.configs = {
     plugins: { oracle: plugin },
     linterOptions: { noInlineConfig: true },
     rules: {
+      'oracle/law-block': `error`,
       'oracle/no-disabled': `error`,
       'oracle/no-oracle-disable': `error`,
       'oracle/no-unit-test': `error`,
       'oracle/oracle-property-only': `error`,
+      'oracle/owns': `error`,
       'oracle/pure-model': `error`,
       'oracle/replayable-seed': `error`,
     },

@@ -4,10 +4,12 @@
  * delegate's metadata and source syntax while inserting that switch runtime.
  * Native resolution forwards its request and prevents unsafe evidence reuse.
  *
+ * ```ts
  * switch.b(site, true) // → true, or false when this site's mutant is selected
  * switch.cond(yes, no, value) // → value, or the selected forced truth value
  * load(url, context, delegate) // → delegate metadata plus instrumented ESM
  * resolve(request, context, delegate) // → delegate result, with native reuse disabled
+ * ```
  *
  * Baseline comparisons report operands and conservative infection evidence.
  * Native operators predict the switch observations independently.

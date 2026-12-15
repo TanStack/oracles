@@ -13,6 +13,13 @@
  * integer; any other number counts no turns, so `withinTurns` throws when it
  * is called with one (fail fast on a caller's breach).
  *
+ * ```ts
+ * withinTurns(alreadySettled, 0) // → true, in the calling turn
+ * withinTurns(settlesInTurn2, 3) // → true, in turn 2
+ * withinTurns(neverSettles, 2) // → false, in turn 2
+ * withinTurns(promise, 1.5) // → throws
+ * ```
+ *
  * History: when the promise settles (already, in turn 1 to 3, or never),
  * whether it resolves or rejects, and the number of turns (0 to 3, and
  * sometimes a negative, fractional, or non-finite number). The
@@ -126,6 +133,7 @@ const noTurnCount = `a number of turns that counts none`
 
 oracleProperty({
   id: `self-oracle.within-turns`,
+  owns: [`src/oracle-property.ts#withinTurns`],
   law: {
     statement: `withinTurns resolves true in the turn its promise settles when that is before its deadline, including a promise already settled when it is called, and false in the deadline's turn otherwise; it throws for a number of turns that is not a nonnegative integer.`,
     authority: `the withinTurns contract in the header of packages/oracles/src/oracle-property.ts`,

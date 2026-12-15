@@ -6,8 +6,12 @@
  * An excluded test may have no row or an empty skip row, depending on whether
  * its host invokes the finish callback; neither form carries another test's data.
  *
+ * ```ts
  * test(() => runtime.m(site)) // → that test's reach/infection and counted call
- * expect(value).equal(value) // → same-value hashes agree; different values differ
+ * ```
+ *
+ * An assertion such as `expect(value).equal(value)` records hashes that agree
+ * for the same value and differ for the different generated values below.
  *
  * The driver uses a warm real Vitest context and real copied setup files.
  * Conflicting injected/fallback states distinguish which input wins. A batch

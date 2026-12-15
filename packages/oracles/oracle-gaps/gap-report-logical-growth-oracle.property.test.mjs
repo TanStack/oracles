@@ -2,7 +2,9 @@
  * instrument bounds emitted logical code by source size and mutation count.
  * This oracle owns instrument's returned code length at the emitted checkpoint.
  *
+ * ```js
  * instrument('a && b && (a && b && c)') // → bounded code for every single mutant
+ * ```
  *
  * An active outer variant cannot also activate an inner logical variant.
  * Repeating all inner alternatives in each outer alternative multiplies source

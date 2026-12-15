@@ -3,7 +3,9 @@
  * JavaScript program. Generated optional-call tokens must not collide with
  * decoded source identifiers or move a direct eval into another scope.
  *
+ * ```ts
  * instrument(source); run(inactive) // → the source's original value and scope
+ * ```
  *
  * The input grammar supplies an integer payload, strict/sloppy execution and
  * plain/escaped token-like parameters or a direct eval in a parameter default.
