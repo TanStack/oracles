@@ -35,6 +35,7 @@ import { pathToFileURL } from 'node:url'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import mutationSwitch from './mutation-switch.cjs'
 import { initialize, load } from './child-schemata-loader.mjs'
+import { instrument } from './schemata.mjs'
 
 // The shared switch owes the original JavaScript value with no active mutant,
 // and the one selected operator's value when its site is active. A baseline
@@ -132,12 +133,21 @@ function switchOutcome(call, a) {
     return { error: error.name }
   }
 }
-const switchMethods = [`m`, `v`, `not`, `b`, `cond`, `chain`, ...SWITCH_OPS]
+const switchMethods = [
+  `is`,
+  `m`,
+  `v`,
+  `not`,
+  `b`,
+  `cond`,
+  `chain`,
+  ...SWITCH_OPS,
+]
 function nativeSwitchModel(h) {
   return switchMethods.map((method) => {
     const { a, b, effects } = switchInputs(h)
     const callbacks = []
-    if (method !== `v`) callbacks.push([`hit`, 1])
+    if (method !== `v` && method !== `is`) callbacks.push([`hit`, 1])
     let result
     if (SWITCH_OPS.includes(method)) {
       if (h.active === null) callbacks.push([`operand`, 1, true, true])
@@ -160,6 +170,7 @@ function nativeSwitchModel(h) {
       )
     } else {
       const operations = {
+        is: () => h.active === 1,
         m: () => h.active === 1,
         v: () => a,
         not: () => (h.active === 1 ? a : !a),
@@ -201,6 +212,7 @@ function runSharedSwitch(h, observe) {
       outcome: (id, value) => callbacks.push([`outcome`, id, value]),
     })
     const operations = {
+      is: () => runtime.is(1),
       m: () => runtime.m(1),
       v: () => runtime.v(a),
       not: () => runtime.not(1, a),
@@ -249,10 +261,11 @@ const switchReached = (h) => [
 ]
 oracleProperty({
   id: `oracle-gaps.subprocess-switch`,
+  timeout: 5_000,
   owns: [`oracle-gaps/mutation-switch.cjs`],
   law: {
     statement: `For every emitted operator and legal operand, the switch preserves the original result or applies exactly the selected mutation, and its baseline callbacks report reach, operands, infection and original branch outcomes without extra coercion.`,
-    authority: `schemata.mjs operator contract (lines 1–56), and capture-setup.mjs baseline infection/operand contract.`,
+    authority: `schemata.mjs operator contract (opening comment, including callback-free is dispatch), and capture-setup.mjs baseline infection/operand contract.`,
     limits: `The grammar includes every comparison, primitive kind, coercing objects and callable references, with bounded primitive contents. Reentrant and interleaved optional-call identity remains the existing protocol's limitation, tracked in the separate follow-up; process transport is judged separately.`,
   },
   histories: {
@@ -338,6 +351,464 @@ oracleProperty({
       history: { fixed: `unchanged primitive comparisons` },
       corrupt: (trace) => trace.map((row) => ({ ...row, value: [] })),
     },
+    ...[`hit`, `infect`, `operand`, `outcome`].map((callback) => ({
+      name: `dispatch reports ${callback}`,
+      law: `runtime semantics`,
+      history: { fixed: `unchanged primitive comparisons` },
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: Array.isArray(row.value)
+            ? row.value.map((method) =>
+                method.method === `is`
+                  ? { ...method, callbacks: [[callback, 1]] }
+                  : method,
+              )
+            : row.value,
+        })),
+    })),
+  ],
+})
+
+// Optional calls distinguish an earlier skipped link from a call returning
+// undefined. Run literal edits in Node, then compare real emitted programs
+// using this switch across ordered invocations. The model contains no helper
+// stack, and property-token positions come from this bounded source grammar.
+const optionalExpressions = [
+  `a?.b()?.c`,
+  `a.b?.()?.c`,
+  `a?.b?.()?.c`,
+  `a?.b()?.c?.d`,
+  `a?.b?.()?.c?.d`,
+  `a?.c?.d`,
+]
+const optionalInputs = [
+  `null`,
+  `undefined`,
+  `missing`,
+  `null method`,
+  `returns null`,
+  `returns undefined`,
+  `returns object`,
+  `throws`,
+]
+const optionalArbitrary = fc.record({
+  expression: fc.constantFrom(...optionalExpressions),
+  sequence: fc.array(fc.constantFrom(...optionalInputs), {
+    minLength: 1,
+    maxLength: 3,
+  }),
+})
+const optionalSource = (h) => `function f(a){return ${h.expression}}`
+function optionalRuns(f, sequence) {
+  const effects = []
+  const runs = sequence.map((kind) => {
+    const returned = { c: { d: 1 } }
+    const a =
+      kind === `null`
+        ? null
+        : kind === `undefined`
+          ? undefined
+          : kind === `missing`
+            ? {}
+            : kind === `null method`
+              ? { b: null }
+              : {
+                  c: { d: 1 },
+                  b(...args) {
+                    effects.push([`call`, args.length])
+                    if (kind === `throws`) throw new RangeError(`call`)
+                    return kind === `returns null`
+                      ? null
+                      : kind === `returns undefined`
+                        ? undefined
+                        : returned
+                  },
+                }
+    try {
+      const value = f(a)
+      const references = [
+        [`input`, a],
+        [`input.c`, a?.c],
+        [`returned`, returned],
+        [`returned.c`, returned.c],
+      ]
+      return {
+        value:
+          value !== null && typeof value === `object`
+            ? {
+                reference:
+                  references.find(([, item]) => Object.is(item, value))?.[0] ??
+                  `fresh`,
+              }
+            : { kind: typeof value, value: String(value) },
+      }
+    } catch (error) {
+      return { error: error.name }
+    }
+  })
+  return { runs, effects }
+}
+function optionalProgramModel(h) {
+  const source = optionalSource(h)
+  // All generated chains have a left spine. The outer read is registered
+  // first; optional calls themselves are not optional-read mutation sites.
+  const tokens = [...source.matchAll(/\?\.(?=[a-z])/g)]
+    .reverse()
+    .map((m) => m.index)
+  return [
+    source,
+    ...tokens.map((at) => source.slice(0, at) + `.` + source.slice(at + 2)),
+  ].map((text) => optionalRuns(new Function(`${text};return f`)(), h.sequence))
+}
+function optionalProgramDriver(h, observe) {
+  const source = optionalSource(h)
+  const emitted = instrument(ts, `/optional.js`, source, `optional.js`)
+  const sites = emitted.mutants.filter((m) => m.operator === `optional-chain`)
+  const runs = [null, ...sites.map((m) => m.number)].map((active) => {
+    const f = new Function(`globalThis`, `${emitted.code};return f`)({
+      __oracleGaps: mutationSwitch({
+        active,
+        hit() {},
+        infect() {},
+        outcome() {},
+      }),
+    })
+    return optionalRuns(f, h.sequence)
+  })
+  observe(`optional programs`, runs)
+}
+oracleProperty({
+  id: `oracle-gaps.subprocess-optional-program`,
+  owns: [
+    `oracle-gaps/mutation-switch.cjs`,
+    `oracle-gaps/schemata.mjs#instrument`,
+  ],
+  timeout: 5_000,
+  law: {
+    statement: `For every sequential optional-chain program in this grammar, inactive instrumentation preserves its completion, returned reference identity and ordered call effects; each selected optional-read mutation preserves the literal token edit's observations.`,
+    authority: `schemata.mjs optional-chain contract: a?.b becomes a.b, and the shared switch preserves the original JavaScript value except at the selected operator. Existing mutant-validity refinement law.`,
+    limits: `Six left-spine optional property/call shapes; one to three sequential invocations, including reuse after a throw; nullish receivers, absent methods, throwing methods and nullish/reference results. Exception names are compared, as in the existing validity model. Reentrant/async evaluation and direct unpaired helper calls are excluded.`,
+  },
+  histories: {
+    arbitrary: optionalArbitrary,
+    runs: 30,
+    fixedSeeds: [370],
+    constructed: [
+      {
+        name: `call skipped`,
+        enters: [],
+        build: (h) => ({
+          ...h,
+          expression: `a.b?.()?.c`,
+          sequence: [`missing`, `missing`],
+        }),
+      },
+      {
+        name: `call returned undefined`,
+        enters: [],
+        build: (h) => ({
+          ...h,
+          expression: `a.b?.()?.c`,
+          sequence: [`returns undefined`],
+        }),
+      },
+      {
+        name: `reuse after throw`,
+        enters: [],
+        build: (h) => ({
+          ...h,
+          expression: `a.b?.()?.c`,
+          sequence: [`throws`, `missing`, `returns null`],
+        }),
+      },
+      {
+        name: `numeric link skipped`,
+        enters: [],
+        build: (h) => ({
+          ...h,
+          expression: `a?.c?.d`,
+          sequence: [`null`, `undefined`],
+        }),
+      },
+      {
+        name: `empty injected arguments`,
+        enters: [],
+        build: (h) => ({
+          ...h,
+          expression: `a.b?.()?.c`,
+          sequence: [`returns object`],
+        }),
+      },
+    ],
+  },
+  model: optionalProgramModel,
+  driver: optionalProgramDriver,
+  check: (_h, trace, expected) =>
+    differs(
+      `optional programs`,
+      `optional program fidelity`,
+      trace[0]?.value,
+      expected,
+    ) ?? pass,
+  calibrations: [
+    {
+      name: `a skipped optional call throws`,
+      history: { constructed: `call skipped` },
+      law: `optional program fidelity`,
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: /** @type {ReturnType<typeof optionalProgramModel>} */ (
+            row.value
+          ).map((run, i) =>
+            i === 0
+              ? {
+                  ...run,
+                  runs: run.runs.map((result, j) =>
+                    j === 0 ? { error: `TypeError` } : result,
+                  ),
+                }
+              : run,
+          ),
+        })),
+    },
+    {
+      name: `injected arguments change the call effect`,
+      history: { constructed: `empty injected arguments` },
+      law: `optional program fidelity`,
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: /** @type {ReturnType<typeof optionalProgramModel>} */ (
+            row.value
+          ).map((run) => ({ ...run, effects: [[`call`, 1]] })),
+        })),
+    },
+    {
+      name: `a returned reference becomes a copy`,
+      history: { constructed: `empty injected arguments` },
+      law: `optional program fidelity`,
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: /** @type {ReturnType<typeof optionalProgramModel>} */ (
+            row.value
+          ).map((run) => ({
+            ...run,
+            runs: run.runs.map((result) => ({
+              ...result,
+              value: { reference: `fresh` },
+            })),
+          })),
+        })),
+    },
+  ],
+})
+
+// Missing and consumed keys are tolerated. A flat command journal models
+// which opening a completion belongs to; it never uses production's Map of
+// mutable boolean stacks. Pending helper frames can overlap without claiming
+// that the source emitter handles reentrant JavaScript (#162).
+const protocolAction = fc.record({
+  method: fc.constantFrom(`open`, `ran`, `chain`),
+  key: fc.constantFrom(`a`, `b`, ``),
+  inner: fc.constantFrom(undefined, `a`, `b`, ``, 1, 2),
+  id: fc.constantFrom(1, 2),
+  value: fc.constantFrom(0, 1, 2, 3, 15),
+})
+const protocolArbitrary = fc.record({
+  active: fc.constantFrom(null, 1, 2, 99),
+  actions: fc.array(protocolAction, { minLength: 1, maxLength: 8 }),
+})
+function protocolModel(h) {
+  const journal = []
+  return h.actions.map((action, index) => {
+    const effects = { count: 0 }
+    const input = switchValue(action.value, effects)
+    const callbacks = []
+    const key = action.method === `chain` ? action.inner : action.key
+    const opening = [...journal]
+      .reverse()
+      .find(
+        (event) =>
+          event.method === `open` &&
+          event.key === key &&
+          !journal.some(
+            (later) =>
+              later.method === `chain` && later.opening === event.index,
+          ),
+      )
+    const completed =
+      opening &&
+      journal.some(
+        (event) => event.method === `ran` && event.opening === opening.index,
+      )
+    const previous = [...journal]
+      .reverse()
+      .find((event) => event.method === `chain`)
+    const skipped =
+      typeof action.inner === `string`
+        ? opening !== undefined && !completed
+        : action.inner !== undefined &&
+          previous?.nullish === true &&
+          previous.id === action.inner
+    journal.push({
+      ...action,
+      index,
+      opening: opening?.index,
+      nullish: action.method === `chain` && input == null,
+    })
+    if (action.method === `ran`)
+      return { arguments: [], callbacks, coercions: 0 }
+    if (action.method === `open`)
+      return {
+        result: { value: switchShape(undefined, input) },
+        callbacks,
+        coercions: 0,
+      }
+    callbacks.push([`hit`, action.id])
+    if (input == null && !skipped) callbacks.push([`infect`, action.id])
+    const result =
+      input == null && !skipped && h.active === action.id
+        ? { error: `TypeError` }
+        : { value: switchShape(input, input) }
+    return { result, callbacks, coercions: 0 }
+  })
+}
+function protocolDriver(h, observe) {
+  let callbacks = []
+  const runtime = mutationSwitch({
+    active: h.active,
+    hit: (id) => callbacks.push([`hit`, id]),
+    infect: (id) => callbacks.push([`infect`, id]),
+    operand: (...args) => callbacks.push([`operand`, ...args]),
+    outcome: (...args) => callbacks.push([`outcome`, ...args]),
+  })
+  const rows = h.actions.map((action) => {
+    callbacks = []
+    const effects = { count: 0 }
+    const input = switchValue(action.value, effects)
+    try {
+      if (action.method === `ran`)
+        return {
+          arguments: [...runtime.ran(action.key)],
+          callbacks,
+          coercions: effects.count,
+        }
+      const result =
+        action.method === `open`
+          ? runtime.open(action.key)
+          : runtime.chain(action.id, input, action.inner)
+      return {
+        result: { value: switchShape(result, input) },
+        callbacks,
+        coercions: effects.count,
+      }
+    } catch (error) {
+      return {
+        result: { error: error.name },
+        callbacks,
+        coercions: effects.count,
+      }
+    }
+  })
+  observe(`protocol`, rows)
+}
+const protocolCommands = (actions) => (h) => ({
+  ...h,
+  active: 1,
+  actions: actions.map((action) => ({
+    id: 1,
+    value: 1,
+    key: `a`,
+    inner: `a`,
+    ...action,
+  })),
+})
+oracleProperty({
+  id: `oracle-gaps.subprocess-optional-protocol`,
+  owns: [`oracle-gaps/mutation-switch.cjs`],
+  timeout: 5_000,
+  law: {
+    statement: `For every bounded synchronous helper-command history, ran returns empty arguments without callbacks even for missing or consumed keys; chain consumes the nearest outstanding opening for its string key, treats a missing record as no recorded short-circuit, preserves its input and suppresses infection and forced throws after a recorded skip. Otherwise a nullish input infects and throws exactly when that site is selected. Numeric inner links inherit the preceding nullish chain's skip.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-11: preserve and test tolerant optional-call helper behavior for missing and consumed keys. Existing schemata.mjs/source-keyed helper protocol and mutation-switch.cjs chain value, infection and earlier-short-circuit contract.`,
+    limits: `One to eight synchronous helper commands, three opaque string keys, numeric links 1/2, two site IDs, nullish/boolean/reference inputs. This judges helper frames and their callbacks, not source-level reentrancy or async evaluation tracked by #162.`,
+  },
+  histories: {
+    arbitrary: protocolArbitrary,
+    runs: 100,
+    fixedSeeds: [370],
+    constructed: [
+      {
+        name: `missing keys`,
+        enters: [],
+        build: protocolCommands([{ method: `ran` }, { method: `chain` }]),
+      },
+      {
+        name: `skipped null passes through`,
+        enters: [],
+        build: protocolCommands([{ method: `open` }, { method: `chain` }]),
+      },
+      {
+        name: `pending openings stay separate`,
+        enters: [],
+        build: protocolCommands([
+          { method: `open` },
+          { method: `open` },
+          { method: `chain` },
+          { method: `chain` },
+        ]),
+      },
+      {
+        name: `consumed records cannot reappear`,
+        enters: [],
+        build: protocolCommands([
+          { method: `open` },
+          { method: `ran` },
+          { method: `chain` },
+          { method: `chain` },
+          { method: `chain` },
+        ]),
+      },
+      {
+        name: `consumed keys`,
+        enters: [],
+        build: protocolCommands([
+          { method: `open` },
+          { method: `ran` },
+          { method: `chain` },
+          { method: `ran` },
+          { method: `chain` },
+          { method: `chain` },
+        ]),
+      },
+    ],
+  },
+  model: protocolModel,
+  driver: protocolDriver,
+  check: (_h, trace, expected) =>
+    differs(
+      `protocol`,
+      `optional helper protocol`,
+      trace[0]?.value,
+      expected,
+    ) ?? pass,
+  calibrations: [
+    {
+      name: `ran adds an argument`,
+      law: `optional helper protocol`,
+      history: { constructed: `missing keys` },
+      corrupt: (trace) =>
+        trace.map((row) => ({
+          ...row,
+          value: Array.isArray(row.value)
+            ? row.value.map((command, i) =>
+                i === 0 ? { ...command, arguments: [1] } : command,
+              )
+            : row.value,
+        })),
+    },
   ],
 })
 
@@ -395,8 +866,16 @@ const loaderProgram = (source) => {
       tokens.push([kind, scanner.getTokenText()])
   }
   return {
-    syntax: parsed.parseDiagnostics.length === 0,
-    imports: imports.map((node) => node.moduleSpecifier.text),
+    syntax:
+      /** @type {typeof parsed & {parseDiagnostics: readonly unknown[]}} */ (
+        parsed
+      ).parseDiagnostics.length === 0,
+    imports: imports.map(
+      (node) =>
+        /** @type {import("typescript-for-tanstack-oracles").StringLiteral} */ (
+          node.moduleSpecifier
+        ).text,
+    ),
     tokens,
   }
 }
@@ -568,8 +1047,8 @@ oracleProperty({
             ? {
                 ...row,
                 value: {
-                  ...row.value,
-                  hashbang: `${row.value.hashbang}-delegated`,
+                  .../** @type {Record<string, unknown>} */ (row.value),
+                  hashbang: `${/** @type {{hashbang: string}} */ (row.value).hashbang}-delegated`,
                 },
               }
             : row,
@@ -582,7 +1061,13 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === `result`
-            ? { ...row, value: { ...row.value, hashbang: `#!/extra` } }
+            ? {
+                ...row,
+                value: {
+                  .../** @type {Record<string, unknown>} */ (row.value),
+                  hashbang: `#!/extra`,
+                },
+              }
             : row,
         ),
     },
@@ -596,8 +1081,11 @@ oracleProperty({
             ? {
                 ...row,
                 value: {
-                  ...row.value,
-                  metadata: { ...row.value.metadata, format: undefined },
+                  .../** @type {Record<string, unknown>} */ (row.value),
+                  metadata: {
+                    .../** @type {{metadata: object}} */ (row.value).metadata,
+                    format: undefined,
+                  },
                 },
               }
             : row,
@@ -714,8 +1202,9 @@ oracleProperty({
       })
       const specifier = loaderResolutionRequest(h)
       const context = { conditions: [`condition-${h.tag}`] }
+      /** @type {{request: string, context: object}} */
+      let seen
       let calls = 0,
-        seen,
         result,
         status
       const cacheMark = () => {
@@ -754,22 +1243,23 @@ oracleProperty({
       // A faulty off-mode guard must not leave undefined.lost in the caller's
       // checkout. Observe that forbidden write attempt at the fs boundary.
       let unexpectedWrites = 0
-      const guardedWrites = [`appendFileSync`, `writeFileSync`].map(
-        (method) => {
-          const original = loaderFs[method]
-          return vi
-            .spyOn(loaderFs, method)
-            .mockImplementation((path, ...args) => {
-              if (path === undefined || path === `undefined.lost`) {
-                unexpectedWrites++
-                throw Object.assign(new Error(`unattached telemetry write`), {
-                  code: `EACCES`,
-                })
-              }
-              return original(path, ...args)
-            })
-        },
-      )
+      const guardedWrites = /** @type {const} */ ([
+        `appendFileSync`,
+        `writeFileSync`,
+      ]).map((method) => {
+        const original = loaderFs[method]
+        return vi
+          .spyOn(loaderFs, method)
+          .mockImplementation((path, ...args) => {
+            if (path === undefined || path === `undefined.lost`) {
+              unexpectedWrites++
+              throw Object.assign(new Error(`unattached telemetry write`), {
+                code: `EACCES`,
+              })
+            }
+            return Reflect.apply(original, undefined, [path, ...args])
+          })
+      })
       syncBuiltinESMExports()
       try {
         // An absent hook has Node's default transparent delegation. This made
@@ -831,7 +1321,10 @@ oracleProperty({
           row.checkpoint === `result`
             ? {
                 ...row,
-                value: { ...row.value, uncacheableAtDelegation: false },
+                value: {
+                  .../** @type {Record<string, unknown>} */ (row.value),
+                  uncacheableAtDelegation: false,
+                },
               }
             : row,
         ),
@@ -843,7 +1336,13 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === `result`
-            ? { ...row, value: { ...row.value, uncacheable: false } }
+            ? {
+                ...row,
+                value: {
+                  .../** @type {Record<string, unknown>} */ (row.value),
+                  uncacheable: false,
+                },
+              }
             : row,
         ),
     },

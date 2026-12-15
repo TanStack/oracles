@@ -1809,6 +1809,7 @@ const drawnNeutral = {
   frozenPlugin: false,
   ownOutput: `none`,
 }
+/** @typedef {ReturnType<typeof drawn.generate>['value']} DrawnHistory */
 const histories = drawn.map(
   (history) => {
     const kept = keepsSteps(history) ? history : { ...history, steps: null }
@@ -1831,25 +1832,25 @@ const histories = drawn.map(
     // kept.
     const { slowTwin, hangMs, coldOnly, ...given } =
       /** @type {Record<string, unknown>} */ (value)
-    const drawnValue = { ...drawnNeutral, ...given }
+    const drawnValue = {
+      ...drawnNeutral,
+      .../** @type {DrawnHistory} */ (given),
+    }
     const tests = /** @type {Record<string, unknown>[]} */ (drawnValue.tests)
-    const plain =
-      /** @type {{ steps: unknown[] | null, stopRuns: Array<{ when: string }> } & Record<string, unknown>} */ ({
-        ...drawnValue,
-        hangMs: hangMs === 40_000 ? hangMs : null,
-        // A constructed heavy count the draw does not hold (the 1,000 to 100,000
-        // site witness, C 2026-11-30) holds the neutral value.
-        heavy: [0, HEAVY_CALLS].includes(drawnValue.heavy)
-          ? drawnValue.heavy
-          : 0,
-        tests: tests.map(takenBack),
-        // A constructed history that names no `diffBase` or `authoredSpan` is
-        // read as the drawn constant, as `faults` is (main's fields, which the
-        // constructed histories of #99 do not set). The constant is not in
-        // `constructedNeutral`: a constructed diff base is a value the draw holds.
-        diffBase: drawnValue.diffBase ?? `none`,
-        authoredSpan: drawnValue.authoredSpan ?? false,
-      })
+    const plain = /** @type {DrawnHistory} */ ({
+      ...drawnValue,
+      hangMs: hangMs === 40_000 ? hangMs : null,
+      // A constructed heavy count the draw does not hold (the 1,000 to 100,000
+      // site witness, C 2026-11-30) holds the neutral value.
+      heavy: [0, HEAVY_CALLS].includes(drawnValue.heavy) ? drawnValue.heavy : 0,
+      tests: tests.map(takenBack),
+      // A constructed history that names no `diffBase` or `authoredSpan` is
+      // read as the drawn constant, as `faults` is (main's fields, which the
+      // constructed histories of #99 do not set). The constant is not in
+      // `constructedNeutral`: a constructed diff base is a value the draw holds.
+      diffBase: drawnValue.diffBase ?? `none`,
+      authoredSpan: drawnValue.authoredSpan ?? false,
+    })
     // Take-back into the drawn language: a disarmed pause (pauseEngages false,
     // only the constructed history sets it) comes back as engaged, and a
     // rejected batch (rejectBatch, likewise) as none, so the arbitrary can
@@ -1866,7 +1867,10 @@ const histories = drawn.map(
     // time) is read as the drawn one, which never waits. A half of the witness
     // module (captureHalves, constructed only) comes back as the whole module,
     // which the arbitrary draws.
-    const whole = Object.hasOwn(captureHalves, plain.witness)
+    const whole = Object.hasOwn(
+      captureHalves,
+      /** @type {string} */ (plain.witness),
+    )
       ? { ...reset, witness: `capture` }
       : reset
     const taken = { ...whole, stopRuns, steps }
@@ -1896,13 +1900,13 @@ const histories = drawn.map(
         !inputEdits.includes(step),
     )
     if (later.length === 0 && struck.length === 0 && inputs.length === 0)
-      return faulted
-    return {
+      return /** @type {DrawnHistory} */ (faulted)
+    return /** @type {DrawnHistory} */ ({
       ...faulted,
       steps: remaining.length > 0 ? remaining : null,
       ...(later.length > 0 ? { laterSteps: later } : {}),
       ...(inputs.length > 0 ? { inputSteps: inputs } : {}),
-    }
+    })
   },
 )
 
@@ -5162,6 +5166,7 @@ function interpret(plan, fnId, x, sites, active) {
             reach(siteOf(stmt, chainRole(link)).id)
           // The read's steps in order: each object link, then the optional
           // call and the read of `v` after it.
+          /** @type {Array<{link?: number, prop?: string, call?: boolean}>} */
           const steps = [
             ...props.map((prop, link) => ({ link, prop })),
             ...(chain.call === `none` ? [] : [{ call: true }]),
@@ -5763,6 +5768,12 @@ const BUILT_IN = [`bounded work`, `no progress`]
 // names it too.
 const cutRouteOf = (r, budget) =>
   (r.marks.find((m) => m.work > budget) ?? r.marks.at(-1)).route
+/**
+ * @param {*} plan
+ * @param {*} tests
+ * @param {*} sites
+ * @param {*} active
+ * @param {{ budgeted?: boolean, detail?: { builtIn?: string, cause?: string }, lawSpins?: Map<string, {hang: boolean, work: number, at: string}> }} [options] */
 function judge(
   plan,
   tests,
@@ -6171,6 +6182,7 @@ const ownsAnyFunction = (plan, file) => {
     plan.functions.some((fn) => [...ownedBy(fn.id)].includes(file))
   )
 }
+/** @returns {Array<{file: string, ordinary?: boolean, laws?: string[], broken?: boolean, failed?: number, test?: string, error?: string, hook?: string, replayed?: string[], replayedFile?: boolean}>} */
 function blockingOf(plan) {
   if (plan.fault === `setupThrows`)
     return [
@@ -9006,6 +9018,9 @@ function endingOf(exit, stderr, out, name = (text) => text, stdout = ``) {
  * of 2026-11-12 that every run that starts a check names its stream log
  * first).
  */
+/**
+ * @param {*} ending
+ * @param {{cause?: string, outKnown?: boolean, defaultOut?: string, logNote?: string}} options */
 function refusalBreach(ending, { cause, outKnown, defaultOut, logNote }) {
   if (ending.exit !== 2) return `the refusal exited ${ending.exit}, not 2`
   if (ending.stackFrames) return `the refusal printed a stack trace`

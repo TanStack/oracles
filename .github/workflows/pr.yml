@@ -137,7 +137,8 @@ jobs:
       # and the classify, probe-form, mutant-validity, and path-spelling
       # oracles, with the object-literal dispatch oracle, in a fourth. The
       # subprocess protocol oracle also runs there. The dispatch oracle is outside the static shards' name patterns, so it
-      # runs whole here. Packed with the first static shard, that job ran
+      # runs whole here. Logical mutation oracles run through their focused
+      # gap check and require all eight authored controls to be killed. Packed with the first static shard, that job ran
       # 8m10s and 9m08s on #122's CI, within a minute of the limit, so it
       # runs apart.
       - run: |
@@ -145,7 +146,8 @@ jobs:
             exec pnpm run test:oracle-gaps:transport
           fi
           if [ "$SHARD" = 4 ]; then
-            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-logical-fidelity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload
+            pnpm run test:oracle-gaps:logical
+            exec pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload
           fi
           pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static "$SHARD")"
         working-directory: packages/oracles
@@ -301,7 +303,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: node node_modules/vitest/vitest.mjs --run --config oracle-gaps/vitest.config.mjs gap-report-static -t "$(node scripts/pr-shards.mjs pattern oracle-gaps-static-windows "$SHARD")"
   windows-gap-classify:
-    name: Windows gap report classify, probe-form, and mutant-validity oracles
+    name: Windows gap report component and logical mutation oracles
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
     needs: changes
     if: needs.changes.outputs.gaps == 'true'
@@ -315,9 +317,12 @@ jobs:
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles run build
+      - name: Logical mutation gap check
+        working-directory: packages/oracles
+        run: pnpm run test:oracle-gaps:logical
       - name: Gap report oracles
         working-directory: packages/oracles
-        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-logical-fidelity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload
+        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload
   # The gap CLI's runs on a fixture, which run mutants, are in the weekly
   # workflow (gap-e2e-weekly.yml, #420): they are too slow for a pull request.
   # This job keeps the Windows checks that run no mutant: the CLI's refusal of

@@ -78,6 +78,9 @@ export const diffNote = (diffBase, judged, all) =>
  * same in a partial run (`only`, a set of ids, or `sample`, a fixed-seed
  * count per source) and in a full one.
  */
+/**
+ * @param {*} mutants
+ * @param {{only?: Set<string>, sample?: number, sources: string[]}} options */
 export function keyAndSelect(mutants, { only, sample, sources }) {
   assignKeys(mutants)
   // A mutant is named by its id or by its key (`--only`, `--gaps-of`).

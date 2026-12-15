@@ -24,7 +24,11 @@ import { escapeControls, streamLine } from './stream.mjs'
 // line", 2026-11-16).
 const shown = (path) => escapeControls(posix(path))
 
-/** A problem the author can fix: its cause, and the one step that fixes it. */
+/**
+ * A problem the author can fix: its cause, and the one step that fixes it.
+ * @property {string} [out]
+ * @property {boolean} [reportless]
+ */
 export class Refusal extends Error {
   constructor(cause, fix) {
     super(cause)
@@ -49,7 +53,9 @@ export function endRun(error, out = error?.out) {
     // A reportless refusal (another run uses the directory) writes nothing
     // there: the directory's files are the other run's.
     const done = write(
-      error.reportless ? undefined : out,
+      /** @type {Refusal & {reportless?: boolean}} */ (error).reportless
+        ? undefined
+        : out,
       results,
       `Refused: ${message}\n\nFix: ${error.fix}\n`,
     )

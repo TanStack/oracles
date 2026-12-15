@@ -1,0 +1,74 @@
+[
+  {
+    "id": "logical-original-grouping",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "  function logicalVariant(operators, selected, atoms) {\n    const values = [atoms[0]]\n    const pending = []\n    const precedence = (op) => (op === `&&` ? 2 : 1)\n    function reduce() {\n      const { id, op } = pending.pop()\n      const right = values.pop()\n      const value = `(${values.pop()} ${op} ${right})`\n      values.push(`${G}.v((${G}.m(${id}), ${value}))`)\n    }\n    for (const [i, site] of operators.entries()) {\n      const op = site === selected ? logical.get(site.op) : site.op\n      // JavaScript's && binds tighter than ||; both associate left.\n      while (pending.length && precedence(pending.at(-1).op) >= precedence(op))\n        reduce()\n      pending.push({ id: site.id, op })\n      values.push(atoms[i + 1])\n    }\n    while (pending.length) reduce()\n    return values[0]\n  }\n",
+    "replace": "  function logicalVariant(operators, selected, atoms) {\n    const values = [atoms[0]]\n    const pending = []\n    const precedence = (op) => (op === `&&` ? 2 : 1)\n    function reduce() {\n      const { id, op } = pending.pop()\n      const right = values.pop()\n      const changed = id === selected?.id ? logical.get(op) : op\n      const value = `(${values.pop()} ${changed} ${right})`\n      values.push(`${G}.v((${G}.m(${id}), ${value}))`)\n    }\n    for (const [i, site] of operators.entries()) {\n      const op = site.op\n      // JavaScript's && binds tighter than ||; both associate left.\n      while (pending.length && precedence(pending.at(-1).op) >= precedence(op))\n        reduce()\n      pending.push({ id: site.id, op })\n      values.push(atoms[i + 1])\n    }\n    while (pending.length) reduce()\n    return values[0]\n  }\n",
+    "intent": "Freeze original AST precedence before swapping the active token",
+    "author": "self-generated regression control for issue 370",
+    "expectedLaw": "token fidelity"
+  },
+  {
+    "id": "logical-false-dead",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "          if (localIdentity(tail.parent.right) !== name) break",
+    "replace": "          if (false) break",
+    "intent": "Restore unsound repeated-local dead evidence",
+    "author": "self-generated control from independent review findings",
+    "expectedLaw": "logical evidence"
+  },
+  {
+    "id": "logical-nested-duplication",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "logicalVariant(region.operators, site, originalAtoms)",
+    "replace": "logicalVariant(region.operators, site, switchedAtoms)",
+    "intent": "Repeat every nested variant inside every selected outer variant",
+    "author": "self-generated control from independent review findings",
+    "expectedLaw": "source growth"
+  },
+  {
+    "id": "logical-invalid-nullish",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "if (!swap || (op === `??` && (nullish(node.parent) || nullish(node.left))))",
+    "replace": "if (!swap)",
+    "intent": "Emit syntactically invalid nullish token edits",
+    "author": "self-generated control from independent review findings",
+    "expectedLaw": "token fidelity"
+  },
+  {
+    "id": "logical-dispatch-callback",
+    "source": "oracle-gaps/mutation-switch.cjs",
+    "find": "is: (id) => id === active",
+    "replace": "is: (id) => (infect(id), id === active)",
+    "intent": "Record infection from dispatch without evaluation",
+    "author": "self-generated control from independent review findings",
+    "expectedLaw": "runtime semantics"
+  },
+  {
+    "id": "logical-drop-valid-nullish",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "if (!swap || (op === `??` && (nullish(node.parent) || nullish(node.left))))",
+    "replace": "if (!swap || op === `??`)",
+    "intent": "Drop the valid inner nullish edit along with invalid outer edits",
+    "author": "self-generated control from independent review findings",
+    "expectedLaw": "token fidelity"
+  },
+  {
+    "id": "logical-lost-group-identity",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "  // Logical combinations of one stable local read keep that exact value.\n  // Calls, property reads and globals cannot use this identity: reading them\n  // again can have an effect or return a different value.\n  const localIdentity = (expression) => {\n    const inner = bare(expression)\n    if (ts.isIdentifier(inner))\n      return localBinding(inner) ? inner.text : undefined\n    if (\n      !ts.isBinaryExpression(inner) ||\n      !logical.has(inner.operatorToken.getText(file))\n    )\n      return\n    const left = localIdentity(inner.left)\n    return left !== undefined && left === localIdentity(inner.right)\n      ? left\n      : undefined\n  }\n  const evidenceOf = (node) => {\n    const op = ts.isBinaryExpression(node)\n      ? node.operatorToken.getText(file)\n      : undefined\n    if (op !== undefined && logical.has(op)) {\n      const name = localIdentity(node)\n      if (name !== undefined) {\n        // Lowering && to || can bypass every following && operand until a\n        // parenthesis boundary. The identity holds only if those are the\n        // same stable local too.\n        let tail = node\n        while (\n          op === `&&` &&\n          ts.isBinaryExpression(tail.parent) &&\n          tail.parent.operatorToken.kind ===\n            ts.SyntaxKind.AmpersandAmpersandToken\n        ) {\n          if (localIdentity(tail.parent.right) !== name) break\n          tail = tail.parent\n        }\n        if (\n          op !== `&&` ||\n          !ts.isBinaryExpression(tail.parent) ||\n          tail.parent.operatorToken.kind !==\n            ts.SyntaxKind.AmpersandAmpersandToken\n        )\n          return DEAD_CODE\n      }\n    }\n",
+    "replace": "  const evidenceOf = (node) => {\n    const op = ts.isBinaryExpression(node)\n      ? node.operatorToken.getText(file)\n      : undefined\n    if (op !== undefined && logical.has(op)) {\n      const [left, right] = [operandText(node.left), operandText(node.right)]\n      if (\n        left !== undefined &&\n        left === right &&\n        ts.isIdentifier(bare(node.left)) &&\n        localBinding(bare(node.left)) &&\n        !(op === `&&` && ts.isBinaryExpression(node.parent) &&\n          node.parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)\n      ) return DEAD_CODE\n    }\n",
+    "intent": "Restore the overbroad suppression of repeated-local group evidence",
+    "author": "self-generated control from positive-control review regression",
+    "expectedLaw": "logical evidence"
+  },
+  {
+    "id": "logical-effectful-global-identity",
+    "source": "oracle-gaps/schemata.mjs",
+    "find": "return localBinding(inner) ? inner.text : undefined",
+    "replace": "return true ? inner.text : undefined",
+    "intent": "Treat effectful global getter reads as stable locals",
+    "author": "self-generated neighboring negative control",
+    "expectedLaw": "logical evidence"
+  }
+]
