@@ -846,6 +846,8 @@ const drawn = fc.record({
     `none`,
     `badEntry`,
     `missingSource`,
+    // An owns entry that names a directory, which the analysis refuses.
+    `directoryEntry`,
     `nonLiteral`,
     `brokenOwner`,
     // `--source` also names a file outside the package, which the run
@@ -6085,6 +6087,11 @@ function refusal(plan) {
   // owes the stream log's note. The argument-stage case, a `--source` that
   // is not a file of the package, is the static oracle's `absentSource`.
   if (plan.fault === `missingSource`) return { cause: `src/missing.ts` }
+  // An owns entry that names a directory is refused as a missing file is
+  // (decision by Kyle Mathews, 2026-12-15: refuse it, exit 2): an entry names
+  // a file, or a function of one.
+  if (plan.fault === `directoryEntry`)
+    return { cause: `owns entry src names a directory` }
   if (plan.fault === `nonLiteral`) return { cause: `b.test.ts` }
   // The analysis reads the test files that the package's Vitest config
   // includes (index.mjs, step 2), so a config that does not load is named
@@ -6401,6 +6408,7 @@ const declarationFaults = [
   `none`,
   `badEntry`,
   `missingSource`,
+  `directoryEntry`,
   `nonLiteral`,
   `outsideSource`,
 ]
@@ -7389,6 +7397,8 @@ function oracleTestFile(plan, file, state = undefined) {
     ...(file === `b` && plan.fault === `missingSource`
       ? [`src/missing.ts#f0`]
       : []),
+    // A whole-file entry that names the sources' directory.
+    ...(file === `b` && plan.fault === `directoryEntry` ? [`src`] : []),
   ].map((entry) => quoteEntry(plan, entry))
   // The calls that declare the entries, one per declaration the file makes.
   // With `both`, the entries split between the two calls. A wrapper takes

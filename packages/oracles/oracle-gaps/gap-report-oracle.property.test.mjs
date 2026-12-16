@@ -9627,6 +9627,7 @@ const required = [
   `stability rerun`,
   `refused badEntry`,
   `refused missingSource`,
+  `refused directoryEntry`,
   `refused nonLiteral`,
   // Block per law (law 14; the maintainer's decision of 2026-11-18): the
   // two states that replace "blocked by brokenOwner", whose failing owner
@@ -9852,6 +9853,7 @@ const daemonConfigFaults = [
 const faults = [
   `badEntry`,
   `missingSource`,
+  `directoryEntry`,
   `nonLiteral`,
   `brokenOwner`,
   `projects`,
