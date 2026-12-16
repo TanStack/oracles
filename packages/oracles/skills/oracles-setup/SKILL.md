@@ -334,8 +334,9 @@ optimization project.
   ends with one `oracle-gaps: done` line. A run
   can take minutes: start it in the background with output to a log at a
   path of its own (never a fixed path under `/tmp`), and wait for actionable
-  lines with an event-driven background watch (a streaming `Monitor` or the
-  one-shot log watcher in `oracles-setup` step 7, matching
+  lines or early process exit with an event-driven background watch (a
+  streaming `Monitor` or the one-shot log watcher in `oracles-setup` step 7,
+  passing `"$PID"` and matching
   `^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)`),
   acting on a failure first. Never poll the log on a tight timer or
   scheduled-wakeup loop, and do not wake on `progress` or `busy` lines. Stop a
@@ -511,31 +512,37 @@ wake the agent on a timer, a repeating `sleep` loop, or `progress` / `busy`
 heartbeat lines):
 
 - If your harness has a streaming `Monitor` tool, filter it to actionable
-  lines only (`^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)`).
+  lines only (`^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)`)
+  and also watch for process exit so a crash before `done` still wakes you.
 - Otherwise, block in a background Node one-liner that exits immediately as
   soon as a complete actionable line arrives at or after 1-based line `LINE`
-  (starting at `1`), printing `<line>: <text>` so it works cross-platform and
-  does not hang after the final `done` line (unlike `tail -f | grep -m1`):
+  (starting at `1`) **or** when `"$PID"` exits without printing `done`,
+  printing `<line>: <text>` so it works cross-platform and never hangs after
+  `done` or a startup failure:
 
 ```sh
 node -e '
 const fs = require("node:fs");
-const [log, start] = [process.argv[1], Number(process.argv[2] || 1)];
+const [log, start, pid] = [process.argv[1], Number(process.argv[2] || 1), Number(process.argv[3] || 0)];
 const re = /^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)/;
+const alive = () => { if (!pid) return true; try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 const check = () => {
-  if (!fs.existsSync(log)) return;
-  const lines = fs.readFileSync(log, "utf8").split(/\r?\n/);
-  for (let i = Math.max(1, start); i < lines.length; i++) {
-    if (re.test(lines[i - 1])) { console.log(`${i}: ${lines[i - 1]}`); process.exit(0); }
+  if (fs.existsSync(log)) {
+    const lines = fs.readFileSync(log, "utf8").split(/\r?\n/);
+    for (let i = Math.max(1, start); i < lines.length; i++) {
+      if (re.test(lines[i - 1])) { console.log(`${i}: ${lines[i - 1]}`); process.exit(0); }
+    }
   }
+  if (!alive()) { console.log("process exited without done"); process.exit(1); }
 };
 check();
 try { fs.watch(log, check); } catch {}
 setInterval(check, 500);
-' "$LOG" "$LINE"
+' "$LOG" "$LINE" "$PID"
 ```
 
-When that command exits, read the new lines from `"$LOG"` starting at `LINE`,
+When that command exits, read the new lines from `"$LOG"` starting at `LINE`
+(and inspect the log and exit status if the process exited without `done`),
 set `LINE` to one past the last line you read (or one past the printed line
 number), act on what arrived, and re-arm the watcher if `done` has not
 appeared yet. Use `busy` and `progress` lines only when diagnosing a stuck
