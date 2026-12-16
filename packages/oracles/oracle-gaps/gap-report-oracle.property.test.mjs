@@ -5235,8 +5235,15 @@ async function driver(plan, observe) {
           : { noMutants: true }),
         outName: `out-scope`,
       })
-      // The run's report: its summary's lead and its results' options.
-      const scopeOut = join(dir, `out-scope`)
+      // The run's report: its summary's lead and its results' options, in
+      // its own output directory (`out-scope-<n>`, runCli).
+      const scopeOut = join(
+        dir,
+        readdirSync(dir)
+          .filter((name) => name.startsWith(`out-scope-`))
+          .sort((x, y) => Number(x.slice(10)) - Number(y.slice(10)))
+          .at(-1) ?? `out-scope`,
+      )
       const summaryText = (() => {
         try {
           return readFileSync(join(scopeOut, `summary.md`), `utf8`)
@@ -7710,10 +7717,12 @@ function check(plan, observations, expected) {
         )
       // Every oracle file runs, one that owns nothing of the --source files
       // too (decisions by Kyle Mathews, 2026-12-15).
-      const ran = scoped.baselineFiles.filter(
-        (file) => !file.includes(`(ordinary)`),
-      )
-      const every = oracleFilesOf(plan).map((file) => `tests/${file}.test.ts`)
+      const ran = scoped.baselineFiles
+      // With --ordinary, the ordinary file runs too.
+      const every = [
+        ...oracleFilesOf(plan).map((file) => `tests/${file}.test.ts`),
+        ...(plan.ordinary ? [`tests/c.test.ts`] : []),
+      ]
       if ([...ran].sort().join(`\n`) !== [...every].sort().join(`\n`))
         return violation(
           `scope`,
@@ -10252,8 +10261,9 @@ const separate = [
   `a partial run that names its mutants by their keys`,
   `a partial run that names each mutant in an --only of its own`,
   `a run of the gaps of an earlier run (--gaps-of)`,
-  // Each its own constructed history (`scopeRun`), and the owner of
-  // mutant-free code.
+  // Each its own constructed history (`scopeRun`), the owner of mutant-free
+  // code, and the directory form of the missing entry (`missingAs`).
+  `refused directoryEntry`,
   `a run with no --source`,
   `a run with --no-mutants`,
   `a run with --no-mutants beside a failing law`,
