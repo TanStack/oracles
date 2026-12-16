@@ -929,6 +929,12 @@ async function driver(plan, observe) {
     }
     if (before.refusal && faults.includes(plan.fault))
       states.add(`refused ${plan.fault}`)
+    if (
+      before.refusal &&
+      plan.fault === `missingSource` &&
+      plan.missingAs === `directory`
+    )
+      states.add(`refused directoryEntry`)
     if (before.refusal && plan.declaration === `neither`)
       states.add(`refused without an oracle file`)
     // A bad entry in a run that owns no selected source: two refusals apply,
@@ -2062,10 +2068,15 @@ oracleProperty({
       ...faults.map((fault) => ({
         name: `a declaration fault: ${fault}`,
         enters: [`refused ${fault}`],
-        // A directory entry is drawn as its own field (`ownsDirectory`).
+        // A directory entry is the missing entry's other form (`missingAs`).
         build: (generated) =>
           fault === `directoryEntry`
-            ? { ...generated, fault: `none`, ownsDirectory: true, steps: null }
+            ? {
+                ...generated,
+                fault: `missingSource`,
+                missingAs: `directory`,
+                steps: null,
+              }
             : { ...generated, fault, steps: null },
       })),
       {

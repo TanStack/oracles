@@ -5659,6 +5659,14 @@ async function driver(plan, observe) {
     // reached its fault.
     if (plan.fault !== `none` && cli.exit !== 0 && !logRefused)
       states.add(`refused ${plan.fault}`)
+    // The missing entry's other form: it names the sources' directory.
+    if (
+      plan.fault === `missingSource` &&
+      plan.missingAs === `directory` &&
+      cli.exit !== 0 &&
+      !logRefused
+    )
+      states.add(`refused directoryEntry`)
     // A throwing setup file blocks mutants (law 14).
     if (
       blockingFaults.includes(plan.fault) &&
@@ -18863,16 +18871,16 @@ oracleProperty({
         }),
       })),
       // An owns entry that names a directory (decision by Kyle Mathews,
-      // 2026-12-15: refuse it, exit 2), drawn as its own field
-      // (`ownsDirectory`), built as the declaration faults are. Appended at
+      // 2026-12-15: refuse it, exit 2), the missing entry's other form
+      // (`missingAs`), built as the declaration faults are. Appended at
       // the end of the list.
       ...[`directoryEntry`].map((fault) => ({
         name: `a declaration fault: ${fault}`,
         enters: [`refused ${fault}`],
         build: (generated) => ({
           ...generated,
-          fault: `none`,
-          ownsDirectory: true,
+          fault: `missingSource`,
+          missingAs: `directory`,
           steps: null,
         }),
       })),
@@ -18912,7 +18920,6 @@ oracleProperty({
           ],
           authored: null,
           fault: `none`,
-          ownsDirectory: false,
           stability: `none`,
           steps: null,
           cliPath: `plain`,

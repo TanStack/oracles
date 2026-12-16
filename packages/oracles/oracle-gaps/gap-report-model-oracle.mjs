@@ -1661,24 +1661,12 @@ const drawn = fc.record({
   // Inert where no file asserts, as `failingLawCalls` is without a failing
   // law. Drawn last (the generator rule).
   hookFails: fc.constantFrom(false, false, false, true),
-  // Whether file b's owns list also holds an entry that names the sources'
-  // directory, which the analysis refuses (decision by Kyle Mathews,
-  // 2026-12-15): the declaration fault `directoryEntry`, in place of the
-  // drawn `fault`. Drawn last (the generator rule).
-  ownsDirectory: fc.constantFrom(
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    true,
-  ),
+  // What the missing owns entry of the `missingSource` fault names: a file
+  // that does not exist, or the sources' directory, which the analysis
+  // refuses too (decision by Kyle Mathews, 2026-12-15: refuse a directory
+  // entry, exit 2). Inert under any other fault. Drawn last (the generator
+  // rule).
+  missingAs: fc.constantFrom(`file`, `directory`),
   // A second run of the fixture after a completed run (`scopeRun`): with no
   // --source (`unsourced`), which judges every file an owns entry names
   // (`ownedFilesOf`), or with --no-mutants (`noMutants`), which runs the
@@ -1849,7 +1837,7 @@ const drawnNeutral = {
   scratchPlugin: false,
   frozenPlugin: false,
   ownOutput: `none`,
-  ownsDirectory: false,
+  missingAs: `file`,
   scopeRun: `none`,
 }
 const histories = drawn.map(
@@ -3589,13 +3577,7 @@ function loadPluginOf(history) {
   )
 }
 
-function resolveHistory(drawnHistory) {
-  // A directory entry is a declaration fault of its own, drawn as its own
-  // field (`ownsDirectory`) so the recorded `fault` draws stay as they were.
-  const history =
-    drawnHistory.ownsDirectory === true
-      ? { ...drawnHistory, fault: `directoryEntry` }
-      : drawnHistory
+function resolveHistory(history) {
   let label = 0
   const containerOf = (index) => history.containers[index] ?? `free`
   // Generated functions: methods take names in order within their class.
@@ -4193,6 +4175,7 @@ function resolveHistory(drawnHistory) {
     ownerless,
     template: history.template,
     fault: history.fault,
+    missingAs: history.missingAs ?? `file`,
     stability: history.stability,
     steps: [
       ...(history.steps ?? []),
@@ -6134,16 +6117,15 @@ function refusal(plan) {
   // found by the analysis, after the check has started, so this refusal
   // owes the stream log's note. The argument-stage case, a `--source` that
   // is not a file of the package, is the static oracle's `absentSource`.
-  // The cause names the oracle file and its entry (review of #472, C3).
+  // The cause names the oracle file and its entry (review of #472, C3). An
+  // entry that names a directory is refused as a missing file is.
   if (plan.fault === `missingSource`)
     return {
-      cause: `tests/b.test.ts: owns entry src/missing.ts#f0 names a missing file`,
+      cause:
+        plan.missingAs === `directory`
+          ? `tests/b.test.ts: owns entry src names a directory`
+          : `tests/b.test.ts: owns entry src/missing.ts#f0 names a missing file`,
     }
-  // An owns entry that names a directory is refused as a missing file is
-  // (decision by Kyle Mathews, 2026-12-15: refuse it, exit 2): an entry names
-  // a file, or a function of one.
-  if (plan.fault === `directoryEntry`)
-    return { cause: `tests/b.test.ts: owns entry src names a directory` }
   if (plan.fault === `nonLiteral`) return { cause: `b.test.ts` }
   // The analysis reads the test files that the package's Vitest config
   // includes (index.mjs, step 2), so a config that does not load is named
@@ -6489,7 +6471,6 @@ const declarationFaults = [
   `none`,
   `badEntry`,
   `missingSource`,
-  `directoryEntry`,
   `nonLiteral`,
   `outsideSource`,
 ]
@@ -7475,11 +7456,11 @@ function oracleTestFile(plan, file, state = undefined) {
       .filter((d) => d.owners.includes(file))
       .map((d) => `${spell(SOURCE, plan.ownsSpelling)}#${d.id}`),
     ...(file === `b` && plan.fault === `badEntry` ? [`${SOURCE}#nope`] : []),
+    // The missing entry names a file that does not exist, or the sources'
+    // directory (`missingAs`).
     ...(file === `b` && plan.fault === `missingSource`
-      ? [`src/missing.ts#f0`]
+      ? [plan.missingAs === `directory` ? `src` : `src/missing.ts#f0`]
       : []),
-    // A whole-file entry that names the sources' directory.
-    ...(file === `b` && plan.fault === `directoryEntry` ? [`src`] : []),
   ].map((entry) => quoteEntry(plan, entry))
   // The calls that declare the entries, one per declaration the file makes.
   // With `both`, the entries split between the two calls. A wrapper takes
