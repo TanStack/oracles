@@ -5251,16 +5251,16 @@ async function driver(plan, observe) {
           return ``
         }
       })()
-      const resultsSources = (() => {
+      const results = (() => {
         try {
-          return (
-            JSON.parse(readFileSync(join(scopeOut, `results.json`), `utf8`))
-              .options?.sources ?? null
+          return JSON.parse(
+            readFileSync(join(scopeOut, `results.json`), `utf8`),
           )
         } catch {
           return null
         }
       })()
+      const resultsSources = results?.options?.sources ?? null
       observe(`scope`, {
         run: plan.scopeRun,
         exit: scoped.exit,
@@ -5268,6 +5268,13 @@ async function driver(plan, observe) {
         baselineFiles: scoped.baselineFiles,
         baselineVerdicts: scoped.baselineVerdicts,
         secondPass: scoped.secondPass,
+        // The units the run computed or reused from a store: one run of
+        // each file per pass, so one pass has as many units as the baseline
+        // has files.
+        computed:
+          results?.evidence === undefined
+            ? null
+            : results.evidence.computed + results.evidence.reused,
         summaryNoted: summaryText.includes(
           `--no-mutants: the oracles run once, and no mutant tests their coverage.`,
         ),
@@ -7749,8 +7756,8 @@ function check(plan, observations, expected) {
           `the run ${which} did not say ${scoped.noted ? `in summary.md` : `on its stream`} that it tests no coverage`,
           `no mutants`,
         )
-      // Once: no second unmutated pass.
-      if (scoped.secondPass)
+      // Once: no second unmutated pass, and so one unit for each file.
+      if (scoped.secondPass || scoped.computed !== scoped.baselineFiles.length)
         return violation(
           `scope`,
           `the run ${which} ran the oracles twice`,
@@ -8613,7 +8620,10 @@ calibrations.push(
     name: `a run with --no-mutants runs the oracles twice`,
     law: `no mutants`,
     history: { constructed: `a run with --no-mutants` },
-    corrupt: corruptScope((scope) => ({ ...scope, secondPass: true })),
+    corrupt: corruptScope((scope) => ({
+      ...scope,
+      computed: scope.computed * 2,
+    })),
   },
   {
     // A run with --no-mutants that reports another verdict for a file.
