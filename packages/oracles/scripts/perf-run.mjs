@@ -18,20 +18,8 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { Session } from 'node:inspector/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  buildCoverageSnapshot,
-  decodeSourceMapV3,
-  fitScalingModels,
-  lookupInheritedCount,
-  resolveMappedLocation,
-} from '../src/perf-scanner-core.ts'
-import {
-  dolanMoreProfile,
-  fanovaPairwise,
-  primBumpHunt,
-  testStationaryTwinDiff,
-  theilSenSlope,
-} from '../src/perf-analyzer.ts'
+// Note: `.ts` modules are dynamically imported ONLY in normal-JIT workers/orchestrator
+// because Node's built-in TS stripper uses WebAssembly (disabled under `--jitless`).
 
 const args = process.argv.slice(2)
 const mode = args.includes(`--pass0-worker`)
@@ -74,7 +62,7 @@ function sliceSourceSnippet(srcRoot, loc, radiusBefore = 3, radiusAfter = 8) {
 }
 
 // ============================================================================
-// WORKER 1: Pass 0 (--jitless V8 Precise Coverage + exact stack bisection)
+// WORKER 1: Pass 0 (--jitless pure-JS V8 Precise Coverage + exact stack bisection)
 // ============================================================================
 if (mode === `pass0`) {
   const spec = (await import(pathToFileURL(specPath).href)).default
@@ -82,54 +70,16 @@ if (mode === `pass0`) {
   session.connect()
   await session.post(`Profiler.enable`)
 
-  const sourceMapCache = new Map()
-  const scriptSrcCache = new Map()
-  function resolveLoc(url, offset) {
-    let filePath = url.startsWith(`file://`) ? fileURLToPath(url) : url
-    if (!scriptSrcCache.has(filePath) && existsSync(filePath)) {
-      scriptSrcCache.set(filePath, readFileSync(filePath, `utf8`))
-    }
-    const text = scriptSrcCache.get(filePath) ?? ``
-    let line1 = 1
-    let col0 = 0
-    for (let i = 0; i < Math.min(offset, text.length); i++) {
-      if (text.charCodeAt(i) === 10) {
-        line1++
-        col0 = 0
-      } else {
-        col0++
-      }
-    }
-    const mapPath = `${filePath}.map`
-    if (!sourceMapCache.has(filePath)) {
-      sourceMapCache.set(
-        filePath,
-        existsSync(mapPath)
-          ? decodeSourceMapV3(JSON.parse(readFileSync(mapPath, `utf8`)))
-          : null,
-      )
-    }
-    const sm = sourceMapCache.get(filePath)
-    if (sm) {
-      const mapped = resolveMappedLocation(sm, line1, col0)
-      if (mapped) {
-        const cleanSrc = mapped.source.replace(/^(?:\.\.\/)+/, ``)
-        return `${cleanSrc}:${mapped.line}:${mapped.column}`
-      }
-    }
-    return `${filePath}:${line1}:${col0}`
-  }
-
   const filterSubstr = spec.urlFilterSubstr ?? ``
   const workloads = [
     ...(spec.pass0Workloads ?? []),
     ...(spec.nodeWorkloads ?? []),
   ]
-  const pass0Results = []
+  const rawWorkloads = []
 
   for (const wl of workloads) {
     const sizes = wl.pass0Sizes ?? wl.sizes.slice(0, 4)
-    const snapshots = []
+    const rawSnapshots = []
     for (const n of sizes) {
       const ctx = wl.setup ? await wl.setup(n) : n
       await session.post(`Profiler.startPreciseCoverage`, {
@@ -143,40 +93,13 @@ if (mode === `pass0`) {
       const filtered = result.filter(
         (s) => s.url && (!filterSubstr || s.url.includes(filterSubstr)),
       )
-      snapshots.push(buildCoverageSnapshot(filtered))
+      rawSnapshots.push(filtered)
     }
-    const lastSnap = snapshots[snapshots.length - 1]
-    const findings = []
-    const seen = new Set()
-    for (const [url, ranges] of lastSnap.byScript.entries()) {
-      for (const r of ranges) {
-        const k = `${url}|${r.start}|${r.end}|${r.fnName}`
-        if (seen.has(k)) continue
-        seen.add(k)
-        const counts = snapshots.map((sn) =>
-          lookupInheritedCount(sn, url, r.start, r.end, r.fnName),
-        )
-        const fit = fitScalingModels(sizes, counts)
-        if (fit.valid && fit.b >= 0.75) {
-          findings.push({
-            b: Number(fit.b.toFixed(3)),
-            bHi: Number(fit.bHi.toFixed(3)),
-            r2: Number(fit.r2.toFixed(4)),
-            counts,
-            fnName: r.fnName,
-            loc: resolveLoc(url, r.start),
-          })
-        }
-      }
-    }
-    findings.sort((a, b) => b.b - a.b || b.counts.at(-1) - a.counts.at(-1))
-    pass0Results.push({
+    rawWorkloads.push({
       id: wl.id,
       desc: wl.desc ?? wl.id,
       sizes,
-      totalHits: snapshots.map((s) => s.totalHits),
-      topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
-      topLinear: findings.filter((f) => f.b < 1.35).slice(0, 5),
+      rawSnapshots,
     })
   }
 
@@ -202,11 +125,27 @@ if (mode === `pass0`) {
   await session.post(`Profiler.disable`)
   session.disconnect()
   writeFileSync(
-    join(outDir, `pass0.json`),
-    JSON.stringify({ pass0Results, stackCeilings }, null, 2),
+    join(outDir, `pass0-raw.json`),
+    JSON.stringify({ rawWorkloads, stackCeilings }),
   )
   process.exit(0)
 }
+
+// Normal-JIT only: dynamically import our zero-gap TS analysis modules!
+const {
+  buildCoverageSnapshot,
+  decodeSourceMapV3,
+  fitScalingModels,
+  lookupInheritedCount,
+  resolveMappedLocation,
+} = await import(`../src/perf-scanner-core.ts`)
+const {
+  dolanMoreProfile,
+  fanovaPairwise,
+  primBumpHunt,
+  testStationaryTwinDiff,
+  theilSenSlope,
+} = await import(`../src/perf-analyzer.ts`)
 
 // ============================================================================
 // WORKER 2: Node Phase 1 (--expose-gc: null gate, drift, wall/p95, GC-inclusive allocs, WeakRef)
@@ -440,6 +379,90 @@ execFileSync(
     stdio: `inherit`,
   },
 )
+
+// Decode Pass 0 raw coverage & resolve source maps in normal-JIT parent (zero --jitless TS issues!)
+{
+  const raw = JSON.parse(readFileSync(join(outDir, `pass0-raw.json`), `utf8`))
+  const sourceMapCache = new Map()
+  const scriptSrcCache = new Map()
+  const resolveLoc = (url, offset) => {
+    const filePath = url.startsWith(`file://`) ? fileURLToPath(url) : url
+    if (!scriptSrcCache.has(filePath) && existsSync(filePath)) {
+      scriptSrcCache.set(filePath, readFileSync(filePath, `utf8`))
+    }
+    const text = scriptSrcCache.get(filePath) ?? ``
+    let line1 = 1
+    let col0 = 0
+    for (let i = 0; i < Math.min(offset, text.length); i++) {
+      if (text.charCodeAt(i) === 10) {
+        line1++
+        col0 = 0
+      } else {
+        col0++
+      }
+    }
+    const mapPath = `${filePath}.map`
+    if (!sourceMapCache.has(filePath)) {
+      sourceMapCache.set(
+        filePath,
+        existsSync(mapPath)
+          ? decodeSourceMapV3(JSON.parse(readFileSync(mapPath, `utf8`)))
+          : null,
+      )
+    }
+    const sm = sourceMapCache.get(filePath)
+    if (sm) {
+      const mapped = resolveMappedLocation(sm, line1, col0)
+      if (mapped) {
+        const cleanSrc = mapped.source.replace(/^(?:\.\.\/)+/, ``)
+        return `${cleanSrc}:${mapped.line}:${mapped.column}`
+      }
+    }
+    return `${filePath}:${line1}:${col0}`
+  }
+
+  const pass0Results = []
+  for (const wl of raw.rawWorkloads) {
+    const snapshots = wl.rawSnapshots.map((s) => buildCoverageSnapshot(s))
+    const lastSnap = snapshots[snapshots.length - 1]
+    const findings = []
+    const seen = new Set()
+    for (const [url, ranges] of lastSnap.byScript.entries()) {
+      for (const r of ranges) {
+        const k = `${url}|${r.start}|${r.end}|${r.fnName}`
+        if (seen.has(k)) continue
+        seen.add(k)
+        const counts = snapshots.map((sn) =>
+          lookupInheritedCount(sn, url, r.start, r.end, r.fnName),
+        )
+        const fit = fitScalingModels(wl.sizes, counts)
+        if (fit.valid && fit.b >= 0.75) {
+          findings.push({
+            b: Number(fit.b.toFixed(3)),
+            bHi: Number(fit.bHi.toFixed(3)),
+            r2: Number(fit.r2.toFixed(4)),
+            counts,
+            fnName: r.fnName,
+            loc: resolveLoc(url, r.start),
+          })
+        }
+      }
+    }
+    findings.sort((a, b) => b.b - a.b || b.counts.at(-1) - a.counts.at(-1))
+    pass0Results.push({
+      id: wl.id,
+      desc: wl.desc,
+      sizes: wl.sizes,
+      totalHits: snapshots.map((s) => s.totalHits),
+      topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
+      topLinear: findings.filter((f) => f.b < 1.35).slice(0, 5),
+    })
+  }
+  writeFileSync(
+    join(outDir, `pass0.json`),
+    JSON.stringify({ pass0Results, stackCeilings: raw.stackCeilings }, null, 2),
+  )
+}
 
 console.log(
   `[perf-run] 2/4 Phase 1 Node (--expose-gc: null gate, drift, wall/p95, allocs, WeakRef)...`,

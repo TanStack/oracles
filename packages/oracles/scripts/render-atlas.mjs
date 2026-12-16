@@ -120,6 +120,25 @@ function dolanSvg(profile, opts) {
 }
 
 const fanovaFactors = Object.keys(data.atlas.fanovaWall.mainEffects)
+const fanovaEntries = [
+  ...Object.entries(data.atlas.fanovaWall.mainEffects).map(([k, v]) => [k, v]),
+  ...Object.entries(data.atlas.fanovaWall.pairwiseInteractions).map(
+    ([k, v]) => [k.replace(`*`, ` × `), v],
+  ),
+].sort((a, b) => b[1] - a[1])
+const topFanovaText = fanovaEntries[0]
+  ? `Top driver: ${fanovaEntries[0][0]} (${(fanovaEntries[0][1] * 100).toFixed(1)}%).`
+  : ``
+const totalHcCells = data.atlas.hypercubeMatrix.reduce(
+  (s, r) => s + r.cols.length,
+  0,
+)
+const wallCapPct = Math.round(
+  (data.atlas.dolanMore.wall.curves.redact?.at(-1) ?? 1) * 100,
+)
+const allocCapPct = data.atlas.dolanMore.alloc
+  ? Math.round((data.atlas.dolanMore.alloc.curves.redact?.at(-1) ?? 1) * 100)
+  : null
 const fanovaRowsHtml = fanovaFactors
   .map((f1, i) => {
     const tds = fanovaFactors
@@ -614,7 +633,7 @@ const html = `<!doctype html>
             <tbody>${fanovaRowsHtml}</tbody>
           </table>
         </div>
-        <div class="atlas-readout" id="fanova-readout">Hover a cell to read its variance share. Top driver: op × keyed (40.1%).</div>
+        <div class="atlas-readout" id="fanova-readout">Hover a cell to read its variance share. ${esc(topFanovaText)}</div>
       </div>
 
       <div class="panel">
@@ -640,22 +659,31 @@ const html = `<!doctype html>
     <div class="two-col">
       ${dolanSvg(data.atlas.dolanMore.wall, {
         id: `dm-wall`,
-        title: `Wall-Time Reliability (Real Chromium)`,
-        subtitle: `64 hypercube scenarios (N = 1,000, deepTree D = 1,200).`,
+        title: `Wall-Time Reliability`,
+        subtitle:
+          data.atlas.dolanMore.wallSubtitle ??
+          `${totalHcCells} hypercube scenarios.`,
         seriesA: { key: `redact`, label: data.meta.subjectShort },
         seriesB: { key: `react`, label: data.meta.twinShort },
-        capPct: 88,
+        capPct: wallCapPct < 100 ? wallCapPct : null,
         readoutId: `dm-wall-readout`,
       })}
-      ${dolanSvg(data.atlas.dolanMore.alloc, {
-        id: `dm-alloc`,
-        title: `Allocation Reliability (GC-Inclusive HeapProfiler)`,
-        subtitle: `Minor + major GC allocations across all 64 scenarios.`,
-        seriesA: { key: `redact`, label: data.meta.subjectShort },
-        seriesB: { key: `react`, label: data.meta.twinShort },
-        capPct: 88,
-        readoutId: `dm-alloc-readout`,
-      })}
+      ${
+        data.atlas.dolanMore.alloc
+          ? dolanSvg(data.atlas.dolanMore.alloc, {
+              id: `dm-alloc`,
+              title: `Allocation Reliability (GC-Inclusive HeapProfiler)`,
+              subtitle:
+                data.atlas.dolanMore.allocSubtitle ??
+                `Minor + major GC allocations across swept scenarios.`,
+              seriesA: { key: `redact`, label: data.meta.subjectShort },
+              seriesB: { key: `react`, label: data.meta.twinShort },
+              capPct:
+                allocCapPct !== null && allocCapPct < 100 ? allocCapPct : null,
+              readoutId: `dm-alloc-readout`,
+            })
+          : ``
+      }
     </div>
 
     <div class="panel">
