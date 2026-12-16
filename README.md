@@ -50,7 +50,8 @@ For npm releases, see [the release instructions](RELEASING.md).
   with `--source`. `--source <src/x.ts,...>`
   runs only the oracle files that own those files, and injects mutants only
   there. `--no-mutants` runs the oracles once and does not test their
-  coverage. `--config <file>`, relative to `--package`, selects the
+  coverage; it refuses an option that selects mutants (`--only`,
+  `--gaps-of`, `--sample`, `--diff-base` or `--mutants`). `--config <file>`, relative to `--package`, selects the
   Vitest config; without it, the run loads the config that Vitest discovers,
   in the package's directory or else the nearest parent directory that has
   one, and the baseline output names the config it loaded. Each run writes its report to

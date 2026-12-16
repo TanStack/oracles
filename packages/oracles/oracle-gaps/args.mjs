@@ -73,7 +73,8 @@ into the code they own and reports each mutant no oracle catches, a gap.
 Without --source it runs every oracle file and injects mutants into every
 file an owns entry names; --source <files> runs only the oracle files that
 own those files and injects mutants only there. --no-mutants runs the oracles
-once and does not test their coverage. Ordinary test files run only with
+once and does not test their coverage; it takes no --only, --gaps-of,
+--sample, --diff-base or --mutants. Ordinary test files run only with
 --ordinary.
 --only names mutants by a comma list of ids (x.ts:M3, authored:<id>) or by
 one key (the report's Key); a repeated --only adds its values. --gaps-of <dir> runs
@@ -225,6 +226,16 @@ function optionsOf(args, cwd) {
     throw new Refusal(
       `--package ${args.package} has no package.json`,
       `Pass --package the directory of a package, which has a package.json.`,
+    )
+  // --no-mutants judges no mutant, so an option that selects mutants has
+  // nothing to select (decision by Kyle Mathews, 2026-12-16: refuse it).
+  const selecting = [`only`, `gaps-of`, `sample`, `diff-base`, `mutants`].find(
+    (name) => args[name] !== undefined,
+  )
+  if (args[`no-mutants`] === true && selecting !== undefined)
+    throw new Refusal(
+      `--no-mutants judges no mutant, so it takes no --${selecting}`,
+      `Pass --no-mutants alone to run the oracles once, or leave it out to judge the mutants that --${selecting} selects.`,
     )
   // The prefix of the framework's environment variables (`${envPrefix}_SEED`
   // and the rest), as the project passes it to configureOracles. The CLI sets
