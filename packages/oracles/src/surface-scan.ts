@@ -28,6 +28,9 @@ export type AstRedFlagKind =
   | `undefined-equality-guard`
   | `timer-or-microtask`
   | `recursive-call`
+  | `parent-pointer-walk`
+  | `indexof-or-splice`
+  | `shallow-equal-no-hasown`
 
 export interface AstRedFlag {
   readonly kind: AstRedFlagKind
@@ -196,6 +199,8 @@ function isMutableContainerInit(init: ts.Expression | undefined): boolean {
   )
 }
 
+const PARENT_LINK_NAMES = new Set([`p`, `parent`, `parentNode`])
+
 const RUNTIME_MODE_RULES: ReadonlyArray<readonly [string, RegExp]> = [
   [`devtools-hook`, /__REACT_DEVTOOLS_GLOBAL_HOOK__/],
   [`form-controls`, /['"](?:select|textarea)['"]/],
@@ -249,6 +254,9 @@ export function analyzeSourceText(
     const calls = new Set<string>()
     const touches = new Set<string>()
     const beforeStmts = statementCount
+    const unitHasOwn = Boolean(
+      body && /\bhasOwn(?:Property)?\b/.test(body.getText(sf)),
+    )
     const visit = (node: ts.Node, insideLoop: boolean) => {
       if (ts.isStatement(node)) statementCount++
       if (ts.isTryStatement(node) && node.finallyBlock) {
@@ -284,6 +292,27 @@ export function analyzeSourceText(
         ) {
           redFlags.push({
             kind: `undefined-equality-guard`,
+            location: `${fileName}:${lineOf(sf, node)}`,
+          })
+        } else if (
+          insideLoop &&
+          op === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(node.right) &&
+          PARENT_LINK_NAMES.has(node.right.name.text)
+        ) {
+          redFlags.push({
+            kind: `parent-pointer-walk`,
+            location: `${fileName}:${lineOf(sf, node)}`,
+          })
+        } else if (
+          insideLoop &&
+          !unitHasOwn &&
+          op === ts.SyntaxKind.ExclamationEqualsEqualsToken &&
+          ts.isElementAccessExpression(node.left) &&
+          ts.isElementAccessExpression(node.right)
+        ) {
+          redFlags.push({
+            kind: `shallow-equal-no-hasown`,
             location: `${fileName}:${lineOf(sf, node)}`,
           })
         }
@@ -323,6 +352,9 @@ export function analyzeSourceText(
           }
           if (insideLoop && calleeName === `shift`) {
             redFlags.push({ kind: `shift-in-loop`, location: loc })
+          }
+          if (calleeName === `splice`) {
+            redFlags.push({ kind: `indexof-or-splice`, location: loc })
           }
           if (
             SPREAD_CALL_FNS.has(calleeName) &&
