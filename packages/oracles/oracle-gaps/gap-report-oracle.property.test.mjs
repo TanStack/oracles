@@ -10003,7 +10003,6 @@ const daemonConfigFaults = [
 const faults = [
   `badEntry`,
   `missingSource`,
-  `directoryEntry`,
   `nonLiteral`,
   `brokenOwner`,
   `projects`,
@@ -18473,52 +18472,6 @@ oracleProperty({
           onlySelect,
         }),
       })),
-      // A second run with no --source, and one with --no-mutants (decisions
-      // by Kyle Mathews, 2026-12-15), on the partial runs' two functions,
-      // which file a and file b own: every mutant of both is a gap, so a run
-      // that judges another set of mutants, or any, is seen.
-      ...[
-        [`unsourced`, `a run with no --source`],
-        [`noMutants`, `a run with --no-mutants`],
-      ].map(([scopeRun, state]) => ({
-        name: state,
-        enters: [state],
-        build: (generated) => ({
-          ...generated,
-          functions: [
-            [
-              { kind: `push`, quote: `'` },
-              { kind: `push`, quote: '`' },
-            ],
-            [
-              { kind: `push`, quote: `'` },
-              { kind: `push`, quote: '`' },
-            ],
-          ],
-          containers: [],
-          overloads: [],
-          owners: [`a`, `b`],
-          dotGen: false,
-          dataOwners: [],
-          exportOwners: [],
-          library: [],
-          libraryOwners: [],
-          wholeFile: `none`,
-          witness: false,
-          tests: [
-            { ...judging(`a`, `fixed seed`, 1, { judges: false }), fn: 0 },
-            { ...judging(`b`, `fixed seed`, 1, { judges: false }), fn: 1 },
-          ],
-          authored: null,
-          fault: `none`,
-          stability: `none`,
-          steps: null,
-          cliPath: `plain`,
-          outMode: `explicit`,
-          onlyRun: false,
-          scopeRun,
-        }),
-      })),
       {
         // A recheck after a comment-only edit of every source and oracle
         // file: each JS or TS file under src/ and tests/ gets a line comment
@@ -18717,6 +18670,66 @@ oracleProperty({
             laterSteps: NO_LATER_STEPS,
           }),
       },
+      // Appended at the end of the list. A second run with no --source, and one with --no-mutants (decisions
+      // by Kyle Mathews, 2026-12-15), on the partial runs' two functions,
+      // which file a and file b own: every mutant of both is a gap, so a run
+      // that judges another set of mutants, or any, is seen.
+      ...[
+        [`unsourced`, `a run with no --source`],
+        [`noMutants`, `a run with --no-mutants`],
+      ].map(([scopeRun, state]) => ({
+        name: state,
+        enters: [state],
+        build: (generated) => ({
+          ...generated,
+          functions: [
+            [
+              { kind: `push`, quote: `'` },
+              { kind: `push`, quote: '`' },
+            ],
+            [
+              { kind: `push`, quote: `'` },
+              { kind: `push`, quote: '`' },
+            ],
+          ],
+          containers: [],
+          overloads: [],
+          owners: [`a`, `b`],
+          dotGen: false,
+          dataOwners: [],
+          exportOwners: [],
+          library: [],
+          libraryOwners: [],
+          wholeFile: `none`,
+          witness: false,
+          tests: [
+            { ...judging(`a`, `fixed seed`, 1, { judges: false }), fn: 0 },
+            { ...judging(`b`, `fixed seed`, 1, { judges: false }), fn: 1 },
+          ],
+          authored: null,
+          fault: `none`,
+          stability: `none`,
+          steps: null,
+          cliPath: `plain`,
+          outMode: `explicit`,
+          onlyRun: false,
+          scopeRun,
+        }),
+      })),
+      // An owns entry that names a directory (decision by Kyle Mathews,
+      // 2026-12-15: refuse it, exit 2), drawn as its own field
+      // (`ownsDirectory`), built as the declaration faults are. Appended at
+      // the end of the list.
+      ...[`directoryEntry`].map((fault) => ({
+        name: `a declaration fault: ${fault}`,
+        enters: [`refused ${fault}`],
+        build: (generated) => ({
+          ...generated,
+          fault: `none`,
+          ownsDirectory: true,
+          steps: null,
+        }),
+      })),
     ]),
   },
   resolve: resolveHistory,

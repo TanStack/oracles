@@ -861,8 +861,6 @@ const drawn = fc.record({
     `none`,
     `badEntry`,
     `missingSource`,
-    // An owns entry that names a directory, which the analysis refuses.
-    `directoryEntry`,
     `nonLiteral`,
     `brokenOwner`,
     // `--source` also names a file outside the package, which the run
@@ -1663,6 +1661,24 @@ const drawn = fc.record({
   // Inert where no file asserts, as `failingLawCalls` is without a failing
   // law. Drawn last (the generator rule).
   hookFails: fc.constantFrom(false, false, false, true),
+  // Whether file b's owns list also holds an entry that names the sources'
+  // directory, which the analysis refuses (decision by Kyle Mathews,
+  // 2026-12-15): the declaration fault `directoryEntry`, in place of the
+  // drawn `fault`. Drawn last (the generator rule).
+  ownsDirectory: fc.constantFrom(
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ),
   // A second run of the fixture after a completed run (`scopeRun`): with no
   // --source (`unsourced`), which judges every file an owns entry names
   // (`ownedFilesOf`), or with --no-mutants (`noMutants`), which runs the
@@ -1833,6 +1849,8 @@ const drawnNeutral = {
   scratchPlugin: false,
   frozenPlugin: false,
   ownOutput: `none`,
+  ownsDirectory: false,
+  scopeRun: `none`,
 }
 const histories = drawn.map(
   (history) => {
@@ -3571,7 +3589,13 @@ function loadPluginOf(history) {
   )
 }
 
-function resolveHistory(history) {
+function resolveHistory(drawnHistory) {
+  // A directory entry is a declaration fault of its own, drawn as its own
+  // field (`ownsDirectory`) so the recorded `fault` draws stay as they were.
+  const history =
+    drawnHistory.ownsDirectory === true
+      ? { ...drawnHistory, fault: `directoryEntry` }
+      : drawnHistory
   let label = 0
   const containerOf = (index) => history.containers[index] ?? `free`
   // Generated functions: methods take names in order within their class.

@@ -2020,7 +2020,11 @@ oracleProperty({
       ...faults.map((fault) => ({
         name: `a declaration fault: ${fault}`,
         enters: [`refused ${fault}`],
-        build: (generated) => ({ ...generated, fault, steps: null }),
+        // A directory entry is drawn as its own field (`ownsDirectory`).
+        build: (generated) =>
+          fault === `directoryEntry`
+            ? { ...generated, fault: `none`, ownsDirectory: true, steps: null }
+            : { ...generated, fault, steps: null },
       })),
       {
         name: `owns read from oracleProperty`,
