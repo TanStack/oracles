@@ -1096,7 +1096,7 @@ oracleProperty({
       {
         name: `flat-curve`,
         enters: [`flat-curve`],
-        build: (): ScalingCurveHistory => ({ shape: `flat`, value: 10 }),
+        build: (): ScalingCurveHistory => ({ shape: `flat`, value: 6 }),
       },
       {
         name: `bhi-zero-log-curve`,
