@@ -2341,8 +2341,15 @@ async function anchorDriver(plan, observe) {
       test,
       `declare const w: (o: unknown) => void\nw({ owns: ['src/x.ts'] })\n`,
     )
-    const { mutants } = analyze(ts, scratch, [`src/x.ts`], [test])
-    keyAndSelect(mutants, { sources: [`src/x.ts`] })
+    // An error the analysis throws is an observation, which no law owes.
+    let mutants
+    try {
+      mutants = analyze(ts, scratch, [`src/x.ts`], [test]).mutants
+      keyAndSelect(mutants, { sources: [`src/x.ts`] })
+    } catch (error) {
+      observe(`error`, String(error?.message ?? error))
+      return
+    }
     observe(
       `anchors`,
       mutants.map((m) => ({
@@ -2359,6 +2366,9 @@ async function anchorDriver(plan, observe) {
 }
 
 function anchorCheck(plan, observations, expected) {
+  const thrown = observations.find((o) => o.checkpoint === `error`)?.value
+  if (thrown !== undefined)
+    return violation(`error`, `the analysis threw: ${thrown}`, `anchor scope`)
   const got = observations.find((o) => o.checkpoint === `anchors`)?.value
   if (!got)
     return violation(`anchors`, `no analysis was observed`, `completion`)
@@ -2404,6 +2414,17 @@ const corruptAnchors = (change) => (trace, plan) => {
   return trace.map((o, i) => (i === index ? { ...o, value } : o))
 }
 const anchorCalibrations = [
+  {
+    // The analysis threw, and the driver recorded the error in place of
+    // its mutants.
+    name: `an analysis that throws is read as no mutants`,
+    law: `anchor scope`,
+    history: { constructed: `anchor parameter` },
+    corrupt: (trace) => [
+      ...trace.filter((o) => o.checkpoint !== `anchors`),
+      { checkpoint: `error`, value: `mutants is not iterable` },
+    ],
+  },
   {
     name: `a declaration's mutant anchors to the whole file, as the old walk did`,
     law: `anchor scope`,
