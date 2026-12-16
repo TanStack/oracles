@@ -219,7 +219,9 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`  if (x > 10) return run(x - 1, items)`)
   }
   if (f.withHostWindow) {
-    lines.push(`  if (typeof window !== 'undefined') out++`)
+    lines.push(
+      `  if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') { const h = __REACT_DEVTOOLS_GLOBAL_HOOK__; const s = 'select'; jsx(s); hydrateRoot(); renderToReadableStream(); out++ }`,
+    )
   }
   lines.push(`  return out`)
   lines.push(`}`)
@@ -287,6 +289,16 @@ function predictAst(f: AstFeatureFlags) {
     undefGuardCount: f.withUndefinedGuard ? 2 : 0,
     cloneInLoopCount: f.withCloneInLoop ? 2 : 0,
     hostGuards: f.withHostWindow ? [`window`] : [],
+    runtimeModes: f.withHostWindow
+      ? [
+          `devtools-hook`,
+          `form-controls`,
+          `hydration`,
+          `jsx-runtime`,
+          `node-env-dev`,
+          `streaming-ssr`,
+        ]
+      : [],
     unitIds: expectedUnits,
     helperWeight: 2,
     helperExported: false,
@@ -439,6 +451,7 @@ oracleProperty({
         cloneInLoopCount: res.redFlags.filter((r) => r.kind === `clone-in-loop`)
           .length,
         hostGuards: [...res.hostGuards].sort(),
+        runtimeModes: [...res.runtimeModes],
         unitIds: res.units.map((u) => u.id).sort(),
         helperWeight: helperUnit?.weight ?? -1,
         helperExported: helperUnit?.exported ?? true,

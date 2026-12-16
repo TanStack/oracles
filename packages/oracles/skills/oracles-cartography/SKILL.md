@@ -11,13 +11,14 @@ Use this skill **before** writing an oracle file or running performance sweeps
 ## Architecture: Deterministic Pre-Scan (`$0.00`, `< 200 ms`) → Bounded Swarm
 
 ```
-Round 0 — Deterministic Script (`node scripts/cartography-scan.mjs`, $0.00, < 200 ms)
-  • Reconciles runtime ESM exports vs TS/.d.ts AST (separates public vs internal-only)
-  • Extracts modeFlags, throws, module globals (try/finally), class fields, 9 AST red flags
-  • Builds weighted API coupling graph (shared-state: 4, direct-call: 3, shared-helper: 2)
-  • Clusters APIs by budget-constrained Louvain modularity Q (conceptual weight, not file count!)
+Round 0 — Deterministic Script (`node scripts/cartography-scan.mjs`, $0.00, < 600 ms)
+  • Auto-detects monorepo `.git` repoRoot (scans docs/benchmarks/scripts/examples/fixtures/tests/git)
+  • Reconciles ALL ESM exports subpaths vs TS/.d.ts AST + exact raw/gzip/brotli bundleFootprint
+  • Extracts modeFlags, runtimeModes, throws, globals, class fields, 9 AST red flags
+  • Harvests existingBenchmarks (npm scripts, code, result JSONs, doc tables) + metrics + modes
+  • Builds weighted API coupling graph + budget-constrained Louvain modularity clusters
   • Harvests word-boundary authority hits across README/docs/ADRs/JSDoc/tests/git log
-  • Emits `cartography/.bus/scan.json` + import-safe `cartography/generators.scaffold.mjs`
+  • Emits `cartography/.bus/scan.json` (incl. fail-closed `coverageChecklist`) + `generators.scaffold.mjs`
                                     │
           ┌─────────────────────────┴─────────────────────────┐
           ▼ (small: 1 cluster / weight <= 300)                ▼ (large: K clusters — user picks all or subset!)

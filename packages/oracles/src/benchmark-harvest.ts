@@ -1,0 +1,345 @@
+export type BenchmarkBacking =
+  `code` | `npm-script` | `result-json` | `doc-table`
+
+export type BenchmarkMetricFamily =
+  | `wall-ms`
+  | `tail-percentile`
+  | `alloc-bytes`
+  | `retained-heap`
+  | `dom-nodes`
+  | `bundle-size`
+  | `build-time`
+  | `fmp`
+  | `cpu-profile`
+
+export type BenchmarkRuntimeMode =
+  | `node-env-dev`
+  | `devtools`
+  | `jsx-transform`
+  | `browser-ssr`
+  | `streaming`
+  | `hydration`
+  | `headful`
+  | `cold-browser`
+  | `trusted-input`
+  | `cpu-throttle`
+
+export interface BenchmarkSourceFile {
+  readonly path: string
+  readonly kind: `code` | `result-json` | `doc`
+  readonly text: string
+}
+
+export interface HarvestedWorkload {
+  readonly id: string
+  readonly backing: BenchmarkBacking
+  readonly location: string
+  readonly sourcePath: string
+}
+
+export interface BenchmarkHarvestOptions {
+  readonly excludePaths?: ReadonlyArray<string>
+  readonly maxWorkloads?: number
+}
+
+export interface BenchmarkHarvestResult {
+  readonly workloads: ReadonlyArray<HarvestedWorkload>
+  readonly metrics: ReadonlyArray<BenchmarkMetricFamily>
+  readonly modes: ReadonlyArray<BenchmarkRuntimeMode>
+  readonly scannedFiles: ReadonlyArray<string>
+}
+
+export interface DeferredItem {
+  readonly id: string
+  readonly reason: string
+}
+
+export interface CoverageClaim {
+  readonly swept: ReadonlyArray<string>
+  readonly deferred: ReadonlyArray<DeferredItem>
+}
+
+export interface CoverageLedgerResult {
+  readonly ok: boolean
+  readonly swept: ReadonlyArray<string>
+  readonly deferred: ReadonlyArray<DeferredItem>
+  readonly silentlyDropped: ReadonlyArray<string>
+  readonly invalidDeferred: ReadonlyArray<string>
+}
+
+const BACKING_RANK: Record<BenchmarkBacking, number> = {
+  code: 0,
+  'npm-script': 1,
+  'result-json': 2,
+  'doc-table': 3,
+}
+
+const METRIC_RULES: ReadonlyArray<readonly [BenchmarkMetricFamily, RegExp]> = [
+  [`wall-ms`, /\b(?:performance\.now|hrtime|medianMs|durationMs|wallMs|ms)\b/],
+  [`tail-percentile`, /\b(?:p95|p99|percentile)\b/i],
+  [`alloc-bytes`, /\b(?:allocBytes|allocKB|HeapProfiler\.startSampling)\b/],
+  [`retained-heap`, /\b(?:usedJSHeapSize|retainedHeap|heapUsed)\b/],
+  [`dom-nodes`, /\b(?:extraDomNodes|domNodes|childNodes\.length)\b/],
+  [`bundle-size`, /\b(?:gzip|brotli|size-limit|bundleSize|size:check)\b/i],
+  [`build-time`, /\b(?:buildTimeMs|coldStart|production build)\b/i],
+  [`fmp`, /\bfirst-meaningful-paint\b/i],
+  [`cpu-profile`, /\b(?:Profiler\.start|cpuprofile|PROFILE_)\b/],
+]
+
+const MODE_RULES: ReadonlyArray<readonly [BenchmarkRuntimeMode, RegExp]> = [
+  [`node-env-dev`, /NODE_ENV\s*[=:]\s*['"]?development/],
+  [`devtools`, /\b(?:react-devtools|__REACT_DEVTOOLS_GLOBAL_HOOK__)\b/],
+  [`jsx-transform`, /\bjsx\s*:\s*['"](?:automatic|classic)['"]/],
+  [`browser-ssr`, /\brenderToString\b/],
+  [`streaming`, /\b(?:renderToReadableStream|renderToPipeableStream)\b/],
+  [`hydration`, /\bhydrateRoot\b/],
+  [`headful`, /--headless\s*=\s*false|\bheadless\s*:\s*false\b/],
+  [`cold-browser`, /\b(?:freshBrowser|launchChrome|timesToRun)\b/],
+  [`trusted-input`, /\b(?:page\.click|\.click\(|trusted click)\b/],
+  [`cpu-throttle`, /\b(?:cpuRate|setCPUThrottlingRate)\b/],
+]
+
+const SCRIPT_NAME_RE = /(?:bench|perf|size)/i
+const BENCH_DIR_RE = /(?:^|\/)benchmarks\/([^/]+)\/[^/]+$/
+const WORKLOAD_JSON_SECTIONS = new Set([
+  `throughput`,
+  `interactions`,
+  `calibration`,
+  `benchmarks`,
+  `workloads`,
+  `scenarios`,
+])
+
+function normalizePath(p: string): string {
+  return p.replace(/\\/g, `/`)
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === `object` && v !== null && !Array.isArray(v)
+}
+
+function collectDimensions(
+  text: string,
+  metrics: Set<BenchmarkMetricFamily>,
+  modes: Set<BenchmarkRuntimeMode>,
+): void {
+  for (const [metric, re] of METRIC_RULES) {
+    if (re.test(text)) metrics.add(metric)
+  }
+  for (const [mode, re] of MODE_RULES) {
+    if (re.test(text)) modes.add(mode)
+  }
+}
+
+function addWorkload(
+  map: Map<string, HarvestedWorkload>,
+  entry: HarvestedWorkload,
+): void {
+  const prev = map.get(entry.id)
+  if (!prev || BACKING_RANK[entry.backing] < BACKING_RANK[prev.backing]) {
+    map.set(entry.id, entry)
+  }
+}
+
+function harvestCodeFile(
+  normPath: string,
+  text: string,
+  map: Map<string, HarvestedWorkload>,
+): void {
+  const dirMatch = BENCH_DIR_RE.exec(normPath)
+  if (dirMatch) {
+    addWorkload(map, {
+      id: dirMatch[1]!,
+      backing: `code`,
+      location: `${normPath}:1`,
+      sourcePath: normPath,
+    })
+  }
+  const lines = text.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    const loc = `${normPath}:${i + 1}`
+    for (const m of line.matchAll(
+      /(?:\bfunction\s+|\.)(__bench[A-Za-z0-9_]+)\b/g,
+    )) {
+      addWorkload(map, {
+        id: m[1]!,
+        backing: `code`,
+        location: loc,
+        sourcePath: normPath,
+      })
+    }
+    for (const m of line.matchAll(
+      /\b(?:bench|test|it)\s*\(\s*['"`]([^'"`]+)['"`]/g,
+    )) {
+      addWorkload(map, {
+        id: m[1]!,
+        backing: `code`,
+        location: loc,
+        sourcePath: normPath,
+      })
+    }
+    for (const m of line.matchAll(/\b(?:id|name)\s*:\s*['"`]([^'"`]+)['"`]/g)) {
+      addWorkload(map, {
+        id: m[1]!,
+        backing: `code`,
+        location: loc,
+        sourcePath: normPath,
+      })
+    }
+  }
+}
+
+function harvestResultJson(
+  normPath: string,
+  text: string,
+  map: Map<string, HarvestedWorkload>,
+  metrics: Set<BenchmarkMetricFamily>,
+  modes: Set<BenchmarkRuntimeMode>,
+): void {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return
+  }
+  if (!isPlainRecord(parsed)) return
+  let found = false
+  for (const [section, value] of Object.entries(parsed)) {
+    if (!WORKLOAD_JSON_SECTIONS.has(section) || !isPlainRecord(value)) {
+      continue
+    }
+    for (const key of Object.keys(value)) {
+      found = true
+      addWorkload(map, {
+        id: key,
+        backing: `result-json`,
+        location: `${normPath}:${section}.${key}`,
+        sourcePath: normPath,
+      })
+    }
+  }
+  if (found) collectDimensions(text, metrics, modes)
+}
+
+function harvestDocTables(
+  normPath: string,
+  text: string,
+  map: Map<string, HarvestedWorkload>,
+): void {
+  const lines = text.split(/\r?\n/)
+  let inTable = false
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.trim()
+    if (!line.startsWith(`|`)) {
+      inTable = false
+      continue
+    }
+    if (/^\|\s*[-:]+(?:\s*\|\s*[-:]+)*\s*\|?$/.test(line)) {
+      inTable = true
+      continue
+    }
+    if (!inTable) continue
+    const firstCell = line.split(`|`)[1]!.replace(/[*`]/g, ``).trim()
+    if (firstCell.length > 0) {
+      addWorkload(map, {
+        id: firstCell,
+        backing: `doc-table`,
+        location: `${normPath}:${i + 1}`,
+        sourcePath: normPath,
+      })
+    }
+  }
+}
+
+export function harvestBenchmarks(
+  packageScripts: Readonly<Record<string, string>>,
+  files: ReadonlyArray<BenchmarkSourceFile>,
+  options?: BenchmarkHarvestOptions,
+): BenchmarkHarvestResult {
+  const excludePaths = (options?.excludePaths ?? []).map(normalizePath)
+  const maxWorkloads = options?.maxWorkloads ?? Number.POSITIVE_INFINITY
+  const workloadMap = new Map<string, HarvestedWorkload>()
+  const metrics = new Set<BenchmarkMetricFamily>()
+  const modes = new Set<BenchmarkRuntimeMode>()
+  const scannedFiles: Array<string> = []
+
+  for (const [name, cmd] of Object.entries(packageScripts)) {
+    if (!SCRIPT_NAME_RE.test(name)) continue
+    addWorkload(workloadMap, {
+      id: `script:${name}`,
+      backing: `npm-script`,
+      location: `package.json:scripts.${name}`,
+      sourcePath: `package.json`,
+    })
+    collectDimensions(`${name} ${cmd}`, metrics, modes)
+  }
+
+  const sortedFiles = [...files]
+    .map((f) => ({ ...f, normPath: normalizePath(f.path) }))
+    .sort((a, b) => a.normPath.localeCompare(b.normPath))
+
+  for (const file of sortedFiles) {
+    const { normPath } = file
+    if (excludePaths.some((p) => normPath.startsWith(p))) continue
+    scannedFiles.push(normPath)
+    if (file.kind === `result-json`) {
+      harvestResultJson(normPath, file.text, workloadMap, metrics, modes)
+    } else if (file.kind === `code`) {
+      harvestCodeFile(normPath, file.text, workloadMap)
+      collectDimensions(file.text, metrics, modes)
+    } else {
+      harvestDocTables(normPath, file.text, workloadMap)
+      collectDimensions(file.text, metrics, modes)
+    }
+  }
+
+  const workloads = [...workloadMap.values()]
+    .sort((a, b) => {
+      const d = BACKING_RANK[a.backing] - BACKING_RANK[b.backing]
+      return d !== 0 ? d : a.id.localeCompare(b.id)
+    })
+    .slice(0, maxWorkloads)
+
+  return {
+    workloads,
+    metrics: [...metrics].sort((a, b) => a.localeCompare(b)),
+    modes: [...modes].sort((a, b) => a.localeCompare(b)),
+    scannedFiles,
+  }
+}
+
+export function reconcileBenchmarkCoverage(
+  discoveredIds: ReadonlyArray<string>,
+  claim: CoverageClaim,
+): CoverageLedgerResult {
+  const uniq = [...new Set(discoveredIds)].sort((a, b) => a.localeCompare(b))
+  const sweptSet = new Set(claim.swept)
+  const deferredMap = new Map<string, string>()
+  for (const d of claim.deferred) deferredMap.set(d.id, d.reason)
+
+  const swept: Array<string> = []
+  const deferred: Array<DeferredItem> = []
+  const silentlyDropped: Array<string> = []
+  const invalidDeferred: Array<string> = []
+
+  for (const id of uniq) {
+    if (sweptSet.has(id)) {
+      swept.push(id)
+    } else if (deferredMap.has(id)) {
+      const reason = deferredMap.get(id)!.trim()
+      if (reason.length === 0) invalidDeferred.push(id)
+      else deferred.push({ id, reason })
+    } else {
+      silentlyDropped.push(id)
+    }
+  }
+
+  return {
+    ok: silentlyDropped.length === 0 && invalidDeferred.length === 0,
+    swept,
+    deferred,
+    silentlyDropped,
+    invalidDeferred,
+  }
+}

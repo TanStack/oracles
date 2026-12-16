@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 /**
- * Thin I/O CLI shell over `src/surface-scan.ts` + `src/authority-harvest.ts`.
- * Deterministically scans any JS/TS package (< 1s, $0.00):
- *  - Inspects package.json, dist/, runtime ESM exports (zero function invocation)
- *  - Runs TS AST signal & conceptual-weight extraction on all source/.d.ts files
- *  - Builds weighted API coupling graph (shared-state / direct-call / shared-helper)
- *  - Clusters APIs by budget-constrained Louvain modularity Q
- *  - Harvests word-boundary authority refs across README/docs/tests/git log
- *  - Emits `cartography/.bus/scan.json` + import-safe `generators.mjs` scaffold
+ * Thin I/O CLI shell over `src/surface-scan.ts`, `src/authority-harvest.ts`,
+ * and `src/benchmark-harvest.ts`.
+ * Deterministically scans any JS/TS package or monorepo (< 500ms, $0.00):
+ *  - Walks up to `.git` repoRoot so monorepo docs/benchmarks/scripts/examples/fixtures/tests/git are never missed
+ *  - Reconciles ALL ESM exports subpaths vs TS/.d.ts AST (zero function invocation)
+ *  - Computes exact raw/gzip/brotli bundle footprint for every dist/ export via node:zlib
+ *  - Extracts modeFlags, runtimeModes, throws, globals, class fields, 9 AST red flags
+ *  - Builds weighted API coupling graph + budget-constrained Louvain modularity clusters
+ *  - Harvests existing benchmarks (npm scripts, code, result JSONs, doc tables) + metrics + modes
+ *  - Harvests word-boundary authority refs across README/docs/tests/JSDoc/git log
+ *  - Emits `cartography/.bus/scan.json` + import-safe `generators.scaffold.mjs`
  *
  * Usage:
  *   node scripts/cartography-scan.mjs <pkgDir> [--entry <relEntry>] [--out <cartographyDir>] [--max-weight 40] [--exclude oracles/,sweeps/]
@@ -23,6 +26,7 @@ import {
 } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { brotliCompressSync, gzipSync } from 'node:zlib'
 import {
   analyzeSourceText,
   buildApiCouplingGraph,
@@ -31,21 +35,39 @@ import {
   renderGeneratorsScaffold,
 } from '../src/surface-scan.ts'
 import { harvestAuthority } from '../src/authority-harvest.ts'
+import { harvestBenchmarks } from '../src/benchmark-harvest.ts'
 
 function walkFiles(dir, skipDirs, acc = []) {
   if (!existsSync(dir)) return acc
   for (const name of readdirSync(dir)) {
     if (skipDirs.has(name) || name.startsWith(`.git`)) continue
     const full = join(dir, name)
-    const st = statSync(full)
+    let st
+    try {
+      st = statSync(full)
+    } catch {
+      continue
+    }
     if (st.isDirectory()) walkFiles(full, skipDirs, acc)
     else acc.push(full)
   }
   return acc
 }
 
+function findRepoRoot(startDir) {
+  let cur = startDir
+  for (let up = 0; up < 5; up++) {
+    if (existsSync(join(cur, `.git`))) return cur
+    const parent = resolve(cur, `..`)
+    if (parent === cur) break
+    cur = parent
+  }
+  return startDir
+}
+
 const args = process.argv.slice(2)
 const pkgDir = resolve(args[0] ?? `.`)
+const repoRoot = findRepoRoot(pkgDir)
 const flag = (k, def) => {
   const idx = args.indexOf(k)
   return idx >= 0 ? args[idx + 1] : def
@@ -58,24 +80,26 @@ const excludePaths = (flag(`--exclude`, `oracles/,sweeps/`) ?? ``)
 const outDir = flag(`--out`, null) ? resolve(flag(`--out`, ``)) : null
 
 const t0 = performance.now()
-const pkgJsonPath = join(pkgDir, `package.json`)
-const pkgJson = existsSync(pkgJsonPath)
-  ? JSON.parse(readFileSync(pkgJsonPath, `utf8`))
-  : {}
+const readJsonSafe = (p) => {
+  if (!existsSync(p)) return {}
+  try {
+    return JSON.parse(readFileSync(p, `utf8`))
+  } catch {
+    return {}
+  }
+}
+const pkgJson = readJsonSafe(join(pkgDir, `package.json`))
+const rootPkgJson =
+  repoRoot !== pkgDir ? readJsonSafe(join(repoRoot, `package.json`)) : {}
 
-const skip = new Set([
-  `node_modules`,
-  `.git`,
-  `coverage`,
-  `.turbo`,
-  `benchmarks`,
-  `examples`,
-])
-const allFiles = walkFiles(pkgDir, skip)
-const relFiles = allFiles.map((f) => relative(pkgDir, f).replace(/\\/g, `/`))
+const skip = new Set([`node_modules`, `.git`, `coverage`, `.turbo`, `.next`])
+const pkgAllFiles = walkFiles(pkgDir, skip)
+const pkgRelFiles = pkgAllFiles.map((f) =>
+  relative(pkgDir, f).replace(/\\/g, `/`),
+)
 
-const distFiles = relFiles.filter((f) => f.startsWith(`dist/`))
-const srcTsFiles = relFiles.filter(
+const distFiles = pkgRelFiles.filter((f) => f.startsWith(`dist/`))
+const srcTsFiles = pkgRelFiles.filter(
   (f) =>
     (f.startsWith(`src/`) || f.startsWith(`source/`)) &&
     /\.(?:tsx?|mts)$/.test(f) &&
@@ -84,7 +108,7 @@ const srcTsFiles = relFiles.filter(
 const dtsFallbackFiles =
   srcTsFiles.length > 0
     ? srcTsFiles
-    : relFiles.filter(
+    : pkgRelFiles.filter(
         (f) => f.startsWith(`dist/`) && /\.(?:d\.ts|js|mjs)$/.test(f),
       )
 
@@ -119,7 +143,21 @@ const relEntries = explicitEntry
   : collectExportEntries(pkgJson)
 const absEntry = relEntries[0] ? resolve(pkgDir, relEntries[0]) : null
 
-// Also collect workspace-root devDependencies (monorepos often pin reference twins like react/immer at root)
+// Exact bundle footprint (raw, gzip, brotli) for every dist/ export via node:zlib
+const bundleFootprint = []
+for (const rel of relEntries) {
+  const full = resolve(pkgDir, rel)
+  if (!existsSync(full) || !/\.(?:m?js|cjs)$/.test(rel)) continue
+  const buf = readFileSync(full)
+  bundleFootprint.push({
+    entry: rel,
+    rawBytes: buf.length,
+    gzipBytes: gzipSync(buf, { level: 9 }).length,
+    brotliBytes: brotliCompressSync(buf).length,
+  })
+}
+
+// Collect devDependencies across pkgDir and parent workspace roots
 function collectDevDeps(dir) {
   const deps = new Set(Object.keys(pkgJson.devDependencies ?? {}))
   let cur = dir
@@ -127,15 +165,8 @@ function collectDevDeps(dir) {
     const parent = resolve(cur, `..`)
     if (parent === cur) break
     cur = parent
-    const pJson = join(cur, `package.json`)
-    if (existsSync(pJson)) {
-      try {
-        const parsed = JSON.parse(readFileSync(pJson, `utf8`))
-        for (const k of Object.keys(parsed.devDependencies ?? {})) deps.add(k)
-      } catch {
-        // ignore unreadable parent package.json
-      }
-    }
+    const parsed = readJsonSafe(join(cur, `package.json`))
+    for (const k of Object.keys(parsed.devDependencies ?? {})) deps.add(k)
   }
   return [...deps].sort()
 }
@@ -195,38 +226,88 @@ const clustering = clusterApiGraph(exportedApiUnits, couplingEdges, {
   maxClusterWeight,
 })
 
-// Harvest authority across README/docs/tests/JSDoc/git log
+// Collect repo-root + pkgDir files for benchmarks and authority (monorepo-aware!)
+const repoDirsToScan = [
+  `benchmarks`,
+  `scripts`,
+  `examples`,
+  `fixtures`,
+  `docs`,
+  `tests`,
+]
+const repoScanFull = new Set(pkgAllFiles)
+for (const rootMd of [
+  `README.md`,
+  `readme.md`,
+  `CHANGELOG.md`,
+  `ARCHITECTURE.md`,
+]) {
+  const full = join(repoRoot, rootMd)
+  if (existsSync(full)) repoScanFull.add(full)
+}
+for (const d of repoDirsToScan) {
+  for (const f of walkFiles(join(repoRoot, d), skip)) repoScanFull.add(f)
+}
+
+const benchmarkSources = []
 const authoritySources = []
-for (const rel of relFiles) {
-  if (/^(?:readme|changelog|architecture|docs\/).*\.md$/i.test(rel)) {
+const MAX_READ_BYTES = 4 * 1024 * 1024 // guard against huge multi-MB fixtures while keeping parity JSONs
+
+for (const full of [...repoScanFull].sort()) {
+  const rel = relative(repoRoot, full).replace(/\\/g, `/`)
+  let st
+  try {
+    st = statSync(full)
+  } catch {
+    continue
+  }
+  if (st.size > MAX_READ_BYTES) continue
+  const isBenchPath =
+    /(?:bench|perf|size|savings|vinext|metric)/i.test(rel) &&
+    !/\.(?:png|jpg|svg|pdf|patch|lock|map)$/.test(rel)
+  if (isBenchPath) {
+    const text = readFileSync(full, `utf8`)
+    if (/\.json$/i.test(rel)) {
+      benchmarkSources.push({ path: rel, kind: `result-json`, text })
+    } else if (/\.md$/i.test(rel)) {
+      benchmarkSources.push({ path: rel, kind: `doc`, text })
+    } else if (/\.(?:tsx?|jsx?|mjs|cjs)$/.test(rel)) {
+      benchmarkSources.push({ path: rel, kind: `code`, text })
+    }
+  }
+  if (
+    /^(?:readme|changelog|architecture|docs\/|benchmarks\/).*\.md$/i.test(rel)
+  ) {
     authoritySources.push({
       path: rel,
       kind: `doc`,
-      text: readFileSync(join(pkgDir, rel), `utf8`),
+      text: readFileSync(full, `utf8`),
     })
   } else if (/\.(?:test|spec)\.(?:ts|tsx|js|mjs)$/.test(rel)) {
     authoritySources.push({
       path: rel,
       kind: `test`,
-      text: readFileSync(join(pkgDir, rel), `utf8`),
+      text: readFileSync(full, `utf8`),
     })
-  } else if (srcTsFiles.includes(rel)) {
-    const jsdocLines = readFileSync(join(pkgDir, rel), `utf8`)
-      .split(/\r?\n/)
-      .map((l) => (/^\s*(?:\/\*\*|\*|\/\/)/.test(l) ? l : ``))
-      .join(`\n`)
-    authoritySources.push({ path: rel, kind: `jsdoc`, text: jsdocLines })
   }
 }
 
+for (const rel of srcTsFiles) {
+  const jsdocLines = readFileSync(join(pkgDir, rel), `utf8`)
+    .split(/\r?\n/)
+    .map((l) => (/^\s*(?:\/\*\*|\*|\/\/)/.test(l) ? l : ``))
+    .join(`\n`)
+  authoritySources.push({ path: rel, kind: `jsdoc`, text: jsdocLines })
+}
+
 let commits = []
-if (existsSync(join(pkgDir, `.git`))) {
+if (existsSync(join(repoRoot, `.git`))) {
   try {
     const log = execFileSync(
       `git`,
       [
         `-C`,
-        pkgDir,
+        repoRoot,
         `log`,
         `-n`,
         `80`,
@@ -248,6 +329,15 @@ if (existsSync(join(pkgDir, `.git`))) {
   }
 }
 
+const mergedScripts = {
+  ...(rootPkgJson.scripts ?? {}),
+  ...(pkgJson.scripts ?? {}),
+}
+const existingBenchmarks = harvestBenchmarks(mergedScripts, benchmarkSources, {
+  excludePaths,
+  maxWorkloads: 1000,
+})
+
 const symbols = [
   ...new Set([
     ...surface.publicApis.map((a) => a.split(`.`).pop()),
@@ -261,11 +351,28 @@ const authorityHits = harvestAuthority(authoritySources, symbols, commits, {
   maxExcerptChars: 160,
 })
 
+const runtimeModes = [
+  ...new Set([
+    ...astFiles.flatMap((f) => f.runtimeModes),
+    ...existingBenchmarks.modes,
+  ]),
+].sort()
+
 const scan = {
   packageName: pkgJson.name ?? relative(process.cwd(), pkgDir),
+  repoRoot,
   entryPath: absEntry,
   elapsedMs: Number((performance.now() - t0).toFixed(1)),
   surface,
+  bundleFootprint,
+  runtimeModes,
+  existingBenchmarks,
+  coverageChecklist: {
+    apis: surface.publicApis,
+    workloads: existingBenchmarks.workloads.map((w) => w.id),
+    metrics: existingBenchmarks.metrics,
+    modes: runtimeModes,
+  },
   totalConceptualWeight: astFiles.reduce((s, f) => s + f.conceptualWeight, 0),
   filesScanned: astFiles.length,
   redFlags: astFiles.flatMap((f) => f.redFlags),
@@ -307,18 +414,15 @@ console.log(
     publicApis: surface.publicApis.length,
     internalOnly: surface.internalOnly.length,
     modeFlags: surface.modeFlags.length,
-    totalWeight: scan.totalConceptualWeight,
-    mutableGlobals: scan.moduleMutableState.length,
-    redFlags: scan.redFlags.length,
-    couplingEdges: scan.couplingEdges.length,
-    clusters: scan.clustering.clusters.map((c) => ({
-      id: c.id,
-      apis: c.apis.length,
-      weight: c.weight,
-      sharedStates: c.sharedStates,
-    })),
-    crossBoundaryEdges: scan.clustering.crossBoundaryEdges.length,
-    modularityQ: Number(scan.clustering.modularityQ.toFixed(3)),
+    runtimeModes: scan.runtimeModes,
+    bundleEntries: scan.bundleFootprint.length,
+    existingBenchmarks: {
+      scannedFiles: existingBenchmarks.scannedFiles.length,
+      workloads: existingBenchmarks.workloads.length,
+      metrics: existingBenchmarks.metrics,
+      modes: existingBenchmarks.modes,
+    },
+    commitsHarvested: commits.length,
     authorityHits: scan.authorityHits.length,
     referenceTwins: surface.referenceTwins,
   }),

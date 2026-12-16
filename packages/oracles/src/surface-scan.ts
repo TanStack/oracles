@@ -51,6 +51,7 @@ export interface SourceScanResult {
   readonly moduleMutableState: ReadonlyArray<ModuleMutableStateInfo>
   readonly redFlags: ReadonlyArray<AstRedFlag>
   readonly hostGuards: ReadonlyArray<string>
+  readonly runtimeModes: ReadonlyArray<string>
   readonly units: ReadonlyArray<CallGraphUnit>
   readonly conceptualWeight: number
 }
@@ -194,6 +195,15 @@ function isMutableContainerInit(init: ts.Expression | undefined): boolean {
         (init.expression.text === `Map` || init.expression.text === `Set`)))
   )
 }
+
+const RUNTIME_MODE_RULES: ReadonlyArray<readonly [string, RegExp]> = [
+  [`devtools-hook`, /__REACT_DEVTOOLS_GLOBAL_HOOK__/],
+  [`form-controls`, /['"](?:select|textarea)['"]/],
+  [`hydration`, /\bhydrateRoot\b/],
+  [`jsx-runtime`, /\b(?:jsx|jsxs)\b/],
+  [`node-env-dev`, /process\.env\.NODE_ENV\b/],
+  [`streaming-ssr`, /\b(?:renderToReadableStream|renderToPipeableStream)\b/],
+]
 
 export function analyzeSourceText(
   fileName: string,
@@ -441,6 +451,11 @@ export function analyzeSourceText(
     2 * redFlags.length +
     Math.ceil(statementCount / 25)
 
+  const runtimeModes: Array<string> = []
+  for (const [mode, re] of RUNTIME_MODE_RULES) {
+    if (re.test(text)) runtimeModes.push(mode)
+  }
+
   return {
     file: fileName,
     exports: exportedSymbols,
@@ -449,6 +464,7 @@ export function analyzeSourceText(
     moduleMutableState,
     redFlags,
     hostGuards: [...hostGuards].sort(),
+    runtimeModes,
     units,
     conceptualWeight,
   }
