@@ -438,3 +438,126 @@ export function makeFixturePool<T>(
     },
   }
 }
+
+export interface WidthDepthPoint {
+  readonly width: number
+  readonly depth: number
+}
+
+export interface TeardownSchedule {
+  readonly kind: `fifo` | `lifo` | `mid-out` | `interleaved`
+  readonly order: ReadonlyArray<number>
+}
+
+export interface EdgeRecordPair {
+  readonly kind:
+    | `identical-ref`
+    | `key-swap-undefined`
+    | `nan-same`
+    | `signed-zero`
+    | `extra-key`
+    | `wide-cliff`
+  readonly prev: Readonly<Record<string, unknown>>
+  readonly next: Readonly<Record<string, unknown>>
+  readonly expectedEqual: boolean
+}
+
+function validatePositiveIntList(
+  values: ReadonlyArray<number>,
+  label: string,
+): Array<number> {
+  if (
+    values.length === 0 ||
+    !values.every((v) => Number.isInteger(v) && v >= 1)
+  ) {
+    throw new RangeError(`${label} must be a non-empty array of integers >= 1`)
+  }
+  return [...new Set(values)].sort((a, b) => a - b)
+}
+
+export function widthDepthGrid(
+  widths: ReadonlyArray<number>,
+  depths: ReadonlyArray<number>,
+): Array<WidthDepthPoint> {
+  const ws = validatePositiveIntList(widths, `widths`)
+  const ds = validatePositiveIntList(depths, `depths`)
+  const out: Array<WidthDepthPoint> = []
+  for (const width of ws) {
+    for (const depth of ds) out.push({ width, depth })
+  }
+  return out
+}
+
+export function teardownOrders(count: number): Array<TeardownSchedule> {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new RangeError(`teardownOrders requires an integer count >= 1`)
+  }
+  const fifo: Array<number> = []
+  const lifo: Array<number> = []
+  const midOut: Array<number> = []
+  const interleaved: Array<number> = []
+  for (let i = 0; i < count; i++) {
+    fifo.push(i)
+    lifo.push(count - 1 - i)
+  }
+  for (let lo = Math.floor((count - 1) / 2), hi = lo + 1; lo >= 0; lo--, hi++) {
+    midOut.push(lo)
+    if (hi < count) midOut.push(hi)
+  }
+  for (let i = 0; i < count; i += 2) interleaved.push(i)
+  for (let i = 1; i < count; i += 2) interleaved.push(i)
+  return [
+    { kind: `fifo`, order: fifo },
+    { kind: `lifo`, order: lifo },
+    { kind: `mid-out`, order: midOut },
+    { kind: `interleaved`, order: interleaved },
+  ]
+}
+
+export function edgeRecordPairs(): fc.Arbitrary<EdgeRecordPair> {
+  const wideA: Record<string, number> = {}
+  const wideB: Record<string, number> = {}
+  for (let i = 0; i < 65; i++) {
+    wideA[`k${i}`] = i
+    wideB[`k${i}`] = i
+  }
+  const identical = { a: 1 }
+  return fc.constantFrom<EdgeRecordPair>(
+    {
+      kind: `identical-ref`,
+      prev: identical,
+      next: identical,
+      expectedEqual: true,
+    },
+    {
+      kind: `key-swap-undefined`,
+      prev: { a: undefined },
+      next: { b: undefined },
+      expectedEqual: false,
+    },
+    {
+      kind: `nan-same`,
+      prev: { x: Number.NaN },
+      next: { x: Number.NaN },
+      expectedEqual: true,
+    },
+    {
+      kind: `signed-zero`,
+      prev: { x: 0 },
+      next: { x: -0 },
+      expectedEqual: false,
+    },
+    {
+      kind: `extra-key`,
+      prev: { a: 1 },
+      next: { a: 1, b: undefined },
+      expectedEqual: false,
+    },
+    {
+      kind: `wide-cliff`,
+      prev: wideA,
+      next: wideB,
+      expectedEqual: true,
+    },
+  )
+}

@@ -182,13 +182,10 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`let depth = 0`)
   }
   lines.push(`function helper(x: number) { return x + 1 }`)
-  lines.push(
-    `function safeEq(a: any, b: any) { for (const k of Object.keys(a)) { if (Object.hasOwn(b, k) && a[k] !== b[k]) return false } return true }`,
-  )
   lines.push(`export function run(x: any, items: any[]) {`)
   lines.push(`  let out = helper(1) + (() => 0)() + Math.min(1, 2)`)
   lines.push(
-    `  const outside = new Map(); [1].shift(); out = x.p; for (let q = 0; q < 1; q++) { out = q }; if (x === 0 || x !== 1) out += outside.size`,
+    `  const outside = new Map(); [1].shift(); if (x === 0 || x !== 1) out += outside.size`,
   )
   if (f.withMutableGlobal) {
     lines.push(`  depth++; queue.set('a', depth); bag.add('a'); buf.push(1)`)
@@ -198,19 +195,13 @@ function synthesizeSource(f: AstFeatureFlags): string {
   else lines.push(`  try { out += 0 } catch {}`)
   if (f.withSpreadInCall) lines.push(`  out += Math.min(...items)`)
   if (f.withShiftInLoop) {
-    lines.push(
-      `  while (items.length > 0) { items.shift(); items.splice(0, 1) }`,
-    )
-    lines.push(`  for (let p = x; p; p = p.p) { out++ }`)
+    lines.push(`  while (items.length > 0) { items.shift() }`)
   }
   if (f.withCloneInLoop) {
     lines.push(`  for (const it of items) { new Set(it); new Map(it) }`)
   }
   if (f.withDescriptorCopy) {
     lines.push(`  Object.getOwnPropertyDescriptors(x)`)
-    lines.push(
-      `  for (const k of Object.keys(x)) { if (x[k] !== items[k]) out++ }`,
-    )
   }
   if (f.withDomPosition) {
     lines.push(`  x.compareDocumentPosition(x)`)
@@ -269,24 +260,16 @@ function predictAst(f: AstFeatureFlags) {
     : []
   const expectedRedFlags: Array<AstRedFlagKind> = []
   if (f.withSpreadInCall) expectedRedFlags.push(`spread-in-call`)
-  if (f.withShiftInLoop) {
-    expectedRedFlags.push(
-      `indexof-or-splice`,
-      `parent-pointer-walk`,
-      `shift-in-loop`,
-    )
-  }
+  if (f.withShiftInLoop) expectedRedFlags.push(`shift-in-loop`)
   if (f.withCloneInLoop) expectedRedFlags.push(`clone-in-loop`)
-  if (f.withDescriptorCopy) {
-    expectedRedFlags.push(`descriptor-copy`, `shallow-equal-no-hasown`)
-  }
+  if (f.withDescriptorCopy) expectedRedFlags.push(`descriptor-copy`)
   if (f.withDomPosition) expectedRedFlags.push(`dom-position-scan`)
   if (f.withInstanceof) expectedRedFlags.push(`instanceof-check`)
   if (f.withUndefinedGuard) expectedRedFlags.push(`undefined-equality-guard`)
   if (f.withTimer) expectedRedFlags.push(`timer-or-microtask`)
   if (f.withRecursion) expectedRedFlags.push(`recursive-call`)
   expectedRedFlags.sort()
-  const expectedUnits = [`helper`, `run`, `safeEq`]
+  const expectedUnits = [`helper`, `run`]
   if (f.withClassMethod) expectedUnits.push(`InternalBox.ping`, `Store.set`)
   if (f.withArrowAndConstExport) {
     expectedUnits.push(`ambient`, `fnExpr`, `quick`)

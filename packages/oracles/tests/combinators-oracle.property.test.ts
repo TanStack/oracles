@@ -75,6 +75,7 @@ import {
   CLIFF_ATTRACTORS,
   edgeKeys,
   edgeNumbers,
+  edgeRecordPairs,
   edgeStrings,
   grayCodeHypercube,
   logLadder,
@@ -83,6 +84,8 @@ import {
   metamorphicTwinPlan,
   positionalEdit,
   regimeGrid,
+  teardownOrders,
+  widthDepthGrid,
   withCliffs,
 } from '../src/combinators.js'
 import type { Observation } from '../src/index.js'
@@ -1574,6 +1577,268 @@ oracleProperty({
             { factoryCalls: 0, threw: false, id: 2 },
           ],
         }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 6: Generic latent-space axes (widthDepthGrid, teardownOrders, edgeRecordPairs)
+// ============================================================================
+type LatentAxesHistory =
+  | {
+      readonly kind: `width-depth`
+      readonly widths: Array<number>
+      readonly depths: Array<number>
+    }
+  | { readonly kind: `teardown`; readonly count: number }
+  | { readonly kind: `edge-records`; readonly seed: number }
+
+const latentAxesArb: fc.Arbitrary<LatentAxesHistory> = fc.oneof(
+  fc.record({
+    kind: fc.constant(`width-depth` as const),
+    widths: fc.array(fc.integer({ min: 0, max: 16 }), {
+      minLength: 0,
+      maxLength: 3,
+    }),
+    depths: fc.array(fc.integer({ min: 0, max: 16 }), {
+      minLength: 0,
+      maxLength: 3,
+    }),
+  }),
+  fc.record({
+    kind: fc.constant(`teardown` as const),
+    count: fc.integer({ min: -1, max: 8 }),
+  }),
+  fc.record({
+    kind: fc.constant(`edge-records` as const),
+    seed: fc.integer({ min: 1, max: 10000 }),
+  }),
+)
+
+function shallowEqualRef(
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>,
+): boolean {
+  if (Object.is(a, b)) return true
+  const ak = Object.keys(a)
+  const bk = Object.keys(b)
+  if (ak.length !== bk.length) return false
+  return ak.every(
+    (k) => Object.prototype.hasOwnProperty.call(b, k) && Object.is(a[k], b[k]),
+  )
+}
+
+oracleProperty({
+  id: `combinators.latent-space-axes`,
+  owns: [
+    `src/combinators.ts#widthDepthGrid`,
+    `src/combinators.ts#teardownOrders`,
+    `src/combinators.ts#edgeRecordPairs`,
+  ],
+  law: {
+    statement: `widthDepthGrid returns the sorted Cartesian product of positive integer widths and depths (throwing RangeError on empty or non-positive inputs); teardownOrders(count) returns 4 distinct bijections over 0..count-1 (fifo, lifo, mid-out, interleaved) and throws RangeError for count < 1; edgeRecordPairs() preserves canShrinkWithoutContext and covers all 6 JS record-equivalence classes with exact expectedEqual matching Object.is + hasOwnProperty.`,
+    authority: `${AUTHORITY}: Generic input-space latent axes`,
+    limits: `Sampling coverage uses 96 draws per run.`,
+  },
+  model: () => ({ ok: true }),
+  histories: {
+    arbitrary: latentAxesArb,
+    runs: 50,
+    fixedSeeds: [20261216],
+    states: [
+      `valid-width-depth`,
+      `invalid-width-depth`,
+      `valid-teardown`,
+      `invalid-teardown`,
+      `edge-records`,
+    ],
+    constructed: [
+      {
+        name: `valid-width-depth`,
+        enters: [`valid-width-depth`],
+        build: (): LatentAxesHistory => ({
+          kind: `width-depth`,
+          widths: [10, 2],
+          depths: [8, 1],
+        }),
+      },
+      {
+        name: `invalid-width-depth`,
+        enters: [`invalid-width-depth`],
+        build: (): LatentAxesHistory => ({
+          kind: `width-depth`,
+          widths: [0],
+          depths: [4],
+        }),
+      },
+      {
+        name: `valid-teardown`,
+        enters: [`valid-teardown`],
+        build: (base): LatentAxesHistory => ({
+          kind: `teardown`,
+          count: base.kind === `teardown` && base.count === 1 ? 1 : 5,
+        }),
+      },
+      {
+        name: `invalid-teardown`,
+        enters: [`invalid-teardown`],
+        build: (): LatentAxesHistory => ({ kind: `teardown`, count: 0 }),
+      },
+      {
+        name: `edge-records`,
+        enters: [`edge-records`],
+        build: (): LatentAxesHistory => ({ kind: `edge-records`, seed: 7 }),
+      },
+    ],
+  },
+  reached: (h) => {
+    if (h.kind === `edge-records`) return [`edge-records`]
+    if (h.kind === `teardown`) {
+      return Number.isInteger(h.count) && h.count >= 1
+        ? [`valid-teardown`]
+        : [`invalid-teardown`]
+    }
+    const valid =
+      h.widths.length > 0 &&
+      h.depths.length > 0 &&
+      h.widths.every((w) => Number.isInteger(w) && w >= 1) &&
+      h.depths.every((d) => Number.isInteger(d) && d >= 1)
+    return valid ? [`valid-width-depth`] : [`invalid-width-depth`]
+  },
+  driver: (h, observe) => {
+    if (h.kind === `width-depth`) {
+      const valid =
+        h.widths.length > 0 &&
+        h.depths.length > 0 &&
+        h.widths.every((w) => Number.isInteger(w) && w >= 1) &&
+        h.depths.every((d) => Number.isInteger(d) && d >= 1)
+      try {
+        const pts = widthDepthGrid(h.widths, h.depths)
+        const expected = [...new Set(h.widths)]
+          .sort((a, b) => a - b)
+          .flatMap((width) =>
+            [...new Set(h.depths)]
+              .sort((a, b) => a - b)
+              .map((depth) => ({ width, depth })),
+          )
+        observe(`result`, {
+          ok: valid && JSON.stringify(pts) === JSON.stringify(expected),
+        })
+      } catch (err) {
+        observe(`result`, { ok: !valid && err instanceof RangeError })
+      }
+      return
+    }
+    if (h.kind === `teardown`) {
+      const valid = Number.isInteger(h.count) && h.count >= 1
+      try {
+        const schedules = teardownOrders(h.count)
+        const kinds = schedules.map((s) => s.kind).join(`,`)
+        const allBijections = schedules.every((s) => {
+          if (s.order.length !== h.count) return false
+          const seen = new Set(s.order)
+          return (
+            seen.size === h.count &&
+            s.order.every((i) => Number.isInteger(i) && i >= 0 && i < h.count)
+          )
+        })
+        const fifoOk = schedules[0]!.order.every((v, i) => v === i)
+        const lifoOk = schedules[1]!.order.every(
+          (v, i) => v === h.count - 1 - i,
+        )
+        const midOk = schedules[2]!.order[0] === Math.floor((h.count - 1) / 2)
+        const interOk =
+          h.count <= 2 ||
+          (schedules[3]!.order[0] === 0 && schedules[3]!.order[1] === 2)
+        const oneOk = teardownOrders(1)[0]!.order.join(`,`) === `0`
+        observe(`result`, {
+          ok:
+            valid &&
+            oneOk &&
+            kinds === `fifo,lifo,mid-out,interleaved` &&
+            allBijections &&
+            fifoOk &&
+            lifoOk &&
+            midOk &&
+            interOk,
+        })
+      } catch (err) {
+        observe(`result`, { ok: !valid && err instanceof RangeError })
+      }
+      return
+    }
+    try {
+      const arb = edgeRecordPairs()
+      const samples = fc.sample(arb, { numRuns: 96, seed: h.seed })
+      const kinds = new Set(samples.map((s) => s.kind))
+      const allShrink = samples.every((s) => arb.canShrinkWithoutContext(s))
+      const allMatch = samples.every(
+        (s) => shallowEqualRef(s.prev, s.next) === s.expectedEqual,
+      )
+      const wideOk = samples
+        .filter((s) => s.kind === `wide-cliff`)
+        .every(
+          (s) =>
+            Object.keys(s.prev).length === 65 &&
+            Object.keys(s.next).length === 65 &&
+            s.prev[`k0`] === 0 &&
+            s.prev[`k64`] === 64,
+        )
+      const swapOk = samples
+        .filter((s) => s.kind === `key-swap-undefined`)
+        .every(
+          (s) =>
+            Object.prototype.hasOwnProperty.call(s.prev, `a`) &&
+            Object.prototype.hasOwnProperty.call(s.next, `b`) &&
+            s.prev[`a`] === undefined &&
+            s.next[`b`] === undefined,
+        )
+      const nanOk = samples
+        .filter((s) => s.kind === `nan-same`)
+        .every((s) => Number.isNaN(s.prev[`x`]) && Number.isNaN(s.next[`x`]))
+      const negZeroOk = samples
+        .filter((s) => s.kind === `signed-zero`)
+        .every((s) => Object.is(s.prev[`x`], 0) && Object.is(s.next[`x`], -0))
+      const identicalOk = samples
+        .filter((s) => s.kind === `identical-ref`)
+        .every((s) => s.prev === s.next && s.prev[`a`] === 1)
+      const extraOk = samples
+        .filter((s) => s.kind === `extra-key`)
+        .every(
+          (s) =>
+            s.prev[`a`] === 1 &&
+            s.next[`a`] === 1 &&
+            Object.prototype.hasOwnProperty.call(s.next, `b`),
+        )
+      const allKindsOk =
+        [...kinds].sort().join(`,`) ===
+        `extra-key,identical-ref,key-swap-undefined,nan-same,signed-zero,wide-cliff`
+      observe(`result`, {
+        ok:
+          allKindsOk &&
+          allShrink &&
+          allMatch &&
+          wideOk &&
+          swapOk &&
+          nanOk &&
+          negZeroOk &&
+          identicalOk &&
+          extraOk,
+      })
+    } catch {
+      observe(`result`, { ok: false })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult(trace)
+    return differs(`result`, `latent-space-axes`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `broken-latent-axis`,
+      history: { constructed: `edge-records` },
+      law: `latent-space-axes`,
+      corrupt: () => replaceResult({ ok: false }),
     },
   ],
 })
