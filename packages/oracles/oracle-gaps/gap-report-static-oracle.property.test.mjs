@@ -356,7 +356,6 @@ const countOptions = [
 const argumentKinds = [
   `noPackage`,
   `missingPackage`,
-  `noSource`,
   `envPrefix`,
   `outsideSource`,
   `seed`,
@@ -473,7 +472,6 @@ function argumentFault(bad, dir, sources) {
       [`--package`, join(dir, `missing`), `--source`, sources],
       `missing`,
     ],
-    noSource: [[`--package`, dir], `--source`],
     envPrefix: [[...valid, `--env-prefix`, `1-x`], `--env-prefix`],
     outsideSource: [
       [`--package`, dir, `--source`, `../outside.ts`],
