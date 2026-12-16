@@ -364,7 +364,17 @@ function optionsOf(args, cwd) {
       )
     return named
   })
-  const replayed = gaps?.sources?.filter(isFile)
+  // Each replayed path as the package names it, as --source is read; one
+  // that now resolves outside the package, or is no file, is left out.
+  const replayed = gaps?.sources?.flatMap((source) => {
+    let named
+    try {
+      named = packagePath(pkg, source)
+    } catch {
+      return []
+    }
+    return isFile(named) ? [named] : []
+  })
   const sources = given ?? (replayed?.length ? replayed : undefined)
   return {
     pkg,

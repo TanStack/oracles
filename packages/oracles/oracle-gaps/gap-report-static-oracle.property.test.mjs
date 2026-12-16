@@ -182,14 +182,19 @@ const packaged = (file) => {
 
 // The files a --gaps-of run with no --source judges: those its check judged
 // that are still files of the package (decision by Kyle Mathews,
-// 2026-12-16). The check judged the main source and a file that is gone.
+// 2026-12-16). The check judged the main source, a file that is gone, and a
+// file outside the package (review of #472), which exists.
 function replaySourcesOf(dir) {
   const earlier = join(dir, `earlier-check`)
+  const outside = `${dir}-outside.ts`
   mkdirSync(earlier, { recursive: true })
+  writeFileSync(outside, `export const outside = 1\n`)
   writeFileSync(
     join(earlier, `results.json`),
     JSON.stringify({
-      options: { sources: [SOURCE, `src/gone.ts`] },
+      options: {
+        sources: [SOURCE, `src/gone.ts`, `../${basename(outside)}`],
+      },
       results: [],
     }),
   )
@@ -201,6 +206,7 @@ function replaySourcesOf(dir) {
       .replaceAll(dir, `<package>`)
   } finally {
     rmSync(earlier, { recursive: true, force: true })
+    rmSync(outside, { force: true })
   }
 }
 
