@@ -79,7 +79,8 @@ once and does not test their coverage; it takes no --only, --gaps-of,
 --only names mutants by a comma list of ids (x.ts:M3, authored:<id>) or by
 one key (the report's Key); a repeated --only adds its values. --gaps-of <dir> runs
 the gaps of the completed check whose output directory is <dir>, by their
-keys, with any --only; each is a partial run, like --sample and --diff-base.
+keys, with any --only, and with no --source it judges the files that check
+judged; each is a partial run, like --sample and --diff-base.
 --audit-reuse <fraction> judges that fraction of the mutants whose runs came
 from the evidence store again, from fresh runs, and reports any whose outcome
 differs (1 judges every such mutant); the report gives the fresh outcome.
@@ -193,7 +194,14 @@ function gapsIn(dir, named, pkg) {
       `--gaps-of ${named} is a check of ${report.options.pkg}, not of ${pkg}`,
       `Pass --gaps-of the output directory of a check of this --package.`,
     )
-  return { dir, keys: gapsOf(report.results).map((result) => result.key) }
+  return {
+    dir,
+    keys: gapsOf(report.results).map((result) => result.key),
+    // The files that check judged, as the package named them.
+    sources: Array.isArray(report.options?.sources)
+      ? report.options.sources.filter((source) => typeof source === `string`)
+      : undefined,
+  }
 }
 
 /**
@@ -324,24 +332,40 @@ function optionsOf(args, cwd) {
     args[`diff-base`] === undefined
       ? undefined
       : commitOf(pkg, `diff-base`, args[`diff-base`])
-  // Each source as the package names it (packagePath), a file of the
-  // package; with no --source, the analysis takes every file an owns entry
-  // names (plan.mjs `judgedSources`).
-  const sources = args.source?.split(`,`).map((source) => {
-    const named = packagePath(pkg, source)
-    if (!statSync(join(pkg, named), { throwIfNoEntry: false })?.isFile())
-      throw new Refusal(
-        `--source ${source} is not a file of the package`,
-        `Pass --source files that exist under --package, relative to it.`,
-      )
-    return named
-  })
   // The gaps of an earlier check (`--gaps-of`), by their keys, which do not
   // move when a mutant before them is added or removed, as ids do.
   const gaps =
     args[`gaps-of`] === undefined
       ? undefined
       : gapsIn(resolve(cwd, args[`gaps-of`]), args[`gaps-of`], pkg)
+  // Whether a package path names a file (a path that cannot be inspected
+  // does not).
+  const isFile = (named) => {
+    try {
+      return (
+        statSync(join(pkg, named), { throwIfNoEntry: false })?.isFile() === true
+      )
+    } catch {
+      return false
+    }
+  }
+  // Each source as the package names it (packagePath), a file of the
+  // package. With no --source, a --gaps-of run judges the files its check
+  // judged that are still files of the package, so each of its gaps can be
+  // judged again (decision by Kyle Mathews, 2026-12-16); any other run, and
+  // a check that recorded none, takes every file an owns entry names
+  // (plan.mjs `judgedSources`).
+  const given = args.source?.split(`,`).map((source) => {
+    const named = packagePath(pkg, source)
+    if (!isFile(named))
+      throw new Refusal(
+        `--source ${source} is not a file of the package`,
+        `Pass --source files that exist under --package, relative to it.`,
+      )
+    return named
+  })
+  const replayed = gaps?.sources?.filter(isFile)
+  const sources = given ?? (replayed?.length ? replayed : undefined)
   return {
     pkg,
     envPrefix,

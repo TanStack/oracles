@@ -509,6 +509,7 @@ export const partitions = {
         `calibration: a mutant is dropped`,
         `calibration: a refusal ends without its done line`,
         `calibration: a refusal gives no fix`,
+        `calibration: a --gaps-of run with no --source judges the owned files`,
         `calibration: with no --source the analysis gives no judged files`,
         `calibration: with no --source the analysis judges an unowned file`,
         `calibration: a crash that names the cause passes as a refusal`,
@@ -851,6 +852,7 @@ export const partitions = {
         ],
         ...[
           'calibration: a refusal gives no fix',
+          'calibration: a --gaps-of run with no --source judges the owned files',
           'calibration: with no --source the analysis gives no judged files',
           'calibration: with no --source the analysis judges an unowned file',
           'calibration: a crash that names the cause passes as a refusal',
