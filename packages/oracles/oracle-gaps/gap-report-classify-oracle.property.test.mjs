@@ -3822,6 +3822,7 @@ const required = [
   `killed by a work bound`,
   `a work bound kill beside a changed value`,
   `random-only-kill by a work bound`,
+  `uncovered by a work bound`,
   `a work rise where work judges nothing`,
   `a survivor whose work fell`,
   `extra-work named past an unregistered rise`,
@@ -4193,6 +4194,17 @@ const constructed = [
     `a rise past the declared bound in the random campaign`,
     [`random-only-kill by a work bound`],
     { test: { route: `random seed`, bound: 100 }, effect: { work: 1 } },
+  ),
+  // The same random-only kill in code that no property lists: an uncovered
+  // warning that keeps the work bound as its detection.
+  single(
+    `a reached-only rise past the declared bound in the random campaign`,
+    [`uncovered`, `uncovered by a work bound`],
+    {
+      mutant: { listing: `none` },
+      test: { route: `random seed`, bound: 100 },
+      effect: { work: 1 },
+    },
   ),
   single(
     `a rise in a test whose work varied`,
