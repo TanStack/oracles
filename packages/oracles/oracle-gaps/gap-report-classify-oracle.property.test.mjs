@@ -2283,6 +2283,17 @@ async function classifyRecords(h, observe) {
       result.failedBy?.length
     )
       states.add(`a reached-only failing law is retained on its warning`)
+    // Its failing laws in report order, where the first declared owner's
+    // file is not first.
+    if (
+      listed.size === 0 &&
+      result.outcome === `uncovered` &&
+      result.failedBy?.length > 1 &&
+      result.failedBy[0].split(` > `)[0] !== [...owners][0]
+    )
+      states.add(
+        `a reached-only warning names two files' failing laws in report order`,
+      )
     if (
       listed.size === 0 &&
       result.outcome === `uncovered` &&
@@ -3790,6 +3801,7 @@ const required = [
   `a reached-only survivor is uncovered`,
   `a reached-only mutant is killed`,
   `a reached-only failing law is retained on its warning`,
+  `a reached-only warning names two files' failing laws in report order`,
   `a reached-only crash is uncovered with evidence`,
   `a call-tree-only owner kills a mixed obligation`,
   `a mixed obligation stays a gap when only a call-tree owner reaches it`,
@@ -4424,6 +4436,21 @@ const constructed = [
   // Two files fail with no mutant active, and the baseline records them in
   // another order than their paths', which a locale order would also
   // change (`F1` before `f0` by code unit).
+  // The same two failing files on a mutant that no property lists: its
+  // warning keeps their laws in report order, `F1` first.
+  twoOwners(
+    `two failing files on a reached-only warning, declared against file order`,
+    [
+      `uncovered`,
+      `a reached-only failing law is retained on its warning`,
+      `a reached-only warning names two files' failing laws in report order`,
+    ],
+    {
+      fileStems: [`f0`, `F1`, `f2`],
+      baseline: `test`,
+      mutant: { listing: `none` },
+    },
+  ),
   twoOwners(
     `two files that fail with no mutant active, recorded and named against file order`,
     [
