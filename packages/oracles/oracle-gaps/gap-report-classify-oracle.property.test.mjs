@@ -33,7 +33,9 @@
  *    but a survivor is a gap only when at least one property lists its
  *    function; otherwise it is `uncovered`. A reached-only mutant held by a
  *    failing law remains an uncovered warning, and names that failed detection
- *    without counting it as a kill. A test that fails with no mutant active (a
+ *    without counting it as a kill: by its tests' keys in the results, and in
+ *    the summary as a blocked gap's directive names its failing laws, each in
+ *    a code span on one line. A test that fails with no mutant active (a
  *    failing law) judges nothing: it is left out per test, as a
  *    nondeterministic test is, its records leave the baseline, and the
  *    passing tests of its file still judge the mutants the file owns; an
@@ -738,13 +740,17 @@ const namesOf = (h, fi, ti) => {
 }
 const nameOf = (h, fi, ti) => namesOf(h, fi, ti).join(` > `)
 const keyOf = (h, fi, ti) => `${fileName(h, fi)} > ${nameOf(h, fi, ti)}`
-// A test's name as a message prints it: one line, each control character,
-// line separator, or paragraph separator as its \\uXXXX escape.
-const shownName = (h, fi, ti) =>
-  nameOf(h, fi, ti).replace(
+// Text as a message prints it: one line, each control character, line
+// separator, or paragraph separator as its \\uXXXX escape.
+const shown = (text) =>
+  text.replace(
     /[\u0000-\u001f\u007f\u2028\u2029]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, `0`)}`,
   )
+const shownName = (h, fi, ti) => shown(nameOf(h, fi, ti))
+// A failing law or file, by its key, as a message names it: in a code span,
+// on one line.
+const mentionOf = (key) => `\`${shown(key)}\``
 // The framework's route vocabulary (oracle-route.ts in PR #1): three
 // reproducible routes, the random campaign, and one route for the property's
 // own checks. Any other name, the retired `constructed history`,
@@ -955,13 +961,13 @@ const loads = (h, fi) => h.files[fi].baseline !== `load`
 const passingIn = (h, fi) =>
   loads(h, fi) &&
   h.files[fi].tests.some((t, ti) => !failsWithNoMutant(h, fi, ti))
+// The keys of a file's failing laws, or the file's own path when it did not
+// load.
 const lawsOf = (h, fi, which = () => true) =>
   !loads(h, fi)
-    ? [`\`${fileName(h, fi)}\``]
+    ? [fileName(h, fi)]
     : h.files[fi].tests.flatMap((t, ti) =>
-        failsWithNoMutant(h, fi, ti) && which(t)
-          ? [`\`${fileName(h, fi)} > ${shownName(h, fi, ti)}\``]
-          : [],
+        failsWithNoMutant(h, fi, ti) && which(t) ? [keyOf(h, fi, ti)] : [],
       )
 const authoredBlockers = (h, owners) =>
   [...owners].some((fi) => passingIn(h, fi))
@@ -996,7 +1002,7 @@ const modelBlocked = (h, judged, blocking) =>
       ? { ...judged, failedBy: blocking }
       : {
           outcome: `blocked`,
-          mention: blocking,
+          mention: blocking.map(mentionOf),
           ownerFiles: judged.ownerFiles,
         }
 
@@ -2469,7 +2475,7 @@ async function classifyRecords(h, observe) {
         `nondeterministic test`,
         reachingPlaces(h, mi, owners).filter((p) => p.t.flaky),
       )
-    if (needsOrdinary(result, targets, owners))
+    if (needsOrdinary(result, targets))
       result.testOutcome = judgeOrdinary(
         targets.testTargets.map((file) => unitOf(h, fileIndex(file), mi)),
       )
@@ -3049,7 +3055,7 @@ function check(h, observations, expected) {
     .filter((o) => !o.probe && o.outcome === `uncovered` && o.failedBy?.length)
     .map(
       (o) =>
-        `  - Reached by failing laws (not kills): ${o.failedBy.join(`, `)}`,
+        `  - Reached by failing laws (not kills): ${o.failedBy.map(mentionOf).join(`, `)}`,
     )
     .sort()
   const actualFailedBy = text
@@ -4835,8 +4841,8 @@ oracleProperty({
   owns: ['oracle-gaps/classify.mjs', 'oracle-gaps/report.mjs'],
   id: `oracle-gaps.report-classify`,
   law: {
-    statement: `From the records of the runs that judged it, each mutant, operator or authored, gets the outcome the law assigns: a law verdict on a reproducible route kills when any listing or call-tree owner produces it; a survivor is a gap only when a property lists its function, and otherwise is uncovered; a reached-only mutant held by a failing law remains uncovered and names that failed detection without counting it as a kill; agreement-only, random-only, and unregistered kills, timeouts, crashes, framework and setup errors in listed code are gaps; survivors in listed code split into not-judged, indeterminate, extra-work, dead-code, outside-annotation, branch-never-taken, not-infected, not-observed, and not-distinguished; and ordinary tests are information only. A test whose property declares a work bound, whose work judges the mutant, and whose work (site evaluations, never time) passes the bound's ratio of its unmutated work reports a verdict under law work bound on its route, and a survivor whose work rose in such a test, with no changed observation, is extra-work, whose directive names that test, both counts, and the bound to declare that rejects it. Every gap has one directive message from its kind's fixed set, with no exit; a not-observed directive also directs a history where the mutated code computes something different, and a not-infected message never prints two different operand values alike. A message or list that names tests or files (a gap's Owners line, the files that failed with no mutant active, the failing detections retained on uncovered warnings, and the nondeterministic tests included) names them in report order, by test file path compared by code unit and within a file in the baseline's record order, whatever order the runner joined the baseline's files in, a mutant run wrote a file's records in, or the owners were declared in; an operator mutant's owner files run in that order, and a kill names laws of the first that kills. The summary lists every gap and uncovered mutant once with consistent counts; the stdout summary and the streamed gap lines cover every gap once, each on one line with its code or intent cut at 60 characters, and the results keep the full text. Each failing oracle file's baseline replay command, read by a POSIX shell, runs exactly its first failing test under Vitest 4's and Vitest 5's name joins, and the whole file when no test failed.`,
-    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-15: listing creates the obligation and the static call tree only earns credit; a kill by any listing or call-tree owner counts, while a survivor is a gap only when a property lists its function; a reached-only mutant held by a failing seed stays an uncovered warning, the failed seed never counts as a kill, and the warning retains that detection evidence. The maintainer's earlier gap-check decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), as for oracle-gaps.report; the oracle rubric's outcome kinds (ORC-006); the frozen design's oracle over the checker's pure core (v19 P10, F4); the maintainer's few-seconds budget for an incremental test run (2026-11-05); the maintainer's findings F22 and the leftovers of #12 (2026-11-10); for the work law, the maintainer's decision of 2026-11-12 that a speed shortcut reported as not-observed is a gap CLI bug, and the design decided with it: a cost law, never an exit, judged by a deterministic count; for report order, the gap CLI's determinism requirement (oracle-gaps.report's determinism test and law 9, and the runner's "listed alike in every run") and the maintainer's decision of 2026-11-11 that the tests a report names depend on neither --contexts, worker timing, nor how owners are declared; Vitest's runner (@vitest/runner 4.1: -t is a regular expression matched against getTaskFullName, the suites' names and the test's joined by a space); POSIX.1-2017 Shell Command Language 2.2 and 2.6 for the replay's quoting.`,
+    statement: `From the records of the runs that judged it, each mutant, operator or authored, gets the outcome the law assigns: a law verdict on a reproducible route kills when any listing or call-tree owner produces it; a survivor is a gap only when a property lists its function, and otherwise is uncovered; a reached-only mutant held by a failing law remains uncovered and names that failed detection without counting it as a kill, by its tests' keys in the results and, in the summary, as a blocked gap's directive names its failing laws; agreement-only, random-only, and unregistered kills, timeouts, crashes, framework and setup errors in listed code are gaps; survivors in listed code split into not-judged, indeterminate, extra-work, dead-code, outside-annotation, branch-never-taken, not-infected, not-observed, and not-distinguished; and ordinary tests are information only. A test whose property declares a work bound, whose work judges the mutant, and whose work (site evaluations, never time) passes the bound's ratio of its unmutated work reports a verdict under law work bound on its route, and a survivor whose work rose in such a test, with no changed observation, is extra-work, whose directive names that test, both counts, and the bound to declare that rejects it. Every gap has one directive message from its kind's fixed set, with no exit; a not-observed directive also directs a history where the mutated code computes something different, and a not-infected message never prints two different operand values alike. A message or list that names tests or files (a gap's Owners line, the files that failed with no mutant active, the failing detections retained on uncovered warnings, and the nondeterministic tests included) names them in report order, by test file path compared by code unit and within a file in the baseline's record order, whatever order the runner joined the baseline's files in, a mutant run wrote a file's records in, or the owners were declared in; an operator mutant's owner files run in that order, and a kill names laws of the first that kills. The summary lists every gap and uncovered mutant once with consistent counts; the stdout summary and the streamed gap lines cover every gap once, each on one line with its code or intent cut at 60 characters, and the results keep the full text. Each failing oracle file's baseline replay command, read by a POSIX shell, runs exactly its first failing test under Vitest 4's and Vitest 5's name joins, and the whole file when no test failed.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-15: listing creates the obligation and the static call tree only earns credit; a kill by any listing or call-tree owner counts, while a survivor is a gap only when a property lists its function; a reached-only mutant held by a failing seed stays an uncovered warning, the failed seed never counts as a kill, and the warning retains that detection evidence. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16: that evidence is the failing tests' raw keys in results.json, as a blocked gap's \`blockedBy\` is, and summary.md names each as the blocked directive does, in a code span with its control characters escaped. The maintainer's earlier gap-check decisions in design runs v11, v14, and v19 (2026-11-04 and 2026-11-05), as for oracle-gaps.report; the oracle rubric's outcome kinds (ORC-006); the frozen design's oracle over the checker's pure core (v19 P10, F4); the maintainer's few-seconds budget for an incremental test run (2026-11-05); the maintainer's findings F22 and the leftovers of #12 (2026-11-10); for the work law, the maintainer's decision of 2026-11-12 that a speed shortcut reported as not-observed is a gap CLI bug, and the design decided with it: a cost law, never an exit, judged by a deterministic count; for report order, the gap CLI's determinism requirement (oracle-gaps.report's determinism test and law 9, and the runner's "listed alike in every run") and the maintainer's decision of 2026-11-11 that the tests a report names depend on neither --contexts, worker timing, nor how owners are declared; Vitest's runner (@vitest/runner 4.1: -t is a regular expression matched against getTaskFullName, the suites' names and the test's joined by a space); POSIX.1-2017 Shell Command Language 2.2 and 2.6 for the replay's quoting.`,
     limits: `That real runs produce these records is oracle-gaps.report's, and so is a real replay. The driver encodes operands as capture-setup.mjs \`shown\` does, by a copy of it; long strings are told apart by a 32-bit digest; no symbol operand is generated, and two symbols of one description print alike. Only the runner's single-file path records a test's names, and only it feeds the baseline. Test names hold no backtick and no \` > \`, and names within a file are distinct; the replay's file argument is judged as text, not as Vitest's substring filter over every file. Authored intents hold no word that the exit law forbids, and an author is not shortened. Report order within a file is the baseline's record order: that a file whose tests run concurrently writes its records in one order is not judged, and a failing test is ordered within its file as the reporter lists it, which a run cut off by a hang takes from the records. The "Changed observations in" list is the changed tests' first three, and only its first is compared. A test that only a mutant run records is not generated. A file that does not load keeps its records here, which the runner drops, and the driver leaves it out of every target, as the runner does; a failing law keeps its records and its reach, as the runner keeps them. The refusal text and the summary's left-out list are not judged, only the list of failing files they print. A failing law is generated only as a whole test of a file whose baseline is test: a describe's failing hook, a failing law's leftover state, and how the runner selects the tests of a file that has failing laws are oracle-gaps.report's. Work arrives as counts: that the capture counts site evaluations, and which work it does not count, is oracle-gaps.report's; a test that reaches a site but did no work is generated, which no real run records; an authored mutant's copy counts no work, so the work law does not judge it.`,
   },
   histories: {
