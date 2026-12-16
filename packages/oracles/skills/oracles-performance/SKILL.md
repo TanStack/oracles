@@ -135,7 +135,11 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
   `s_{k+1} = op(s_k)`** interleaved with a fixed-base twin to test history
   independence.
 - **Harness hygiene (non-negotiable):**
-  1. Batch `innerRepeats` until each timed sample exceeds `50–200 µs`.
+  1. Batch `innerRepeats` until each timed sample exceeds `50–200 µs` on Node
+     `hrtime.bigint()` — and **`>= 4.0 ms/sample` in browsers** (Chromium
+     quantizes `performance.now()` to `0.1 ms` for Spectre mitigation; single
+     sub-millisecond calls produce bogus `0.00× / 10.00×` ratios and inflated
+     log-log slopes).
   2. Warm up until consecutive medians agree within 15% AND (`>= 50 ms` or
      `>= 10k` calls), then `gc()`, then burn-in. Always `await Promise.resolve()`
      between blocks to drain microtasks (prevents false microtask heap leaks!).
@@ -203,8 +207,11 @@ change the contract silently**.
      bundle-size refactoring pass.**
    - Report **full and tree-shaken core gzip/brotli deltas** (distinguishing
      core vs. opt-in plugins).
-4. **Selective PNG visuals:** Render crisp 220-DPI charts **only** for flagged
-   anomalies, Atlas views, and before/after repairs (`#2a78d6 / #eb6834 /
-#1baf7a`, hairline solid gridlines, ink-only text, `ax.annotate(...,
-textcoords='offset points', bbox=...)` to prevent endpoint-label collisions).
-   Visually inspect every rendered chart via `Read()`.
+4. **Shareable Algorithmic Atlas & Monograph:** Emit a self-contained,
+   light/dark interactive Algorithmic Atlas via
+   `node scripts/render-atlas.mjs <atlas-input.json> <out.html>` (pure SVG,
+   verdict-first action strip, plain-English method intro, internal metamorphic
+   laws first, concrete maintainer stories, `.atlas-guide` plain-English chart
+   guides + hover `.atlas-readout` lines, `.callout-blue` decision cards, and
+   explicit scope limits). Visually inspect rendered views in both light and
+   dark themes.

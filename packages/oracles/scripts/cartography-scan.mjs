@@ -88,48 +88,88 @@ const dtsFallbackFiles =
         (f) => f.startsWith(`dist/`) && /\.(?:d\.ts|js|mjs)$/.test(f),
       )
 
-// Resolve ESM runtime entry (without invoking any exported function!)
-let relEntry = flag(`--entry`, null)
-if (!relEntry) {
-  const exp = pkgJson.exports?.[`.`]
-  const rawEntry =
-    typeof exp === `string`
-      ? exp
-      : (exp?.import?.default ??
-        exp?.import ??
-        exp?.default ??
-        pkgJson.module ??
-        pkgJson.main)
-  relEntry = rawEntry
-    ? rawEntry.replace(/^\.\//, ``)
-    : (distFiles.find((f) => f === `dist/index.js`) ?? null)
+// Resolve ESM runtime entries (all subpaths in exports, or explicit --entry; zero function invocation!)
+const explicitEntry = flag(`--entry`, null)
+function collectExportEntries(pkg) {
+  const found = new Set()
+  const addTarget = (val) => {
+    if (typeof val === `string`) found.add(val.replace(/^\.\//, ``))
+    else if (val && typeof val === `object`) {
+      const pick = val.import?.default ?? val.import ?? val.default
+      if (typeof pick === `string`) found.add(pick.replace(/^\.\//, ``))
+    }
+  }
+  if (pkg.exports && typeof pkg.exports === `object`) {
+    for (const [sub, target] of Object.entries(pkg.exports)) {
+      if (sub.includes(`*`) || sub.endsWith(`.json`)) continue
+      addTarget(target)
+    }
+  } else if (typeof pkg.exports === `string`) {
+    addTarget(pkg.exports)
+  }
+  if (found.size === 0) {
+    const fallback =
+      pkg.module ?? pkg.main ?? distFiles.find((f) => f === `dist/index.js`)
+    if (fallback) found.add(fallback.replace(/^\.\//, ``))
+  }
+  return [...found]
 }
-const absEntry = relEntry ? resolve(pkgDir, relEntry) : null
+const relEntries = explicitEntry
+  ? [explicitEntry]
+  : collectExportEntries(pkgJson)
+const absEntry = relEntries[0] ? resolve(pkgDir, relEntries[0]) : null
+
+// Also collect workspace-root devDependencies (monorepos often pin reference twins like react/immer at root)
+function collectDevDeps(dir) {
+  const deps = new Set(Object.keys(pkgJson.devDependencies ?? {}))
+  let cur = dir
+  for (let up = 0; up < 3; up++) {
+    const parent = resolve(cur, `..`)
+    if (parent === cur) break
+    cur = parent
+    const pJson = join(cur, `package.json`)
+    if (existsSync(pJson)) {
+      try {
+        const parsed = JSON.parse(readFileSync(pJson, `utf8`))
+        for (const k of Object.keys(parsed.devDependencies ?? {})) deps.add(k)
+      } catch {
+        // ignore unreadable parent package.json
+      }
+    }
+  }
+  return [...deps].sort()
+}
 
 let runtimeExports = null
-if (absEntry && existsSync(absEntry)) {
-  try {
-    const mod = await import(pathToFileURL(absEntry).href)
-    const names = new Set()
-    for (const key of Object.keys(mod)) {
-      const val = mod[key]
-      const exportName =
-        key === `default` && typeof val === `function` && val.name
-          ? val.name
-          : key
-      names.add(exportName)
-      if (typeof val === `function` && val.prototype) {
-        for (const prop of Object.getOwnPropertyNames(val.prototype)) {
-          if (prop !== `constructor` && !prop.startsWith(`_`)) {
-            names.add(`${exportName}.${prop}`)
+{
+  const names = new Set()
+  let importedAny = false
+  for (const rel of relEntries) {
+    const full = resolve(pkgDir, rel)
+    if (!existsSync(full)) continue
+    try {
+      const mod = await import(pathToFileURL(full).href)
+      importedAny = true
+      for (const key of Object.keys(mod)) {
+        const val = mod[key]
+        const exportName =
+          key === `default` && typeof val === `function` && val.name
+            ? val.name
+            : key
+        names.add(exportName)
+        if (typeof val === `function` && val.prototype) {
+          for (const prop of Object.getOwnPropertyNames(val.prototype)) {
+            if (prop !== `constructor` && !prop.startsWith(`_`)) {
+              names.add(`${exportName}.${prop}`)
+            }
           }
         }
       }
+    } catch {
+      // ignore entry that requires a browser/host global
     }
-    runtimeExports = [...names].sort()
-  } catch {
-    runtimeExports = null
   }
+  runtimeExports = importedAny ? [...names].sort() : null
 }
 
 const astFiles = dtsFallbackFiles.map((rel) =>
@@ -139,7 +179,7 @@ const surface = reconcileSurface({
   runtimeExports,
   astFiles,
   distFiles,
-  devDependencies: Object.keys(pkgJson.devDependencies ?? {}),
+  devDependencies: collectDevDeps(pkgDir),
 })
 
 const allUnits = astFiles.flatMap((f) => f.units)
