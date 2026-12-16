@@ -119,6 +119,7 @@ import { fileURLToPath } from 'node:url'
 import fc from 'fast-check'
 import { oracleProperty, pass, violation } from '../src/oracle-property.ts'
 import { analyze, isRunnerCopy } from './analysis.mjs'
+import { Refusal } from './ending.mjs'
 import { ownershipView } from './owners.mjs'
 import {
   ASSERTION_FORMS,
@@ -173,6 +174,9 @@ const ts = createRequire(join(here, `../package.json`))(
 // The same fixture's analysis with no --source and with --no-mutants
 // (decisions by Kyle Mathews, 2026-12-15): the options it parses, the files
 // it judges, and each mutant's file, key, and owners, or its refusal.
+// A fixture's oracle file as the package names it: its path under tests/.
+const packaged = (file) => posix(file).slice(posix(file).lastIndexOf(`tests/`))
+
 function unsourcedOf(dir, tests) {
   try {
     const options = parseArgs([`--package`, dir, `--no-mutants`], dir)
@@ -184,7 +188,9 @@ function unsourcedOf(dir, tests) {
       mutants: keyAndSelect(mutants, { sources }).map((m) => ({
         source: m.source,
         key: m.key,
-        owners: [...owned.at(m.source, m.position).owners].sort(),
+        // Each owner relative to the package, so two runs of one history
+        // record one trace.
+        owners: [...owned.at(m.source, m.position).owners].map(packaged).sort(),
       })),
     }
   } catch (error) {
@@ -256,6 +262,9 @@ function analyzeFixture(dir, files, plan) {
   } catch (error) {
     return {
       help,
+      // A refusal (exit 2), or another error the analysis threw, which the
+      // CLI reports as an internal error (exit 3).
+      refused: error instanceof Refusal,
       // Keep an absolute spelling visibly absolute without keeping the
       // scratch package's random identity in the repeatability trace.
       refusal: String(error?.message ?? error)
@@ -1246,6 +1255,13 @@ function check(plan, observations, expected) {
         `the refusal does not name ${refused.cause}: ${got.refusal}`,
         `refusal`,
       )
+    // A crash that names the cause is not a refusal: the CLI exits 3.
+    if (!got.refused)
+      return violation(
+        `static`,
+        `the analysis threw an error, not a refusal: ${got.refusal}`,
+        `refusal`,
+      )
     return pass
   }
   if (got.refusal)
@@ -1415,7 +1431,8 @@ function check(plan, observations, expected) {
     )
   const both = (m) =>
     ownedFiles.includes(m.source) && plan.sources.includes(m.source)
-  const describe = (m) => `${m.source} ${m.key} ${m.owners.join(` `)}`
+  const describe = (m) =>
+    `${m.source} ${m.key} ${m.owners.map(packaged).sort().join(` `)}`
   const named = got.mutants.filter(both).map(describe).sort()
   const unnamed = bare.mutants.filter(both).map(describe).sort()
   if (named.join(`\n`) !== unnamed.join(`\n`))
@@ -1461,6 +1478,19 @@ const corruptStatic = (change) => (trace) => {
   return trace.map((o, i) => (i === index ? { ...o, value } : o))
 }
 const calibrations = [
+  {
+    // A crash whose message names the missing file, read as its refusal.
+    name: `a crash that names the cause passes as a refusal`,
+    history: { constructed: `a declaration fault: missingSource` },
+    law: `refusal`,
+    corrupt: (trace) => {
+      const index = trace.findIndex((o) => o.checkpoint === `static`)
+      if (index < 0 || !trace[index].value.refusal) return undefined
+      return trace.map((o, i) =>
+        i === index ? { ...o, value: { ...o.value, refused: false } } : o,
+      )
+    },
+  },
   {
     // With no --source, a run that judges no owned file.
     name: `with no --source the analysis judges nothing`,
