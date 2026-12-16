@@ -2875,6 +2875,10 @@ function readRunIn(dir, out, status, stderr, cli, stdout, derived) {
     diffNotes: lines.filter((line) =>
       line.startsWith(`oracle-gaps: note --diff-base `),
     ),
+    // The note of a run with --no-mutants, on the stream.
+    noMutantsNotes: lines.filter((line) =>
+      line.startsWith(`oracle-gaps: note --no-mutants: `),
+    ),
     // The config the run says it used (law 3), and the warnings Node printed
     // for the process.
     configLines: lines.filter((line) =>
@@ -5221,9 +5225,7 @@ async function driver(plan, observe) {
           kind: reportedKind(m),
         })),
         gapLines: scoped.stdoutGaps.length,
-        noted: scoped.lead.some((line) =>
-          line.startsWith(`oracle-gaps: note --no-mutants: `),
-        ),
+        noted: scoped.noMutantsNotes.length === 1,
         // An internal error's error.log, for the violation's message.
         stderr: scoped.exit === 3 ? scoped.stderr : undefined,
       })
