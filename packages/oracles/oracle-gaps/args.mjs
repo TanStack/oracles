@@ -170,6 +170,13 @@ function gapsIn(dir, named, pkg) {
       `--gaps-of ${named} holds no completed check's results`,
       `Pass --gaps-of the output directory of a check that completed, not one that was refused or stopped.`,
     )
+  // A check with --no-mutants judged no mutant, so its report has no gaps
+  // to run again (decision by Kyle Mathews, 2026-12-16: refuse it).
+  if (report.options?.noMutants === true)
+    throw new Refusal(
+      `--gaps-of ${named} is a check with --no-mutants, which judged no mutant`,
+      `Pass --gaps-of the output directory of a check that judged mutants, a run without --no-mutants.`,
+    )
   // The report names its package as its run resolved it. The two are compared
   // by their real paths, so two spellings of one directory (on win32, a short
   // 8.3 name and its long one) are one package; a path that no longer exists
