@@ -1,0 +1,1284 @@
+/**
+ * This oracle owns the deterministic static surface scanner, API coupling
+ * graph builder, Louvain modularity clusterer, and artifact renderers in
+ * `src/surface-scan.ts`, checked on the structured AST signals, reconciled
+ * surfaces, coupling edges, modularity clusters, and emitted files they return.
+ *
+ * ```ts
+ * analyzeSourceText(`atom.ts`, src) // → exports, modeFlags, throws, mutable globals, redFlags, units, conceptualWeight
+ * reconcileSurface({ runtimeExports: [`createAtom`], astFiles, distFiles, devDependencies }) // → publicApis vs internalOnly
+ * buildApiCouplingGraph(units) // → typed edges (shared-state: 4, direct-call: 3, shared-helper: 2)
+ * clusterApiGraph(apiNodes, edges, { maxClusterWeight: 20 }) // → Louvain clusters + crossBoundaryEdges + modularityQ
+ * renderGeneratorsScaffold(spec) // → import-safe ESM guarded by pathToFileURL (0 process.exit, 0 fc.pre)
+ * ```
+ *
+ * Directory layouts hide real coupling, and naive file-count partitioning
+ * groups unrelated APIs together while splitting stateful APIs that share a
+ * module-level queue; meanwhile unexported `src/` files leak into public API
+ * lists when runtime exports are not reconciled.
+ *
+ * Four pure parts carry the module: **AST analysis** (`analyzeSourceText`)
+ * extracts exports, option mode flags, throws, module-level mutable state,
+ * nine static red flags, host guards, call-graph units, and conceptual weight;
+ * **surface reconciliation** (`reconcileSurface`) pins runtime exports,
+ * production bundles, and reference twins; **API coupling & Louvain
+ * clustering** (`buildApiCouplingGraph`, `clusterApiGraph`) builds weighted
+ * `shared-state`/`direct-call`/`shared-helper` edges and partitions them by
+ * Newman–Girvan modularity under a conceptual-weight budget; and **artifact
+ * rendering** (`renderGeneratorsScaffold`, `renderSurfaceMap`) emits import-safe
+ * scaffolds and Markdown maps.
+ *
+ * - For every TypeScript/JavaScript source snippet, `analyzeSourceText`
+ *   extracts exported symbols, boolean/union option `modeFlags`, `throw`
+ *   sites, module-level mutable state with `hasTryFinallyInFile`, all nine
+ *   static AST red flags, host guards, call-graph units, and a positive
+ *   `conceptualWeight` without executing target code
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ * - For every runtime-export list, AST scan list, `dist` file list, and
+ *   `devDependencies`, `reconcileSurface` separates shipped public APIs from
+ *   internal-only source exports, selects `*.production.*`/`*.prod.*` bundles,
+ *   and flags matching reference twins
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ * - For every static unit graph, `buildApiCouplingGraph` emits exact typed
+ *   undirected edges (`shared-state: +4`, `direct-call: +3`,
+ *   `shared-helper: +2`), and `clusterApiGraph` never merges disconnected
+ *   components, separates weakly bridged cliques with positive modularity `Q`,
+ *   respects `maxClusterWeight` whenever individual nodes fit, computes exact
+ *   modularity `Q`, and lists every inter-cluster edge in `crossBoundaryEdges`
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ * - For every scaffold/map input, `renderGeneratorsScaffold` emits syntactically
+ *   valid ESM guarded by `pathToFileURL` with zero `process.exit(` and zero
+ *   `fc.pre`, and `renderSurfaceMap` includes every public API, mode flag,
+ *   cluster, cross-boundary edge, and red flag
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ *
+ * Limits: static call extraction resolves direct identifier and property-name
+ * calls; dynamic `obj[expr]()` dispatch is outside static call graphs.
+ */
+import fc from 'fast-check'
+import { differs, oracleProperty, pass } from '../src/index.js'
+import {
+  analyzeSourceText,
+  buildApiCouplingGraph,
+  clusterApiGraph,
+  reconcileSurface,
+  renderGeneratorsScaffold,
+  renderSurfaceMap,
+} from '../src/surface-scan.js'
+import type { Observation } from '../src/index.js'
+import type {
+  ApiCouplingEdge,
+  AstRedFlagKind,
+  CallGraphUnit,
+} from '../src/surface-scan.js'
+
+const AUTHORITY = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16`
+
+function readResult<T>(trace: ReadonlyArray<Observation>): T {
+  const obs = trace.find((entry) => entry.checkpoint === `result`)
+  return obs?.value as T
+}
+
+function replaceResult(value: unknown): Array<Observation> {
+  return [{ checkpoint: `result`, value }]
+}
+
+// ============================================================================
+// Law 1: Static TS AST Signal & Conceptual Weight Extraction
+// ============================================================================
+type AstFeatureFlags = {
+  readonly withClassMethod: boolean
+  readonly withArrowAndConstExport: boolean
+  readonly withOptionsModeFlags: boolean
+  readonly withThrow: boolean
+  readonly withMutableGlobal: boolean
+  readonly withTryFinally: boolean
+  readonly withSpreadInCall: boolean
+  readonly withShiftInLoop: boolean
+  readonly withCloneInLoop: boolean
+  readonly withDescriptorCopy: boolean
+  readonly withDomPosition: boolean
+  readonly withInstanceof: boolean
+  readonly withUndefinedGuard: boolean
+  readonly withTimer: boolean
+  readonly withRecursion: boolean
+  readonly withHostWindow: boolean
+}
+
+const astFlagsArb: fc.Arbitrary<AstFeatureFlags> = fc.record({
+  withClassMethod: fc.boolean(),
+  withArrowAndConstExport: fc.boolean(),
+  withOptionsModeFlags: fc.boolean(),
+  withThrow: fc.boolean(),
+  withMutableGlobal: fc.boolean(),
+  withTryFinally: fc.boolean(),
+  withSpreadInCall: fc.boolean(),
+  withShiftInLoop: fc.boolean(),
+  withCloneInLoop: fc.boolean(),
+  withDescriptorCopy: fc.boolean(),
+  withDomPosition: fc.boolean(),
+  withInstanceof: fc.boolean(),
+  withUndefinedGuard: fc.boolean(),
+  withTimer: fc.boolean(),
+  withRecursion: fc.boolean(),
+  withHostWindow: fc.boolean(),
+})
+
+const ALL_TRUE_AST: AstFeatureFlags = {
+  withClassMethod: true,
+  withArrowAndConstExport: true,
+  withOptionsModeFlags: true,
+  withThrow: true,
+  withMutableGlobal: true,
+  withTryFinally: true,
+  withSpreadInCall: true,
+  withShiftInLoop: true,
+  withCloneInLoop: true,
+  withDescriptorCopy: true,
+  withDomPosition: true,
+  withInstanceof: true,
+  withUndefinedGuard: true,
+  withTimer: true,
+  withRecursion: true,
+  withHostWindow: true,
+}
+
+const ALL_FALSE_AST: AstFeatureFlags = {
+  withClassMethod: false,
+  withArrowAndConstExport: false,
+  withOptionsModeFlags: false,
+  withThrow: false,
+  withMutableGlobal: false,
+  withTryFinally: false,
+  withSpreadInCall: false,
+  withShiftInLoop: false,
+  withCloneInLoop: false,
+  withDescriptorCopy: false,
+  withDomPosition: false,
+  withInstanceof: false,
+  withUndefinedGuard: false,
+  withTimer: false,
+  withRecursion: false,
+  withHostWindow: false,
+}
+
+function synthesizeSource(f: AstFeatureFlags): string {
+  const lines: Array<string> = []
+  if (f.withOptionsModeFlags) {
+    lines.push(
+      `export interface RunOptions { (): void; 'str-key'?: boolean; strict?: boolean; mode?: 'fast' | 'safe' | undefined; count?: number; mixed?: 'a' | 1; onlyUndef?: undefined | undefined }`,
+    )
+    lines.push(`export type AliasOpts = { eager?: boolean }`)
+    lines.push(`export type InterOpts = RunOptions & { carry?: boolean }`)
+    lines.push(`export type SimpleAlias = string`)
+  }
+  if (f.withMutableGlobal) {
+    lines.push(`const queue = new Map<string, number>()`)
+    lines.push(`const bag = new Set<string>()`)
+    lines.push(`const buf: number[] = []`)
+    lines.push(`declare const extNum: number`)
+    lines.push(`let { destructured } = { destructured: 1 }`)
+    lines.push(`let uninit`)
+    lines.push(`let depth = 0`)
+  }
+  lines.push(`function helper(x: number) { return x + 1 }`)
+  lines.push(`export function run(x: any, items: any[]) {`)
+  lines.push(`  let out = helper(1) + (() => 0)() + Math.min(1, 2)`)
+  lines.push(
+    `  const outside = new Map(); [1].shift(); if (x === 0 || x !== 1) out += outside.size`,
+  )
+  if (f.withMutableGlobal) {
+    lines.push(`  depth++; queue.set('a', depth); bag.add('a'); buf.push(1)`)
+  }
+  if (f.withThrow) lines.push(`  if (x < 0) throw new RangeError('neg')`)
+  if (f.withTryFinally) lines.push(`  try { out += 1 } finally { out += 2 }`)
+  else lines.push(`  try { out += 0 } catch {}`)
+  if (f.withSpreadInCall) lines.push(`  out += Math.min(...items)`)
+  if (f.withShiftInLoop) {
+    lines.push(`  while (items.length > 0) { items.shift() }`)
+  }
+  if (f.withCloneInLoop) {
+    lines.push(`  for (const it of items) { new Set(it); new Map(it) }`)
+  }
+  if (f.withDescriptorCopy) {
+    lines.push(`  Object.getOwnPropertyDescriptors(x)`)
+  }
+  if (f.withDomPosition) {
+    lines.push(`  x.compareDocumentPosition(x)`)
+  }
+  if (f.withInstanceof) {
+    lines.push(`  if (x instanceof Date) out++`)
+  }
+  if (f.withUndefinedGuard) {
+    lines.push(`  if (undefined === x || x !== undefined) return out`)
+  }
+  if (f.withTimer) {
+    lines.push(`  setTimeout(() => {}, 0)`)
+  }
+  if (f.withRecursion) {
+    lines.push(`  if (x > 10) return run(x - 1, items)`)
+  }
+  if (f.withHostWindow) {
+    lines.push(`  if (typeof window !== 'undefined') out++`)
+  }
+  lines.push(`  return out`)
+  lines.push(`}`)
+  if (f.withClassMethod) {
+    lines.push(`class InternalBox { ping() { return 1 } }`)
+    lines.push(`export default class { anon() { return 0 } }`)
+    lines.push(
+      `export class Store { #buf: number[] = []; prop = 1; 'str-m'() {} set(v: number) { this.#buf.push(v + this.prop); this.prot(); return run(v, []) } protected prot() {} private hidden() {} }`,
+    )
+  }
+  if (f.withArrowAndConstExport) {
+    lines.push(`export const VERSION = 1, { skip } = { skip: 0 }`)
+    lines.push(`export const quick = () => helper(2)`)
+    lines.push(`export const fnExpr = function() { return helper(3) }`)
+    lines.push(`export declare function ambient(): void`)
+  }
+  return lines.join(`\n`)
+}
+
+function predictAst(f: AstFeatureFlags) {
+  const expectedExports: Array<string> = [`function:run`]
+  if (f.withClassMethod) {
+    expectedExports.push(`class:Store`, `method:Store.set`)
+  }
+  if (f.withArrowAndConstExport) {
+    expectedExports.push(
+      `function:ambient`,
+      `value:VERSION`,
+      `value:fnExpr`,
+      `value:quick`,
+    )
+  }
+  expectedExports.sort()
+  const expectedFlags = f.withOptionsModeFlags
+    ? [`boolean:carry`, `boolean:eager`, `boolean:strict`, `union:mode`]
+    : []
+  const expectedRedFlags: Array<AstRedFlagKind> = []
+  if (f.withSpreadInCall) expectedRedFlags.push(`spread-in-call`)
+  if (f.withShiftInLoop) expectedRedFlags.push(`shift-in-loop`)
+  if (f.withCloneInLoop) expectedRedFlags.push(`clone-in-loop`)
+  if (f.withDescriptorCopy) expectedRedFlags.push(`descriptor-copy`)
+  if (f.withDomPosition) expectedRedFlags.push(`dom-position-scan`)
+  if (f.withInstanceof) expectedRedFlags.push(`instanceof-check`)
+  if (f.withUndefinedGuard) expectedRedFlags.push(`undefined-equality-guard`)
+  if (f.withTimer) expectedRedFlags.push(`timer-or-microtask`)
+  if (f.withRecursion) expectedRedFlags.push(`recursive-call`)
+  expectedRedFlags.sort()
+  const expectedUnits = [`helper`, `run`]
+  if (f.withClassMethod) expectedUnits.push(`InternalBox.ping`, `Store.set`)
+  if (f.withArrowAndConstExport) {
+    expectedUnits.push(`ambient`, `fnExpr`, `quick`)
+  }
+  expectedUnits.sort()
+  return {
+    crashed: false,
+    file: `src/sample.ts`,
+    exports: expectedExports,
+    modeFlags: expectedFlags,
+    throwCount: f.withThrow ? 1 : 0,
+    mutableGlobals: f.withMutableGlobal
+      ? [`bag`, `buf`, `depth`, `queue`, `uninit`]
+      : [],
+    hasTryFinally: f.withTryFinally,
+    redFlags: expectedRedFlags,
+    undefGuardCount: f.withUndefinedGuard ? 2 : 0,
+    cloneInLoopCount: f.withCloneInLoop ? 2 : 0,
+    hostGuards: f.withHostWindow ? [`window`] : [],
+    unitIds: expectedUnits,
+    helperWeight: 2,
+    helperExported: false,
+    quickExported: f.withArrowAndConstExport ? true : null,
+    allUnitsWellFormed: true,
+    runCallsHelper: true,
+    storeTouchesBuf: f.withClassMethod ? [`Store.#buf`, `Store.prop`] : [],
+    runTouchesGlobals: f.withMutableGlobal
+      ? [`bag`, `buf`, `depth`, `queue`]
+      : [],
+    positiveWeight: true,
+    allLocationsValid: true,
+  }
+}
+
+oracleProperty({
+  id: `surface-scan.analyze-source-text`,
+  owns: [
+    `src/surface-scan.ts#lineOf`,
+    `src/surface-scan.ts#hasModifier`,
+    `src/surface-scan.ts#isStringLiteralUnion`,
+    `src/surface-scan.ts#collectModeFlagsFromMembers`,
+    `src/surface-scan.ts#isMutableContainerInit`,
+    `src/surface-scan.ts#analyzeSourceText`,
+  ],
+  work: { ratio: 1.05 },
+  law: {
+    statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), boolean/union option modeFlags, throw sites, module-level mutable state with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
+    authority: `${AUTHORITY}: Deterministic TS AST signal & conceptual weight extractor`,
+    limits: `Syntactic call and red-flag detection without whole-program type resolution.`,
+  },
+  model: (f) => predictAst(f),
+  histories: {
+    arbitrary: astFlagsArb,
+    runs: 80,
+    fixedSeeds: [20261216],
+    states: [
+      `all-signals-present`,
+      `minimal-clean-source`,
+      `unprotected-global`,
+    ],
+    constructed: [
+      {
+        name: `all-signals-present`,
+        enters: [`all-signals-present`],
+        build: (): AstFeatureFlags => ({ ...ALL_TRUE_AST }),
+      },
+      {
+        name: `minimal-clean-source`,
+        enters: [`minimal-clean-source`],
+        build: (): AstFeatureFlags => ({ ...ALL_FALSE_AST }),
+      },
+      {
+        name: `unprotected-global`,
+        enters: [`unprotected-global`],
+        build: (): AstFeatureFlags => ({
+          ...ALL_FALSE_AST,
+          withMutableGlobal: true,
+          withTryFinally: false,
+        }),
+      },
+    ],
+  },
+  reached: (f) => {
+    const states: Array<string> = []
+    if (
+      f.withClassMethod &&
+      f.withArrowAndConstExport &&
+      f.withOptionsModeFlags &&
+      f.withSpreadInCall &&
+      f.withShiftInLoop &&
+      f.withCloneInLoop &&
+      f.withDescriptorCopy &&
+      f.withDomPosition &&
+      f.withInstanceof &&
+      f.withUndefinedGuard &&
+      f.withTimer &&
+      f.withRecursion &&
+      f.withHostWindow
+    ) {
+      states.push(`all-signals-present`)
+    }
+    if (
+      !f.withClassMethod &&
+      !f.withArrowAndConstExport &&
+      !f.withOptionsModeFlags &&
+      !f.withThrow &&
+      !f.withMutableGlobal &&
+      !f.withSpreadInCall &&
+      !f.withShiftInLoop &&
+      !f.withCloneInLoop &&
+      !f.withDescriptorCopy &&
+      !f.withDomPosition &&
+      !f.withInstanceof &&
+      !f.withUndefinedGuard &&
+      !f.withTimer &&
+      !f.withRecursion &&
+      !f.withHostWindow
+    ) {
+      states.push(`minimal-clean-source`)
+    }
+    if (f.withMutableGlobal && !f.withTryFinally) {
+      states.push(`unprotected-global`)
+    }
+    return states
+  },
+  driver: (f, observe) => {
+    const src = synthesizeSource(f)
+    try {
+      const res = analyzeSourceText(`src/sample.ts`, src)
+      const runUnit = res.units.find((u) => u.id === `run`)
+      const storeSetUnit = res.units.find((u) => u.id === `Store.set`)
+      const helperUnit = res.units.find((u) => u.id === `helper`)
+      const quickUnit = res.units.find((u) => u.id === `quick`)
+      const allLocs = [
+        ...res.exports.map((e) => e.location),
+        ...res.modeFlags.map((m) => m.location),
+        ...res.throwLocations,
+        ...res.moduleMutableState.map((m) => m.location),
+        ...res.redFlags.map((r) => r.location),
+      ]
+      const allLocationsValid = allLocs.every((loc) =>
+        /^src\/sample\.ts:[1-9]\d*$/.test(loc),
+      )
+      const allUnitsWellFormed = res.units.every(
+        (u) =>
+          u.file === `src/sample.ts` &&
+          typeof u.exported === `boolean` &&
+          Number.isInteger(u.weight) &&
+          u.weight >= 1 &&
+          Array.isArray(u.calls) &&
+          u.calls.every((c) => c.length > 0) &&
+          Array.isArray(u.touchesState),
+      )
+      observe(`result`, {
+        crashed: false,
+        file: res.file,
+        exports: res.exports.map((e) => `${e.kind}:${e.name}`).sort(),
+        modeFlags: res.modeFlags.map((m) => `${m.kind}:${m.name}`).sort(),
+        throwCount: res.throwLocations.length,
+        mutableGlobals: res.moduleMutableState.map((m) => m.name).sort(),
+        hasTryFinally:
+          res.moduleMutableState.length > 0
+            ? res.moduleMutableState.every((m) => m.hasTryFinallyInFile)
+            : f.withTryFinally,
+        redFlags: [...new Set(res.redFlags.map((r) => r.kind))].sort(),
+        undefGuardCount: res.redFlags.filter(
+          (r) => r.kind === `undefined-equality-guard`,
+        ).length,
+        cloneInLoopCount: res.redFlags.filter((r) => r.kind === `clone-in-loop`)
+          .length,
+        hostGuards: [...res.hostGuards].sort(),
+        unitIds: res.units.map((u) => u.id).sort(),
+        helperWeight: helperUnit?.weight ?? -1,
+        helperExported: helperUnit?.exported ?? true,
+        quickExported: quickUnit ? quickUnit.exported : null,
+        allUnitsWellFormed,
+        runCallsHelper: Boolean(runUnit?.calls.includes(`helper`)),
+        storeTouchesBuf: [...(storeSetUnit?.touchesState ?? [])].sort(),
+        runTouchesGlobals: [...(runUnit?.touchesState ?? [])].sort(),
+        positiveWeight: res.conceptualWeight >= 1 + res.exports.length,
+        allLocationsValid,
+      })
+    } catch {
+      observe(`result`, { crashed: true })
+    }
+  },
+  check: (_f, trace, expected) => {
+    const obs = readResult(trace)
+    return differs(`result`, `ast-signal-extraction`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `missed-shift-in-loop-rejected`,
+      history: { constructed: `all-signals-present` },
+      law: `ast-signal-extraction`,
+      corrupt: (trace) => {
+        const cur = readResult<Record<string, unknown>>(trace)
+        return replaceResult({ ...cur, redFlags: [] })
+      },
+    },
+  ],
+})
+
+// ============================================================================
+// Law 2: Runtime-vs-AST Surface Reconciliation
+// ============================================================================
+type ReconcileHistory = {
+  readonly hasRuntimeExports: boolean
+  readonly includeUnexportedSignal: boolean
+  readonly includeRuntimeOnlyFn: boolean
+  readonly hasProdBundle: boolean
+  readonly hasReactDomTwin: boolean
+}
+
+const reconcileArb: fc.Arbitrary<ReconcileHistory> = fc.record({
+  hasRuntimeExports: fc.boolean(),
+  includeUnexportedSignal: fc.boolean(),
+  includeRuntimeOnlyFn: fc.boolean(),
+  hasProdBundle: fc.boolean(),
+  hasReactDomTwin: fc.boolean(),
+})
+
+oracleProperty({
+  id: `surface-scan.reconcile-surface`,
+  owns: [`src/surface-scan.ts#reconcileSurface`],
+  law: {
+    statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, falls back to AST exports when runtimeExports is null, pins *.production.*/*.prod.* bundles, and lists devDependencies matching reference twin candidates.`,
+    authority: `${AUTHORITY}: Runtime-vs-AST public surface reconciliation`,
+    limits: `Production bundle detection matches *.production.* and *.prod.* file names.`,
+  },
+  model: (h) => ({
+    crashed: false,
+    runtimeVerified: h.hasRuntimeExports,
+    publicApis: h.hasRuntimeExports
+      ? h.includeRuntimeOnlyFn
+        ? [`Store`, `Store.set`, `createAtom`, `runtimeOnlyFn`]
+        : [`Store`, `Store.set`, `createAtom`]
+      : h.includeUnexportedSignal
+        ? [`Store`, `Store.set`, `createAtom`, `signal`]
+        : [`Store`, `Store.set`, `createAtom`],
+    internalOnly:
+      h.hasRuntimeExports && h.includeUnexportedSignal ? [`signal`] : [],
+    modeFlags: [`strict`],
+    productionBundle: h.hasProdBundle ? `dist/pkg.production.mjs` : null,
+    referenceTwins: h.hasReactDomTwin ? [`react-dom`] : [],
+  }),
+  histories: {
+    arbitrary: reconcileArb,
+    runs: 60,
+    fixedSeeds: [20261216],
+    states: [
+      `runtime-verified-with-internal-leak`,
+      `ast-fallback-no-runtime`,
+      `prod-bundle-and-twin`,
+    ],
+    constructed: [
+      {
+        name: `runtime-verified-with-internal-leak`,
+        enters: [`runtime-verified-with-internal-leak`],
+        build: (): ReconcileHistory => ({
+          hasRuntimeExports: true,
+          includeUnexportedSignal: true,
+          includeRuntimeOnlyFn: true,
+          hasProdBundle: false,
+          hasReactDomTwin: false,
+        }),
+      },
+      {
+        name: `ast-fallback-no-runtime`,
+        enters: [`ast-fallback-no-runtime`],
+        build: (): ReconcileHistory => ({
+          hasRuntimeExports: false,
+          includeUnexportedSignal: true,
+          includeRuntimeOnlyFn: false,
+          hasProdBundle: false,
+          hasReactDomTwin: false,
+        }),
+      },
+      {
+        name: `prod-bundle-and-twin`,
+        enters: [`prod-bundle-and-twin`],
+        build: (): ReconcileHistory => ({
+          hasRuntimeExports: true,
+          includeUnexportedSignal: false,
+          includeRuntimeOnlyFn: false,
+          hasProdBundle: true,
+          hasReactDomTwin: true,
+        }),
+      },
+    ],
+  },
+  reached: (h) => [
+    ...(h.hasRuntimeExports && h.includeUnexportedSignal
+      ? [`runtime-verified-with-internal-leak`]
+      : []),
+    ...(!h.hasRuntimeExports ? [`ast-fallback-no-runtime`] : []),
+    ...(h.hasProdBundle && h.hasReactDomTwin ? [`prod-bundle-and-twin`] : []),
+  ],
+  driver: (h, observe) => {
+    const atomScan = analyzeSourceText(
+      `src/atom.ts`,
+      `export interface Opts { strict?: boolean }\nexport function createAtom() {}\nexport class Store { set() {} }`,
+    )
+    const astFiles = [atomScan]
+    if (h.includeUnexportedSignal) {
+      astFiles.push(
+        analyzeSourceText(`src/signal.ts`, `export function signal() {}`),
+      )
+    }
+    const runtimeExports = h.hasRuntimeExports
+      ? h.includeRuntimeOnlyFn
+        ? [`createAtom`, `Store`, `runtimeOnlyFn`]
+        : [`createAtom`, `Store`]
+      : null
+    try {
+      const res = reconcileSurface({
+        runtimeExports,
+        astFiles,
+        distFiles: h.hasProdBundle
+          ? [`dist/index.js`, `dist/pkg.production.mjs`]
+          : [`dist/index.js`],
+        devDependencies: h.hasReactDomTwin
+          ? [`vitest`, `react-dom`]
+          : [`vitest`],
+      })
+      observe(`result`, { crashed: false, ...res })
+    } catch {
+      observe(`result`, { crashed: true })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult(trace)
+    return differs(`result`, `reconcile-surface`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `internal-signal-leaked-as-public-rejected`,
+      history: { constructed: `runtime-verified-with-internal-leak` },
+      law: `reconcile-surface`,
+      corrupt: (trace) => {
+        const cur = readResult<Record<string, unknown>>(trace)
+        return replaceResult({
+          ...cur,
+          publicApis: [
+            `Store`,
+            `Store.set`,
+            `createAtom`,
+            `runtimeOnlyFn`,
+            `signal`,
+          ],
+          internalOnly: [],
+        })
+      },
+    },
+  ],
+})
+
+// ============================================================================
+// Law 3: API Coupling Graph & Budget-Constrained Louvain Modularity Clustering
+// ============================================================================
+type ClusterHistory =
+  | { readonly shape: `two-disconnected-islands` }
+  | { readonly shape: `two-weakly-bridged-cliques` }
+  | { readonly shape: `budget-split`; readonly maxWeight: number }
+  | { readonly shape: `edgeless-nodes` }
+  | { readonly shape: `empty-graph` }
+  | { readonly shape: `coupling-reasons` }
+
+const clusterHistoryArb: fc.Arbitrary<ClusterHistory> = fc.oneof(
+  fc.record({ shape: fc.constant(`two-disconnected-islands` as const) }),
+  fc.record({ shape: fc.constant(`two-weakly-bridged-cliques` as const) }),
+  fc.record({
+    shape: fc.constant(`budget-split` as const),
+    maxWeight: fc.integer({ min: 6, max: 12 }),
+  }),
+  fc.record({ shape: fc.constant(`edgeless-nodes` as const) }),
+  fc.record({ shape: fc.constant(`empty-graph` as const) }),
+  fc.record({ shape: fc.constant(`coupling-reasons` as const) }),
+)
+
+function computeReferenceModularityQ(
+  nodes: ReadonlyArray<string>,
+  edges: ReadonlyArray<ApiCouplingEdge>,
+  communityOf: ReadonlyMap<string, string>,
+): number {
+  let twoM = 0
+  const degree = new Map<string, number>()
+  for (const n of nodes) degree.set(n, 0)
+  for (const e of edges) {
+    twoM += 2 * e.weight
+    degree.set(e.from, (degree.get(e.from) ?? 0) + e.weight)
+    degree.set(e.to, (degree.get(e.to) ?? 0) + e.weight)
+  }
+  if (twoM === 0) return 0
+  let sum = 0
+  for (const e of edges) {
+    if (communityOf.get(e.from) === communityOf.get(e.to)) {
+      sum += 2 * e.weight
+    }
+  }
+  const commDegree = new Map<string, number>()
+  for (const n of nodes) {
+    const c = communityOf.get(n)!
+    commDegree.set(c, (commDegree.get(c) ?? 0) + (degree.get(n) ?? 0))
+  }
+  for (const kd of commDegree.values()) {
+    sum -= (kd * kd) / twoM
+  }
+  return sum / twoM
+}
+
+oracleProperty({
+  id: `surface-scan.api-coupling-and-louvain`,
+  owns: [
+    `src/surface-scan.ts#buildApiCouplingGraph`,
+    `src/surface-scan.ts#computeModularity`,
+    `src/surface-scan.ts#clusterApiGraph`,
+  ],
+  work: { ratio: 1.05 },
+  law: {
+    statement: `buildApiCouplingGraph computes exact typed coupling weights (shared-state: +4, direct-call: +3, shared-helper: +2) across transitive call cones; clusterApiGraph never merges disconnected components, splits weakly bridged dense cliques with positive modularity Q, enforces maxClusterWeight when individual nodes fit, reports exact modularityQ and cluster sharedStates, and lists every inter-cluster edge in crossBoundaryEdges.`,
+    authority: `${AUTHORITY}: API call/state graph and Newman-Girvan Louvain modularity clustering`,
+    limits: `Single-level Louvain Phase 1 over undirected weighted API graphs.`,
+  },
+  model: (h) => h,
+  histories: {
+    arbitrary: clusterHistoryArb,
+    runs: 60,
+    fixedSeeds: [20261216],
+    states: [
+      `disconnected-islands`,
+      `weakly-bridged-cliques`,
+      `budget-constrained-split`,
+      `edgeless-nodes`,
+      `empty-graph`,
+      `all-three-coupling-reasons`,
+    ],
+    constructed: [
+      {
+        name: `disconnected-islands`,
+        enters: [`disconnected-islands`],
+        build: (): ClusterHistory => ({ shape: `two-disconnected-islands` }),
+      },
+      {
+        name: `weakly-bridged-cliques`,
+        enters: [`weakly-bridged-cliques`],
+        build: (): ClusterHistory => ({ shape: `two-weakly-bridged-cliques` }),
+      },
+      {
+        name: `budget-constrained-split`,
+        enters: [`budget-constrained-split`],
+        build: (): ClusterHistory => ({ shape: `budget-split`, maxWeight: 8 }),
+      },
+      {
+        name: `edgeless-nodes`,
+        enters: [`edgeless-nodes`],
+        build: (): ClusterHistory => ({ shape: `edgeless-nodes` }),
+      },
+      {
+        name: `empty-graph`,
+        enters: [`empty-graph`],
+        build: (): ClusterHistory => ({ shape: `empty-graph` }),
+      },
+      {
+        name: `all-three-coupling-reasons`,
+        enters: [`all-three-coupling-reasons`],
+        build: (): ClusterHistory => ({ shape: `coupling-reasons` }),
+      },
+    ],
+  },
+  reached: (h) => {
+    switch (h.shape) {
+      case `two-disconnected-islands`:
+        return [`disconnected-islands`]
+      case `two-weakly-bridged-cliques`:
+        return [`weakly-bridged-cliques`]
+      case `budget-split`:
+        return [`budget-constrained-split`]
+      case `edgeless-nodes`:
+        return [`edgeless-nodes`]
+      case `empty-graph`:
+        return [`empty-graph`]
+      case `coupling-reasons`:
+        return [`all-three-coupling-reasons`]
+    }
+  },
+  driver: (h, observe) => {
+    try {
+      if (h.shape === `empty-graph`) {
+        const res = clusterApiGraph([], [])
+        observe(`result`, {
+          crashed: false,
+          ok:
+            res.clusters.length === 0 &&
+            res.crossBoundaryEdges.length === 0 &&
+            res.modularityQ === 0,
+        })
+        return
+      }
+      if (h.shape === `edgeless-nodes`) {
+        const res = clusterApiGraph(
+          [
+            { id: `z`, weight: 2 },
+            { id: `a`, weight: 3 },
+          ],
+          [],
+        )
+        observe(`result`, {
+          crashed: false,
+          ok:
+            res.clusters.length === 2 &&
+            res.clusters[0]!.id === `cluster-a` &&
+            res.clusters[1]!.id === `cluster-z` &&
+            res.crossBoundaryEdges.length === 0 &&
+            res.modularityQ === 0,
+        })
+        return
+      }
+      if (h.shape === `coupling-reasons`) {
+        // Deliberately unsorted input (`batch` before `atom`) + external unknown call + transitive state in helper!
+        const units: Array<CallGraphUnit> = [
+          {
+            id: `batch`,
+            file: `a.ts`,
+            exported: true,
+            weight: 4,
+            calls: [`internalFlush`, `unknownExt`],
+            touchesState: [`queue`],
+          },
+          {
+            id: `atom`,
+            file: `a.ts`,
+            exported: true,
+            weight: 5,
+            calls: [`batch`, `internalFlush`],
+            touchesState: [`queue`],
+          },
+          {
+            id: `internalFlush`,
+            file: `a.ts`,
+            exported: false,
+            weight: 2,
+            calls: [`deepHelper`],
+            touchesState: [],
+          },
+          {
+            id: `deepHelper`,
+            file: `a.ts`,
+            exported: false,
+            weight: 1,
+            calls: [`internalFlush`],
+            touchesState: [`transState`],
+          },
+          {
+            id: `shallow`,
+            file: `b.ts`,
+            exported: true,
+            weight: 2,
+            calls: [],
+            touchesState: [],
+          },
+          {
+            id: `zebra`,
+            file: `b.ts`,
+            exported: true,
+            weight: 2,
+            calls: [`shallow`],
+            touchesState: [],
+          },
+        ]
+        const edges = buildApiCouplingGraph(units)
+        // atom <-> batch: shared-state(queue, transState)=8 + direct-call=3 + shared-helper(internalFlush,deepHelper)=4 => 15
+        // shallow <-> zebra: reverse direct-call only (zebra calls shallow) => weight 3, reasons=['direct-call']
+        const e0 = edges[0]
+        const e1 = edges[1]
+        const ok =
+          edges.length === 2 &&
+          e0?.from === `atom` &&
+          e0.to === `batch` &&
+          e0.weight === 15 &&
+          e0.reasons.join(`,`) === `shared-state,direct-call,shared-helper` &&
+          e0.sharedStates.join(`,`) === `queue,transState` &&
+          e1?.from === `shallow` &&
+          e1.to === `zebra` &&
+          e1.weight === 3 &&
+          e1.reasons.join(`,`) === `direct-call` &&
+          e1.sharedStates.length === 0
+        observe(`result`, { crashed: false, ok })
+        return
+      }
+      if (h.shape === `two-disconnected-islands`) {
+        const nodes = [
+          { id: `shallow`, weight: 2 },
+          { id: `batch`, weight: 4, touchesState: [`q`, `a`] },
+          { id: `compareDeep`, weight: 3 },
+          { id: `atom`, weight: 2, touchesState: [`z`] },
+          { id: `atom`, weight: 2, touchesState: [`r`] },
+        ]
+        const edges: Array<ApiCouplingEdge> = [
+          {
+            from: `atom`,
+            to: `batch`,
+            weight: 7,
+            reasons: [`shared-state`, `direct-call`],
+            sharedStates: [`q`],
+          },
+          {
+            from: `compareDeep`,
+            to: `shallow`,
+            weight: 2,
+            reasons: [`shared-helper`],
+            sharedStates: [],
+          },
+        ]
+        const res = clusterApiGraph(nodes, edges)
+        const comm = new Map<string, string>()
+        for (const c of res.clusters) for (const a of c.apis) comm.set(a, c.id)
+        const refQ = computeReferenceModularityQ(
+          [`atom`, `batch`, `compareDeep`, `shallow`],
+          edges,
+          comm,
+        )
+        observe(`result`, {
+          crashed: false,
+          ok:
+            res.clusters.length === 2 &&
+            res.clusters[0]!.id === `cluster-atom` &&
+            res.clusters[0]!.apis.join(`,`) === `atom,batch` &&
+            res.clusters[0]!.weight === 8 &&
+            res.clusters[0]!.sharedStates.join(`,`) === `a,q,r,z` &&
+            res.clusters[1]!.id === `cluster-compareDeep` &&
+            res.clusters[1]!.apis.join(`,`) === `compareDeep,shallow` &&
+            res.clusters[1]!.sharedStates.length === 0 &&
+            res.crossBoundaryEdges.length === 0 &&
+            Math.abs(res.modularityQ - refQ) < 1e-9,
+        })
+        return
+      }
+      if (h.shape === `two-weakly-bridged-cliques`) {
+        // 1) Asymmetric 5-node graph: {a,b,c} weight 9 === maxClusterWeight, {d,e} weight 8 <= 9
+        const nodes = [
+          { id: `e`, weight: 5 },
+          { id: `c`, weight: 3 },
+          { id: `a`, weight: 3 },
+          { id: `d`, weight: 3 },
+          { id: `b`, weight: 3 },
+        ]
+        const mk = (
+          from: string,
+          to: string,
+          weight: number,
+        ): ApiCouplingEdge => ({
+          from,
+          to,
+          weight,
+          reasons: [`shared-helper`],
+          sharedStates: [],
+        })
+        const edges: Array<ApiCouplingEdge> = [
+          mk(`a`, `b`, 10),
+          mk(`a`, `c`, 10),
+          mk(`b`, `c`, 10),
+          mk(`c`, `d`, 1),
+          mk(`d`, `e`, 9),
+        ]
+        const res = clusterApiGraph(nodes, edges, { maxClusterWeight: 9 })
+        const comm = new Map<string, string>()
+        for (const c of res.clusters) for (const a of c.apis) comm.set(a, c.id)
+        const refQ = computeReferenceModularityQ(
+          nodes.map((n) => n.id),
+          edges,
+          comm,
+        )
+        // 2) Multi-pass Louvain witness with locked {p,q} pair:
+        //    Pass 0: p(2) joins q(2) (comm(q) w=4), r(2) joins comm(q) (w=6, full!), s(2) joins t(2), z(2) blocked!
+        //    Pass 1: r(2) leaves comm(q) into {s,t} (freeing commWeight[q] 6->4 & commDeg[q]), so z(2) joins {p,q}!
+        const mpNodes = [
+          { id: `z`, weight: 2 },
+          { id: `y`, weight: 2 },
+          { id: `x`, weight: 2 },
+          { id: `w`, weight: 5 },
+          { id: `t`, weight: 2 },
+          { id: `s`, weight: 2 },
+          { id: `r`, weight: 2 },
+          { id: `q`, weight: 2 },
+          { id: `p`, weight: 2 },
+        ]
+        const mpEdges: Array<ApiCouplingEdge> = [
+          mk(`p`, `q`, 20),
+          mk(`r`, `q`, 9),
+          mk(`r`, `s`, 6),
+          mk(`r`, `t`, 6),
+          mk(`s`, `t`, 6),
+          mk(`z`, `p`, 2),
+          mk(`z`, `q`, 2),
+          mk(`w`, `p`, 3),
+          mk(`x`, `y`, 100),
+        ]
+        const mp = clusterApiGraph(mpNodes, mpEdges, { maxClusterWeight: 6 })
+        // Heavy-hub degree-penalty witness (h1,h2 merge FIRST -> commDeg=204):
+        // z1 has raw edge 4 to h1 vs 1 to z2; modularity degree penalty forces {h1,h2} + {z1,z2}!
+        const hub = clusterApiGraph(
+          [`h1`, `h2`, `z1`, `z2`].map((id) => ({ id, weight: 1 })),
+          [mk(`h1`, `h2`, 100), mk(`h1`, `z1`, 4), mk(`z1`, `z2`, 1)],
+          { maxClusterWeight: 10 },
+        )
+        // CommDeg-decrement witness: heavy r leaves {p,q,r} into {s,t} on Pass 1, dropping commDeg[q]
+        // so z,z2 join {p,q} instead of staying split!
+        const degDec = clusterApiGraph(
+          [`p`, `q`, `r`, `s`, `t`, `z`, `z2`].map((id) => ({ id, weight: 1 })),
+          [
+            mk(`p`, `q`, 40),
+            mk(`r`, `q`, 55),
+            mk(`r`, `s`, 45),
+            mk(`r`, `t`, 45),
+            mk(`s`, `t`, 60),
+            mk(`z`, `p`, 4),
+            mk(`z`, `z2`, 2),
+          ],
+          { maxClusterWeight: 10 },
+        )
+        const mpOk =
+          mp.clusters.length === 4 &&
+          mp.clusters[0]!.id === `cluster-p` &&
+          mp.clusters[0]!.apis.join(`,`) === `p,q,z` &&
+          mp.clusters[0]!.weight === 6 &&
+          mp.clusters[1]!.id === `cluster-r` &&
+          mp.clusters[1]!.apis.join(`,`) === `r,s,t` &&
+          mp.clusters[1]!.weight === 6 &&
+          mp.clusters[2]!.id === `cluster-w` &&
+          mp.clusters[2]!.apis.join(`,`) === `w` &&
+          mp.clusters[3]!.id === `cluster-x` &&
+          mp.clusters[3]!.apis.join(`,`) === `x,y` &&
+          hub.clusters.length === 2 &&
+          hub.clusters[0]!.apis.join(`,`) === `h1,h2` &&
+          hub.clusters[1]!.apis.join(`,`) === `z1,z2` &&
+          degDec.clusters.length === 2 &&
+          degDec.clusters[0]!.apis.join(`,`) === `p,q,z,z2` &&
+          degDec.clusters[1]!.apis.join(`,`) === `r,s,t`
+        // 3) Asymmetric edge-direction & exact delta === 0 tie witnesses:
+        const dir = clusterApiGraph(
+          [
+            { id: `a`, weight: 1 },
+            { id: `b`, weight: 1 },
+            { id: `c`, weight: 1 },
+          ],
+          [mk(`a`, `b`, 1), mk(`b`, `c`, 10)],
+          { maxClusterWeight: 2 },
+        )
+        const tie = clusterApiGraph(
+          [
+            { id: `a`, weight: 1 },
+            { id: `b`, weight: 1 },
+            { id: `c`, weight: 1 },
+          ],
+          [mk(`a`, `b`, 1), mk(`b`, `c`, 1)],
+          { maxClusterWeight: 2 },
+        )
+        const tieOk =
+          dir.clusters.length === 2 &&
+          dir.clusters[0]!.apis.join(`,`) === `a` &&
+          dir.clusters[1]!.apis.join(`,`) === `b,c` &&
+          tie.clusters.length === 2 &&
+          tie.clusters[0]!.apis.join(`,`) === `a,b` &&
+          tie.clusters[1]!.apis.join(`,`) === `c`
+        observe(`result`, {
+          crashed: false,
+          ok:
+            res.clusters.length === 2 &&
+            res.clusters[0]!.id === `cluster-a` &&
+            res.clusters[0]!.apis.join(`,`) === `a,b,c` &&
+            res.clusters[0]!.weight === 9 &&
+            res.clusters[1]!.id === `cluster-d` &&
+            res.clusters[1]!.apis.join(`,`) === `d,e` &&
+            res.clusters[1]!.weight === 8 &&
+            res.crossBoundaryEdges.length === 1 &&
+            res.crossBoundaryEdges[0]!.from === `c` &&
+            res.crossBoundaryEdges[0]!.to === `d` &&
+            res.modularityQ > 0.25 &&
+            Math.abs(res.modularityQ - refQ) < 1e-9 &&
+            mpOk &&
+            tieOk,
+        })
+        return
+      }
+      const nodes = [`n1`, `n2`, `n3`, `n4`].map((id) => ({ id, weight: 4 }))
+      const edges: Array<ApiCouplingEdge> = [
+        {
+          from: `n1`,
+          to: `n2`,
+          weight: 6,
+          reasons: [`shared-state`],
+          sharedStates: [`s`],
+        },
+        {
+          from: `n2`,
+          to: `n3`,
+          weight: 6,
+          reasons: [`shared-state`],
+          sharedStates: [`s`],
+        },
+        {
+          from: `n3`,
+          to: `n4`,
+          weight: 6,
+          reasons: [`shared-state`],
+          sharedStates: [`s`],
+        },
+        {
+          from: `n1`,
+          to: `n4`,
+          weight: 6,
+          reasons: [`shared-state`],
+          sharedStates: [`s`],
+        },
+      ]
+      const res = clusterApiGraph(nodes, edges, {
+        maxClusterWeight: h.maxWeight,
+      })
+      const allWithinBudget = res.clusters.every((c) => c.weight <= h.maxWeight)
+      const allCovered =
+        res.clusters.reduce((s, c) => s + c.apis.length, 0) === 4
+      observe(`result`, {
+        crashed: false,
+        ok:
+          allWithinBudget &&
+          allCovered &&
+          res.clusters.length >= 2 &&
+          res.crossBoundaryEdges.length >= 1,
+      })
+    } catch {
+      observe(`result`, { crashed: true, ok: false })
+    }
+  },
+  check: (_h, trace) => {
+    const obs = readResult<{ crashed: boolean; ok: boolean }>(trace)
+    return (
+      differs(`result`, `api-coupling-and-louvain`, obs, {
+        crashed: false,
+        ok: true,
+      }) ?? pass
+    )
+  },
+  calibrations: [
+    {
+      name: `merged-weak-bridge-rejected`,
+      history: { constructed: `weakly-bridged-cliques` },
+      law: `api-coupling-and-louvain`,
+      corrupt: () => replaceResult({ crashed: false, ok: false }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 4: Deterministic Import-Safe Scaffold & Surface Map Rendering
+// ============================================================================
+type RenderHistory = {
+  readonly pkgName: string
+  readonly apiCount: number
+  readonly hasModeFlags: boolean
+  readonly hasSharedStates: boolean
+  readonly includeCrossEdge: boolean
+  readonly includeRedFlag: boolean
+}
+
+const renderHistoryArb: fc.Arbitrary<RenderHistory> = fc.record({
+  pkgName: fc.constantFrom(`@tanstack/store`, `p-queue`, `@tanstack/redact`),
+  apiCount: fc.integer({ min: 1, max: 4 }),
+  hasModeFlags: fc.boolean(),
+  hasSharedStates: fc.boolean(),
+  includeCrossEdge: fc.boolean(),
+  includeRedFlag: fc.boolean(),
+})
+
+oracleProperty({
+  id: `surface-scan.render-artifacts`,
+  owns: [
+    `src/surface-scan.ts#renderGeneratorsScaffold`,
+    `src/surface-scan.ts#renderSurfaceMap`,
+  ],
+  law: {
+    statement: `renderGeneratorsScaffold emits import-safe ESM guarded by pathToFileURL containing zero process.exit( calls, zero fc.pre calls, zero undefined interpolations, and all declared paths and surface lists; renderSurfaceMap emits Markdown containing packageName, entryPath, every public API, mode flag, cluster, conditional cross-boundary and red-flag sections.`,
+    authority: `${AUTHORITY}: Deterministic scaffold and surface-map renderers`,
+    limits: `Checks structural invariants on emitted text.`,
+  },
+  model: () => ({ crashed: false, ok: true }),
+  histories: {
+    arbitrary: renderHistoryArb,
+    runs: 50,
+    fixedSeeds: [20261216],
+    states: [`with-cross-edge-and-flag`, `clean-minimal-render`],
+    constructed: [
+      {
+        name: `with-cross-edge-and-flag`,
+        enters: [`with-cross-edge-and-flag`],
+        build: (): RenderHistory => ({
+          pkgName: `@tanstack/store`,
+          apiCount: 3,
+          hasModeFlags: true,
+          hasSharedStates: true,
+          includeCrossEdge: true,
+          includeRedFlag: true,
+        }),
+      },
+      {
+        name: `clean-minimal-render`,
+        enters: [`clean-minimal-render`],
+        build: (): RenderHistory => ({
+          pkgName: `p-queue`,
+          apiCount: 1,
+          hasModeFlags: false,
+          hasSharedStates: false,
+          includeCrossEdge: false,
+          includeRedFlag: false,
+        }),
+      },
+    ],
+  },
+  reached: (h) => [
+    ...(h.hasModeFlags &&
+    h.hasSharedStates &&
+    h.includeCrossEdge &&
+    h.includeRedFlag
+      ? [`with-cross-edge-and-flag`]
+      : []),
+    ...(!h.hasModeFlags &&
+    !h.hasSharedStates &&
+    !h.includeCrossEdge &&
+    !h.includeRedFlag
+      ? [`clean-minimal-render`]
+      : []),
+  ],
+  driver: (h, observe) => {
+    const apis = Array.from({ length: h.apiCount }, (_, i) => `api_${i}`)
+    const modeFlags = h.hasModeFlags ? [`strict`, `freeze`] : []
+    const sharedStates = h.hasSharedStates ? [`queue`] : []
+    try {
+      const scaffold = renderGeneratorsScaffold({
+        targetEntryPath: `/abs/dist/index.js`,
+        combinatorsPath: `/abs/combinators.ts`,
+        cartographyPath: `/abs/cartography.ts`,
+        apis,
+        modeFlags,
+        declaredStates: [`state-0`],
+        metamorphicFamilies: [`round-trip-baseline`],
+      })
+      const md = renderSurfaceMap({
+        packageName: h.pkgName,
+        entryPath: `/abs/dist/index.js`,
+        publicApis: apis,
+        modeFlags,
+        clusters: [{ id: `cluster-1`, apis, sharedStates, weight: 10 }],
+        crossBoundaryEdges: h.includeCrossEdge
+          ? [
+              {
+                from: `api_0`,
+                to: `ext_1`,
+                weight: 4,
+                reasons: [`shared-state`, `direct-call`],
+                sharedStates: [`queue`],
+              },
+            ]
+          : [],
+        redFlags: h.includeRedFlag
+          ? [{ kind: `shift-in-loop`, location: `src/a.ts:12` }]
+          : [],
+      })
+      const scaffoldOk =
+        !scaffold.includes(`undefined`) &&
+        scaffold.includes(`pathToFileURL`) &&
+        scaffold.includes(`"/abs/combinators.ts"`) &&
+        scaffold.includes(`"/abs/cartography.ts"`) &&
+        scaffold.includes(`"/abs/dist/index.js"`) &&
+        scaffold.includes(`export function buildCartographyPackage`) &&
+        scaffold.includes(`export function buildDoeGrids`) &&
+        !scaffold.includes(`process.exit(`) &&
+        !scaffold.includes(`fc.pre`) &&
+        (h.hasModeFlags
+          ? scaffold.includes(`grayCodeHypercube(["strict","freeze"])`)
+          : scaffold.includes(`hypercube: []`)) &&
+        scaffold.includes(`declaredStates: ["state-0"]`) &&
+        scaffold.includes(`enters: ["state-0"]`) &&
+        scaffold.includes(`metamorphicFamilies: ["round-trip-baseline"]`) &&
+        apis.every((a) => scaffold.includes(`"${a}"`))
+      const mdOk =
+        !md.includes(`undefined`) &&
+        md.includes(h.pkgName) &&
+        md.includes(`/abs/dist/index.js`) &&
+        md.includes(`cluster-1`) &&
+        apis.every((a) => md.includes(`\`${a}\``)) &&
+        md.includes(`— shared state:`) === h.hasSharedStates &&
+        (!h.hasSharedStates || md.includes(`— shared state: queue`)) &&
+        md.includes(`## Cross-Boundary Coupling`) === h.includeCrossEdge &&
+        md.includes(`shared-state+direct-call`) === h.includeCrossEdge &&
+        md.includes(`## Static AST Red Flags`) === h.includeRedFlag &&
+        md.includes(`shift-in-loop`) === h.includeRedFlag
+      observe(`result`, { crashed: false, ok: scaffoldOk && mdOk })
+    } catch {
+      observe(`result`, { crashed: true, ok: false })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult<{ crashed: boolean; ok: boolean }>(trace)
+    return differs(`result`, `render-artifacts`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `process-exit-in-scaffold-rejected`,
+      history: { constructed: `with-cross-edge-and-flag` },
+      law: `render-artifacts`,
+      corrupt: () => replaceResult({ crashed: false, ok: false }),
+    },
+  ],
+})

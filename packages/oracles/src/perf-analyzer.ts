@@ -1,0 +1,442 @@
+import fc from 'fast-check'
+
+export interface StationaryDriftOptions {
+  readonly blockSize?: number
+  readonly perms?: number
+  readonly seed?: number
+}
+
+export interface StationaryDriftResult {
+  readonly tau: number
+  readonly edStat: number
+  readonly pEdivisive: number
+  readonly cusumStat: number
+  readonly pCusum: number
+}
+
+export type DivergenceFlag =
+  | `UNCOUNTED_INTERNAL_SCAN`
+  | `WORK_WALL_DIV`
+  | `SUSPECT_COLD_CACHE_HIT`
+  | `HIDDEN_CLONE`
+  | `CPP_BUILTIN_DIV`
+
+export interface DivergenceInput {
+  readonly bWall: number | null
+  readonly bAlloc: number | null
+  readonly bWork: number | null
+  readonly bBlocks: number | null
+  readonly maxWork: number | null
+  readonly isCold: boolean
+}
+
+export interface FactorialCell {
+  readonly factors: Readonly<Record<string, string | boolean | number>>
+  readonly value: number
+}
+
+export interface PairwiseFanovaResult {
+  readonly mainEffects: Readonly<Record<string, number>>
+  readonly pairwiseInteractions: Readonly<Record<string, number>>
+}
+
+export interface PrimRule {
+  readonly feature: string
+  readonly excluded: ReadonlyArray<string | boolean | number>
+}
+
+export interface PrimBoxResult {
+  readonly rules: ReadonlyArray<PrimRule>
+  readonly matchedCount: number
+  readonly badMatchedCount: number
+  readonly density: number
+  readonly coverage: number
+}
+
+export interface DolanMoreCell {
+  readonly costs: Readonly<Record<string, number | null>>
+}
+
+export interface DolanMoreProfile {
+  readonly taus: ReadonlyArray<number>
+  readonly curves: Readonly<Record<string, ReadonlyArray<number>>>
+}
+
+function sortedCopy(arr: ReadonlyArray<number>): Array<number> {
+  return [...arr].sort((x, y) => x - y)
+}
+
+function medianSorted(sorted: ReadonlyArray<number>): number {
+  const n = sorted.length
+  const mid = n >> 1
+  return n % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+}
+
+function meanAbsDiffSelf(sorted: ReadonlyArray<number>): number {
+  const m = sorted.length
+  let total = 0
+  for (let i = 0; i < m; i++) {
+    total += sorted[i]! * (2 * i - m + 1)
+  }
+  return (2 * total) / (m * m)
+}
+
+function meanAbsDiffCross(
+  sa: ReadonlyArray<number>,
+  sb: ReadonlyArray<number>,
+): number {
+  const k = sb.length
+  const prefix = new Float64Array(k + 1)
+  for (const [i, v] of sb.entries()) prefix[i + 1] = prefix[i]! + v
+  const totalB = prefix[k]!
+  let pos = 0
+  let sum = 0
+  for (const x of sa) {
+    while (sb[pos]! < x) pos++
+    const leftSum = pos * x - prefix[pos]!
+    const rightSum = totalB - prefix[pos]! - (k - pos) * x
+    sum += leftSum + rightSum
+  }
+  return sum / (sa.length * k)
+}
+
+export function energyDistance1d(
+  a: ReadonlyArray<number>,
+  b: ReadonlyArray<number>,
+): number {
+  if (a.length === 0 || b.length === 0) return 0
+  const sa = sortedCopy(a)
+  const sb = sortedCopy(b)
+  return Math.max(
+    0,
+    2 * meanAbsDiffCross(sa, sb) - meanAbsDiffSelf(sa) - meanAbsDiffSelf(sb),
+  )
+}
+
+export function edivisive1dExact(series: ReadonlyArray<number>): {
+  readonly stat: number
+  readonly tau: number
+} {
+  const n = series.length
+  if (n < 4) return { stat: 0, tau: 0 }
+  const minSeg = Math.min(Math.max(2, Math.floor(n / 4)), 10)
+  let best = 0
+  let bestTau = minSeg
+  for (let k = minSeg; k <= n - minSeg; k++) {
+    const ed = energyDistance1d(series.slice(0, k), series.slice(k))
+    const stat = ((k * (n - k)) / n) * ed
+    if (stat > best) {
+      best = stat
+      bestTau = k
+    }
+  }
+  return { stat: best, tau: bestTau }
+}
+
+export function cusumPlusStat(series: ReadonlyArray<number>): number {
+  const n = series.length
+  const prefixLen = Math.min(n, Math.max(4, Math.floor(n / 4)))
+  const prefix = series.slice(0, prefixLen)
+  const mu = medianSorted(sortedCopy(prefix))
+  const absDevs = sortedCopy(prefix.map((v) => Math.abs(v - mu)))
+  const mad = medianSorted(absDevs) * 1.4826
+  const mean = prefix.reduce((s, v) => s + v, 0) / prefixLen
+  const variance = prefix.reduce((s, v) => s + (v - mean) ** 2, 0) / prefixLen
+  const sigma = Math.max(mad, Math.sqrt(variance), 1e-9)
+  let c = 0
+  let maxC = 0
+  for (const v of series) {
+    c = Math.max(0, c + (v - mu) / sigma - 0.5)
+    maxC = Math.max(maxC, c)
+  }
+  return maxC
+}
+
+export function testStationaryTwinDiff(
+  diffs: ReadonlyArray<number>,
+  options?: StationaryDriftOptions,
+): StationaryDriftResult {
+  const blockSize = options?.blockSize ?? 10
+  const perms = options?.perms ?? 100
+  const seed = options?.seed ?? 42
+  const n = diffs.length
+  const bs = Math.min(Math.max(1, blockSize), n)
+  const numBlocks = Math.ceil(n / bs)
+  const permStarts = fc.sample(
+    fc.array(fc.integer({ min: 0, max: n - 1 }), {
+      minLength: numBlocks,
+      maxLength: numBlocks,
+    }),
+    { seed, numRuns: perms },
+  )
+  const obsEd = edivisive1dExact(diffs)
+  const obsCu = cusumPlusStat(diffs)
+  let geEd = 0
+  let geCu = 0
+  for (const blockStarts of permStarts) {
+    const permuted: Array<number> = []
+    for (const start of blockStarts) {
+      const take = Math.min(bs, n - permuted.length)
+      for (let j = 0; j < take; j++) {
+        permuted.push(diffs[(start + j) % n]!)
+      }
+    }
+    if (edivisive1dExact(permuted).stat >= obsEd.stat) geEd++
+    if (cusumPlusStat(permuted) >= obsCu) geCu++
+  }
+  return {
+    tau: obsEd.tau,
+    edStat: obsEd.stat,
+    pEdivisive: (geEd + 1) / (perms + 1),
+    cusumStat: obsCu,
+    pCusum: (geCu + 1) / (perms + 1),
+  }
+}
+
+export function holmBonferroni(pValues: ReadonlyArray<number>): Array<number> {
+  const m = pValues.length
+  const order = pValues
+    .map((_, i) => i)
+    .sort((a, b) => pValues[a]! - pValues[b]!)
+  const adjusted = pValues.slice()
+  let running = 0
+  for (const [rank, idx] of order.entries()) {
+    running = Math.min(1, Math.max(running, pValues[idx]! * (m - rank)))
+    adjusted[idx] = running
+  }
+  return adjusted
+}
+
+export function theilSenSlope(
+  xs: ReadonlyArray<number>,
+  ys: ReadonlyArray<number>,
+): number {
+  if (xs.length !== ys.length || xs.length < 2) {
+    throw new RangeError(
+      `theilSenSlope requires equal-length arrays with at least 2 points`,
+    )
+  }
+  const slopes: Array<number> = []
+  for (const [i, xi] of xs.entries()) {
+    for (let j = i + 1; j < xs.length; j++) {
+      const dx = xs[j]! - xi
+      if (dx !== 0) slopes.push((ys[j]! - ys[i]!) / dx)
+    }
+  }
+  if (slopes.length === 0) {
+    throw new RangeError(`theilSenSlope requires at least 2 distinct x values`)
+  }
+  return medianSorted(sortedCopy(slopes))
+}
+
+export function classifyDivergences(
+  input: DivergenceInput,
+): Array<DivergenceFlag> {
+  const flags: Array<DivergenceFlag> = []
+  if (input.bWork !== null && input.bWall !== null) {
+    if (input.bWork === 0 && input.bWall > 0.45) {
+      flags.push(`UNCOUNTED_INTERNAL_SCAN`)
+    } else if (
+      input.bWork !== 0 &&
+      Math.abs(input.bWork - input.bWall) > 0.35
+    ) {
+      flags.push(`WORK_WALL_DIV`)
+    }
+  }
+  if (
+    input.isCold &&
+    input.bWork === 0 &&
+    input.maxWork !== null &&
+    input.maxWork <= 2
+  ) {
+    flags.push(`SUSPECT_COLD_CACHE_HIT`)
+  }
+  if (
+    input.bAlloc !== null &&
+    input.bWork !== null &&
+    input.bAlloc - input.bWork > 0.35
+  ) {
+    flags.push(`HIDDEN_CLONE`)
+  }
+  if (
+    input.bBlocks !== null &&
+    ((input.bWall !== null && input.bWall - input.bBlocks > 0.35) ||
+      (input.bAlloc !== null && input.bAlloc - input.bBlocks > 0.35))
+  ) {
+    flags.push(`CPP_BUILTIN_DIV`)
+  }
+  return flags
+}
+
+export function fanovaPairwise(
+  cells: ReadonlyArray<FactorialCell>,
+  factorNames: ReadonlyArray<string>,
+): PairwiseFanovaResult {
+  const n = cells.length
+  const grandMean = cells.reduce((s, c) => s + c.value, 0) / n
+  const ssTotal = cells.reduce((s, c) => s + (c.value - grandMean) ** 2, 0)
+
+  const mainMeans = new Map<
+    string,
+    Map<string | boolean | number, { sum: number; count: number }>
+  >()
+  const mainEffects: Record<string, number> = {}
+
+  for (const name of factorNames) {
+    const groups = new Map<
+      string | boolean | number,
+      { sum: number; count: number }
+    >()
+    for (const cell of cells) {
+      const level = cell.factors[name]!
+      const entry = groups.get(level) ?? { sum: 0, count: 0 }
+      entry.sum += cell.value
+      entry.count++
+      groups.set(level, entry)
+    }
+    mainMeans.set(name, groups)
+    let ssMain = 0
+    for (const { sum, count } of groups.values()) {
+      ssMain += count * (sum / count - grandMean) ** 2
+    }
+    mainEffects[name] = ssTotal > 0 ? ssMain / ssTotal : 0
+  }
+
+  const pairwiseInteractions: Record<string, number> = {}
+  for (const [i, fA] of factorNames.entries()) {
+    for (let j = i + 1; j < factorNames.length; j++) {
+      const fB = factorNames[j]!
+      const groupsA = mainMeans.get(fA)!
+      const groupsB = mainMeans.get(fB)!
+      const pairGroups = new Map<
+        string,
+        {
+          a: string | boolean | number
+          b: string | boolean | number
+          sum: number
+          count: number
+        }
+      >()
+      for (const cell of cells) {
+        const a = cell.factors[fA]!
+        const b = cell.factors[fB]!
+        const key = `${String(a)}\0${String(b)}`
+        const entry = pairGroups.get(key) ?? { a, b, sum: 0, count: 0 }
+        entry.sum += cell.value
+        entry.count++
+        pairGroups.set(key, entry)
+      }
+      let ssInter = 0
+      for (const { a, b, sum, count } of pairGroups.values()) {
+        const meanAB = sum / count
+        const gA = groupsA.get(a)!
+        const gB = groupsB.get(b)!
+        const effect =
+          meanAB - gA.sum / gA.count - gB.sum / gB.count + grandMean
+        ssInter += count * effect * effect
+      }
+      pairwiseInteractions[`${fA}*${fB}`] = ssTotal > 0 ? ssInter / ssTotal : 0
+    }
+  }
+
+  return { mainEffects, pairwiseInteractions }
+}
+
+export function primBumpHunt(
+  cells: ReadonlyArray<FactorialCell>,
+  isBad: (cell: FactorialCell) => boolean,
+  featureNames: ReadonlyArray<string>,
+): PrimBoxResult {
+  const totalBad = cells.filter(isBad).length
+  if (totalBad === 0) {
+    return {
+      rules: [],
+      matchedCount: cells.length,
+      badMatchedCount: 0,
+      density: 0,
+      coverage: 0,
+    }
+  }
+
+  let current = [...cells]
+  let currentBad = totalBad
+  let currentDensity = currentBad / current.length
+  const excludedByFeature = new Map<string, Array<string | boolean | number>>()
+
+  while (currentDensity < 1) {
+    let best: {
+      feature: string
+      level: string | boolean | number
+      next: Array<FactorialCell>
+      bad: number
+      density: number
+    } | null = null
+
+    for (const feature of featureNames) {
+      const levels = new Set(current.map((c) => c.factors[feature]!))
+      for (const level of levels) {
+        const next = current.filter((c) => c.factors[feature] !== level)
+        const nextBad = next.filter(isBad).length
+        const nextDensity = nextBad / next.length
+        if (nextDensity > (best ? best.density : currentDensity)) {
+          best = { feature, level, next, bad: nextBad, density: nextDensity }
+        }
+      }
+    }
+
+    if (best === null) break
+    const list = excludedByFeature.get(best.feature) ?? []
+    list.push(best.level)
+    excludedByFeature.set(best.feature, list)
+    current = best.next
+    currentBad = best.bad
+    currentDensity = best.density
+  }
+
+  const rules: Array<PrimRule> = []
+  for (const [feature, excluded] of excludedByFeature) {
+    rules.push({ feature, excluded })
+  }
+  return {
+    rules,
+    matchedCount: current.length,
+    badMatchedCount: currentBad,
+    density: currentDensity,
+    coverage: currentBad / totalBad,
+  }
+}
+
+export function dolanMoreProfile(
+  variants: ReadonlyArray<string>,
+  cells: ReadonlyArray<DolanMoreCell>,
+  taus: ReadonlyArray<number>,
+): DolanMoreProfile {
+  const bests = cells.map((cell) => {
+    let best = Number.POSITIVE_INFINITY
+    for (const v of variants) {
+      const cost = cell.costs[v]
+      if (cost !== null && cost !== undefined) best = Math.min(best, cost)
+    }
+    return best
+  })
+  const curves: Record<string, Array<number>> = {}
+  for (const v of variants) {
+    curves[v] = taus.map((tau) => {
+      let within = 0
+      for (const [i, cell] of cells.entries()) {
+        const cost = cell.costs[v]
+        const best = bests[i]!
+        if (
+          cost !== null &&
+          cost !== undefined &&
+          Number.isFinite(best) &&
+          cost <= tau * best
+        ) {
+          within++
+        }
+      }
+      return within / cells.length
+    })
+  }
+  return { taus: [...taus], curves }
+}

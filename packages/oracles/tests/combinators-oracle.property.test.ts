@@ -1,0 +1,1579 @@
+/**
+ * This oracle owns the DoE grids, engine-cliff and value-edge arbitraries,
+ * positional-edit and metamorphic-twin generators, and stateful fixture pool in
+ * `src/combinators.ts`, checked on the grids, sampled values, round-trip checks,
+ * and pool invocations they return.
+ *
+ * ```ts
+ * grayCodeHypercube([`am`, `af`, `strict`]) // → 8 unique states, adjacent Hamming distance 1
+ * logLadder(10, 10000, 5) // → 5 strictly increasing integers from 10 to 10000
+ * regimeGrid([100], [0.001, 0.5]) // → deltaCount 1 and 50, always inside [1, n]
+ * withCliffs(sizeArb, [64, 1024]) // → hits both sets, shrinks every value back
+ * makeFixturePool(3, factory) // → allocates 3 upfront, 0 inside next(), refills only when exhausted
+ * ```
+ *
+ * `fast-check` defaults to `size: 'small'` (at most 10 elements), so generated
+ * histories miss JS/V8 phase boundaries, edge keys, single-item forward moves,
+ * and combinatorial flag collisions; meanwhile, any `.map` without an inverse
+ * or `fc.constantFrom` over fresh objects breaks `oracleProperty`'s load-time
+ * `canShrinkWithoutContext` check.
+ *
+ * Five moving parts carry the module: the **hypercube** (`grayCodeHypercube`)
+ * orders `2^k` mode-flag states so neighbors flip one bit; the **ladder** and
+ * **regime grid** (`logLadder`, `regimeGrid`) space scales uniformly across
+ * decades and `(N, Δ/N)` fractions; the **cliff and edge arbitraries**
+ * (`CLIFF_ATTRACTORS`, `withCliffs`, `edgeNumbers`, `edgeStrings`, `edgeKeys`,
+ * `positionalEdit`) mix normal values with runtime boundaries while staying
+ * round-trippable; the **metamorphic twins** (`metamorphicTwinPlan`,
+ * `materializeTwin`) pair related inputs without `.map` fragility; and the
+ * **fixture pool** (`makeFixturePool`) keeps destructive setup outside timed
+ * blocks.
+ *
+ * - For every list of `k` distinct flag names (`1 <= k <= 12`),
+ *   `grayCodeHypercube` returns `2^k` distinct records starting at all `false`,
+ *   with Hamming distance `1` between every consecutive pair and from last back
+ *   to first, and throws `RangeError` on empty, over-12, or duplicate names
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ * - For every integer `1 <= min < max` and `2 <= count <= max - min + 1`,
+ *   `logLadder` returns `count` strictly increasing log-spaced integers
+ *   starting at `min` and ending at `max`, and throws `RangeError` outside that
+ *   domain; for every non-empty positive integer `sizes` and `deltaFracs` in
+ *   `(0, 1]`, `regimeGrid` emits `sizes.length * deltaFracs.length` cells with
+ *   `deltaCount = Math.min(n, Math.max(1, Math.round(n * deltaFrac)))`, and
+ *   throws `RangeError` on invalid inputs
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ * - For every valid attractor list and invertible base arbitrary, `withCliffs`,
+ *   `edgeNumbers`, `edgeStrings`, `edgeKeys`, and `positionalEdit` sample both
+ *   normal and boundary/attractor values, satisfy
+ *   `canShrinkWithoutContext(v) === true` for every legal value, reject
+ *   out-of-domain shrink targets, and throw `RangeError` on invalid arguments
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ * - For every `MetamorphicTwinPlan`, `materializeTwin` preserves the exact
+ *   relational invariant of its kind (cyclic non-trivial rotation with same
+ *   multiset for `order-permutation`, length `factor * items.length` for
+ *   `scale-up`, flattened `separate` equals `batch` for `batch-vs-separate`,
+ *   `round-trip-cancel` returns `items`, `irrelevant-padding` preserves `items`
+ *   as `left` and prefix of `right`)
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ * - For every integer `count >= 1`, `makeFixturePool` exposes `size === count`,
+ *   calls `factory` `count` times on creation and on each exhausted
+ *   `prepareBlock()`, zero times inside `next()`, returns distinct fresh
+ *   instances per block, and throws `RangeError` on invalid `count` or reading
+ *   past `count` without refilling
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
+ *
+ * Each law uses an independent reference model (counting distinct states,
+ * Hamming distances, geometric interpolation, `fast-check` round-trip checks,
+ * multiset/rotation equality, and exact call counts).
+ *
+ * Limits: sampling coverage checks use 96 draws per run rather than asymptotic
+ * distributions.
+ */
+import fc from 'fast-check'
+import { differs, oracleProperty, pass } from '../src/index.js'
+import {
+  CLIFF_ATTRACTORS,
+  edgeKeys,
+  edgeNumbers,
+  edgeStrings,
+  grayCodeHypercube,
+  logLadder,
+  makeFixturePool,
+  materializeTwin,
+  metamorphicTwinPlan,
+  positionalEdit,
+  regimeGrid,
+  withCliffs,
+} from '../src/combinators.js'
+import type { Observation } from '../src/index.js'
+import type { MetamorphicTwinPlan, PositionalEdit } from '../src/combinators.js'
+
+const AUTHORITY = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16`
+
+function readResult<T>(trace: ReadonlyArray<Observation>): T {
+  const obs = trace.find((entry) => entry.checkpoint === `result`)
+  return obs?.value as T
+}
+
+function replaceResult(value: unknown): Array<Observation> {
+  return [{ checkpoint: `result`, value }]
+}
+
+// ============================================================================
+// Law 1: Gray-code hypercube
+// ============================================================================
+type HypercubeHistory =
+  | { readonly mode: `valid`; readonly count: number; readonly prefix: string }
+  | { readonly mode: `empty` }
+  | { readonly mode: `too-many` }
+  | { readonly mode: `duplicate`; readonly count: number }
+
+const hypercubeHistoryArb: fc.Arbitrary<HypercubeHistory> = fc.oneof(
+  fc.record({
+    mode: fc.constant(`valid` as const),
+    count: fc.integer({ min: 1, max: 12 }),
+    prefix: fc.constantFrom(`f`, `flag`, `mode`),
+  }),
+  fc.record({ mode: fc.constant(`empty` as const) }),
+  fc.record({ mode: fc.constant(`too-many` as const) }),
+  fc.record({
+    mode: fc.constant(`duplicate` as const),
+    count: fc.integer({ min: 2, max: 5 }),
+  }),
+)
+
+function buildFlagNames(h: HypercubeHistory): Array<string> {
+  if (h.mode === `empty`) return []
+  if (h.mode === `too-many`)
+    return Array.from({ length: 13 }, (_, i) => `k${i}`)
+  if (h.mode === `duplicate`) {
+    const names = Array.from({ length: h.count }, (_, i) => `d${i}`)
+    names[names.length - 1] = names[0]!
+    return names
+  }
+  return Array.from({ length: h.count }, (_, i) => `${h.prefix}_${i}`)
+}
+
+function hamming(
+  a: Record<string, boolean>,
+  b: Record<string, boolean>,
+  keys: ReadonlyArray<string>,
+): number {
+  let d = 0
+  for (const k of keys) if (a[k] !== b[k]) d++
+  return d
+}
+
+oracleProperty({
+  id: `combinators.gray-code-hypercube`,
+  owns: [`src/combinators.ts#grayCodeHypercube`],
+  law: {
+    statement: `For every list of 1..12 distinct flag names, grayCodeHypercube returns 2^k unique records starting at all-false with adjacent and wrap-around Hamming distance 1, and throws RangeError on empty, duplicate, or >12 names.`,
+    authority: `${AUTHORITY}: Gray-code 2^k mode-flag hypercube`,
+    limits: `Upper bound is 12 flags (4,096 combinations).`,
+  },
+  model: (h) => ({
+    expectError: h.mode !== `valid`,
+    expectedCount: h.mode === `valid` ? 1 << h.count : 0,
+  }),
+  histories: {
+    arbitrary: hypercubeHistoryArb,
+    runs: 60,
+    fixedSeeds: [20261216],
+    states: [`single-flag`, `max-flags`, `rejected-invalid`],
+    constructed: [
+      {
+        name: `single-flag`,
+        enters: [`single-flag`],
+        build: (): HypercubeHistory => ({
+          mode: `valid`,
+          count: 1,
+          prefix: `f`,
+        }),
+      },
+      {
+        name: `max-flags`,
+        enters: [`max-flags`],
+        build: (): HypercubeHistory => ({
+          mode: `valid`,
+          count: 12,
+          prefix: `mode`,
+        }),
+      },
+      {
+        name: `rejected-invalid`,
+        enters: [`rejected-invalid`],
+        build: (base): HypercubeHistory =>
+          base.mode === `valid` && base.count % 3 === 0
+            ? { mode: `empty` }
+            : base.mode === `valid` && base.count % 3 === 1
+              ? { mode: `too-many` }
+              : { mode: `duplicate`, count: 3 },
+      },
+    ],
+  },
+  reached: (h) => [
+    ...(h.mode === `valid` && h.count === 1 ? [`single-flag`] : []),
+    ...(h.mode === `valid` && h.count === 12 ? [`max-flags`] : []),
+    ...(h.mode !== `valid` ? [`rejected-invalid`] : []),
+  ],
+  driver: (h, observe) => {
+    const names = buildFlagNames(h)
+    try {
+      const cube = grayCodeHypercube(names)
+      const signatures = new Set(
+        cube.map((row) => names.map((k) => (row[k] ? `1` : `0`)).join(``)),
+      )
+      const allBooleans = cube.every(
+        (row) =>
+          Object.keys(row).length === names.length &&
+          names.every((k) => typeof row[k] === `boolean`),
+      )
+      const startsAllFalse =
+        cube.length > 0 && names.every((k) => cube[0]![k] === false)
+      const adjDistances = cube.map((row, idx) =>
+        hamming(row, cube[(idx + 1) % cube.length]!, names),
+      )
+      observe(`result`, {
+        threwRangeError: false,
+        length: cube.length,
+        uniqueCount: signatures.size,
+        allBooleans,
+        startsAllFalse,
+        allAdjHammingOne:
+          adjDistances.length > 0 && adjDistances.every((d) => d === 1),
+      })
+    } catch (err) {
+      observe(`result`, {
+        threwRangeError: err instanceof RangeError,
+        length: 0,
+        uniqueCount: 0,
+        allBooleans: false,
+        startsAllFalse: false,
+        allAdjHammingOne: false,
+      })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult<{
+      threwRangeError: boolean
+      length: number
+      uniqueCount: number
+      allBooleans: boolean
+      startsAllFalse: boolean
+      allAdjHammingOne: boolean
+    }>(trace)
+    if (expected.expectError) {
+      return (
+        differs(
+          `result`,
+          `gray-code-reject-invalid`,
+          obs.threwRangeError,
+          true,
+        ) ?? pass
+      )
+    }
+    return (
+      differs(`result`, `gray-code-hypercube`, obs, {
+        threwRangeError: false,
+        length: expected.expectedCount,
+        uniqueCount: expected.expectedCount,
+        allBooleans: true,
+        startsAllFalse: true,
+        allAdjHammingOne: true,
+      }) ?? pass
+    )
+  },
+  calibrations: [
+    {
+      name: `binary-order-breaks-hamming-1`,
+      history: { constructed: `max-flags` },
+      law: `gray-code-hypercube`,
+      corrupt: () =>
+        replaceResult({
+          threwRangeError: false,
+          length: 4096,
+          uniqueCount: 4096,
+          allBooleans: true,
+          startsAllFalse: true,
+          allAdjHammingOne: false,
+        }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 2: Log-spaced DoE ladder and 2D regime grid
+// ============================================================================
+type LadderGridHistory =
+  | {
+      readonly op: `ladder`
+      readonly min: number
+      readonly max: number
+      readonly count: number
+    }
+  | {
+      readonly op: `grid`
+      readonly sizes: Array<number>
+      readonly deltaFracs: Array<number>
+    }
+
+const ladderGridHistoryArb: fc.Arbitrary<LadderGridHistory> = fc.oneof(
+  fc.record({
+    op: fc.constant(`ladder` as const),
+    min: fc.oneof(fc.integer({ min: 0, max: 200 }), fc.constantFrom(1.5, 2.5)),
+    max: fc.oneof(
+      fc.integer({ min: 1, max: 50000 }),
+      fc.constantFrom(10.5, 100.5),
+    ),
+    count: fc.oneof(fc.integer({ min: 1, max: 12 }), fc.constantFrom(2.5, 3.5)),
+  }),
+  fc.record({
+    op: fc.constant(`grid` as const),
+    sizes: fc.array(
+      fc.oneof(fc.integer({ min: 0, max: 5000 }), fc.constantFrom(1.5, 2.5)),
+      { minLength: 0, maxLength: 5 },
+    ),
+    deltaFracs: fc.array(
+      fc.constantFrom(-0.1, 0, 0.0001, 0.01, 0.1, 0.5, 1, 1.5, Number.NaN),
+      { minLength: 0, maxLength: 5 },
+    ),
+  }),
+)
+
+function isValidLadder(min: number, max: number, count: number): boolean {
+  return (
+    Number.isInteger(min) &&
+    Number.isInteger(max) &&
+    Number.isInteger(count) &&
+    min >= 1 &&
+    max > min &&
+    count >= 2 &&
+    count <= max - min + 1
+  )
+}
+
+function isValidGrid(
+  sizes: ReadonlyArray<number>,
+  deltaFracs: ReadonlyArray<number>,
+): boolean {
+  return (
+    sizes.length > 0 &&
+    deltaFracs.length > 0 &&
+    sizes.every((n) => Number.isInteger(n) && n >= 1) &&
+    deltaFracs.every((f) => Number.isFinite(f) && f > 0 && f <= 1)
+  )
+}
+
+// Independent reference computation using log/exp interpolation so the model
+// verifies logarithmic spacing (not linear or constant stepping) as well as
+// exact endpoints and strict monotonicity.
+function referenceLogLadder(
+  min: number,
+  max: number,
+  count: number,
+): Array<number> {
+  const lnMin = Math.log(min)
+  const lnSpan = Math.log(max) - lnMin
+  const out: Array<number> = [min]
+  for (let i = 1; i < count - 1; i++) {
+    const target = Math.round(Math.exp(lnMin + (lnSpan * i) / (count - 1)))
+    out.push(Math.max(out[i - 1]! + 1, target))
+  }
+  out.push(max)
+  return out
+}
+
+oracleProperty({
+  id: `combinators.doe-ladders-and-grids`,
+  owns: [`src/combinators.ts#logLadder`, `src/combinators.ts#regimeGrid`],
+  law: {
+    statement: `For every valid (min, max, count), logLadder emits count strictly increasing log-spaced integers from min to max; for every valid (sizes, deltaFracs), regimeGrid emits sizes.length * deltaFracs.length cells with clamped deltaCount in [1, n]; invalid inputs throw RangeError.`,
+    authority: `${AUTHORITY}: Structured DoE logLadder & 2D regimeGrid`,
+    limits: `Does not cover sizes above Number.MAX_SAFE_INTEGER.`,
+  },
+  model: (h) => {
+    if (h.op === `ladder`) {
+      const valid = isValidLadder(h.min, h.max, h.count)
+      return {
+        op: `ladder` as const,
+        valid,
+        expectedPoints: valid ? referenceLogLadder(h.min, h.max, h.count) : [],
+      }
+    }
+    const valid = isValidGrid(h.sizes, h.deltaFracs)
+    return {
+      op: `grid` as const,
+      valid,
+      expectedCells: valid
+        ? h.sizes.flatMap((n) =>
+            h.deltaFracs.map((deltaFrac) => ({
+              n,
+              deltaFrac,
+              deltaCount: Math.min(n, Math.max(1, Math.round(n * deltaFrac))),
+            })),
+          )
+        : [],
+    }
+  },
+  histories: {
+    arbitrary: ladderGridHistoryArb,
+    runs: 100,
+    fixedSeeds: [20261216],
+    states: [
+      `dense-ladder-collision`,
+      `two-point-ladder`,
+      `wide-log-ladder`,
+      `invalid-ladder-non-int`,
+      `invalid-ladder-equal-bounds`,
+      `valid-regime-grid`,
+      `invalid-regime-grid-non-int`,
+      `invalid-regime-grid-fracs`,
+    ],
+    constructed: [
+      {
+        name: `dense-ladder-collision`,
+        enters: [`dense-ladder-collision`],
+        build: (): LadderGridHistory => ({
+          op: `ladder`,
+          min: 1,
+          max: 5,
+          count: 5,
+        }),
+      },
+      {
+        name: `two-point-ladder`,
+        enters: [`two-point-ladder`],
+        build: (): LadderGridHistory => ({
+          op: `ladder`,
+          min: 2,
+          max: 20,
+          count: 2,
+        }),
+      },
+      {
+        name: `wide-log-ladder`,
+        enters: [`wide-log-ladder`],
+        build: (): LadderGridHistory => ({
+          op: `ladder`,
+          min: 10,
+          max: 10000,
+          count: 5,
+        }),
+      },
+      {
+        name: `invalid-ladder-non-int`,
+        enters: [`invalid-ladder-non-int`],
+        build: (base): LadderGridHistory =>
+          base.op === `ladder` && Math.floor(base.min) % 2 === 0
+            ? { op: `ladder`, min: 1.5, max: 10, count: 3 }
+            : { op: `ladder`, min: 2, max: 10.5, count: 3 },
+      },
+      {
+        name: `invalid-ladder-equal-bounds`,
+        enters: [`invalid-ladder-equal-bounds`],
+        build: (): LadderGridHistory => ({
+          op: `ladder`,
+          min: 10,
+          max: 10,
+          count: 2,
+        }),
+      },
+      {
+        name: `valid-regime-grid`,
+        enters: [`valid-regime-grid`],
+        build: (): LadderGridHistory => ({
+          op: `grid`,
+          sizes: [1, 10, 100, 1000],
+          deltaFracs: [0.0001, 0.1, 1],
+        }),
+      },
+      {
+        name: `invalid-regime-grid-non-int`,
+        enters: [`invalid-regime-grid-non-int`],
+        build: (): LadderGridHistory => ({
+          op: `grid`,
+          sizes: [1.5, 10],
+          deltaFracs: [0.5],
+        }),
+      },
+      {
+        name: `invalid-regime-grid-fracs`,
+        enters: [`invalid-regime-grid-fracs`],
+        build: (base): LadderGridHistory =>
+          base.op === `grid` && base.sizes.length % 2 === 0
+            ? { op: `grid`, sizes: [10], deltaFracs: [0] }
+            : { op: `grid`, sizes: [10], deltaFracs: [Number.NaN] },
+      },
+    ],
+  },
+  reached: (h) => {
+    if (h.op === `ladder`) {
+      if (
+        !Number.isInteger(h.min) ||
+        !Number.isInteger(h.max) ||
+        !Number.isInteger(h.count)
+      ) {
+        return [`invalid-ladder-non-int`]
+      }
+      if (h.min >= 1 && h.max === h.min && h.count === 2) {
+        return [`invalid-ladder-equal-bounds`]
+      }
+      if (!isValidLadder(h.min, h.max, h.count)) return []
+      return [
+        ...(h.count === h.max - h.min + 1 ? [`dense-ladder-collision`] : []),
+        ...(h.count === 2 ? [`two-point-ladder`] : []),
+        ...(h.max / h.min >= 100 ? [`wide-log-ladder`] : []),
+      ]
+    }
+    if (h.sizes.some((n) => !Number.isInteger(n) && n >= 1)) {
+      return [`invalid-regime-grid-non-int`]
+    }
+    if (
+      h.sizes.length > 0 &&
+      h.sizes.every((n) => Number.isInteger(n) && n >= 1) &&
+      h.deltaFracs.some((f) => f === 0 || Number.isNaN(f))
+    ) {
+      return [`invalid-regime-grid-fracs`]
+    }
+    return isValidGrid(h.sizes, h.deltaFracs) ? [`valid-regime-grid`] : []
+  },
+  driver: (h, observe) => {
+    if (h.op === `ladder`) {
+      try {
+        const pts = logLadder(h.min, h.max, h.count)
+        observe(`result`, { threwRangeError: false, pts })
+      } catch (err) {
+        observe(`result`, {
+          threwRangeError: err instanceof RangeError,
+          pts: [],
+        })
+      }
+      return
+    }
+    try {
+      const cells = regimeGrid(h.sizes, h.deltaFracs)
+      observe(`result`, { threwRangeError: false, cells })
+    } catch (err) {
+      observe(`result`, {
+        threwRangeError: err instanceof RangeError,
+        cells: [],
+      })
+    }
+  },
+  check: (_h, trace, expected) => {
+    if (expected.op === `ladder`) {
+      const obs = readResult<{
+        threwRangeError: boolean
+        pts: Array<number>
+      }>(trace)
+      if (!expected.valid) {
+        return (
+          differs(
+            `result`,
+            `log-ladder-reject-invalid`,
+            obs.threwRangeError,
+            true,
+          ) ?? pass
+        )
+      }
+      return (
+        differs(`result`, `log-ladder-valid`, obs, {
+          threwRangeError: false,
+          pts: expected.expectedPoints,
+        }) ?? pass
+      )
+    }
+    const obs = readResult<{
+      threwRangeError: boolean
+      cells: Array<{ n: number; deltaFrac: number; deltaCount: number }>
+    }>(trace)
+    if (!expected.valid) {
+      return (
+        differs(
+          `result`,
+          `regime-grid-reject-invalid`,
+          obs.threwRangeError,
+          true,
+        ) ?? pass
+      )
+    }
+    return (
+      differs(`result`, `regime-grid-valid`, obs, {
+        threwRangeError: false,
+        cells: expected.expectedCells,
+      }) ?? pass
+    )
+  },
+  calibrations: [
+    {
+      name: `linear-ladder-rejected`,
+      history: { constructed: `wide-log-ladder` },
+      law: `log-ladder-valid`,
+      corrupt: () =>
+        replaceResult({
+          threwRangeError: false,
+          pts: [10, 2508, 5005, 7503, 10000],
+        }),
+    },
+    {
+      name: `zero-delta-count-rejected`,
+      history: { constructed: `valid-regime-grid` },
+      law: `regime-grid-valid`,
+      corrupt: () =>
+        replaceResult({
+          threwRangeError: false,
+          cells: [{ n: 10, deltaFrac: 0.0001, deltaCount: 0 }],
+        }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 3: Round-trippable cliff, value-edge, and positional-edit combinators
+// ============================================================================
+type CombinatorCheckHistory =
+  | {
+      readonly kind: `with-cliffs`
+      readonly attractors: Array<number>
+      readonly useDefaults: boolean
+      readonly cliffWeight: number
+      readonly baseWeight: number
+      readonly seed: number
+    }
+  | { readonly kind: `cliff-tables` }
+  | { readonly kind: `edge-numbers`; readonly seed: number }
+  | {
+      readonly kind: `edge-strings`
+      readonly useDefaults: boolean
+      readonly loneSurrogates: boolean
+      readonly maxLength: number
+      readonly seed: number
+    }
+  | { readonly kind: `edge-keys`; readonly seed: number }
+  | {
+      readonly kind: `positional-edit`
+      readonly size: number
+      readonly seed: number
+    }
+
+const combinatorCheckArb: fc.Arbitrary<CombinatorCheckHistory> = fc.oneof(
+  fc.record({
+    kind: fc.constant(`with-cliffs` as const),
+    attractors: fc.array(fc.integer({ min: 50, max: 5000 }), {
+      minLength: 0,
+      maxLength: 5,
+    }),
+    useDefaults: fc.boolean(),
+    cliffWeight: fc.integer({ min: 0, max: 4 }),
+    baseWeight: fc.integer({ min: 0, max: 4 }),
+    seed: fc.integer({ min: 1, max: 10000 }),
+  }),
+  fc.record({ kind: fc.constant(`cliff-tables` as const) }),
+  fc.record({
+    kind: fc.constant(`edge-numbers` as const),
+    seed: fc.integer({ min: 1, max: 10000 }),
+  }),
+  fc.record({
+    kind: fc.constant(`edge-strings` as const),
+    useDefaults: fc.boolean(),
+    loneSurrogates: fc.boolean(),
+    maxLength: fc.integer({ min: 1, max: 20 }),
+    seed: fc.integer({ min: 1, max: 10000 }),
+  }),
+  fc.record({
+    kind: fc.constant(`edge-keys` as const),
+    seed: fc.integer({ min: 1, max: 10000 }),
+  }),
+  fc.record({
+    kind: fc.constant(`positional-edit` as const),
+    size: fc.integer({ min: 0, max: 40 }),
+    seed: fc.integer({ min: 1, max: 10000 }),
+  }),
+)
+
+function isValidPositionalEdit(edit: PositionalEdit, size: number): boolean {
+  switch (edit.kind) {
+    case `prepend`:
+    case `append`:
+      return true
+    case `update-leaf`:
+    case `remove`:
+      return (
+        Number.isInteger(edit.index) && edit.index >= 0 && edit.index < size
+      )
+    case `insert`:
+      return (
+        Number.isInteger(edit.index) && edit.index >= 0 && edit.index <= size
+      )
+    case `move`:
+      return (
+        size >= 2 &&
+        Number.isInteger(edit.from) &&
+        Number.isInteger(edit.to) &&
+        edit.from >= 0 &&
+        edit.from < size &&
+        edit.to >= 0 &&
+        edit.to < size &&
+        edit.from !== edit.to
+      )
+  }
+}
+
+oracleProperty({
+  id: `combinators.cliffs-edges-and-positional-edits`,
+  owns: [
+    `src/combinators.ts#CLIFF_ATTRACTORS`,
+    `src/combinators.ts#withCliffs`,
+    `src/combinators.ts#edgeNumbers`,
+    `src/combinators.ts#edgeStrings`,
+    `src/combinators.ts#edgeKeys`,
+    `src/combinators.ts#positionalEdit`,
+  ],
+  law: {
+    statement: `Every cliff, value-edge, and positional-edit combinator generates legal values covering both base and boundary domains, passes canShrinkWithoutContext for every legal value, rejects out-of-domain shrink targets, and throws RangeError on invalid arguments.`,
+    authority: `${AUTHORITY}: Round-trippable cliff, value-edge, and positional-edit combinators`,
+    limits: `Sampling uses 96 draws per run; lone-surrogate generation checks explicit surrogate edge tokens when loneSurrogates is true.`,
+  },
+  model: (h) => {
+    if (h.kind === `with-cliffs`) {
+      const invalid =
+        h.attractors.length === 0 ||
+        (!h.useDefaults && (h.cliffWeight < 1 || h.baseWeight < 1))
+      return { expectError: invalid }
+    }
+    if (h.kind === `positional-edit`) {
+      return { expectError: !Number.isInteger(h.size) || h.size < 1 }
+    }
+    return { expectError: false }
+  },
+  histories: {
+    arbitrary: combinatorCheckArb,
+    runs: 80,
+    fixedSeeds: [20261216],
+    states: [
+      `cliff-tables-populated`,
+      `with-cliffs-defaults`,
+      `with-cliffs-custom-weights`,
+      `with-cliffs-invalid`,
+      `edge-numbers-checked`,
+      `edge-strings-defaults`,
+      `edge-strings-with-surrogates`,
+      `edge-strings-custom-max`,
+      `edge-keys-checked`,
+      `positional-edit-singleton`,
+      `positional-edit-multi`,
+      `positional-edit-invalid`,
+    ],
+    constructed: [
+      {
+        name: `cliff-tables-populated`,
+        enters: [`cliff-tables-populated`],
+        build: (): CombinatorCheckHistory => ({ kind: `cliff-tables` }),
+      },
+      {
+        name: `with-cliffs-defaults`,
+        enters: [`with-cliffs-defaults`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `with-cliffs`,
+          attractors: [64, 1024, 2048],
+          useDefaults: true,
+          cliffWeight: 1,
+          baseWeight: 2,
+          seed: 42,
+        }),
+      },
+      {
+        name: `with-cliffs-custom-weights`,
+        enters: [`with-cliffs-custom-weights`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `with-cliffs`,
+          attractors: [64, 1024, 2048],
+          useDefaults: false,
+          cliffWeight: 1,
+          baseWeight: 1,
+          seed: 43,
+        }),
+      },
+      {
+        name: `with-cliffs-invalid`,
+        enters: [`with-cliffs-invalid`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `with-cliffs`,
+          attractors: [],
+          useDefaults: false,
+          cliffWeight: 1,
+          baseWeight: 1,
+          seed: 44,
+        }),
+      },
+      {
+        name: `edge-numbers-checked`,
+        enters: [`edge-numbers-checked`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `edge-numbers`,
+          seed: 77,
+        }),
+      },
+      {
+        name: `edge-strings-defaults`,
+        enters: [`edge-strings-defaults`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `edge-strings`,
+          useDefaults: true,
+          loneSurrogates: false,
+          maxLength: 16,
+          seed: 87,
+        }),
+      },
+      {
+        name: `edge-strings-with-surrogates`,
+        enters: [`edge-strings-with-surrogates`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `edge-strings`,
+          useDefaults: false,
+          loneSurrogates: true,
+          maxLength: 12,
+          seed: 88,
+        }),
+      },
+      {
+        name: `edge-strings-custom-max`,
+        enters: [`edge-strings-custom-max`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `edge-strings`,
+          useDefaults: false,
+          loneSurrogates: false,
+          maxLength: 4,
+          seed: 89,
+        }),
+      },
+      {
+        name: `edge-keys-checked`,
+        enters: [`edge-keys-checked`],
+        build: (): CombinatorCheckHistory => ({ kind: `edge-keys`, seed: 99 }),
+      },
+      {
+        name: `positional-edit-singleton`,
+        enters: [`positional-edit-singleton`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `positional-edit`,
+          size: 1,
+          seed: 101,
+        }),
+      },
+      {
+        name: `positional-edit-multi`,
+        enters: [`positional-edit-multi`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `positional-edit`,
+          size: 12,
+          seed: 102,
+        }),
+      },
+      {
+        name: `positional-edit-invalid`,
+        enters: [`positional-edit-invalid`],
+        build: (): CombinatorCheckHistory => ({
+          kind: `positional-edit`,
+          size: 0,
+          seed: 103,
+        }),
+      },
+    ],
+  },
+  reached: (h) => {
+    switch (h.kind) {
+      case `cliff-tables`:
+        return [`cliff-tables-populated`]
+      case `with-cliffs`:
+        if (
+          h.attractors.length === 0 ||
+          (!h.useDefaults && (h.cliffWeight < 1 || h.baseWeight < 1))
+        ) {
+          return [`with-cliffs-invalid`]
+        }
+        return h.useDefaults
+          ? [`with-cliffs-defaults`]
+          : [`with-cliffs-custom-weights`]
+      case `edge-numbers`:
+        return [`edge-numbers-checked`]
+      case `edge-strings`:
+        if (h.useDefaults) return [`edge-strings-defaults`]
+        return h.loneSurrogates
+          ? [`edge-strings-with-surrogates`]
+          : [`edge-strings-custom-max`]
+      case `edge-keys`:
+        return [`edge-keys-checked`]
+      case `positional-edit`:
+        if (h.size < 1) return [`positional-edit-invalid`]
+        return h.size === 1
+          ? [`positional-edit-singleton`]
+          : [`positional-edit-multi`]
+    }
+  },
+  driver: (h, observe) => {
+    try {
+      if (h.kind === `cliff-tables`) {
+        const ok =
+          CLIFF_ATTRACTORS.fastPropertyKeys.includes(64) &&
+          CLIFF_ATTRACTORS.fastPropertyKeys.includes(1024) &&
+          CLIFF_ATTRACTORS.recursionDepths.some((d) => d >= 2500) &&
+          CLIFF_ATTRACTORS.spreadArgLengths.some((n) => n >= 66000) &&
+          CLIFF_ATTRACTORS.sparseGaps.some((g) => g >= 1025) &&
+          CLIFF_ATTRACTORS.largeCollectionSizes.some((n) => n >= 8000) &&
+          CLIFF_ATTRACTORS.chunkBytes.length >= 3
+        observe(`result`, { threwRangeError: false, ok })
+        return
+      }
+      if (h.kind === `with-cliffs`) {
+        const base = fc.integer({ min: 1, max: 20 })
+        const arb = h.useDefaults
+          ? withCliffs(base, h.attractors)
+          : withCliffs(base, h.attractors, {
+              cliffWeight: h.cliffWeight,
+              baseWeight: h.baseWeight,
+            })
+        const samples = fc.sample(arb, { seed: h.seed, numRuns: 96 })
+        const allRoundTrip =
+          samples.every((v) => arb.canShrinkWithoutContext(v)) &&
+          h.attractors.every((a) => arb.canShrinkWithoutContext(a))
+        const hitBase = samples.some((v) => v >= 1 && v <= 20)
+        const hitAttractor = samples.some((v) => h.attractors.includes(v))
+        observe(`result`, {
+          threwRangeError: false,
+          ok: allRoundTrip && hitBase && hitAttractor,
+        })
+        return
+      }
+      if (h.kind === `edge-numbers`) {
+        const arb = edgeNumbers()
+        const samples = fc.sample(arb, { seed: h.seed, numRuns: 96 })
+        const requiredEdges = [
+          0,
+          -0,
+          Number.NaN,
+          Number.POSITIVE_INFINITY,
+          Number.NEGATIVE_INFINITY,
+          Number.MAX_SAFE_INTEGER,
+          Number.MIN_SAFE_INTEGER,
+        ]
+        const ok =
+          samples.every(
+            (v) => typeof v === `number` && arb.canShrinkWithoutContext(v),
+          ) && requiredEdges.every((e) => arb.canShrinkWithoutContext(e))
+        observe(`result`, { threwRangeError: false, ok })
+        return
+      }
+      if (h.kind === `edge-strings`) {
+        const arb = h.useDefaults
+          ? edgeStrings()
+          : edgeStrings({
+              loneSurrogates: h.loneSurrogates,
+              maxLength: h.maxLength,
+            })
+        const effectiveMax = h.useDefaults ? 16 : h.maxLength
+        const effectiveSurrogates = h.useDefaults ? false : h.loneSurrogates
+        const samples = fc.sample(arb, { seed: h.seed, numRuns: 96 })
+        const requiredEdges = [
+          ``,
+          `__proto__`,
+          `constructor`,
+          `2026-12-16`,
+          `true`,
+        ]
+        const acceptsControlChar = arb.canShrinkWithoutContext(`\x00`)
+        const rejectsTooLong = !arb.canShrinkWithoutContext(
+          `z`.repeat(effectiveMax + 1),
+        )
+        const acceptsMaxLen = arb.canShrinkWithoutContext(
+          `z`.repeat(effectiveMax),
+        )
+        const surrogateAccepted = arb.canShrinkWithoutContext(`\ud800`)
+        const ok =
+          samples.every(
+            (v) => typeof v === `string` && arb.canShrinkWithoutContext(v),
+          ) &&
+          requiredEdges.every((e) => arb.canShrinkWithoutContext(e)) &&
+          acceptsControlChar &&
+          acceptsMaxLen &&
+          rejectsTooLong &&
+          surrogateAccepted === effectiveSurrogates
+        observe(`result`, { threwRangeError: false, ok })
+        return
+      }
+      if (h.kind === `edge-keys`) {
+        const arb = edgeKeys()
+        const samples = fc.sample(arb, { seed: h.seed, numRuns: 96 })
+        const requiredEdges: Array<string | number> = [
+          `__proto__`,
+          `constructor`,
+          `1`,
+          1,
+          `__number__1`,
+          0,
+          -0,
+          `\x00`,
+          -100,
+          100,
+          `k`.repeat(16),
+        ]
+        const rejectsOutOfBounds =
+          !arb.canShrinkWithoutContext(`k`.repeat(17)) &&
+          !arb.canShrinkWithoutContext(-101) &&
+          !arb.canShrinkWithoutContext(101)
+        const ok =
+          samples.every(
+            (v) =>
+              (typeof v === `string` || typeof v === `number`) &&
+              arb.canShrinkWithoutContext(v),
+          ) &&
+          requiredEdges.every((e) => arb.canShrinkWithoutContext(e)) &&
+          rejectsOutOfBounds
+        observe(`result`, { threwRangeError: false, ok })
+        return
+      }
+      const arb = positionalEdit(h.size)
+      const samples = fc.sample(arb, { seed: h.seed, numRuns: 96 })
+      const allValid = samples.every(
+        (e) =>
+          isValidPositionalEdit(e, h.size) && arb.canShrinkWithoutContext(e),
+      )
+      const acceptsLeaf = arb.canShrinkWithoutContext({
+        kind: `update-leaf`,
+        index: 0,
+      })
+      const rejectsNonObjects =
+        !arb.canShrinkWithoutContext(null) && !arb.canShrinkWithoutContext(42)
+      const moveCheck =
+        h.size >= 2
+          ? arb.canShrinkWithoutContext({
+              kind: `move`,
+              from: 0,
+              to: h.size - 1,
+            }) &&
+            arb.canShrinkWithoutContext({
+              kind: `move`,
+              from: h.size - 1,
+              to: 0,
+            }) &&
+            !arb.canShrinkWithoutContext({ kind: `move`, from: 0, to: 0 }) &&
+            !arb.canShrinkWithoutContext({ kind: `move`, from: -1, to: 1 }) &&
+            !arb.canShrinkWithoutContext({
+              kind: `move`,
+              from: 1,
+              to: h.size,
+            }) &&
+            !arb.canShrinkWithoutContext({ kind: `move`, from: 0, to: -1 }) &&
+            !arb.canShrinkWithoutContext({ kind: `move`, from: 0, to: 1.5 })
+          : !arb.canShrinkWithoutContext({ kind: `move`, from: 0, to: 0 })
+      observe(`result`, {
+        threwRangeError: false,
+        ok: allValid && acceptsLeaf && rejectsNonObjects && moveCheck,
+      })
+    } catch (err) {
+      observe(`result`, {
+        threwRangeError: err instanceof RangeError,
+        ok: false,
+      })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult<{
+      threwRangeError: boolean
+      ok: boolean
+    }>(trace)
+    if (expected.expectError) {
+      return (
+        differs(
+          `result`,
+          `combinator-reject-invalid`,
+          obs.threwRangeError,
+          true,
+        ) ?? pass
+      )
+    }
+    return (
+      differs(`result`, `combinator-round-trip-and-domain`, obs, {
+        threwRangeError: false,
+        ok: true,
+      }) ?? pass
+    )
+  },
+  calibrations: [
+    {
+      name: `non-round-trippable-combinator-rejected`,
+      history: { constructed: `positional-edit-multi` },
+      law: `combinator-round-trip-and-domain`,
+      corrupt: () => replaceResult({ threwRangeError: false, ok: false }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 4: Metamorphic twin plans and materialization
+// ============================================================================
+type TwinHistory = {
+  readonly seed: number
+  readonly useDefaults: boolean
+  readonly minLength: number
+  readonly maxLength: number
+}
+
+const twinHistoryArb: fc.Arbitrary<TwinHistory> = fc.record({
+  seed: fc.integer({ min: 1, max: 10000 }),
+  useDefaults: fc.boolean(),
+  minLength: fc.oneof(fc.integer({ min: 0, max: 4 }), fc.constant(2.5)),
+  maxLength: fc.oneof(fc.integer({ min: 1, max: 8 }), fc.constant(4.5)),
+})
+
+function sameMultiset(
+  a: ReadonlyArray<number>,
+  b: ReadonlyArray<number>,
+): boolean {
+  if (a.length !== b.length) return false
+  const sa = [...a].sort((x, y) => x - y)
+  const sb = [...b].sort((x, y) => x - y)
+  return sa.every((v, i) => v === sb[i])
+}
+
+function checkMaterialized(plan: MetamorphicTwinPlan<number>): boolean {
+  const mat = materializeTwin(plan)
+  if (mat.kind !== plan.kind) return false
+  if (
+    mat.left.length !== plan.items.length ||
+    !mat.left.every((v, i) => v === plan.items[i])
+  ) {
+    return false
+  }
+  switch (plan.kind) {
+    case `order-permutation`: {
+      if (!Number.isInteger(plan.shift) || plan.shift < 1) return false
+      const right = mat.right as ReadonlyArray<number>
+      const len = plan.items.length
+      const expectedStep = 1 + ((plan.shift - 1) % (len - 1))
+      const expectedRight = [
+        ...plan.items.slice(expectedStep),
+        ...plan.items.slice(0, expectedStep),
+      ]
+      return (
+        sameMultiset(mat.left, right) &&
+        right.every((v, i) => v === expectedRight[i])
+      )
+    }
+    case `scale-up`: {
+      const right = mat.right as ReadonlyArray<number>
+      return (
+        right.length === plan.items.length * plan.factor &&
+        right.every((v, i) => v === plan.items[i % plan.items.length])
+      )
+    }
+    case `batch-vs-separate`: {
+      const right = mat.right as ReadonlyArray<ReadonlyArray<number>>
+      return (
+        right.length === plan.items.length &&
+        right.every((chunk) => chunk.length === 1) &&
+        right.flat().every((v, i) => v === mat.left[i])
+      )
+    }
+    case `round-trip-cancel`: {
+      const right = mat.right as ReadonlyArray<number>
+      return (
+        right.length === plan.items.length &&
+        right.every((v, i) => v === plan.items[i])
+      )
+    }
+    case `irrelevant-padding`: {
+      const right = mat.right as ReadonlyArray<number>
+      return (
+        right.length === plan.items.length + plan.padding.length &&
+        plan.items.every((v, i) => right[i] === v) &&
+        plan.padding.every((v, i) => right[plan.items.length + i] === v)
+      )
+    }
+  }
+}
+
+oracleProperty({
+  id: `combinators.metamorphic-twins`,
+  owns: [
+    `src/combinators.ts#metamorphicTwinPlan`,
+    `src/combinators.ts#materializeTwin`,
+  ],
+  law: {
+    statement: `For every valid length range (2 <= minLength <= maxLength), metamorphicTwinPlan produces round-trippable plans across all five metamorphic families enforcing every sub-constraint, and materializeTwin satisfies each family's exact relational invariant; invalid bounds throw RangeError.`,
+    authority: `${AUTHORITY}: Metamorphic twin plan & materialization`,
+    limits: `Tests numeric item payloads; generic over arbitrary T.`,
+  },
+  model: (h) => ({
+    valid:
+      h.useDefaults ||
+      (Number.isInteger(h.minLength) &&
+        Number.isInteger(h.maxLength) &&
+        h.minLength >= 2 &&
+        h.maxLength >= h.minLength),
+  }),
+  histories: {
+    arbitrary: twinHistoryArb,
+    runs: 60,
+    fixedSeeds: [20261216],
+    states: [
+      `valid-twins-custom`,
+      `valid-twins-defaults`,
+      `invalid-twin-bounds`,
+    ],
+    constructed: [
+      {
+        name: `valid-twins-custom`,
+        enters: [`valid-twins-custom`],
+        build: (): TwinHistory => ({
+          seed: 55,
+          useDefaults: false,
+          minLength: 3,
+          maxLength: 6,
+        }),
+      },
+      {
+        name: `valid-twins-defaults`,
+        enters: [`valid-twins-defaults`],
+        build: (): TwinHistory => ({
+          seed: 56,
+          useDefaults: true,
+          minLength: 2,
+          maxLength: 8,
+        }),
+      },
+      {
+        name: `invalid-twin-bounds`,
+        enters: [`invalid-twin-bounds`],
+        build: (base): TwinHistory =>
+          base.seed % 2 === 0
+            ? { seed: 55, useDefaults: false, minLength: 1, maxLength: 4 }
+            : { seed: 55, useDefaults: false, minLength: 2.5, maxLength: 5 },
+      },
+    ],
+  },
+  reached: (h) => {
+    if (h.useDefaults) return [`valid-twins-defaults`]
+    return Number.isInteger(h.minLength) &&
+      Number.isInteger(h.maxLength) &&
+      h.minLength >= 2 &&
+      h.maxLength >= h.minLength
+      ? [`valid-twins-custom`]
+      : [`invalid-twin-bounds`]
+  },
+  driver: (h, observe) => {
+    try {
+      const itemArb = fc.integer({ min: -50, max: 50 })
+      const arb = h.useDefaults
+        ? metamorphicTwinPlan(itemArb)
+        : metamorphicTwinPlan(itemArb, {
+            minLength: h.minLength,
+            maxLength: h.maxLength,
+          })
+      const minLen = h.useDefaults ? 2 : h.minLength
+      const maxLen = h.useDefaults ? 12 : h.maxLength
+      const samples = fc.sample(arb, { seed: h.seed, numRuns: 96 })
+      const allRoundTrip = samples.every((p) => arb.canShrinkWithoutContext(p))
+      const allValid = samples.every((p) => checkMaterialized(p))
+      let singletonPermThrew = false
+      try {
+        materializeTwin({
+          kind: `order-permutation`,
+          items: [7],
+          shift: 1,
+        })
+      } catch (err) {
+        singletonPermThrew = err instanceof RangeError
+      }
+      const validItems = Array.from({ length: minLen }, (_, i) => i)
+      const boundsEnforced =
+        !arb.canShrinkWithoutContext({
+          kind: `batch-vs-separate`,
+          items: Array.from({ length: minLen - 1 }, (_, i) => i),
+        }) &&
+        !arb.canShrinkWithoutContext({
+          kind: `batch-vs-separate`,
+          items: Array.from({ length: maxLen + 1 }, (_, i) => i),
+        }) &&
+        !arb.canShrinkWithoutContext({
+          kind: `order-permutation`,
+          items: validItems,
+          shift: 0,
+        }) &&
+        !arb.canShrinkWithoutContext({
+          kind: `order-permutation`,
+          items: validItems,
+          shift: maxLen + 1,
+        }) &&
+        !arb.canShrinkWithoutContext({
+          kind: `round-trip-cancel`,
+          items: validItems,
+          added: [],
+        }) &&
+        !arb.canShrinkWithoutContext({
+          kind: `round-trip-cancel`,
+          items: validItems,
+          added: [1, 2, 3, 4, 5],
+        }) &&
+        !arb.canShrinkWithoutContext({
+          kind: `irrelevant-padding`,
+          items: validItems,
+          padding: [],
+        }) &&
+        !arb.canShrinkWithoutContext({
+          kind: `irrelevant-padding`,
+          items: validItems,
+          padding: [1, 2, 3, 4, 5, 6, 7],
+        })
+      const kindsSeen = new Set(samples.map((p) => p.kind)).size
+      observe(`result`, {
+        threwRangeError: false,
+        allRoundTrip,
+        allValid: allValid && singletonPermThrew && boundsEnforced,
+        sawAllFiveKinds: kindsSeen === 5,
+      })
+    } catch (err) {
+      observe(`result`, {
+        threwRangeError: err instanceof RangeError,
+        allRoundTrip: false,
+        allValid: false,
+        sawAllFiveKinds: false,
+      })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult<{
+      threwRangeError: boolean
+      allRoundTrip: boolean
+      allValid: boolean
+      sawAllFiveKinds: boolean
+    }>(trace)
+    if (!expected.valid) {
+      return (
+        differs(
+          `result`,
+          `metamorphic-twin-reject-invalid`,
+          obs.threwRangeError,
+          true,
+        ) ?? pass
+      )
+    }
+    return (
+      differs(`result`, `metamorphic-twin-invariants`, obs, {
+        threwRangeError: false,
+        allRoundTrip: true,
+        allValid: true,
+        sawAllFiveKinds: true,
+      }) ?? pass
+    )
+  },
+  calibrations: [
+    {
+      name: `broken-multiset-twin-rejected`,
+      history: { constructed: `valid-twins-custom` },
+      law: `metamorphic-twin-invariants`,
+      corrupt: () =>
+        replaceResult({
+          threwRangeError: false,
+          allRoundTrip: true,
+          allValid: false,
+          sawAllFiveKinds: true,
+        }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 5: Stateful fixture pool isolation
+// ============================================================================
+type PoolAction = `prepare` | `next`
+type PoolHistory = {
+  readonly count: number
+  readonly actions: Array<PoolAction>
+}
+
+const poolHistoryArb: fc.Arbitrary<PoolHistory> = fc.record({
+  count: fc.integer({ min: 0, max: 6 }),
+  actions: fc.array(fc.constantFrom(`prepare` as const, `next` as const), {
+    minLength: 1,
+    maxLength: 18,
+  }),
+})
+
+oracleProperty({
+  id: `combinators.fixture-pool`,
+  owns: [`src/combinators.ts#makeFixturePool`],
+  law: {
+    statement: `For every integer count >= 1, makeFixturePool exposes size === count, invokes factory count times on creation and on each exhausted prepareBlock(), zero times during next(), yields distinct fresh instances per block, and throws RangeError on count < 1 or next() past exhaustion.`,
+    authority: `${AUTHORITY}: Stateful fixture pool outside timed blocks`,
+    limits: `Does not test factories that throw.`,
+  },
+  model: (h) => {
+    if (!Number.isInteger(h.count) || h.count < 1) {
+      return {
+        initError: true,
+        size: 0,
+        steps: [] as Array<{
+          factoryCalls: number
+          threw: boolean
+          id: number | null
+        }>,
+      }
+    }
+    let nextId = 0
+    let cursor = 0
+    let blockIds = Array.from({ length: h.count }, () => nextId++)
+    const steps: Array<{
+      factoryCalls: number
+      threw: boolean
+      id: number | null
+    }> = []
+    for (const act of h.actions) {
+      if (act === `prepare`) {
+        if (cursor >= h.count) {
+          blockIds = Array.from({ length: h.count }, () => nextId++)
+          cursor = 0
+          steps.push({ factoryCalls: h.count, threw: false, id: null })
+        } else {
+          steps.push({ factoryCalls: 0, threw: false, id: null })
+        }
+      } else {
+        if (cursor >= h.count) {
+          steps.push({ factoryCalls: 0, threw: true, id: null })
+        } else {
+          steps.push({
+            factoryCalls: 0,
+            threw: false,
+            id: blockIds[cursor++]!,
+          })
+        }
+      }
+    }
+    return {
+      initError: false,
+      size: h.count,
+      initFactoryCalls: h.count,
+      steps,
+    }
+  },
+  histories: {
+    arbitrary: poolHistoryArb,
+    runs: 80,
+    fixedSeeds: [20261216],
+    states: [
+      `refill-after-exhaustion`,
+      `noop-prepare-mid-block`,
+      `overflow-throws`,
+      `invalid-pool-count`,
+    ],
+    constructed: [
+      {
+        name: `refill-after-exhaustion`,
+        enters: [`refill-after-exhaustion`],
+        build: (): PoolHistory => ({
+          count: 2,
+          actions: [`next`, `next`, `prepare`, `next`],
+        }),
+      },
+      {
+        name: `noop-prepare-mid-block`,
+        enters: [`noop-prepare-mid-block`],
+        build: (): PoolHistory => ({
+          count: 3,
+          actions: [`next`, `prepare`, `next`],
+        }),
+      },
+      {
+        name: `overflow-throws`,
+        enters: [`overflow-throws`],
+        build: (): PoolHistory => ({
+          count: 1,
+          actions: [`next`, `next`],
+        }),
+      },
+      {
+        name: `invalid-pool-count`,
+        enters: [`invalid-pool-count`],
+        build: (): PoolHistory => ({ count: 0, actions: [`prepare`] }),
+      },
+    ],
+  },
+  reached: (h) => {
+    if (h.count < 1) return [`invalid-pool-count`]
+    const states: Array<string> = []
+    let cursor = 0
+    for (const act of h.actions) {
+      if (act === `prepare`) {
+        if (cursor >= h.count) {
+          states.push(`refill-after-exhaustion`)
+          cursor = 0
+        } else {
+          states.push(`noop-prepare-mid-block`)
+        }
+      } else if (cursor >= h.count) {
+        states.push(`overflow-throws`)
+      } else {
+        cursor++
+      }
+    }
+    return states
+  },
+  driver: (h, observe) => {
+    let totalCalls = 0
+    let nextId = 0
+    try {
+      const pool = makeFixturePool(h.count, () => {
+        totalCalls++
+        return { id: nextId++ }
+      })
+      const initFactoryCalls = totalCalls
+      const steps: Array<{
+        factoryCalls: number
+        threw: boolean
+        id: number | null
+      }> = []
+      for (const act of h.actions) {
+        const before = totalCalls
+        if (act === `prepare`) {
+          pool.prepareBlock()
+          steps.push({
+            factoryCalls: totalCalls - before,
+            threw: false,
+            id: null,
+          })
+        } else {
+          try {
+            const item = pool.next()
+            steps.push({
+              factoryCalls: totalCalls - before,
+              threw: false,
+              id: item.id,
+            })
+          } catch (err) {
+            steps.push({
+              factoryCalls: totalCalls - before,
+              threw: err instanceof RangeError,
+              id: null,
+            })
+          }
+        }
+      }
+      observe(`result`, {
+        initError: false,
+        size: pool.size,
+        initFactoryCalls,
+        steps,
+      })
+    } catch (err) {
+      observe(`result`, {
+        initError: err instanceof RangeError,
+        size: 0,
+        steps: [],
+      })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult(trace)
+    return differs(`result`, `fixture-pool-lifecycle`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `lazy-factory-inside-next-rejected`,
+      history: { constructed: `refill-after-exhaustion` },
+      law: `fixture-pool-lifecycle`,
+      corrupt: () =>
+        replaceResult({
+          initError: false,
+          size: 2,
+          initFactoryCalls: 2,
+          steps: [
+            { factoryCalls: 1, threw: false, id: 0 },
+            { factoryCalls: 0, threw: false, id: 1 },
+            { factoryCalls: 2, threw: false, id: null },
+            { factoryCalls: 0, threw: false, id: 2 },
+          ],
+        }),
+    },
+  ],
+})
