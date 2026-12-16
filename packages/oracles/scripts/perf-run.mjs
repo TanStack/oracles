@@ -46,9 +46,15 @@ function sliceSourceSnippet(srcRoot, loc, radiusBefore = 3, radiusAfter = 8) {
   if (!srcRoot || !loc) return null
   const m = /^(.*?):(\d+)(?::\d+)?$/.exec(loc)
   if (!m) return null
-  let rel = m[1].replace(/^.*?packages\/[^/]+\/src\//, ``).replace(/^src\//, ``)
+  const rel = m[1]
+    .replace(/^.*?packages\/[^/]+\/src\//, ``)
+    .replace(/^src\//, ``)
   const line = Number(m[2])
-  const full = existsSync(join(srcRoot, rel)) ? join(srcRoot, rel) : null
+  const full = existsSync(m[1])
+    ? m[1]
+    : existsSync(join(srcRoot, rel))
+      ? join(srcRoot, rel)
+      : null
   if (!full) return null
   const lines = readFileSync(full, `utf8`).split(/\r?\n/)
   const start = Math.max(1, line - radiusBefore)

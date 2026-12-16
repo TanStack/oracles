@@ -1,0 +1,197 @@
+/**
+ * End-to-End Literate Oracle for `scripts/perf-run.mjs`.
+ *
+ * ```ts
+ * execFileSync(process.execPath, ['scripts/perf-run.mjs', specPath, '--out', outDir])
+ * // → runs real --jitless Pass 0 + --expose-gc Node Phase 1 + Phase 2 & writes perf-report.json
+ * ```
+ *
+ * Authority:
+ *  - Maintainer requirement (2026-12-16): `scripts/perf-run.mjs` must never
+ *    crash under `--jitless` (no WebAssembly `.ts` stripping in the `--jitless`
+ *    worker), must accurately classify planted O(N) vs O(N^2) workloads in
+ *    Pass 0, bisect exact stack ceilings, verify A/A null gate & WeakRef
+ *    retention, and auto-slice source snippets around Pass 0 hotspots.
+ *
+ * Limits:
+ *  - Exercises the Node + `--jitless` + `--expose-gc` subprocess pipeline on
+ *    generated synthetic targets (Headless Chromium requires Playwright in a
+ *    target repo).
+ */
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import fc from 'fast-check'
+import { differs, oracleProperty, pass } from '../src/oracle-property'
+import type { Observation } from '../src/oracle-property'
+
+const AUTHORITY = `Maintainer decision (2026-12-16) — oracle-first perf-run.mjs`
+const RUNNER = resolve(process.cwd(), `scripts/perf-run.mjs`)
+
+function readResult<T>(trace: ReadonlyArray<Observation>): T {
+  const obs = trace.find((entry) => entry.checkpoint === `result`)
+  return obs?.value as T
+}
+
+function replaceResult(value: unknown): Array<Observation> {
+  return [{ checkpoint: `result`, value }]
+}
+
+interface SyntheticPerfCase {
+  readonly kind: `quadratic-and-linear` | `linear-only`
+  readonly baseSize: number
+}
+
+const perfCaseArb: fc.Arbitrary<SyntheticPerfCase> = fc.record({
+  kind: fc.constantFrom(`quadratic-and-linear`, `linear-only`),
+  baseSize: fc.constantFrom(10, 14),
+})
+
+oracleProperty({
+  id: `perf-run.end-to-end-jitless-and-node`,
+  owns: [`scripts/perf-run.mjs`],
+  law: {
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, bisects a finite stack ceiling, passes WeakRef retention, and auto-slices a matching source snippet.`,
+    authority: AUTHORITY,
+    limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
+  },
+  histories: {
+    arbitrary: perfCaseArb,
+    runs: 3,
+    fixedSeeds: [20261216],
+    states: [`quadratic-and-linear`, `linear-only`],
+    constructed: [
+      {
+        name: `quadratic-and-linear`,
+        enters: [`quadratic-and-linear`],
+        build: (): SyntheticPerfCase => ({
+          kind: `quadratic-and-linear`,
+          baseSize: 10,
+        }),
+      },
+      {
+        name: `linear-only`,
+        enters: [`linear-only`],
+        build: (): SyntheticPerfCase => ({
+          kind: `linear-only`,
+          baseSize: 10,
+        }),
+      },
+    ],
+  },
+  reached: (c) => [c.kind],
+  model: (c) => ({
+    crashed: false,
+    linearDetected: true,
+    quadraticDetected: c.kind === `quadratic-and-linear`,
+    stackCeilingFinite: true,
+    retentionFreed: true,
+    snippetSliced: true,
+  }),
+  driver: (c, observe) => {
+    const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
+    try {
+      const targetPath = join(dir, `target.mjs`)
+      writeFileSync(
+        targetPath,
+        [
+          `export function linearWork(n) {`,
+          `  let s = 0`,
+          `  for (let i = 0; i < n; i++) s += i`,
+          `  return s`,
+          `}`,
+          `export function quadWork(n) {`,
+          `  let s = 0`,
+          `  for (let i = 0; i < n; i++) {`,
+          `    for (let j = 0; j < n; j++) s += (i ^ j)`,
+          `  }`,
+          `  return s`,
+          `}`,
+          `export function recurse(d) {`,
+          `  if (d <= 0) return 0`,
+          `  return 1 + recurse(d - 1)`,
+          `}`,
+        ].join(`\n`),
+      )
+      const s1 = c.baseSize
+      const sizes = [s1, s1 * 2, s1 * 4]
+      const specPath = join(dir, `spec.mjs`)
+      writeFileSync(
+        specPath,
+        [
+          `import { linearWork, quadWork, recurse } from './target.mjs'`,
+          `export default {`,
+          `  name: 'synthetic-target',`,
+          `  srcRoot: ${JSON.stringify(dir)},`,
+          `  urlFilterSubstr: 'target.mjs',`,
+          `  nodeWorkloads: [`,
+          `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) },`,
+          c.kind === `quadratic-and-linear`
+            ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
+            : ``,
+          `  ],`,
+          `  depthChecks: [{ id: 'rec', maxTry: 20000, run: (d) => recurse(d) }],`,
+          `  retentionChecks: [{`,
+          `    id: 'box',`,
+          `    build() {`,
+          `      let a = { buf: new Uint8Array(1024) }, b = { buf: new Uint8Array(1024) }, d = { buf: new Uint8Array(1024) }`,
+          `      const w1 = new WeakRef(a), w2 = new WeakRef(b), w3 = new WeakRef(d)`,
+          `      a = null; b = null`,
+          `      return { w1, w2, w3, unmount() { d = null } }`,
+          `    },`,
+          `  }],`,
+          `}`,
+        ].join(`\n`),
+      )
+      const outDir = join(dir, `out`)
+      execFileSync(process.execPath, [RUNNER, specPath, `--out`, outDir], {
+        stdio: `pipe`,
+      })
+      const rep = JSON.parse(
+        readFileSync(join(outDir, `perf-report.json`), `utf8`),
+      )
+      const lin = rep.pass0.pass0Results.find(
+        (r: { id: string }) => r.id === `linear`,
+      )
+      const quad = rep.pass0.pass0Results.find(
+        (r: { id: string }) => r.id === `quad`,
+      )
+      observe(`result`, {
+        crashed: false,
+        linearDetected: Boolean(lin && lin.topLinear.length > 0),
+        quadraticDetected: Boolean(
+          quad && quad.topSuperLinear.some((f: { b: number }) => f.b >= 1.8),
+        ),
+        stackCeilingFinite:
+          typeof rep.pass0.stackCeilings.rec === `number` &&
+          rep.pass0.stackCeilings.rec > 50 &&
+          rep.pass0.stackCeilings.rec < 20000,
+        retentionFreed: Boolean(
+          rep.node1.retention.box?.d1Freed &&
+          rep.node1.retention.box?.d2Freed &&
+          rep.node1.retention.box?.d3FreedAfterUnmount,
+        ),
+        snippetSliced: Boolean(
+          rep.autoSnippets.linear?.code?.includes(`linearWork`),
+        ),
+      })
+    } catch {
+      observe(`result`, { crashed: true })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult(trace)
+    return differs(`result`, `perf-run-e2e`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `jitless-crash-rejected`,
+      history: { constructed: `quadratic-and-linear` },
+      law: `perf-run-e2e`,
+      corrupt: () => replaceResult({ crashed: true }),
+    },
+  ],
+})
