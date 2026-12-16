@@ -6134,12 +6134,16 @@ function refusal(plan) {
   // found by the analysis, after the check has started, so this refusal
   // owes the stream log's note. The argument-stage case, a `--source` that
   // is not a file of the package, is the static oracle's `absentSource`.
-  if (plan.fault === `missingSource`) return { cause: `src/missing.ts` }
+  // The cause names the oracle file and its entry (review of #472, C3).
+  if (plan.fault === `missingSource`)
+    return {
+      cause: `tests/b.test.ts: owns entry src/missing.ts#f0 names a missing file`,
+    }
   // An owns entry that names a directory is refused as a missing file is
   // (decision by Kyle Mathews, 2026-12-15: refuse it, exit 2): an entry names
   // a file, or a function of one.
   if (plan.fault === `directoryEntry`)
-    return { cause: `owns entry src names a directory` }
+    return { cause: `tests/b.test.ts: owns entry src names a directory` }
   if (plan.fault === `nonLiteral`) return { cause: `b.test.ts` }
   // The analysis reads the test files that the package's Vitest config
   // includes (index.mjs, step 2), so a config that does not load is named
@@ -6269,17 +6273,46 @@ const ownsAnyFunction = (plan, file) => {
 // mutant of the run, operator or authored, and the ordinary file only with
 // `--ordinary`. An oracle file that owns none of them cannot judge any, so it
 // does not run (decision by Kyle Mathews, 2026-12-15).
+// The units of the --source files: each function of a judged file, and
+// the main source's module data (decisions by Kyle Mathews, 2026-12-15:
+// --source runs the oracle files that own those files' code, whether or not
+// the code has a mutant).
+const judgedUnitsOf = (plan) => {
+  const judged = new Set(plan.sources)
+  return [
+    ...plan.functions.filter((fn) => judged.has(fn.file)).map((fn) => fn.id),
+    ...(judged.has(SOURCE) ? (plan.data ?? []).map((d) => d.id) : []),
+  ]
+}
+// The oracle files that own a mutant: of a site, or of an authored mutant
+// that applies.
+const mutantOwnersOf = (plan) => {
+  const ownedBy = ownersOf(plan)
+  return new Set(
+    [
+      ...sitesOf(plan).map((site) => site.fnId),
+      ...plan.authoredList.filter((a) => a.applies).map((a) => a.fn),
+    ].flatMap((id) => [...ownedBy(id)]),
+  )
+}
 const baselineRuns = (plan) => {
   const ownedBy = ownersOf(plan)
-  const ids = [
-    ...sitesOf(plan).map((site) => site.fnId),
-    ...plan.authoredList.filter((a) => a.applies).map((a) => a.fn),
-  ]
-  const owning = new Set(ids.flatMap((id) => [...ownedBy(id)]))
+  const owning = new Set([
+    ...judgedUnitsOf(plan).flatMap((id) => [...ownedBy(id)]),
+    ...mutantOwnersOf(plan),
+  ])
   return new Set([
     ...oracleFilesOf(plan).filter((file) => owning.has(file)),
     ...(plan.ordinary ? [`c`] : []),
   ])
+}
+// The oracle files the baseline runs that own no mutant: they own only
+// mutant-free code of a --source file.
+const mutantFreeOwnersOf = (plan) => {
+  const owners = mutantOwnersOf(plan)
+  return [...baselineRuns(plan)].filter(
+    (file) => file !== `c` && !owners.has(file),
+  )
 }
 function blockingOf(plan) {
   const runs = baselineRuns(plan)
@@ -9310,6 +9343,7 @@ export {
   ORACLE_FILES,
   oracleFilesOf,
   ownedFilesOf,
+  mutantFreeOwnersOf,
   METHOD_NAMES,
   comparison,
   quote,

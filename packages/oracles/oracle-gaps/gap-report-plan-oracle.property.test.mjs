@@ -1,51 +1,54 @@
 /**
- * This oracle owns which test files a gap check runs: the first unmutated
- * pass runs only the files that own the code under judgment, and only the
- * files that can still judge run again after it. It owns
- * `oracle-gaps/plan.mjs#firstPassFiles` and `oracle-gaps/plan.mjs#judgingFiles`.
+ * This oracle owns which source files and which test files a gap check runs.
+ * It owns `oracle-gaps/plan.mjs#judgedSources`, `#sourceOwnersOf`,
+ * `#firstPassOwners`, `#firstPassFiles` and `#judgingFiles`.
  *
  * ```ts
- * firstPassFiles({ testFiles, oracleFiles, owners, ordinary: false }) // → the oracle files in owners, sorted by name
- * firstPassFiles({ testFiles, oracleFiles, owners, ordinary: true }) // → those, and every ordinary test file
+ * judgedSources(given, entryFiles) // → the --source files, or with none every file an owns entry names, once each, sorted
+ * firstPassOwners({ oracleFiles, sourced, only, sourceOwners, mutantOwners }) // → the owners the first pass runs
+ * firstPassFiles({ testFiles, oracleFiles, owners, ordinary }) // → the oracle files in owners, and with --ordinary every ordinary test file, sorted by name
  * judgingFiles({ files, oracleFiles, failed, broken, ordinary }) // → the oracle files not broken, and with --ordinary the passing ordinary files, in files' order
  * ```
  *
  * Why does an oracle file that passes not run? A test file earns its run by
- * owning code a mutant is in: the owners are the files whose `owns` lists
- * reach the judged mutants. An oracle file that owns none of that code cannot
- * kill any of them, and an ordinary test never judges a mutant, so running
- * either is time spent for no verdict.
+ * owning code that the run judges. An oracle file that owns none of that
+ * code cannot kill any of its mutants, and an ordinary test never judges a
+ * mutant, so running either is time spent for no verdict.
  *
- * Three parts carry it. The owners are the oracle files that own a judged
- * mutant's code, one set for the whole run, with or without `--only`. The
- * first pass is one run of each file that may judge, which also gives the
- * report its test results. The judging files are what is left of it once a
- * file has failed: a file broken outside its tests cannot judge, and a failing
- * ordinary file is left out, while an oracle file with a failing law still
- * judges through its passing tests.
+ * The parts. The judged sources are the --source files, or with none every
+ * file an owns entry names. The owners are the oracle files that own code of
+ * a judged file, by an entry or by reach, whether or not that code has a
+ * mutant, and the owners of the selected mutants (an authored mutant can be
+ * in another file); with --only, only the selected mutants' owners; with no
+ * --source and no --only, every oracle file. The first pass is one run of
+ * each owner, which also gives the report its test results. The judging
+ * files are what is left of it once a file has failed: a file broken outside
+ * its tests cannot judge, and a failing ordinary file is left out, while an
+ * oracle file with a failing law still judges through its passing tests.
  *
- * The laws. Owners only: for every set of test files, oracle files, owners and
- * flags, the first pass runs exactly the test files that are oracle files in
- * the owners, and, with `--ordinary`, the ordinary test files, sorted by name.
- * Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-15: "the whole point
- * of having owners is that we skip non-owning oracles". Judging files: for
- * every first pass and its failures, the files that run again are, in the
- * first pass's order, its oracle files but those that failed outside their
- * tests, and with `--ordinary` its ordinary files that passed (maintainer
- * decision "Block per law", 2026-11-18). A caller who breaks the first sees a
- * slow check, or a file judging code it does not own; one who breaks the
- * second sees a broken file judge, or a failing ordinary test block mutants.
+ * The laws. Judged sources and first-pass owners: decisions by Kyle Mathews
+ * (GitHub KyleAMathews), 2026-12-15 (with no --source a run runs every oracle
+ * and tests their coverage of all the code they own; --source runs only the
+ * owners of those files), and the documented --only contract. Owners only:
+ * the first pass runs exactly the oracle files among the owners, and with
+ * --ordinary the ordinary test files, sorted by name (decision by Kyle
+ * Mathews, 2026-12-15: "the whole point of having owners is that we skip
+ * non-owning oracles"). Judging files: in the first pass's order, its oracle
+ * files but those that failed outside their tests, and with --ordinary its
+ * ordinary files that passed (maintainer decision "Block per law",
+ * 2026-11-18). A caller who breaks one sees a slow check, a file judging code
+ * it does not own, an owner of judged code that never runs, or a broken file
+ * that judges.
  *
- * The model reads only the history's files: their kind, whether each owns a
- * judged mutant, whether the config lists it, and how it fared in the first
- * pass. The driver calls the real functions with the sets the check builds.
- * The histories mix owners and non-owners, an owner the config leaves out,
- * ordinary files with and without `--ordinary`, `--only`, names given out of
- * name order, and each way a file fails.
+ * Each model reads only its history: the files' kinds, owners and results,
+ * the ownership as the analysis's snapshot gives it, and the flags. Each
+ * driver calls the real functions with the inputs the check builds.
  *
- * Limits: which mutants a run judges, and so who owns them, is decided
- * before this (the owners set is an input here). Up to six files from a fixed
- * set of names that sort differently by code unit and by locale.
+ * Limits: which oracle files own or reach a unit is owners.mjs's law (the
+ * ownership is an input here). Up to six test files from a fixed set of
+ * names that sort differently by code unit and by locale; four oracle files
+ * and three sources of up to two units each for the owners; up to six owns
+ * entries over four files for the judged sources.
  */
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
@@ -551,7 +554,7 @@ const ownersArbitrary = fc.record({
   owned: fc.array(
     fc.record({
       units: fc.array(someOracles, { maxLength: 2 }),
-      whole: fc.uniqueArray(fc.constantFrom(`o/c.test.ts`)),
+      whole: someOracles,
     }),
     { minLength: 3, maxLength: 3 },
   ),
@@ -629,14 +632,17 @@ const ownersReach = (h) => {
       )
     )
       states.push(`a whole-file owner`)
+    if (h.mutantOwners.some((oracle) => !judged.includes(oracle)))
+      states.push(`a selected mutant's owner outside the --source code`)
   }
   return states
 }
 const ownedOf = (units, whole = []) => ({ units, whole })
+// File c owns nothing; x is the judged source, which a and b own.
 const ownersHistory = (flags) => ({
   owned: [
     ownedOf([[`o/a.test.ts`], [`o/b.test.ts`]]),
-    ownedOf([[`o/B.test.ts`]], [`o/c.test.ts`]),
+    ownedOf([[`o/B.test.ts`]]),
     ownedOf([]),
   ],
   sourced: true,
@@ -668,23 +674,26 @@ oracleProperty({
       `an owner with no selected mutant`,
       `an owner of an unjudged source only`,
       `a whole-file owner`,
+      `a selected mutant's owner outside the --source code`,
     ],
     measured: [],
     constructed: [
+      // The selection's three cases hold for any ownership, so each takes
+      // its base's.
       {
         name: `no --source`,
         enters: [`no --source`],
-        build: () => ownersHistory({ sourced: false }),
+        build: (base) => ({ ...base, sourced: false, only: false }),
       },
       {
         name: `--only with no --source`,
         enters: [`--only with no --source`],
-        build: () => ownersHistory({ sourced: false, only: true }),
+        build: (base) => ({ ...base, sourced: false, only: true }),
       },
       {
         name: `--only with --source`,
         enters: [`--only with --source`],
-        build: () => ownersHistory({ only: true }),
+        build: (base) => ({ ...base, sourced: true, only: true }),
       },
       {
         // b owns code of x with no mutant; B and c own only y's code.
@@ -698,8 +707,29 @@ oracleProperty({
       {
         name: `a whole-file owner`,
         enters: [`a whole-file owner`, `an owner with no selected mutant`],
+        build: () => ({
+          ...ownersHistory({
+            judged: [`src/x.ts`, `src/y.ts`],
+            mutantOwners: [],
+          }),
+          owned: [
+            ownedOf([[`o/a.test.ts`], [`o/b.test.ts`]]),
+            ownedOf([[`o/B.test.ts`]], [`o/c.test.ts`]),
+            ownedOf([]),
+          ],
+        }),
+      },
+      {
+        // An authored mutant in another file: its owner c owns no code of
+        // the --source file x, and still runs.
+        name: `a selected mutant's owner outside the --source code`,
+        enters: [
+          `a selected mutant's owner outside the --source code`,
+          `an owner with no selected mutant`,
+          `an owner of an unjudged source only`,
+        ],
         build: () =>
-          ownersHistory({ judged: [`src/x.ts`, `src/y.ts`], mutantOwners: [] }),
+          ownersHistory({ mutantOwners: [`o/a.test.ts`, `o/c.test.ts`] }),
       },
     ],
   },
@@ -751,14 +781,39 @@ oracleProperty({
         ),
     },
     {
-      // Every source's owners, the unjudged ones too.
+      // Every source's owners, the unjudged ones too: a, b and B, not c,
+      // which owns nothing.
       name: `an unjudged source's owners run`,
       history: { constructed: `an owner with no selected mutant` },
+      law: OWNERS,
+      corrupt: (trace, h) =>
+        trace.map((row) =>
+          row.checkpoint === `owners`
+            ? {
+                ...row,
+                value: ORACLES.filter((oracle) =>
+                  h.owned.some(
+                    (source) =>
+                      source.whole.includes(oracle) ||
+                      source.units.some((owners) => owners.includes(oracle)),
+                  ),
+                ).sort(),
+              }
+            : row,
+        ),
+    },
+    {
+      // The --source code's owners only: a selected mutant's owner in
+      // another file does not run.
+      name: `a selected mutant's owner left out`,
+      history: {
+        constructed: `a selected mutant's owner outside the --source code`,
+      },
       law: OWNERS,
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === `owners`
-            ? { ...row, value: [...ORACLES].sort() }
+            ? { ...row, value: [`o/a.test.ts`, `o/b.test.ts`] }
             : row,
         ),
     },

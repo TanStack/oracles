@@ -126,6 +126,7 @@ const unmeasuredHistories = [
   'a declaration fault: directoryEntry',
   'a run with no --source',
   'a run with --no-mutants',
+  'a baseline runs an oracle file that owns only mutant-free code',
 ]
 const unmeasuredPrefix = {
   'oracle-gaps-determinism': 'constructed history: ',
@@ -505,6 +506,8 @@ export const partitions = {
         `calibration: a mutant is dropped`,
         `calibration: a refusal ends without its done line`,
         `calibration: a refusal gives no fix`,
+        `calibration: with no --source the analysis gives no judged files`,
+        `calibration: with no --source the analysis judges an unowned file`,
         `calibration: a crash that names the cause passes as a refusal`,
         `calibration: with no --source the analysis judges nothing`,
         `calibration: --no-mutants is not read`,
@@ -835,6 +838,8 @@ export const partitions = {
         ],
         ...[
           'calibration: a refusal gives no fix',
+          'calibration: with no --source the analysis gives no judged files',
+          'calibration: with no --source the analysis judges an unowned file',
           'calibration: a crash that names the cause passes as a refusal',
           'calibration: with no --source the analysis judges nothing',
           'calibration: --no-mutants is not read',

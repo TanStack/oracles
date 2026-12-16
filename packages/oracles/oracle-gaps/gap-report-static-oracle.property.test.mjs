@@ -175,7 +175,10 @@ const ts = createRequire(join(here, `../package.json`))(
 // (decisions by Kyle Mathews, 2026-12-15): the options it parses, the files
 // it judges, and each mutant's file, key, and owners, or its refusal.
 // A fixture's oracle file as the package names it: its path under tests/.
-const packaged = (file) => posix(file).slice(posix(file).lastIndexOf(`tests/`))
+const packaged = (file) => {
+  const at = posix(file).lastIndexOf(`tests/`)
+  return at < 0 ? posix(file) : posix(file).slice(at)
+}
 
 function unsourcedOf(dir, tests) {
   try {
@@ -210,7 +213,8 @@ function analyzeFixture(dir, files, plan) {
   // `--help` names no package; the CLI itself must print the usage text.
   const help = helpOf(dir)
   try {
-    const { sources } = parseArgs(
+    // Without --no-mutants the option is off: it is read only when given.
+    const { sources, noMutants } = parseArgs(
       [`--package`, dir, `--source`, sourceArgument(plan, `${dir}.link`)],
       dir,
     )
@@ -240,6 +244,7 @@ function analyzeFixture(dir, files, plan) {
     const keyed = (selected) => selected.map((m) => ({ id: m.id, key: m.key }))
     return {
       unsourced: unsourcedOf(dir, tests),
+      noMutants,
       outputs,
       help,
       selection: {
@@ -1415,19 +1420,30 @@ function check(plan, observations, expected) {
       `with no --source the analysis refused: ${bare.refusal}`,
       `optional source`,
     )
-  if (bare.given !== null || bare.noMutants !== true)
+  if (bare.given !== null || bare.noMutants !== true || got.noMutants !== false)
     return violation(
       `static`,
-      `with no --source and --no-mutants the options were sources ${JSON.stringify(bare.given)}, noMutants ${bare.noMutants}`,
+      `with no --source and --no-mutants the options were sources ${JSON.stringify(bare.given)}, noMutants ${bare.noMutants}; without --no-mutants, noMutants ${got.noMutants}`,
       `optional source`,
     )
   const ownedFiles = ownedFilesOf(plan)
-  if (bare.sources.join(`\n`) !== ownedFiles.join(`\n`))
+  if (
+    !Array.isArray(bare.sources) ||
+    bare.sources.join(`\n`) !== ownedFiles.join(`\n`)
+  )
     return violation(
       `static`,
       `with no --source the analysis judged ${JSON.stringify(bare.sources)}, owed every file an owns entry names`,
       `optional source`,
       { actual: bare.sources, expected: ownedFiles },
+    )
+  // Every mutant is in a judged file.
+  const stray = bare.mutants.find((m) => !ownedFiles.includes(m.source))
+  if (stray)
+    return violation(
+      `static`,
+      `with no --source the analysis judged a mutant of ${stray.source}, which no owns entry names`,
+      `optional source`,
     )
   const both = (m) =>
     ownedFiles.includes(m.source) && plan.sources.includes(m.source)
@@ -1499,6 +1515,32 @@ const calibrations = [
     corrupt: corruptStatic((value) => ({
       ...value,
       unsourced: { ...value.unsourced, sources: [], mutants: [] },
+    })),
+  },
+  {
+    // With no --source, an analysis that gives no list of judged files.
+    name: `with no --source the analysis gives no judged files`,
+    history: { constructed: `a whole-file owner` },
+    law: `optional source`,
+    corrupt: corruptStatic((value) => ({
+      ...value,
+      unsourced: { ...value.unsourced, sources: undefined },
+    })),
+  },
+  {
+    // With no --source, a mutant of a file that no owns entry names.
+    name: `with no --source the analysis judges an unowned file`,
+    history: { constructed: `a whole-file owner` },
+    law: `optional source`,
+    corrupt: corruptStatic((value) => ({
+      ...value,
+      unsourced: {
+        ...value.unsourced,
+        mutants: [
+          ...value.unsourced.mutants,
+          { source: `src/unowned.ts`, key: `src/unowned.ts#f:x`, owners: [] },
+        ],
+      },
     })),
   },
   {

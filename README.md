@@ -45,7 +45,9 @@ For npm releases, see [the release instructions](RELEASING.md).
   their coverage: it injects mutants, small changes to the code they own,
   and reports each mutant no oracle catches, a gap. With no `--source`, it
   runs every oracle file and tests their coverage of every file an `owns`
-  entry names: that is the full check CI runs. `--source <src/x.ts,...>`
+  entry names: that is the full check. Code that only a call tree reaches,
+  in a file no `owns` entry names, gets no mutants then; name that file
+  with `--source`. `--source <src/x.ts,...>`
   runs only the oracle files that own those files, and injects mutants only
   there. `--no-mutants` runs the oracles once and does not test their
   coverage. `--config <file>`, relative to `--package`, selects the
