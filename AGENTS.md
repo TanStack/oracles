@@ -1,4 +1,4 @@
-<!-- BEGIN @tanstack/oracles (template 5) -->
+<!-- BEGIN @tanstack/oracles (template 6) -->
 
 ## Oracle tests
 
@@ -41,8 +41,11 @@ optimization project.
   prints each owner file's result first, then each gap as it is judged, and
   ends with one `oracle-gaps: done` line. A run
   can take minutes: start it in the background with output to a log at a
-  path of its own (never a fixed path under `/tmp`), and read the new lines
-  every few seconds, acting on a failure first. Stop a
+  path of its own (never a fixed path under `/tmp`), and wait for actionable
+  lines with an event-driven background watch (a streaming `Monitor` or a
+  background `tail -n +$LINE -f "$LOG" | grep -m1 -E '^oracle-gaps: (baseline fail|blocked|gap |done)'`),
+  acting on a failure first. Never poll the log on a tight timer or
+  scheduled-wakeup loop, and do not wake on `progress` or `busy` lines. Stop a
   run only by the process ID you recorded, never by name.
 - **Green is not done.** A gap is a change to code a property lists that no
   law notices. Code no property lists is uncovered design: report it and ask

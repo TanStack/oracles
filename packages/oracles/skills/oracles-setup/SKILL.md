@@ -291,7 +291,7 @@ On an upgrade, replace everything between the markers and keep the rest
 of the file.
 
 ```md
-<!-- BEGIN @tanstack/oracles (template 5) -->
+<!-- BEGIN @tanstack/oracles (template 6) -->
 
 ## Oracle tests
 
@@ -333,8 +333,11 @@ optimization project.
   prints each owner file's result first, then each gap as it is judged, and
   ends with one `oracle-gaps: done` line. A run
   can take minutes: start it in the background with output to a log at a
-  path of its own (never a fixed path under `/tmp`), and read the new lines
-  every few seconds, acting on a failure first. Stop a
+  path of its own (never a fixed path under `/tmp`), and wait for actionable
+  lines with an event-driven background watch (a streaming `Monitor` or a
+  background `tail -n +$LINE -f "$LOG" | grep -m1 -E '^oracle-gaps: (baseline fail|blocked|gap |done)'`),
+  acting on a failure first. Never poll the log on a tight timer or
+  scheduled-wakeup loop, and do not wake on `progress` or `busy` lines. Stop a
   run only by the process ID you recorded, never by name.
 - **Green is not done.** A gap is a change to code a property lists that no
   law notices. Code no property lists is uncovered design: report it and ask
@@ -499,14 +502,26 @@ out-of-memory run, with the remedy), or `done stopped`. Use it instead of
 running Vitest on its own, so that every run gives you the test results
 and the gaps together.
 
-**Act on results as they arrive.** A run can take minutes, and your shell
-may hand you its output only when it ends. So start it in the background
-with its output going to a log file, and every few seconds read the lines
-that are new since you last looked, for example with:
+**Act on results as they arrive — without polling loops.** A run can take
+minutes, and your shell may hand you its output only when it ends. Start it
+in the background with its output going to a log file, and use an
+event-driven wait that wakes you only when an actionable line appears (never
+wake the agent on a timer, a repeating `sleep` loop, or `progress` / `busy`
+heartbeat lines):
+
+- If your harness has a streaming `Monitor` tool, filter it to actionable
+  lines only (`^oracle-gaps: (baseline fail|blocked|gap |done)`).
+- Otherwise, block in a background shell command until the next actionable
+  line arrives after the last line you read (`LINE`, starting at `1`):
 
 ```sh
-grep -n '^oracle-gaps: \(baseline\|blocked\|gap\|busy\|done\)' "$LOG"
+tail -n +"$LINE" -f "$LOG" | grep -m1 -E '^oracle-gaps: (baseline fail|blocked|gap |done)'
 ```
+
+When that command exits, read the new lines from `"$LOG"`, advance `LINE`,
+act on what arrived, and re-arm the blocking wait if `done` has not appeared
+yet. Use `busy` and `progress` lines only when diagnosing a stuck run, never
+as wakeup triggers.
 
 The run is over when the `done` line appears. Act on a `baseline fail` or `blocked` line first: fix that oracle, because the
 mutants it owns cannot be judged. Then start on the first gaps while the
