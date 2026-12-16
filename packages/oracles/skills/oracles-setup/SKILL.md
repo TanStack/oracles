@@ -526,14 +526,16 @@ const fs = require("node:fs");
 const [log, start, pid] = [process.argv[1], Number(process.argv[2] || 1), Number(process.argv[3] || 0)];
 const re = /^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)/;
 const alive = () => { if (!pid) return true; try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-const check = () => {
-  if (fs.existsSync(log)) {
-    const lines = fs.readFileSync(log, "utf8").split(/\r?\n/);
-    for (let i = Math.max(1, start); i < lines.length; i++) {
-      if (re.test(lines[i - 1])) { console.log(`${i}: ${lines[i - 1]}`); process.exit(0); }
-    }
+const scan = () => {
+  if (!fs.existsSync(log)) return;
+  const lines = fs.readFileSync(log, "utf8").split(/\r?\n/);
+  for (let i = Math.max(1, start); i < lines.length; i++) {
+    if (re.test(lines[i - 1])) { console.log(`${i}: ${lines[i - 1]}`); process.exit(0); }
   }
-  if (!alive()) { console.log("process exited without done"); process.exit(1); }
+};
+const check = () => {
+  scan();
+  if (!alive()) { scan(); console.log("process exited without done"); process.exit(1); }
 };
 check();
 try { fs.watch(log, check); } catch {}
@@ -547,8 +549,10 @@ the saved exit status in `"$LOG.exit"` (the watcher's own exit code is only 0
 or 1), handle the failure, and do not re-arm the watcher. Otherwise, set
 `LINE` to one past the last newline-terminated line you read (use the printed
 line number only if you did not read any later line, and never advance past a
-trailing partial line), act on what arrived, and re-arm the watcher only if
-`done` has not appeared and the process is still running. Use `busy` and
+trailing partial line) and act on what arrived. If `done` has not appeared
+yet, check whether `"$PID"` is still running: if it is, re-arm the watcher; if
+it has exited, do one final read of `"$LOG"` from `LINE` (and inspect
+`"$LOG.exit"` if `done` is still absent) rather than re-arming. Use `busy` and
 `progress` lines only when diagnosing a stuck run, never as wakeup triggers.
 
 The run is over when the `done` line appears. Act on a `baseline fail` or `blocked` line first: fix that oracle, because the
@@ -567,7 +571,14 @@ results. Make the path unique, and keep it in a shell variable:
 
 ```sh
 LOG=$(mktemp "${TMPDIR:-/tmp}/oracle-gaps-$(basename "$PWD").XXXXXX")
-(npx oracle-gaps … > "$LOG" 2>&1; printf '%s\n' "$?" > "$LOG.exit") &
+sh -c '
+  c=""
+  trap '\''[ -n "$c" ] && kill -TERM "$c" 2>/dev/null; wait "$c"; printf "%s\n" "$?" > "$0.exit"; exit 143'\'' INT TERM
+  "$@" > "$0" 2>&1 &
+  c=$!
+  wait "$c"
+  printf "%s\n" "$?" > "$0.exit"
+' "$LOG" npx oracle-gaps … &
 PID=$!
 ```
 
