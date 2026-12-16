@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -303,10 +304,18 @@ export function analyze(
           `Name a file inside the package in this owns entry.`,
         )
       }
-      if (!existsSync(join(pkg, named)))
+      const found = statSync(join(pkg, named), { throwIfNoEntry: false })
+      if (!found)
         throw new Refusal(
           `${relative(file)}: owns entry ${entry} names a missing file, ${source}`,
           `Correct the file in this owns entry, relative to the package.`,
+        )
+      // An entry names a file, or a function of one (decision by Kyle
+      // Mathews, 2026-12-15: a directory entry is refused).
+      if (!found.isFile())
+        throw new Refusal(
+          `${relative(file)}: owns entry ${entry} names a directory, ${source}`,
+          `Name a file in this owns entry, or a function of one, such as src/x.ts#run.`,
         )
       return fn === undefined ? named : `${named}#${fn}`
     })
