@@ -127,6 +127,7 @@ const unmeasuredHistories = [
   'a run with no --source',
   'a run with --no-mutants',
   'a baseline runs an oracle file that owns only mutant-free code',
+  'a run with --no-mutants beside a failing law',
 ]
 const unmeasuredPrefix = {
   'oracle-gaps-determinism': 'constructed history: ',

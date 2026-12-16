@@ -5280,6 +5280,12 @@ async function driver(plan, observe) {
             ? `a run with no --source`
             : `a run with --no-mutants`,
         )
+      if (
+        scoped.exit === 0 &&
+        plan.scopeRun === `noMutants` &&
+        scoped.baselineVerdicts.some((line) => line.startsWith(`fail `))
+      )
+        states.add(`a run with --no-mutants beside a failing law`)
     }
     // The baseline runs an oracle file that owns only code with no mutant.
     if (
@@ -10088,6 +10094,7 @@ const required = [
   `a run of the gaps of an earlier run (--gaps-of)`,
   `a run with no --source`,
   `a run with --no-mutants`,
+  `a run with --no-mutants beside a failing law`,
   `a baseline runs an oracle file that owns only mutant-free code`,
   ...diffBaseStates,
   `edit fixSession changed the cold result`,
@@ -10249,6 +10256,7 @@ const separate = [
   // mutant-free code.
   `a run with no --source`,
   `a run with --no-mutants`,
+  `a run with --no-mutants beside a failing law`,
   `a baseline runs an oracle file that owns only mutant-free code`,
   ...diffBaseStates,
   ...analyzedFaults.map((fault) => `analyzed ${fault}`),
@@ -18829,6 +18837,7 @@ oracleProperty({
       ...[
         [`unsourced`, `a run with no --source`],
         [`noMutants`, `a run with --no-mutants`],
+        [`noMutants`, `a run with --no-mutants beside a failing law`],
       ].map(([scopeRun, state]) => ({
         name: state,
         enters: [state],
@@ -18868,6 +18877,9 @@ oracleProperty({
           outMode: `explicit`,
           onlyRun: false,
           scopeRun,
+          // File b's law fails with no mutant active, so the baseline that
+          // the run with --no-mutants owes has a failing file.
+          failingLaw: state.endsWith(`a failing law`) ? `b` : `none`,
         }),
       })),
       // An owns entry that names a directory (decision by Kyle Mathews,
