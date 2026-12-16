@@ -542,12 +542,14 @@ setInterval(check, 500);
 ```
 
 When that command exits, read the new newline-terminated lines from `"$LOG"`
-starting at `LINE` (and inspect the log and exit status if the process exited
-without `done`), set `LINE` to one past the last newline-terminated line you
-read (or one past the printed line number — never past a trailing partial
-line), act on what arrived, and re-arm the watcher if `done` has not appeared
-yet. Use `busy` and `progress` lines only when diagnosing a stuck run, never
-as wakeup triggers.
+starting at `LINE`. If the process exited without `done`, inspect `"$LOG"` and
+the saved exit status in `"$LOG.exit"` (the watcher's own exit code is only 0
+or 1), handle the failure, and do not re-arm the watcher. Otherwise, set
+`LINE` to one past the last newline-terminated line you read (use the printed
+line number only if you did not read any later line, and never advance past a
+trailing partial line), act on what arrived, and re-arm the watcher only if
+`done` has not appeared and the process is still running. Use `busy` and
+`progress` lines only when diagnosing a stuck run, never as wakeup triggers.
 
 The run is over when the `done` line appears. Act on a `baseline fail` or `blocked` line first: fix that oracle, because the
 mutants it owns cannot be judged. Then start on the first gaps while the
@@ -565,7 +567,7 @@ results. Make the path unique, and keep it in a shell variable:
 
 ```sh
 LOG=$(mktemp "${TMPDIR:-/tmp}/oracle-gaps-$(basename "$PWD").XXXXXX")
-npx oracle-gaps … > "$LOG" 2>&1 &
+(npx oracle-gaps … > "$LOG" 2>&1; printf '%s\n' "$?" > "$LOG.exit") &
 PID=$!
 ```
 
