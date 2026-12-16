@@ -220,7 +220,7 @@ function olsR2(xs: ReadonlyArray<number>, ys: ReadonlyArray<number>) {
     denY += dy * dy
   }
   const slope = num / denX
-  const r2 = denY > 1e-18 ? (num * num) / (denX * denY) : 1
+  const r2 = ys.every((y) => y === ys[0]) ? 1 : (num * num) / (denX * denY)
   return { slope, r2 }
 }
 
