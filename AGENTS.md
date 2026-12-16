@@ -42,8 +42,9 @@ optimization project.
   ends with one `oracle-gaps: done` line. A run
   can take minutes: start it in the background with output to a log at a
   path of its own (never a fixed path under `/tmp`), and wait for actionable
-  lines with an event-driven background watch (a streaming `Monitor` or a
-  background `tail -n +$LINE -f "$LOG" | grep -m1 -E '^oracle-gaps: (baseline fail|blocked|gap |done)'`),
+  lines with an event-driven background watch (a streaming `Monitor` or the
+  one-shot log watcher in `oracles-setup` step 7, matching
+  `^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)`),
   acting on a failure first. Never poll the log on a tight timer or
   scheduled-wakeup loop, and do not wake on `progress` or `busy` lines. Stop a
   run only by the process ID you recorded, never by name.

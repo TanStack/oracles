@@ -334,8 +334,9 @@ optimization project.
   ends with one `oracle-gaps: done` line. A run
   can take minutes: start it in the background with output to a log at a
   path of its own (never a fixed path under `/tmp`), and wait for actionable
-  lines with an event-driven background watch (a streaming `Monitor` or a
-  background `tail -n +$LINE -f "$LOG" | grep -m1 -E '^oracle-gaps: (baseline fail|blocked|gap |done)'`),
+  lines with an event-driven background watch (a streaming `Monitor` or the
+  one-shot log watcher in `oracles-setup` step 7, matching
+  `^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)`),
   acting on a failure first. Never poll the log on a tight timer or
   scheduled-wakeup loop, and do not wake on `progress` or `busy` lines. Stop a
   run only by the process ID you recorded, never by name.
@@ -510,18 +511,35 @@ wake the agent on a timer, a repeating `sleep` loop, or `progress` / `busy`
 heartbeat lines):
 
 - If your harness has a streaming `Monitor` tool, filter it to actionable
-  lines only (`^oracle-gaps: (baseline fail|blocked|gap |done)`).
-- Otherwise, block in a background shell command until the next actionable
-  line arrives after the last line you read (`LINE`, starting at `1`):
+  lines only (`^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)`).
+- Otherwise, block in a background Node one-liner that exits immediately as
+  soon as a complete actionable line arrives at or after 1-based line `LINE`
+  (starting at `1`), printing `<line>: <text>` so it works cross-platform and
+  does not hang after the final `done` line (unlike `tail -f | grep -m1`):
 
 ```sh
-tail -n +"$LINE" -f "$LOG" | grep -m1 -E '^oracle-gaps: (baseline fail|blocked|gap |done)'
+node -e '
+const fs = require("node:fs");
+const [log, start] = [process.argv[1], Number(process.argv[2] || 1)];
+const re = /^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)/;
+const check = () => {
+  if (!fs.existsSync(log)) return;
+  const lines = fs.readFileSync(log, "utf8").split(/\r?\n/);
+  for (let i = Math.max(1, start); i < lines.length; i++) {
+    if (re.test(lines[i - 1])) { console.log(`${i}: ${lines[i - 1]}`); process.exit(0); }
+  }
+};
+check();
+try { fs.watch(log, check); } catch {}
+setInterval(check, 500);
+' "$LOG" "$LINE"
 ```
 
-When that command exits, read the new lines from `"$LOG"`, advance `LINE`,
-act on what arrived, and re-arm the blocking wait if `done` has not appeared
-yet. Use `busy` and `progress` lines only when diagnosing a stuck run, never
-as wakeup triggers.
+When that command exits, read the new lines from `"$LOG"` starting at `LINE`,
+set `LINE` to one past the last line you read (or one past the printed line
+number), act on what arrived, and re-arm the watcher if `done` has not
+appeared yet. Use `busy` and `progress` lines only when diagnosing a stuck
+run, never as wakeup triggers.
 
 The run is over when the `done` line appears. Act on a `baseline fail` or `blocked` line first: fix that oracle, because the
 mutants it owns cannot be judged. Then start on the first gaps while the
