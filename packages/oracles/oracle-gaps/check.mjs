@@ -2937,7 +2937,8 @@ export default async (env) => {
         seconds: Math.max(0, ...units.map((u) => u.seconds)),
       }
     }
-    const ownersOf = (mutant) => owned.at(mutant.source, mutant.position).owners
+    const ownershipOf = (mutant) => owned.at(mutant.source, mutant.position)
+    const ownersOf = (mutant) => ownershipOf(mutant).owners
     // Keys are numbered over every mutant before the selection (report.mjs).
     let queue = keyAndSelect(mutants, options)
     // Each authored mutant the run selects (every one without --only), with
@@ -3374,6 +3375,7 @@ export default async (env) => {
       const evaluated = Date.now()
       const states = group.map((mutant) => {
         const owners = ownersOf(mutant)
+        const listed = ownershipOf(mutant).listed
         const targets = targetsOf(mutant, baseline, owners, oracleFiles)
         const decided = owners.size === 0 || targets.oracleTargets.length === 0
         const unchanged =
@@ -3387,6 +3389,7 @@ export default async (env) => {
         return {
           mutant,
           owners,
+          listed,
           targets,
           units: unchanged
             ? targets.oracleTargets.map((file) => ({
@@ -3411,6 +3414,7 @@ export default async (env) => {
         ...blockedOr(
           judgeMutant(st.mutant, {
             owners: st.owners,
+            listed: st.listed,
             targets: st.targets,
             units: st.units,
             baseline,
@@ -3459,7 +3463,7 @@ export default async (env) => {
       }
       const ordinary = []
       for (const st of states)
-        if (needsOrdinary(st.result, st.targets))
+        if (needsOrdinary(st.result, st.targets, st.owners))
           ordinary.push({ ...st, units: [], done: false, ordinary: true })
       await runOwners(
         slot,
@@ -3563,10 +3567,10 @@ export default async (env) => {
         result.outcome = `does-not-apply`
         continue
       }
-      const { name, owners } = owned.at(mutant.source, patched.position)
+      const { name, owners, listed } = owned.at(mutant.source, patched.position)
       result.function = name
       if (owners.size === 0) {
-        result.outcome = `unowned`
+        result.outcome = `uncovered`
         continue
       }
       const counted = instrument(
@@ -3588,6 +3592,7 @@ export default async (env) => {
         counted: counted.code,
         result,
         owners,
+        listed,
         // Sorted by path, the order the copies are judged in (as operator
         // mutants' owners are).
         targets: [...owners].filter((file) => fileSpecs.has(file)).sort(),
@@ -3648,7 +3653,7 @@ export default async (env) => {
       Object.assign(
         job.result,
         blockedOr(
-          judgeAuthored(units, baseline),
+          judgeAuthored(units, baseline, job.listed),
           blockersOf(job.owners, first, undefined, baseline, units),
         ),
       )
