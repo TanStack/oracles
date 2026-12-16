@@ -292,6 +292,21 @@ const oracleFilesOf = (plan) => [
     ? PAIR_FILES
     : []),
 ]
+/**
+ * The files an owns entry of the plan's oracle files names (oracleTestFile),
+ * sorted: a run with no --source judges these files.
+ */
+const ownedFilesOf = (plan) => {
+  const oracles = oracleFilesOf(plan)
+  const owned = (unit) => unit.owners.some((file) => oracles.includes(file))
+  return [
+    ...new Set([
+      ...(oracles.includes(plan.wholeFile) ? [SOURCE] : []),
+      ...plan.functions.filter(owned).map((fn) => fn.file),
+      ...(plan.data ?? []).filter(owned).map(() => SOURCE),
+    ]),
+  ].sort()
+}
 const METHOD_NAMES = [`run`, `step`, `tick`]
 
 // ## History grammar
@@ -1648,6 +1663,13 @@ const drawn = fc.record({
   // Inert where no file asserts, as `failingLawCalls` is without a failing
   // law. Drawn last (the generator rule).
   hookFails: fc.constantFrom(false, false, false, true),
+  // A second run of the fixture after a completed run (`scopeRun`): with no
+  // --source (`unsourced`), which judges every file an owns entry names
+  // (`ownedFilesOf`), or with --no-mutants (`noMutants`), which runs the
+  // oracles once and judges no mutant (decisions by Kyle Mathews,
+  // 2026-12-15). Each value but `none` has its own constructed history. A
+  // constant, appended after every drawn field.
+  scopeRun: fc.constant(`none`),
 })
 
 // The edit sequence over the witness module, the one list of steps that a
@@ -1758,6 +1780,7 @@ const constructedNeutral = {
   onlySelect: `ids`,
   commentEdit: false,
   auditReuse: `none`,
+  scopeRun: `none`,
   // A failing law that hangs where its output differs (constructed only).
   failingLawHangs: false,
 }
@@ -4169,6 +4192,7 @@ function resolveHistory(history) {
     onlySelect: history.onlySelect ?? `ids`,
     commentEdit: history.commentEdit === true,
     auditReuse: history.auditReuse ?? `none`,
+    scopeRun: history.scopeRun ?? `none`,
     childWrite: history.childWrite === true,
     ownOutput: history.ownOutput ?? `none`,
     // A client environment rewrites `new URL(..., import.meta.url)` to the dev
@@ -9261,6 +9285,7 @@ export {
   sourceArgument,
   ORACLE_FILES,
   oracleFilesOf,
+  ownedFilesOf,
   METHOD_NAMES,
   comparison,
   quote,

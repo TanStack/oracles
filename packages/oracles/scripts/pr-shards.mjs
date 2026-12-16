@@ -124,6 +124,8 @@ const unmeasuredHistories = [
   'a file-level hook that fails beside a failing law in another owner',
   "a file-level hook that fails beside its own file's failing law",
   'a declaration fault: directoryEntry',
+  'a run with no --source',
+  'a run with --no-mutants',
 ]
 const unmeasuredPrefix = {
   'oracle-gaps-determinism': 'constructed history: ',
