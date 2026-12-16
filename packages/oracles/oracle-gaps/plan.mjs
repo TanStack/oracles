@@ -2,8 +2,8 @@
  * The gap check's run decisions, as pure functions: which test files run,
  * the limits of a mutant's copies, and which of a copy's results count. The
  * check (check.mjs) runs Vitest and stores units; every choice of what to
- * run or what a result means is made here, where a fast oracle owns it
- * (gap-report-plan-oracle.property.test.mjs).
+ * run or what a result means is made here, where a fast oracle of this
+ * repository owns it.
  *
  * A key is a test's `<file> > <name>`; a row is the capture's record of one
  * test in one run (capture-setup.mjs); a unit is one run of one file.

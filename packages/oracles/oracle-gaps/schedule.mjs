@@ -1,8 +1,7 @@
 /**
  * Runs `items` on `slots`, at most one at a time on each slot, and returns
  * each item's result at the item's own index: what running them one after
- * another gives, whichever slot ran each and whenever each finished
- * (gap-report-schedule-oracle.property.test.mjs).
+ * another gives, whichever slot ran each and whenever each finished.
  *
  * The order is for speed, and no result depends on it. A slot that is free
  * takes the next item not yet started, so no slot waits while work does.
