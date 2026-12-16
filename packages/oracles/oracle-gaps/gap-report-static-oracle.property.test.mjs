@@ -1254,42 +1254,6 @@ function check(plan, observations, expected) {
       `the analysis refused: ${got.refusal}`,
       `refusal`,
     )
-  // With no --source the run judges every file an owns entry names, with the
-  // mutants, keys, and owners that a run naming them gives; --no-mutants is
-  // read as its own option.
-  const bare = got.unsourced
-  if (bare.refusal)
-    return violation(
-      `static`,
-      `with no --source the analysis refused: ${bare.refusal}`,
-      `optional source`,
-    )
-  if (bare.given !== null || bare.noMutants !== true)
-    return violation(
-      `static`,
-      `with no --source and --no-mutants the options were sources ${JSON.stringify(bare.given)}, noMutants ${bare.noMutants}`,
-      `optional source`,
-    )
-  const ownedFiles = ownedFilesOf(plan)
-  if (bare.sources.join(`\n`) !== ownedFiles.join(`\n`))
-    return violation(
-      `static`,
-      `with no --source the analysis judged ${JSON.stringify(bare.sources)}, owed every file an owns entry names`,
-      `optional source`,
-      { actual: bare.sources, expected: ownedFiles },
-    )
-  const both = (m) =>
-    ownedFiles.includes(m.source) && plan.sources.includes(m.source)
-  const describe = (m) => `${m.source} ${m.key} ${m.owners.join(` `)}`
-  const named = got.mutants.filter(both).map(describe).sort()
-  const unnamed = bare.mutants.filter(both).map(describe).sort()
-  if (named.join(`\n`) !== unnamed.join(`\n`))
-    return violation(
-      `static`,
-      `with no --source the owned files' mutants differ from a run that names them`,
-      `optional source`,
-      { actual: unnamed, expected: named },
-    )
   if (plan.runesSource) {
     // Every rune statement of the module holds exactly one rune call.
     const owed = plan.functions
@@ -1424,6 +1388,43 @@ function check(plan, observations, expected) {
         { actual: after, expected: before },
       )
   }
+  // Last, so a fault that an earlier law owns is named by that law.
+  // With no --source the run judges every file an owns entry names, with the
+  // mutants, keys, and owners that a run naming them gives; --no-mutants is
+  // read as its own option.
+  const bare = got.unsourced
+  if (bare.refusal)
+    return violation(
+      `static`,
+      `with no --source the analysis refused: ${bare.refusal}`,
+      `optional source`,
+    )
+  if (bare.given !== null || bare.noMutants !== true)
+    return violation(
+      `static`,
+      `with no --source and --no-mutants the options were sources ${JSON.stringify(bare.given)}, noMutants ${bare.noMutants}`,
+      `optional source`,
+    )
+  const ownedFiles = ownedFilesOf(plan)
+  if (bare.sources.join(`\n`) !== ownedFiles.join(`\n`))
+    return violation(
+      `static`,
+      `with no --source the analysis judged ${JSON.stringify(bare.sources)}, owed every file an owns entry names`,
+      `optional source`,
+      { actual: bare.sources, expected: ownedFiles },
+    )
+  const both = (m) =>
+    ownedFiles.includes(m.source) && plan.sources.includes(m.source)
+  const describe = (m) => `${m.source} ${m.key} ${m.owners.join(` `)}`
+  const named = got.mutants.filter(both).map(describe).sort()
+  const unnamed = bare.mutants.filter(both).map(describe).sort()
+  if (named.join(`\n`) !== unnamed.join(`\n`))
+    return violation(
+      `static`,
+      `with no --source the owned files' mutants differ from a run that names them`,
+      `optional source`,
+      { actual: unnamed, expected: named },
+    )
   return pass
 }
 
