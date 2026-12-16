@@ -83,18 +83,18 @@ if (mode === `pass0`) {
   ]
   const rawWorkloads = []
 
+  await session.post(`Profiler.startPreciseCoverage`, {
+    callCount: true,
+    detailed: true,
+  })
   for (const wl of workloads) {
     const sizes = wl.pass0Sizes ?? wl.sizes.slice(0, 4)
     const rawSnapshots = []
     for (const n of sizes) {
       const ctx = wl.setup ? await wl.setup(n) : n
-      await session.post(`Profiler.startPreciseCoverage`, {
-        callCount: true,
-        detailed: true,
-      })
+      await session.post(`Profiler.takePreciseCoverage`) // reset counters before timed step
       await wl.run(ctx, n)
       const { result } = await session.post(`Profiler.takePreciseCoverage`)
-      await session.post(`Profiler.stopPreciseCoverage`)
       if (wl.cleanup) await wl.cleanup(ctx)
       const filtered = result.filter(
         (s) => s.url && (!filterSubstr || s.url.includes(filterSubstr)),
@@ -108,6 +108,7 @@ if (mode === `pass0`) {
       rawSnapshots,
     })
   }
+  await session.post(`Profiler.stopPreciseCoverage`)
 
   // Exact --jitless stack-depth bisection
   const stackCeilings = {}
