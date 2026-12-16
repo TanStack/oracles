@@ -4001,6 +4001,9 @@ const constructed = [
       effect: { kind: `verdict` },
     },
   ),
+  // A comparison that the call-tree owner infects on a tie and no
+  // observation shows: the listing owner reaches nothing, so the survivor
+  // stays a not-observed gap on the call-tree owner's records alone.
   twoOwners(
     `only a call-tree owner reaches a mixed obligation`,
     [
@@ -4008,8 +4011,8 @@ const constructed = [
       `a mixed obligation stays a gap when only a call-tree owner reaches it`,
     ],
     {
-      mutant: { listing: `first` },
-      test: { reaches: four(false) },
+      mutant: { listing: `first`, operator: `binary-swap`, original: `>` },
+      test: { reaches: four(false), pair: four([2, 2]) },
       second: { reaches: four(true) },
     },
   ),
