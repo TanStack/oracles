@@ -7946,6 +7946,21 @@ function leadBreach(plan, cli, observations, expected) {
         `the baseline of ${name} does not name its failing test ${b.test} and its error`,
       )
   }
+  // Exactly the owed files run: an oracle file that owns no selected mutant,
+  // or an ordinary file without --ordinary, has no baseline line (law 14).
+  const ran = cli.lead
+    .flatMap(
+      (line) =>
+        line.match(/^oracle-gaps: baseline (?:pass|fail) (.+?): /)?.[1] ?? [],
+    )
+    .sort()
+  const owedFiles = expected.baseline
+    .map((b) => `${b.file}${b.ordinary ? ` (ordinary)` : ``}`)
+    .sort()
+  if (JSON.stringify(ran) !== JSON.stringify(owedFiles))
+    return breach(
+      `the baseline ran ${JSON.stringify(ran)}, owed ${JSON.stringify(owedFiles)}`,
+    )
   // The one decisive baseline line (law 15): every oracle file passed, or
   // how many failed.
   const verdict = verdictLine(
