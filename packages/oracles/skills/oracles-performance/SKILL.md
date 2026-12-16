@@ -125,6 +125,14 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
 
 ### Phase 1 Sweeps — Experimental Design Split & Hygiene
 
+- **Decompose harvested repo benchmarks into generator dimensions (never
+  defer runtime workloads):** Map every workload, metric (`wall`, `p95`,
+  `alloc`, `retainedHeap`, `domNodes`, `bundleFootprint`), and runtime mode
+  (`NODE_ENV=development`, `devtools`, `jsx-runtime`, `hydration`, `streaming`,
+  `trusted-input`) from `scan.json` into composable `fast-check`/DoE axes and
+  verify coverage via `reconcileBenchmarkCoverage` (only external non-runtime
+  pipelines such as separate app bundlers or unavailable browsers belong in
+  `scopeLimits`).
 - **Structured DoE** (`logLadder`, `regimeGrid`, `grayCodeHypercube`) for Phase
   2 scaling, fANOVA, PRIM, and the Algorithmic Atlas + **large-`N` spot checks
   (`20k–150k`, depth `2k–10k`)**.

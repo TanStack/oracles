@@ -66,11 +66,16 @@ cartography/
      or a **subset of clusters**.
 2. **Round 1 (Cartographer, strictly READ-ONLY, ZERO bash/node probes):**
    - Start from `.bus/scan.json` (already contains verified `publicApis`,
-     `internalOnly`, `modeFlags`, `redFlags`, `moduleMutableState`,
-     `couplingEdges`, `clustering`, and `authorityHits`). Read ONLY the specific
-     source lines needed to invent **distinguishing histories**, **step-to-step
-     dynamics**, and **metamorphic twin relations** (all 7 heuristics: `intent`,
-     `data-structure`, `twin`, `irrelevance`, `lifecycle`, `git`, `user-feel`).
+     `internalOnly`, `modeFlags`, `runtimeModes`, `existingBenchmarks`,
+     `bundleFootprint`, `redFlags`, `moduleMutableState`, `couplingEdges`,
+     `clustering`, and `authorityHits`). Decompose every harvested workload,
+     metric, and runtime mode into **orthogonal generator dimensions** (tree
+     shape, hook/state mix, update op, text/element alphabet, runtime mode,
+     observables) rather than deferring repo benchmarks or enumerating them as
+     disconnected scripts. Read ONLY the specific source lines needed to invent
+     **distinguishing histories**, **step-to-step dynamics**, and **metamorphic
+     twin relations** (all 7 heuristics: `intent`, `data-structure`, `twin`,
+     `irrelevance`, `lifecycle`, `git`, `user-feel`).
    - Emit compact `01..04.json` (`< 3 KB` each, `>= 1` real exclusion).
 3. **Round 1.5 (Fresh Critic 5 — 8-Point Blind-Spot Checklist):**
    - Fresh context reading **only** `scan.json` + `01..04.json` (`<= 6` tool calls).
