@@ -304,7 +304,15 @@ export function analyze(
           `Name a file inside the package in this owns entry.`,
         )
       }
-      const found = statSync(join(pkg, named), { throwIfNoEntry: false })
+      // A path that cannot be inspected (a cyclic link throws ELOOP) is
+      // missing, as `existsSync` read it before the directory check.
+      const found = (() => {
+        try {
+          return statSync(join(pkg, named), { throwIfNoEntry: false })
+        } catch {
+          return undefined
+        }
+      })()
       if (!found)
         throw new Refusal(
           `${relative(file)}: owns entry ${entry} names a missing file, ${source}`,
