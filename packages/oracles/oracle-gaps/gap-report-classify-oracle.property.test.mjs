@@ -1002,7 +1002,10 @@ const modelBlocked = (h, judged, blocking) =>
       ? { ...judged, failedBy: blocking }
       : {
           outcome: `blocked`,
-          mention: blocking.map(mentionOf),
+          mention: [
+            `Make ${blocking.map(mentionOf).join(`, `)} pass with no mutant active`,
+            `this mutant waits for ${blocking.length === 1 ? `it` : `them`}.`,
+          ],
           ownerFiles: judged.ownerFiles,
         }
 
@@ -3071,6 +3074,23 @@ function check(h, observations, expected) {
       `report completeness`,
       { actual: actualFailedBy, expected: expectedFailedBy },
     )
+  // The detection an uncovered warning keeps: its judged outcome, which a
+  // mutant with no reachable owner does not have.
+  const expectedReached = expected.outcomes
+    .filter((o) => !o.probe && o.outcome === `uncovered` && o.detectedOutcome)
+    .map((o) => `  - Reached outcome (not a kill): ${o.detectedOutcome}`)
+    .sort()
+  const actualReached = text
+    .split(`\n`)
+    .filter((line) => line.startsWith(`  - Reached outcome (not a kill): `))
+    .sort()
+  if (JSON.stringify(actualReached) !== JSON.stringify(expectedReached))
+    return violation(
+      `classified`,
+      `summary.md does not give exactly the owed detected outcomes on uncovered warnings`,
+      `report completeness`,
+      { actual: actualReached, expected: expectedReached },
+    )
   const uncoveredLines = stdout
     .split(`\n`)
     .filter((line) => line.startsWith(`oracle-gaps: note uncovered `))
@@ -3636,6 +3656,33 @@ const calibrations = [
         )
       if (line === undefined) return false
       v.summaryText = v.summaryText.replace(`${line}\n`, ``)
+    }),
+  },
+  {
+    name: `an uncovered warning omits its detected outcome`,
+    history: { constructed: `a reached-only survivor` },
+    law: `report completeness`,
+    corrupt: corrupt((v) => {
+      const line = v.summaryText
+        ?.split(`\n`)
+        .find((row) => row.startsWith(`  - Reached outcome (not a kill): `))
+      if (line === undefined) return false
+      v.summaryText = v.summaryText.replace(`${line}\n`, ``)
+    }),
+  },
+  {
+    name: `a mutant no owner reaches is reported as reached`,
+    history: { constructed: `an uncovered mutant` },
+    law: `report completeness`,
+    corrupt: corrupt((v) => {
+      const line = v.summaryText
+        ?.split(`\n`)
+        .find((row) => row.startsWith(`- Uncovered: `))
+      if (line === undefined) return false
+      v.summaryText = v.summaryText.replace(
+        `${line}\n`,
+        `${line}\n  - Reached outcome (not a kill): unreached\n`,
+      )
     }),
   },
   {

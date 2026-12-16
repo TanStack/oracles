@@ -421,7 +421,9 @@ export function renderReport({
                 `  - Reached by failing laws (not kills): ${lawNames(r.failedBy)}`,
               ]
             : []),
-          ...(r.detectedOutcome && r.detectedOutcome !== `uncovered`
+          // A judged outcome, never `uncovered`: a mutant that no owner
+          // reached has none.
+          ...(r.detectedOutcome
             ? [`  - Reached outcome (not a kill): ${r.detectedOutcome}`]
             : []),
         )
