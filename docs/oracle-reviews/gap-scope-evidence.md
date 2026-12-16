@@ -45,6 +45,8 @@ Claude Opus 5.5, GPT-6.1-Sol and Gemini 4 Neon reviewed `f8bf6ded`. The changes 
 - The analysis-thread unit test that relied on a missing `--source` to throw now breaks the analysis another way, and a new test runs a request with no sources across the thread.
 - The directory entry is the missing entry's other form (`missingAs`), drawn after every recorded field, so the recorded draws of the fixed seed stay as they were (`history-fingerprint.json`), and the new constructed histories come last.
 
+On Classic Arca and an Arclet at `29775365`, the end-to-end units of the scope runs, the directory and missing-file faults, the owner of mutant-free code, the generated units and `every outcome class` (fixed seed, random, determinism and calibrations: 36 tests) pass. With each of the four `check.mjs` hand mutants applied, its history fails: `sourced: true` and no judged sources in `results.json` fail `a run with no --source`; `sourceOwners: new Set()` fails `a baseline runs an oracle file that owns only mutant-free code`; a second pass under `--no-mutants` fails both `--no-mutants` histories.
+
 ## Checklist (ORC) outcomes
 
 - ORC-001 contract authority and limits: each new or changed law names its authority (the table above) and its limits.
