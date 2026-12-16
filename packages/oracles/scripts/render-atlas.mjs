@@ -30,6 +30,28 @@ function esc(s) {
     .replace(/"/g, `&quot;`)
 }
 
+function renderSnippets(snippets) {
+  if (!snippets || snippets.length === 0) return ``
+  return snippets
+    .map((sn) => {
+      const start = sn.startLine ?? 1
+      const hi = new Set(sn.highlightLines ?? [])
+      const lines = sn.code.split(`\n`)
+      const rows = lines
+        .map((line, i) => {
+          const ln = start + i
+          const cls = hi.has(ln) ? `code-line hl` : `code-line`
+          return `<div class="${cls}"><span class="ln">${ln}</span><span class="src">${esc(line)}</span></div>`
+        })
+        .join(``)
+      return `<div class="code-card">
+        <div class="code-head"><code>${esc(sn.file)}:${start}–${start + lines.length - 1}</code>${sn.caption ? `<span class="code-cap">${esc(sn.caption)}</span>` : ``}</div>
+        <div class="code-body">${rows}</div>
+      </div>`
+    })
+    .join(``)
+}
+
 function dolanSvg(profile, opts) {
   const { id, title, subtitle, seriesA, seriesB, capPct, readoutId } = opts
   const W = 440
@@ -270,6 +292,15 @@ const html = `<!doctype html>
     .wrap { max-width: 1020px; margin: 0 auto; }
     code { font-family: var(--font-mono); font-size: 0.87em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
     pre { font-family: var(--font-mono); font-size: 12.5px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+    .code-card { margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--code-bg); }
+    .code-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 12px; background: var(--surface-subtle); border-bottom: 1px solid var(--border); font-size: 11.5px; }
+    .code-head code { background: transparent; padding: 0; font-weight: 600; color: var(--fg); }
+    .code-cap { color: var(--fg-faint); font-size: 11.5px; }
+    .code-body { padding: 8px 0; overflow-x: auto; font-family: var(--font-mono); font-size: 12px; line-height: 1.55; }
+    .code-line { display: flex; padding: 0 12px; white-space: pre; }
+    .code-line.hl { background: var(--warn-soft); border-left: 3px solid var(--warn); padding-left: 9px; }
+    .code-line .ln { width: 42px; flex: 0 0 42px; text-align: right; padding-right: 12px; color: var(--fg-faint); user-select: none; }
+    .code-line .src { color: var(--fg); }
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
 
@@ -539,6 +570,7 @@ const html = `<!doctype html>
           <div><div class="beat-lbl">Why (exact code site)</div><div class="beat-body">${s.rootCauseHtml}</div></div>
           <div><div class="beat-lbl">What you can do</div><div class="beat-body">${s.optionsHtml}</div></div>
         </div>
+        ${renderSnippets(s.snippets)}
         ${s.extraHtml ?? ``}
       </article>`,
       )
