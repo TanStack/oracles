@@ -541,12 +541,13 @@ setInterval(check, 500);
 ' "$LOG" "$LINE" "$PID"
 ```
 
-When that command exits, read the new lines from `"$LOG"` starting at `LINE`
-(and inspect the log and exit status if the process exited without `done`),
-set `LINE` to one past the last line you read (or one past the printed line
-number), act on what arrived, and re-arm the watcher if `done` has not
-appeared yet. Use `busy` and `progress` lines only when diagnosing a stuck
-run, never as wakeup triggers.
+When that command exits, read the new newline-terminated lines from `"$LOG"`
+starting at `LINE` (and inspect the log and exit status if the process exited
+without `done`), set `LINE` to one past the last newline-terminated line you
+read (or one past the printed line number — never past a trailing partial
+line), act on what arrived, and re-arm the watcher if `done` has not appeared
+yet. Use `busy` and `progress` lines only when diagnosing a stuck run, never
+as wakeup triggers.
 
 The run is over when the `done` line appears. Act on a `baseline fail` or `blocked` line first: fix that oracle, because the
 mutants it owns cannot be judged. Then start on the first gaps while the
@@ -568,9 +569,10 @@ npx oracle-gaps … > "$LOG" 2>&1 &
 PID=$!
 ```
 
-If your shell does not keep variables between commands, write the path and
-the process ID to a file in the probe's scratch directory (its `mktemp -d`
-directory), never to a shared fixed path.
+If your shell does not keep variables between commands, write the path, the
+process ID, and `LINE` to a file in the probe's scratch directory (its
+`mktemp -d` directory), never to a shared fixed path, and update `LINE` there
+whenever it advances.
 
 Run the gap check on affected owned code and every changed source file,
 including files no oracle lists. Pass an unlisted file with at least one owned
