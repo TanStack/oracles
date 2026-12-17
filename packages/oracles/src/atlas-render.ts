@@ -43,21 +43,14 @@ export interface AtlasStory {
 
 export interface AtlasHypercubeCell {
   readonly flags: Readonly<Record<string, boolean>>
-  readonly subjectStatus?: `ok` | `crash`
-  readonly twinStatus?: `ok` | `crash`
+  readonly subjectStatus?: `ok` | `crash` | `missing`
+  readonly twinStatus?: `ok` | `crash` | `missing`
   readonly subjectWallMs?: number | null
   readonly twinWallMs?: number | null
   readonly wallRatio: number | null
   readonly subjectAllocKB?: number | null
   readonly twinAllocKB?: number | null
   readonly allocRatio: number | null
-  // Legacy optional aliases for older JSON inputs
-  readonly redactStatus?: `ok` | `crash`
-  readonly reactStatus?: `ok` | `crash`
-  readonly redactWallMs?: number | null
-  readonly reactWallMs?: number | null
-  readonly redactAllocKB?: number | null
-  readonly reactAllocKB?: number | null
 }
 
 export interface AtlasHypercubeRow {
@@ -115,10 +108,6 @@ export interface AtlasInput {
       readonly twinUs?: number
       readonly subjectMs?: number
       readonly twinMs?: number
-      readonly redactUs?: number
-      readonly reactUs?: number
-      readonly redactMs?: number
-      readonly reactMs?: number
     }>
     readonly primNotes: ReadonlyArray<{
       readonly title: string
@@ -307,6 +296,69 @@ function assertCleanAtlasDisplay(data: AtlasInput): void {
       }
     }
   }
+  for (const [k, v] of Object.entries(data.atlas.fanovaWall.mainEffects)) {
+    if (!Number.isFinite(v)) {
+      throw new RangeError(`Atlas fANOVA main effect "${k}" is non-finite`)
+    }
+  }
+  for (const [k, v] of Object.entries(
+    data.atlas.fanovaWall.pairwiseInteractions,
+  )) {
+    if (!Number.isFinite(v)) {
+      throw new RangeError(
+        `Atlas fANOVA pairwise interaction "${k}" is non-finite`,
+      )
+    }
+  }
+  const checkDolan = (label: string, prof: AtlasDolanProfile) => {
+    for (const tau of prof.taus) {
+      if (!Number.isFinite(tau)) {
+        throw new RangeError(`Atlas Dolan-More "${label}" has non-finite tau`)
+      }
+    }
+    for (const [variant, ys] of Object.entries(prof.curves)) {
+      for (const y of ys) {
+        if (!Number.isFinite(y)) {
+          throw new RangeError(
+            `Atlas Dolan-More "${label}" curve "${variant}" has non-finite value`,
+          )
+        }
+      }
+    }
+  }
+  checkDolan(`wall`, data.atlas.dolanMore.wall)
+  if (data.atlas.dolanMore.alloc) {
+    checkDolan(`alloc`, data.atlas.dolanMore.alloc)
+  }
+  for (const r of data.atlas.regimeGrid) {
+    const nums = [
+      r.n,
+      r.deltaFrac,
+      r.deltaCount,
+      r.subjectUs,
+      r.twinUs,
+      r.subjectMs,
+      r.twinMs,
+    ]
+    for (const v of nums) {
+      if (v !== undefined && !Number.isFinite(v)) {
+        throw new RangeError(`Atlas regimeGrid cell contains non-finite value`)
+      }
+    }
+  }
+}
+
+function formatPct(frac: number): string {
+  return `${Number((frac * 100).toFixed(4))}%`
+}
+
+function safeInlineJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, `\\u003c`)
+    .replace(/>/g, `\\u003e`)
+    .replace(/&/g, `\\u0026`)
+    .replaceAll(String.fromCharCode(0x2028), `\\u2028`)
+    .replaceAll(String.fromCharCode(0x2029), `\\u2029`)
 }
 
 export function renderAtlasHtml(data: AtlasInput): string {
@@ -349,7 +401,8 @@ export function renderAtlasHtml(data: AtlasInput): string {
           const v =
             (i === j
               ? data.atlas.fanovaWall.mainEffects[f1]
-              : data.atlas.fanovaWall.pairwiseInteractions[`${f1}*${f2}`]) ?? 0
+              : (data.atlas.fanovaWall.pairwiseInteractions[`${f1}*${f2}`] ??
+                data.atlas.fanovaWall.pairwiseInteractions[`${f2}*${f1}`])) ?? 0
           const pct = (v * 100).toFixed(1)
           const intensity = Math.min(1, v / 0.42)
           const bg =
@@ -381,20 +434,13 @@ export function renderAtlasHtml(data: AtlasInput): string {
       const tds = regFracs
         .map((f) => {
           const r = regMap.get(`${n}|${f}`)
+          if (!r) {
+            return `<td class="hm-cell empty-cell" data-readout="regime-readout" data-msg="N = ${n.toLocaleString()}, Δ = ${formatPct(f)}: not measured">—</td>`
+          }
           const aUs = Number(
-            (
-              r!.subjectUs ??
-              r!.redactUs ??
-              (r!.subjectMs ?? r!.redactMs ?? 0) * 1000
-            ).toFixed(1),
+            (r.subjectUs ?? (r.subjectMs ?? 0) * 1000).toFixed(1),
           )
-          const bUs = Number(
-            (
-              r!.twinUs ??
-              r!.reactUs ??
-              (r!.twinMs ?? r!.reactMs ?? 0) * 1000
-            ).toFixed(1),
-          )
+          const bUs = Number((r.twinUs ?? (r.twinMs ?? 0) * 1000).toFixed(1))
           const ratio = Number((aUs / Math.max(bUs, 0.1)).toFixed(2))
           const cls =
             ratio <= 1.15
@@ -402,7 +448,7 @@ export function renderAtlasHtml(data: AtlasInput): string {
               : ratio <= 1.65
                 ? `cell-mid`
                 : `cell-slow`
-          const msg = `N = ${n.toLocaleString()}, Δ = ${r!.deltaCount} items (${f * 100}%): ${data.meta.subjectShort} ${aUs} µs vs ${data.meta.twinShort} ${bUs} µs (${ratio.toFixed(2)}×)`
+          const msg = `N = ${n.toLocaleString()}, Δ = ${r.deltaCount} items (${formatPct(f)}): ${data.meta.subjectShort} ${aUs} µs vs ${data.meta.twinShort} ${bUs} µs (${ratio.toFixed(2)}×)`
           return `<td class="hm-cell ${cls}" data-readout="regime-readout" data-msg="${esc(msg)}"><b>${ratio.toFixed(2)}×</b><div class="tiny">${aUs} / ${bUs} µs</div></td>`
         })
         .join(``)
@@ -858,7 +904,7 @@ export function renderAtlasHtml(data: AtlasInput): string {
       <div class="panel">
         <div class="atlas-guide">
           <strong>How to read "Plain-English Failure &amp; Win Rules" (PRIM)</strong>
-          Instead of asking you to squint at 64 cells, PRIM automatically shrinks boxes around the worst crashes, slowest cliffs, and biggest wins and prints the exact rule.
+          Instead of asking you to squint at ${totalHcCells} cells, PRIM automatically shrinks boxes around the worst crashes, slowest cliffs, and biggest wins and prints the exact rule.
         </div>
         ${data.atlas.primNotes
           .map(
@@ -873,7 +919,7 @@ export function renderAtlasHtml(data: AtlasInput): string {
 
     <div class="atlas-guide">
       <strong>How to read Overall Reliability Curves (Dolan–Moré Profiles)</strong>
-      Imagine picking one of the 64 scenarios at random and asking: <em>"How often is this library within 2× of the faster runtime?"</em> Higher and further left is better. A curve that stops flat below 100% crashed on the remaining scenarios (shown by the red dashed ceiling).
+      Imagine picking one of the ${totalHcCells} scenarios at random and asking: <em>"How often is this library within 2× of the faster variant?"</em> Higher and further left is better. A curve that stops flat below 100% crashed on the remaining scenarios (shown by the red dashed ceiling).
     </div>
     <div class="two-col">
       ${dolanSvg(data.atlas.dolanMore.wall, {
@@ -912,17 +958,17 @@ export function renderAtlasHtml(data: AtlasInput): string {
       </div>
       <div class="tbl-wrap">
         <table>
-          <thead><tr><th>List Size</th>${regFracs.map((f) => `<th style="text-align:center">Δ = ${f * 100}%</th>`).join(``)}</tr></thead>
+          <thead><tr><th>List Size</th>${regFracs.map((f) => `<th style="text-align:center">Δ = ${formatPct(f)}</th>`).join(``)}</tr></thead>
           <tbody>${regimeRowsHtml}</tbody>
         </table>
       </div>
-      <div class="atlas-readout" id="regime-readout">Hover any regime cell to read calibrated Chromium microseconds.</div>
+      <div class="atlas-readout" id="regime-readout">Hover any regime cell to read calibrated microseconds.</div>
     </div>
   </section>
 
   <section id="ladders">
     <h2>All Scaling Scenarios (Filterable)</h2>
-    <p class="prose">Every Chromium ladder uses auto-calibrated batched repeats (≥4 ms/sample) to avoid Chromium's 0.1 ms Spectre timer floor. Exponent <code>b ≈ 1.0</code> means linear scaling; <code>b ≈ 2.0</code> means quadratic.</p>
+    <p class="prose">Every browser ladder uses auto-calibrated batched repeats (≥4 ms/sample) to avoid coarse timer quantization. Exponent <code>b ≈ 1.0</code> means linear scaling; <code>b ≈ 2.0</code> means quadratic.</p>
     <div class="controls">
       <button class="pill-btn" data-filter="all" aria-pressed="true" type="button">All (${data.ladders.length})</button>
       <button class="pill-btn" data-filter="win" aria-pressed="false" type="button">${esc(data.meta.subjectShort)} faster</button>
@@ -967,7 +1013,7 @@ export function renderAtlasHtml(data: AtlasInput): string {
 
   <section id="decisions">
     <h2>Open Design Decisions for Maintainers</h2>
-    <p class="prose">We made <strong>zero code changes</strong> in this pass. Each item below is a concrete tradeoff that needs a maintainer call before touching production code.</p>
+    <p class="prose">Each item below is a concrete tradeoff that needs a maintainer call before changing production behavior.</p>
     ${data.decisions
       .map(
         (d) => `<div class="callout-blue">
@@ -993,12 +1039,16 @@ export function renderAtlasHtml(data: AtlasInput): string {
 </div>
 
 <script>
-const ATLAS_DATA = ${JSON.stringify({
+const ATLAS_DATA = ${safeInlineJson({
     subjectShort: data.meta.subjectShort,
     twinShort: data.meta.twinShort,
     hypercubeFlags: data.atlas.hypercubeFlags,
     hypercubeMatrix: data.atlas.hypercubeMatrix,
   })};
+
+function escHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
 // Theme toggle (Auto -> Dark -> Light)
 const themeBtn = document.getElementById('theme-toggle');
@@ -1017,7 +1067,10 @@ themeBtn.addEventListener('click', () => { themeIdx = (themeIdx + 1) % 3; applyT
 
 // Interactive Hypercube Wall / Alloc switch + readout
 function cellStyle(ratio, crashed) {
-  if (crashed) return { bg: '#b91c1c', fg: '#ffffff', txt: 'STACK' };
+  if (crashed) return { bg: '#b91c1c', fg: '#ffffff', txt: 'CRASH' };
+  if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
+    return { bg: 'var(--surface-subtle)', fg: 'var(--fg-muted)', txt: '—' };
+  }
   if (ratio <= 0.25) return { bg: '#0f766e', fg: '#ffffff', txt: ratio.toFixed(2) + '×' };
   if (ratio <= 0.70) return { bg: '#0d9488', fg: '#ffffff', txt: ratio.toFixed(2) + '×' };
   if (ratio <= 1.25) return { bg: 'var(--surface-subtle)', fg: 'var(--fg)', txt: ratio.toFixed(2) + '×' };
@@ -1029,20 +1082,20 @@ function renderHypercube(mode) {
   const flags = Object.keys(ATLAS_DATA.hypercubeFlags[0] || {});
   let html = '<table><tbody>';
   for (const fn of flags) {
-    html += '<tr><th class="row-lbl flag-lbl">' + fn + '</th>';
+    html += '<tr><th class="row-lbl flag-lbl">' + escHtml(fn) + '</th>';
     for (const f of ATLAS_DATA.hypercubeFlags) {
       html += '<td class="dot-cell"><span class="upset-dot ' + (f[fn] ? 'on' : 'off') + '"></span></td>';
     }
     html += '</tr>';
   }
   for (const row of ATLAS_DATA.hypercubeMatrix) {
-    html += '<tr><th class="row-lbl">' + row.op + '</th>';
+    html += '<tr><th class="row-lbl">' + escHtml(row.op) + '</th>';
     for (const col of row.cols) {
-      const sStatus = col.subjectStatus || col.redactStatus || 'ok';
-      const sWall = col.subjectWallMs !== undefined ? col.subjectWallMs : col.redactWallMs;
-      const tWall = col.twinWallMs !== undefined ? col.twinWallMs : col.reactWallMs;
-      const sAlloc = col.subjectAllocKB !== undefined ? col.subjectAllocKB : col.redactAllocKB;
-      const tAlloc = col.twinAllocKB !== undefined ? col.twinAllocKB : col.reactAllocKB;
+      const sStatus = col.subjectStatus || 'missing';
+      const sWall = col.subjectWallMs;
+      const tWall = col.twinWallMs;
+      const sAlloc = col.subjectAllocKB;
+      const tAlloc = col.twinAllocKB;
       const crashed = sStatus === 'crash';
       const ratio = mode === 'wall' ? col.wallRatio : col.allocRatio;
       const st = cellStyle(ratio, crashed);
@@ -1050,7 +1103,7 @@ function renderHypercube(mode) {
       const msg = crashed
         ? row.op + ' (' + fl + '): CRASH on ' + ATLAS_DATA.subjectShort + ' (' + ATLAS_DATA.twinShort + ' completed in ' + tWall + ' ms)'
         : row.op + ' (' + fl + '): Wall ' + sWall + ' ms vs ' + tWall + ' ms (' + col.wallRatio + '×) · Alloc ' + sAlloc + ' KB vs ' + tAlloc + ' KB (' + col.allocRatio + '×)';
-      html += '<td class="hm-cell" style="background:' + st.bg + ';color:' + st.fg + '" data-readout="hc-readout" data-msg="' + msg.replace(/"/g, '&quot;') + '">' + st.txt + '</td>';
+      html += '<td class="hm-cell" style="background:' + st.bg + ';color:' + st.fg + '" data-readout="hc-readout" data-msg="' + escHtml(msg) + '">' + st.txt + '</td>';
     }
     html += '</tr>';
   }

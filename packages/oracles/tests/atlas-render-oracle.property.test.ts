@@ -72,14 +72,17 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
     alpha: s.topFactor === `alpha` ? s.topShare : 0.1,
     beta: s.topFactor === `beta` ? s.topShare : 0.05,
   }
-  const pairwiseInteractions = {
-    'alpha*beta': s.topFactor === `alpha*beta` ? s.topShare : 0.08,
-  }
+  const pairwiseInteractions: Record<string, number> = s.includeHtmlSpecials
+    ? { 'beta*alpha': s.topFactor === `alpha*beta` ? s.topShare : 0.08 }
+    : { 'alpha*beta': s.topFactor === `alpha*beta` ? s.topShare : 0.08 }
   const flags = [
     { indexed: false, batched: false },
     { indexed: true, batched: false },
   ]
-  const ops = s.opCount === 1 ? [`op1`] : [`op1`, `op2`]
+  const ops =
+    s.opCount === 1
+      ? [s.includeHtmlSpecials ? `op</script><img onerror=1>` : `op1`]
+      : [`op1`, `op2`]
   const hypercubeMatrix = ops.map((op) => ({
     op,
     cols: flags.map((fl) => ({
@@ -207,6 +210,14 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
               subjectUs: 20,
               twinUs: 20,
             },
+        // Sparse off-diagonal cell with 0.07 to test both sparse grid safety (R3-12) and float rounding (R3-13)
+        {
+          n: 100,
+          deltaFrac: 0.07,
+          deltaCount: 7,
+          subjectUs: 10,
+          twinUs: 10,
+        },
       ],
       primNotes: [
         { title: `Box`, tone: `warn`, bodyHtml: `<code>op = op1</code>` },
@@ -357,7 +368,10 @@ oracleProperty({
     if (s.poisonUndefinedText) {
       return { rejectedRangeError: true }
     }
-    const topLabel = s.topFactor.replace(`*`, ` × `)
+    const topLabel =
+      s.includeHtmlSpecials && s.topFactor === `alpha*beta`
+        ? `beta × alpha`
+        : s.topFactor.replace(`*`, ` × `)
     const topPct = `${(s.topShare * 100).toFixed(1)}%`
     return {
       rejectedRangeError: false,
@@ -378,7 +392,10 @@ oracleProperty({
     try {
       const input = buildAtlasInput(s)
       const html = renderAtlasHtml(input)
-      const topLabel = s.topFactor.replace(`*`, ` × `)
+      const topLabel =
+        s.includeHtmlSpecials && s.topFactor === `alpha*beta`
+          ? `beta × alpha`
+          : s.topFactor.replace(`*`, ` × `)
       const topPct = `${(s.topShare * 100).toFixed(1)}%`
       const expectedTop = `Top driver: ${topLabel} (${topPct}).`
       const expectedCells = `${s.opCount * 2} hypercube scenarios.`
@@ -386,12 +403,52 @@ oracleProperty({
         ? html.includes(`Atlas &lt;script&gt;&amp;&quot;quote&quot;`) &&
           !html.includes(`<title>Atlas <script>`)
         : html.includes(`<title>Atlas for ${s.subject}</title>`)
+      const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html)
+      const scriptSafe =
+        scriptMatch !== null && !scriptMatch[1]!.includes(`</script>`)
+      const clientEscapesAndNullSafe =
+        html.includes(`function escHtml(`) &&
+        html.includes(`!Number.isFinite(ratio)`)
+      const noHardcoded64 =
+        !html.includes(`64 cells`) && !html.includes(`64 scenarios`)
+      const cleanDeltaPct =
+        html.includes(`Δ = 7%`) && !html.includes(`7.000000000000001%`)
+      const pairPct = `${(
+        (s.topFactor === `alpha*beta` ? s.topShare : 0.08) * 100
+      ).toFixed(1)}%`
+      const reversedFanovaOk = html.includes(`>${pairPct}</td>`)
+      const rejectsNanFanova = (() => {
+        try {
+          const bad = buildAtlasInput({ ...s, poisonUndefinedText: false })
+          renderAtlasHtml({
+            ...bad,
+            atlas: {
+              ...bad.atlas,
+              fanovaWall: {
+                mainEffects: { alpha: Number.NaN },
+                pairwiseInteractions: {},
+              },
+            },
+          })
+          return false
+        } catch (err) {
+          return err instanceof RangeError
+        }
+      })()
       observe(`result`, {
         rejectedRangeError: false,
         crashed: false,
         hasDoctype: html.startsWith(`<!doctype html>`),
         noForeignLeak:
-          !/\b(?:redact|react-dom|keyed|memo|effects)\b/i.test(html) &&
+          !/\b(?:redact|react-dom|keyed|memo|effects|redactStatus|reactWallMs)\b/i.test(
+            html,
+          ) &&
+          noHardcoded64 &&
+          scriptSafe &&
+          clientEscapesAndNullSafe &&
+          cleanDeltaPct &&
+          reversedFanovaOk &&
+          rejectsNanFanova &&
           !html.includes(`op × keyed (40.1%)`) &&
           !html.includes(`N = 1,000, deepTree D = 1,200`),
         hasTopFanova: html.includes(expectedTop) ? expectedTop : `missing`,

@@ -103,6 +103,12 @@ oracleProperty({
     caughtErrorPathEscape: true,
     nodeOnlyAtlasPhase2Built: true,
     passDCpuAttributed: true,
+    sub075SlopeViolationCaught: true,
+    missingScanRejected: true,
+    optBeforePositionalParsed: true,
+    depth1FailReportsZero: true,
+    noStalePassDCarryover: true,
+    linearLogLinearDisjoint: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -114,6 +120,12 @@ oracleProperty({
           `export function linearWork(n) {`,
           `  let s = 0`,
           `  for (let i = 0; i < n; i++) s += i`,
+          `  return s`,
+          `}`,
+          `export function subLinearWork(n) {`,
+          `  const k = Math.max(2, Math.round(Math.sqrt(n)))`,
+          `  let s = 0`,
+          `  for (let i = 0; i < k; i++) s += i`,
           `  return s`,
           `}`,
           `export function quadWork(n) {`,
@@ -135,13 +147,14 @@ oracleProperty({
       writeFileSync(
         specPath,
         [
-          `import { linearWork, quadWork, recurse } from './target.mjs'`,
+          `import { linearWork, subLinearWork, quadWork, recurse } from './target.mjs'`,
           `export default {`,
           `  name: 'synthetic-target',`,
           `  srcRoot: ${JSON.stringify(dir)},`,
           `  urlFilterSubstr: 'target.mjs',`,
           `  nodeWorkloads: [`,
           `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, expectedMaxSlope: 0.25, verify: (_ctx, n) => n > 0, run: (_ctx, n) => linearWork(n) },`,
+          `    { id: 'sublin', sizes: [16, 64, 256, 1024], expectedMaxSlope: 0.2, run: (_ctx, n) => subLinearWork(n) },`,
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
@@ -152,6 +165,10 @@ oracleProperty({
           `    maxTry: 20000,`,
           `    run: (d) => recurse(d),`,
           `    errorPathRun: (d) => { recurse(d + 50) },`,
+          `  }, {`,
+          `    id: 'alwaysFail',`,
+          `    maxTry: 10,`,
+          `    run: () => { throw new RangeError('boom at d=1') },`,
           `  }],`,
           `  retentionChecks: [{`,
           `    id: 'box',`,
@@ -201,15 +218,35 @@ oracleProperty({
         }),
       )
       const outDir = join(dir, `out`)
-      // 1. --validate fast 1-point smoke check
+      // 1. --validate fast 1-point smoke check (with --out BEFORE positional specPath to test R3-18!)
       execFileSync(
         process.execPath,
-        [RUNNER, specPath, `--validate`, `--out`, join(dir, `val-out`)],
+        [RUNNER, `--out`, join(dir, `val-out`), `--validate`, specPath],
         { stdio: `pipe` },
       )
       const valSummary = JSON.parse(
         readFileSync(join(dir, `val-out`, `validate.json`), `utf8`),
       )
+      // 1c. Missing --scan path MUST fail closed (R3-4)
+      let missingScanRejected = false
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            RUNNER,
+            specPath,
+            `--only`,
+            `phase2`,
+            `--scan`,
+            join(dir, `does-not-exist.json`),
+            `--out`,
+            join(dir, `val-out`),
+          ],
+          { stdio: `pipe` },
+        )
+      } catch {
+        missingScanRejected = true
+      }
       // 1b. --validate MUST reject a workload whose verify() activation check returns false
       const badSpecPath = join(dir, `bad-spec.mjs`)
       writeFileSync(
@@ -260,6 +297,34 @@ oracleProperty({
       )
       const digestRaw = readFileSync(join(outDir, `perf-digest.json`), `utf8`)
       const digest = JSON.parse(digestRaw)
+      // 4. Re-running a clean spec (0 flagged workloads) into the SAME outDir MUST clear stale Pass D (R3-2)!
+      const cleanSpecPath = join(dir, `clean-spec.mjs`)
+      writeFileSync(
+        cleanSpecPath,
+        [
+          `import { linearWork } from './target.mjs'`,
+          `export default {`,
+          `  name: 'clean-target',`,
+          `  srcRoot: ${JSON.stringify(dir)},`,
+          `  urlFilterSubstr: 'target.mjs',`,
+          `  nodeWorkloads: [{ id: 'lin', sizes: [10, 20, 40], run: (_ctx, n) => linearWork(n) }],`,
+          `}`,
+        ].join(`\n`),
+      )
+      execFileSync(process.execPath, [RUNNER, cleanSpecPath, `--out`, outDir], {
+        stdio: `pipe`,
+      })
+      const cleanDigest = JSON.parse(
+        readFileSync(join(outDir, `perf-digest.json`), `utf8`),
+      )
+      const linearLogLinearDisjoint = rep.pass0.pass0Results.every(
+        (r: {
+          topLinear: Array<{ b: number }>
+          topLogLinear: Array<{ b: number }>
+        }) =>
+          r.topLinear.every((f) => f.b < 1.12) &&
+          r.topLogLinear.every((f) => f.b >= 1.12 && f.b < 1.35),
+      )
       observe(`result`, {
         crashed: false,
         validateOk: valSummary.ok === true,
@@ -341,6 +406,21 @@ oracleProperty({
               (e.id === `linear` || e.id === `quad`) &&
               e.topFunctions.length >= 1,
           ),
+        sub075SlopeViolationCaught:
+          Array.isArray(digest.slopeViolations) &&
+          digest.slopeViolations.some(
+            (v: { id: string; observedSlope: number }) =>
+              v.id === `sublin` &&
+              v.observedSlope >= 0.4 &&
+              v.observedSlope < 0.75,
+          ),
+        missingScanRejected,
+        optBeforePositionalParsed: valSummary.ok === true,
+        depth1FailReportsZero: rep.pass0.stackCeilings.alwaysFail === 0,
+        noStalePassDCarryover:
+          Array.isArray(cleanDigest.passDCpuAttribution) &&
+          cleanDigest.passDCpuAttribution.length === 0,
+        linearLogLinearDisjoint,
       })
     } catch {
       observe(`result`, { crashed: true })

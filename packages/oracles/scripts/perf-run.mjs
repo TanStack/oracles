@@ -28,11 +28,24 @@ const mode = args.includes(`--pass0-worker`)
   : args.includes(`--node-worker`)
     ? `node`
     : `orchestrator`
-const specPath = resolve(args.find((a) => !a.startsWith(`--`)) ?? ``)
+const VALUE_FLAGS = new Set([`--out`, `--only`, `--scan`])
 const flag = (k, def) => {
   const idx = args.indexOf(k)
   return idx >= 0 ? args[idx + 1] : def
 }
+let positionalSpec = ``
+for (let i = 0; i < args.length; i++) {
+  const a = args[i]
+  if (VALUE_FLAGS.has(a)) {
+    i++
+    continue
+  }
+  if (!a.startsWith(`--`)) {
+    positionalSpec = a
+    break
+  }
+}
+const specPath = resolve(positionalSpec)
 const outDir = resolve(flag(`--out`, `./perf-out`))
 mkdirSync(outDir, { recursive: true })
 
@@ -124,7 +137,7 @@ if (mode === `pass0`) {
   }
   process.on(`uncaughtException`, onUncaught)
   for (const dc of spec.depthChecks ?? []) {
-    let lo = 1
+    let lo = 0
     let hi = dc.maxTry ?? 2500
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1
@@ -579,6 +592,7 @@ if (runStage(`pass0`)) {
       const snapshots = wl.rawSnapshots.map((s) => buildCoverageSnapshot(s))
       const lastSnap = snapshots[snapshots.length - 1]
       const findings = []
+      let maxValidFinding = null
       const seen = new Set()
       for (const [url, ranges] of lastSnap.byScript.entries()) {
         for (const r of ranges) {
@@ -589,15 +603,27 @@ if (runStage(`pass0`)) {
             lookupInheritedCount(sn, url, r.start, r.end, r.fnName),
           )
           const fit = fitScalingModels(wl.sizes, counts)
-          if (fit.valid && fit.b >= 0.75) {
-            findings.push({
+          if (fit.valid) {
+            const entry = {
               b: Number(fit.b.toFixed(3)),
               bHi: Number(fit.bHi.toFixed(3)),
               r2: Number(fit.r2.toFixed(4)),
               counts,
               fnName: r.fnName,
               loc: resolveLoc(url, r.start),
-            })
+            }
+            if (
+              !maxValidFinding ||
+              entry.b > maxValidFinding.b ||
+              (entry.b === maxValidFinding.b &&
+                (entry.counts.at(-1) ?? 0) >
+                  (maxValidFinding.counts.at(-1) ?? 0))
+            ) {
+              maxValidFinding = entry
+            }
+            if (fit.b >= 0.75) {
+              findings.push(entry)
+            }
           }
         }
       }
@@ -607,12 +633,13 @@ if (runStage(`pass0`)) {
         desc: wl.desc,
         sizes: wl.sizes,
         expectedMaxSlope: wl.expectedMaxSlope ?? null,
+        maxObserved: maxValidFinding,
         totalHits: snapshots.map((s) => s.totalHits),
         topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
         topLogLinear: findings
           .filter((f) => f.b >= 1.12 && f.b < 1.35)
           .slice(0, 5),
-        topLinear: findings.filter((f) => f.b < 1.35).slice(0, 5),
+        topLinear: findings.filter((f) => f.b < 1.12).slice(0, 5),
         blockClusters: clusterCoScalingBlocks(
           findings.map((f) => ({
             loc: f.loc,
@@ -722,177 +749,181 @@ if (runStage(`browser`) && spec.browserEntry && existsSync(spec.browserEntry)) {
   `
 
   const browser = await chromium.launch({ headless: true })
-  const page = await browser.newPage()
-  const cdp = await page.context().newCDPSession(page)
-  await cdp.send(`Performance.enable`)
-  const getCdpMetrics = async () => {
-    const { metrics } = await cdp.send(`Performance.getMetrics`)
-    const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]))
-    const dom = await cdp.send(`Memory.getDOMCounters`)
-    return {
-      layoutCount: m.LayoutCount ?? 0,
-      layoutDurationMs: Number(((m.LayoutDuration ?? 0) * 1000).toFixed(2)),
-      recalcStyleCount: m.RecalcStyleCount ?? 0,
-      recalcStyleDurationMs: Number(
-        ((m.RecalcStyleDuration ?? 0) * 1000).toFixed(2),
-      ),
-      domNodes: dom.nodes,
-      jsEventListeners: dom.jsEventListeners,
-      documents: dom.documents,
+  try {
+    const page = await browser.newPage()
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send(`Performance.enable`)
+    const getCdpMetrics = async () => {
+      const { metrics } = await cdp.send(`Performance.getMetrics`)
+      const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]))
+      const dom = await cdp.send(`Memory.getDOMCounters`)
+      return {
+        layoutCount: m.LayoutCount ?? 0,
+        layoutDurationMs: Number(((m.LayoutDuration ?? 0) * 1000).toFixed(2)),
+        recalcStyleCount: m.RecalcStyleCount ?? 0,
+        recalcStyleDurationMs: Number(
+          ((m.RecalcStyleDuration ?? 0) * 1000).toFixed(2),
+        ),
+        domNodes: dom.nodes,
+        jsEventListeners: dom.jsEventListeners,
+        documents: dom.documents,
+      }
     }
-  }
-  await page.setContent(`<!doctype html><html><body></body></html>`)
-  await page.addScriptTag({ content: harnessPrelude })
-  await page.addScriptTag({ path: prodBundle })
-  await cdp.send(`HeapProfiler.collectGarbage`)
-  const metricsBefore = await getCdpMetrics()
-  const prod = await page.evaluate(() => window.__runPerfBrowserProd())
-  await page.evaluate(
-    () =>
-      new Promise((r) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => r())),
+    await page.setContent(`<!doctype html><html><body></body></html>`)
+    await page.addScriptTag({ content: harnessPrelude })
+    await page.addScriptTag({ path: prodBundle })
+    await cdp.send(`HeapProfiler.collectGarbage`)
+    const metricsBefore = await getCdpMetrics()
+    const prod = await page.evaluate(() => window.__runPerfBrowserProd())
+    await page.evaluate(
+      () =>
+        new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r())),
+        ),
+    )
+    await cdp.send(`HeapProfiler.collectGarbage`)
+    await cdp.send(`HeapProfiler.collectGarbage`)
+    const metricsAfter = await getCdpMetrics()
+    const browserFrameMetrics = {
+      layoutCountDelta: metricsAfter.layoutCount - metricsBefore.layoutCount,
+      layoutDurationMsDelta: Number(
+        (
+          metricsAfter.layoutDurationMs - metricsBefore.layoutDurationMs
+        ).toFixed(2),
       ),
-  )
-  await cdp.send(`HeapProfiler.collectGarbage`)
-  await cdp.send(`HeapProfiler.collectGarbage`)
-  const metricsAfter = await getCdpMetrics()
-  const browserFrameMetrics = {
-    layoutCountDelta: metricsAfter.layoutCount - metricsBefore.layoutCount,
-    layoutDurationMsDelta: Number(
-      (metricsAfter.layoutDurationMs - metricsBefore.layoutDurationMs).toFixed(
-        2,
+      recalcStyleCountDelta:
+        metricsAfter.recalcStyleCount - metricsBefore.recalcStyleCount,
+      recalcStyleDurationMsDelta: Number(
+        (
+          metricsAfter.recalcStyleDurationMs -
+          metricsBefore.recalcStyleDurationMs
+        ).toFixed(2),
       ),
-    ),
-    recalcStyleCountDelta:
-      metricsAfter.recalcStyleCount - metricsBefore.recalcStyleCount,
-    recalcStyleDurationMsDelta: Number(
-      (
-        metricsAfter.recalcStyleDurationMs - metricsBefore.recalcStyleDurationMs
-      ).toFixed(2),
-    ),
-    domNodesDelta: metricsAfter.domNodes - metricsBefore.domNodes,
-    jsEventListenersDelta:
-      metricsAfter.jsEventListeners - metricsBefore.jsEventListeners,
-  }
+      domNodesDelta: metricsAfter.domNodes - metricsBefore.domNodes,
+      jsEventListenersDelta:
+        metricsAfter.jsEventListeners - metricsBefore.jsEventListeners,
+    }
 
-  // Pass 2 (Observer-Isolated Browser GC-Inclusive Allocations via Playwright CDP HeapProfiler!)
-  let browserAllocCells = null
-  const hasAllocRunner = await page.evaluate(
-    () => typeof window.__runPerfBrowserAllocCell === `function`,
-  )
-  if (hasAllocRunner && prod?.hypercubeCells) {
-    await cdp.send(`HeapProfiler.enable`)
-    browserAllocCells = []
-    for (const cell of prod.hypercubeCells) {
-      if (cell.status === `crash`) {
+    // Pass 2 (Observer-Isolated Browser GC-Inclusive Allocations via Playwright CDP HeapProfiler!)
+    let browserAllocCells = null
+    const hasAllocRunner = await page.evaluate(
+      () => typeof window.__runPerfBrowserAllocCell === `function`,
+    )
+    if (hasAllocRunner && prod?.hypercubeCells) {
+      await cdp.send(`HeapProfiler.enable`)
+      browserAllocCells = []
+      for (const cell of prod.hypercubeCells) {
+        if (cell.status === `crash`) {
+          browserAllocCells.push({
+            runtime: cell.runtime,
+            op: cell.op,
+            flags: cell.flags,
+            allocB: null,
+            status: `crash`,
+          })
+          continue
+        }
+        const reps = cell.allocReps ?? 3
+        await cdp.send(`HeapProfiler.startSampling`, {
+          samplingInterval: 1024,
+          includeObjectsCollectedByMajorGC: true,
+          includeObjectsCollectedByMinorGC: true,
+        })
+        const ok = await page.evaluate(
+          ({ c, r }) => window.__runPerfBrowserAllocCell(c, r),
+          { c: cell, r: reps },
+        )
+        const { profile } = await cdp.send(`HeapProfiler.stopSampling`)
+        const allocB = ok
+          ? Math.round(sumHeapProfileBytes(profile?.head) / reps)
+          : null
         browserAllocCells.push({
           runtime: cell.runtime,
           op: cell.op,
           flags: cell.flags,
-          allocB: null,
-          status: `crash`,
+          allocB,
+          status: ok ? `ok` : `crash`,
         })
-        continue
       }
-      const reps = cell.allocReps ?? 3
-      await cdp.send(`HeapProfiler.startSampling`, {
-        samplingInterval: 1024,
-        includeObjectsCollectedByMajorGC: true,
-        includeObjectsCollectedByMinorGC: true,
-      })
-      const ok = await page.evaluate(
-        ({ c, r }) => window.__runPerfBrowserAllocCell(c, r),
-        { c: cell, r: reps },
-      )
-      const { profile } = await cdp.send(`HeapProfiler.stopSampling`)
-      const allocB = ok
-        ? Math.round(sumHeapProfileBytes(profile?.head) / reps)
-        : null
-      browserAllocCells.push({
-        runtime: cell.runtime,
-        op: cell.op,
-        flags: cell.flags,
-        allocB,
-        status: ok ? `ok` : `crash`,
-      })
+      await cdp.send(`HeapProfiler.disable`)
     }
-    await cdp.send(`HeapProfiler.disable`)
-  }
 
-  let trustedClick = null
-  let retainedHeap = null
-  const hasClick = await page.evaluate(
-    () => typeof window.__mountClickBench === `function`,
-  )
-  if (hasClick) {
-    trustedClick = {}
-    retainedHeap = {}
-    const rts = await page.evaluate(
-      () => window.__clickBenchRuntimes ?? [`subject`, `twin`],
+    let trustedClick = null
+    let retainedHeap = null
+    const hasClick = await page.evaluate(
+      () => typeof window.__mountClickBench === `function`,
     )
-    for (const rt of rts) {
-      await cdp.send(`HeapProfiler.collectGarbage`)
-      await page.evaluate((r) => window.__mountClickBench(r), rt)
-      await cdp.send(`HeapProfiler.collectGarbage`)
-      await cdp.send(`HeapProfiler.collectGarbage`)
-      const heapKB = await page.evaluate(() =>
-        performance.memory
-          ? Number((performance.memory.usedJSHeapSize / 1024).toFixed(1))
+    if (hasClick) {
+      trustedClick = {}
+      retainedHeap = {}
+      const rts = await page.evaluate(
+        () => window.__clickBenchRuntimes ?? [`subject`, `twin`],
+      )
+      for (const rt of rts) {
+        await cdp.send(`HeapProfiler.collectGarbage`)
+        await page.evaluate((r) => window.__mountClickBench(r), rt)
+        await cdp.send(`HeapProfiler.collectGarbage`)
+        await cdp.send(`HeapProfiler.collectGarbage`)
+        const heapKB = await page.evaluate(() =>
+          performance.memory
+            ? Number((performance.memory.usedJSHeapSize / 1024).toFixed(1))
+            : null,
+        )
+        for (let w = 0; w < 3; w++) await page.click(`#target-btn`)
+        const samples = []
+        for (let i = 0; i < 12; i++) {
+          const before = await page.textContent(`#target-btn`)
+          const t0 = performance.now()
+          await page.click(`#target-btn`)
+          await page.waitForFunction(
+            (b) => document.querySelector(`#target-btn`)?.textContent !== b,
+            before,
+          )
+          samples.push(performance.now() - t0)
+        }
+        await page.evaluate(() => window.__unmountClickBench?.())
+        await cdp.send(`HeapProfiler.collectGarbage`)
+        const domAfterUnmount = await page.evaluate(
+          () => document.body.children.length,
+        )
+        trustedClick[rt] = {
+          medianMs: Number(pct(samples, 0.5).toFixed(2)),
+          p95Ms: Number(pct(samples, 0.95).toFixed(2)),
+        }
+        retainedHeap[rt] = { mountedHeapKB: heapKB, domAfterUnmount }
+      }
+    }
+    await page.close()
+
+    let dev = null
+    if (spec.runDevMode !== false) {
+      const devPage = await browser.newPage()
+      await devPage.setContent(`<!doctype html><html><body></body></html>`)
+      if (
+        typeof spec.devInitScript === `string` &&
+        spec.devInitScript.length > 0
+      ) {
+        await devPage.addScriptTag({ content: spec.devInitScript })
+      }
+      await devPage.addScriptTag({ content: harnessPrelude })
+      await devPage.addScriptTag({ path: devBundle })
+      dev = await devPage.evaluate(() =>
+        typeof window.__runPerfBrowserDev === `function`
+          ? window.__runPerfBrowserDev()
           : null,
       )
-      for (let w = 0; w < 3; w++) await page.click(`#target-btn`)
-      const samples = []
-      for (let i = 0; i < 12; i++) {
-        const before = await page.textContent(`#target-btn`)
-        const t0 = performance.now()
-        await page.click(`#target-btn`)
-        await page.waitForFunction(
-          (b) => document.querySelector(`#target-btn`)?.textContent !== b,
-          before,
-        )
-        samples.push(performance.now() - t0)
-      }
-      await page.evaluate(() => window.__unmountClickBench?.())
-      await cdp.send(`HeapProfiler.collectGarbage`)
-      const domAfterUnmount = await page.evaluate(
-        () => document.body.children.length,
-      )
-      trustedClick[rt] = {
-        medianMs: Number(pct(samples, 0.5).toFixed(2)),
-        p95Ms: Number(pct(samples, 0.95).toFixed(2)),
-      }
-      retainedHeap[rt] = { mountedHeapKB: heapKB, domAfterUnmount }
+      await devPage.close()
     }
-  }
-  await page.close()
-
-  let dev = null
-  if (spec.runDevMode !== false) {
-    const devPage = await browser.newPage()
-    await devPage.setContent(`<!doctype html><html><body></body></html>`)
-    if (
-      typeof spec.devInitScript === `string` &&
-      spec.devInitScript.length > 0
-    ) {
-      await devPage.addScriptTag({ content: spec.devInitScript })
+    browserData = {
+      prod,
+      browserFrameMetrics,
+      browserAllocCells,
+      dev,
+      trustedClick,
+      retainedHeap,
     }
-    await devPage.addScriptTag({ content: harnessPrelude })
-    await devPage.addScriptTag({ path: devBundle })
-    dev = await devPage.evaluate(() =>
-      typeof window.__runPerfBrowserDev === `function`
-        ? window.__runPerfBrowserDev()
-        : null,
-    )
-    await devPage.close()
-  }
-  await browser.close()
-  browserData = {
-    prod,
-    browserFrameMetrics,
-    browserAllocCells,
-    dev,
-    trustedClick,
-    retainedHeap,
+  } finally {
+    await browser.close()
   }
   writeFileSync(
     join(outDir, `phase1-browser.json`),
@@ -1046,8 +1077,8 @@ if (hcSource) {
       for (const f of flagNames) factorObj[f] = flags[f]
       row.cols.push({
         flags,
-        subjectStatus: chA?.status ?? `ok`,
-        twinStatus: chB?.status ?? `ok`,
+        subjectStatus: chA?.status ?? `missing`,
+        twinStatus: chB?.status ?? `missing`,
         subjectWallMs: chA?.medianMs ?? null,
         twinWallMs: chB?.medianMs ?? null,
         wallRatio,
@@ -1175,8 +1206,12 @@ for (const r of pass0.pass0Results) {
 // Optional fail-closed coverage ledger against Round 0 scan.json (--scan <path>)
 const scanArg = flag(`--scan`, null)
 let coverageLedger = null
-if (scanArg && existsSync(resolve(scanArg))) {
-  const scan = JSON.parse(readFileSync(resolve(scanArg), `utf8`))
+if (scanArg) {
+  const scanResolved = resolve(scanArg)
+  if (!existsSync(scanResolved)) {
+    throw new Error(`--scan file not found: ${scanResolved}`)
+  }
+  const scan = JSON.parse(readFileSync(scanResolved, `utf8`))
   const expectedModes = scan.coverageChecklist?.modes ?? scan.runtimeModes ?? []
   const claim = spec.coverageClaim ?? { swept: [], deferred: [] }
   coverageLedger = reconcileBenchmarkCoverage(expectedModes, claim)
@@ -1226,11 +1261,15 @@ if (node1.counters && typeof node1.counters === `object`) {
   }
 }
 
-// Flag Pass 0 workloads exceeding their declared expectedMaxSlope (catches O(N) on expected-O(1) ops!)
+// Flag Pass 0 workloads exceeding their declared expectedMaxSlope (checks all valid fits, including b < 0.75!)
 const slopeViolations = []
 for (const r of pass0.pass0Results) {
   if (typeof r.expectedMaxSlope !== `number`) continue
-  const top = r.topSuperLinear[0] ?? r.topLinear[0]
+  const top =
+    r.maxObserved ??
+    r.topSuperLinear[0] ??
+    r.topLogLinear?.[0] ??
+    r.topLinear[0]
   if (top && top.b > r.expectedMaxSlope) {
     slopeViolations.push({
       id: r.id,
@@ -1299,7 +1338,10 @@ if (flaggedIds.size > 0 && onlyStage === `all`) {
   }
   await profSession.post(`Profiler.disable`)
   profSession.disconnect()
-} else if (existsSync(join(outDir, `perf-report.json`))) {
+} else if (
+  onlyStage === `phase2` &&
+  existsSync(join(outDir, `perf-report.json`))
+) {
   try {
     const prev = JSON.parse(
       readFileSync(join(outDir, `perf-report.json`), `utf8`),
