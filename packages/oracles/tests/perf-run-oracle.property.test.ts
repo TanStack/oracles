@@ -89,6 +89,9 @@ oracleProperty({
     retentionFreed: true,
     snippetSliced: true,
     ledgerDetectedSilentDrop: true,
+    hasGcAndLagTelemetry: true,
+    hasWarmupAndClusters: true,
+    hasCompactDigest: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -193,6 +196,23 @@ oracleProperty({
           rep.coverageLedger?.ok === false &&
           Array.isArray(rep.coverageLedger?.silentlyDropped) &&
           rep.coverageLedger.silentlyDropped.includes(`hydration`),
+        hasGcAndLagTelemetry:
+          typeof rep.node1.gcSummary?.minorCount === `number` &&
+          typeof rep.node1.gcSummary?.majorCount === `number` &&
+          typeof rep.node1.eventLoopLagP99Ms === `number`,
+        hasWarmupAndClusters:
+          typeof rep.node1.nodeLadders.linear?.warmupRegime === `string` &&
+          Array.isArray(lin?.blockClusters) &&
+          lin.blockClusters.length >= 1,
+        hasCompactDigest: (() => {
+          const raw = readFileSync(join(outDir, `perf-digest.json`), `utf8`)
+          const digest = JSON.parse(raw)
+          return (
+            raw.length < 16384 &&
+            digest.name === `synthetic-target` &&
+            Array.isArray(digest.superLinearClusters)
+          )
+        })(),
       })
     } catch {
       observe(`result`, { crashed: true })

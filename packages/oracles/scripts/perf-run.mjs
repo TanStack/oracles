@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { Session } from 'node:inspector/promises'
+import { monitorEventLoopDelay, PerformanceObserver } from 'node:perf_hooks'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 // Note: `.ts` modules are dynamically imported ONLY in normal-JIT workers/orchestrator
 // because Node's built-in TS stripper uses WebAssembly (disabled under `--jitless`).
@@ -147,6 +148,8 @@ const {
   resolveMappedLocation,
 } = await import(`../src/perf-scanner-core.ts`)
 const {
+  classifyWarmupRegime,
+  clusterCoScalingBlocks,
   dolanMoreProfile,
   fanovaPairwise,
   primBumpHunt,
@@ -171,6 +174,20 @@ if (mode === `node`) {
   const session = new Session()
   session.connect()
   await session.post(`HeapProfiler.enable`)
+
+  // Pass A Node telemetry: GC minor/major pause breakdown + event-loop lag p99
+  const gcSummary = { minorCount: 0, majorCount: 0, pauseMs: 0 }
+  const gcObs = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) {
+      const kind = e.detail?.kind
+      if (kind === 1) gcSummary.minorCount++
+      else gcSummary.majorCount++
+      gcSummary.pauseMs += e.duration
+    }
+  })
+  gcObs.observe({ entryTypes: [`gc`] })
+  const eld = monitorEventLoopDelay({ resolution: 10 })
+  eld.enable()
 
   function sumBytes(node) {
     let s = node.selfSize || 0
@@ -207,6 +224,7 @@ if (mode === `node`) {
     return {
       medianMs: Number(pct(samples, 0.5).toFixed(5)),
       p95Ms: Number(pct(samples, 0.95).toFixed(5)),
+      warmupRegime: classifyWarmupRegime(samples).regime,
     }
   }
 
@@ -317,7 +335,13 @@ if (mode === `node`) {
           ).toFixed(2),
         )
       : null
-    nodeLadders[wl.id] = { desc: wl.desc ?? wl.id, bWall, bTwin, points }
+    nodeLadders[wl.id] = {
+      desc: wl.desc ?? wl.id,
+      bWall,
+      bTwin,
+      warmupRegime: points.at(-1)?.warmupRegime ?? `flat`,
+      points,
+    }
   }
 
   // 4. Sync-builder WeakRef retention checks
@@ -357,6 +381,11 @@ if (mode === `node`) {
     ? await spec.runCompatProbes()
     : null
 
+  gcObs.disconnect()
+  eld.disable()
+  gcSummary.pauseMs = Number(gcSummary.pauseMs.toFixed(2))
+  const eventLoopLagP99Ms = Number((eld.percentile(99) / 1e6).toFixed(3))
+
   await session.post(`HeapProfiler.disable`)
   session.disconnect()
   writeFileSync(
@@ -365,6 +394,8 @@ if (mode === `node`) {
       {
         nullGate,
         chainedDrift,
+        gcSummary,
+        eventLoopLagP99Ms,
         nodeLadders,
         retention,
         allocHypercube,
@@ -472,6 +503,14 @@ execFileSync(
       totalHits: snapshots.map((s) => s.totalHits),
       topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
       topLinear: findings.filter((f) => f.b < 1.35).slice(0, 5),
+      blockClusters: clusterCoScalingBlocks(
+        findings.map((f) => ({
+          loc: f.loc,
+          fnName: f.fnName,
+          b: f.b,
+          maxCount: f.counts.at(-1) ?? 0,
+        })),
+      ).slice(0, 6),
     })
   }
   writeFileSync(
@@ -560,10 +599,53 @@ if (spec.browserEntry && existsSync(spec.browserEntry)) {
   const browser = await chromium.launch({ headless: true })
   const page = await browser.newPage()
   const cdp = await page.context().newCDPSession(page)
+  await cdp.send(`Performance.enable`)
+  const getCdpMetrics = async () => {
+    const { metrics } = await cdp.send(`Performance.getMetrics`)
+    const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]))
+    const dom = await cdp.send(`Memory.getDOMCounters`)
+    return {
+      layoutCount: m.LayoutCount ?? 0,
+      layoutDurationMs: Number(((m.LayoutDuration ?? 0) * 1000).toFixed(2)),
+      recalcStyleCount: m.RecalcStyleCount ?? 0,
+      recalcStyleDurationMs: Number(
+        ((m.RecalcStyleDuration ?? 0) * 1000).toFixed(2),
+      ),
+      domNodes: dom.nodes,
+      jsEventListeners: dom.jsEventListeners,
+      documents: dom.documents,
+    }
+  }
   await page.setContent(`<!doctype html><html><body></body></html>`)
   await page.addScriptTag({ content: harnessPrelude })
   await page.addScriptTag({ path: prodBundle })
+  const metricsBefore = await getCdpMetrics()
   const prod = await page.evaluate(() => window.__runPerfBrowserProd())
+  await page.evaluate(
+    () =>
+      new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => r())),
+      ),
+  )
+  const metricsAfter = await getCdpMetrics()
+  const browserFrameMetrics = {
+    layoutCountDelta: metricsAfter.layoutCount - metricsBefore.layoutCount,
+    layoutDurationMsDelta: Number(
+      (metricsAfter.layoutDurationMs - metricsBefore.layoutDurationMs).toFixed(
+        2,
+      ),
+    ),
+    recalcStyleCountDelta:
+      metricsAfter.recalcStyleCount - metricsBefore.recalcStyleCount,
+    recalcStyleDurationMsDelta: Number(
+      (
+        metricsAfter.recalcStyleDurationMs - metricsBefore.recalcStyleDurationMs
+      ).toFixed(2),
+    ),
+    domNodesDelta: metricsAfter.domNodes - metricsBefore.domNodes,
+    jsEventListenersDelta:
+      metricsAfter.jsEventListeners - metricsBefore.jsEventListeners,
+  }
 
   // Pass 2 (Observer-Isolated Browser GC-Inclusive Allocations via Playwright CDP HeapProfiler!)
   let browserAllocCells = null
@@ -683,7 +765,14 @@ if (spec.browserEntry && existsSync(spec.browserEntry)) {
     await devPage.close()
   }
   await browser.close()
-  browserData = { prod, browserAllocCells, dev, trustedClick, retainedHeap }
+  browserData = {
+    prod,
+    browserFrameMetrics,
+    browserAllocCells,
+    dev,
+    trustedClick,
+    retainedHeap,
+  }
   writeFileSync(
     join(outDir, `phase1-browser.json`),
     JSON.stringify(browserData, null, 2),
@@ -887,6 +976,7 @@ const report = {
   pass0,
   node1,
   browserLadders,
+  browserFrameMetrics: browserData?.browserFrameMetrics ?? null,
   devResults: browserData?.dev ?? null,
   trustedClick: browserData?.trustedClick ?? null,
   retainedHeap: browserData?.retainedHeap ?? null,
@@ -897,6 +987,35 @@ const report = {
 }
 
 writeFileSync(join(outDir, `perf-report.json`), JSON.stringify(report, null, 2))
+
+// Emit compact <12 KB agent digest so cheap models read anomalies + snippets, not raw dumps!
+const digest = {
+  name: report.name,
+  elapsedSec: report.elapsedSec,
+  nullGatePass: node1.nullGate?.pass ?? null,
+  gcSummary: node1.gcSummary,
+  eventLoopLagP99Ms: node1.eventLoopLagP99Ms,
+  browserFrameMetrics: report.browserFrameMetrics,
+  stackCeilings: pass0.stackCeilings,
+  retention: node1.retention,
+  coverageLedger,
+  superLinearClusters: pass0.pass0Results
+    .filter((r) => r.topSuperLinear.length > 0)
+    .map((r) => ({
+      id: r.id,
+      topCluster: r.blockClusters[0] ?? null,
+      snippet: autoSnippets[r.id] ?? null,
+    })),
+  browserLadderVerdicts: Object.fromEntries(
+    Object.entries(browserLadders).map(([k, v]) => [
+      k,
+      { maxN: v.maxN, bA: v.bA, bB: v.bB, ratio: v.ratio },
+    ]),
+  ),
+  primBoxes: atlasPhase2?.prim ?? null,
+  topFanova: atlasPhase2?.fanovaWall ?? null,
+}
+writeFileSync(join(outDir, `perf-digest.json`), JSON.stringify(digest, null, 2))
 console.log(
   `[perf-run] DONE in ${report.elapsedSec}s -> ${join(outDir, `perf-report.json`)}`,
 )
