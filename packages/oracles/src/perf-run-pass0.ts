@@ -25,6 +25,8 @@ export interface Pass0Finding {
   readonly counts: ReadonlyArray<number>
   readonly fnName: string
   readonly loc: string
+  /** Executions per element at the largest size: count ÷ N. */
+  readonly callsPerElem: number
 }
 
 export interface Pass0Result {
@@ -87,6 +89,7 @@ export function analyzePass0Workload(
 ): Pass0Result {
   const snapshots = workload.rawSnapshots.map((s) => buildCoverageSnapshot(s))
   const lastSnap = snapshots[snapshots.length - 1]
+  const largestN = workload.sizes.at(-1) ?? 1
   const findings: Array<Pass0Finding> = []
   let maxValidFinding: Pass0Finding | null = null
   const seen = new Set<string>()
@@ -107,6 +110,7 @@ export function analyzePass0Workload(
         counts,
         fnName: r.fnName,
         loc: resolveLoc(url, r.start),
+        callsPerElem: Number(((counts.at(-1) ?? 0) / largestN).toFixed(2)),
       }
       if (
         !maxValidFinding ||
@@ -131,7 +135,11 @@ export function analyzePass0Workload(
     totalHits: snapshots.map((s) => s.totalHits),
     topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
     topLogLinear: findings.filter((f) => f.b >= 1.12 && f.b < 1.35).slice(0, 5),
-    topLinear: findings.filter((f) => f.b < 1.12).slice(0, 5),
+    // Linear blocks all scale alike: read the one doing the most work per element first.
+    topLinear: findings
+      .filter((f) => f.b < 1.12)
+      .sort((a, z) => (z.counts.at(-1) ?? 0) - (a.counts.at(-1) ?? 0))
+      .slice(0, 5),
     blockClusters: clusterCoScalingBlocks(
       findings.map((f) => ({
         loc: f.loc,
