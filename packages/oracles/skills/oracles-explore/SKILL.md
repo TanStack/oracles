@@ -596,11 +596,10 @@ them and stop.
    only with `oracle-gaps` (the command is in `oracles-setup` step 7), never
    with Vitest on its own. It prints each owner file's result first, with a
    failing law's replay, then each gap as it is judged: one command gives
-   you the test results and the gaps together. Start it in the background,
-   with a log at a path of its own, and wait for actionable lines with an
-   event-driven background watch (never polling on a tight timer), as
-   `oracles-setup` step 7 says, so you act on the first results while it
-   runs.
+   you the test results and the gaps together. Start it in the background
+   with `oracle-gaps start` and wait for actionable lines with `oracle-gaps
+watch` (never polling on a tight timer), as `oracles-setup` step 7
+   says, so you act on the first results while it runs.
 
    A first red run is often the oracle's own setup: an import, a driver
    that calls the code wrongly, or a model that disagrees with an approved

@@ -291,7 +291,7 @@ On an upgrade, replace everything between the markers and keep the rest
 of the file.
 
 ```md
-<!-- BEGIN @tanstack/oracles (template 6) -->
+<!-- BEGIN @tanstack/oracles (template 7) -->
 
 ## Oracle tests
 
@@ -332,15 +332,14 @@ optimization project.
 - **Run the oracles only through the gap check, never Vitest alone.** It
   prints each owner file's result first, then each gap as it is judged, and
   ends with one `oracle-gaps: done` line. A run
-  can take minutes: start it in the background with output to a log at a
-  path of its own (never a fixed path under `/tmp`), and wait for actionable
-  lines or early process exit with an event-driven background watch (a
-  streaming `Monitor` or the one-shot log watcher in `oracles-setup` step 7,
-  passing `"$PID"` and matching
-  `^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)`),
-  acting on a failure first. Never poll the log on a tight timer or
-  scheduled-wakeup loop, and do not wake on `progress` or `busy` lines. Stop a
-  run only by the process ID you recorded, never by name.
+  can take minutes: run it in the background with `oracle-gaps start` (it
+  prints the run's pid and its own log's path) and wait with `oracle-gaps
+watch --log <path> --pid <n>`, which blocks until a line to act on
+  arrives (a failing oracle of the baseline, the baseline's decisive line,
+  `blocked`, a `gap`, or `done`) or the run ends, acting on a failure
+  first. Never poll the log on a tight timer or a scheduled-wakeup loop,
+  and do not wake on `progress` or `busy` lines. Stop a run only with
+  `oracle-gaps stop --pid <n>`, the pid `start` printed, never by name.
 - **Green is not done.** A gap is a change to code a property lists that no
   law notices. Code no property lists is uncovered design: report it and ask
   whether to design it now. Never narrow an `owns` list to remove a gap.
@@ -505,87 +504,61 @@ running Vitest on its own, so that every run gives you the test results
 and the gaps together.
 
 **Act on results as they arrive — without polling loops.** A run can take
-minutes, and your shell may hand you its output only when it ends. Start it
-in the background with its output going to a log file, and use an
-event-driven wait that wakes you only when an actionable line appears (never
-wake the agent on a timer, a repeating `sleep` loop, or `progress` / `busy`
-heartbeat lines):
+minutes, and your shell may hand you its output only when it ends. The CLI's
+own background subcommands work the same on macOS, Linux, and Windows
+(PowerShell, cmd, and Git Bash alike) and never wake you on a timer, a
+repeating `sleep` loop, or `progress` / `busy` heartbeat lines:
 
-- If your harness has a streaming `Monitor` tool, filter it to actionable
-  lines only (`^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)`)
-  and also watch for process exit so a crash before `done` still wakes you.
-- Otherwise, block in a background Node one-liner that exits immediately as
-  soon as a complete actionable line arrives at or after 1-based line `LINE`
-  (starting at `1`) **or** when `"$PID"` exits without printing `done`,
-  printing `<line>: <text>` so it works cross-platform and never hangs after
-  `done` or a startup failure:
+- Start the check detached, with its stdout and stderr in a log of its own.
+  The arguments are the check's own, and are validated before anything
+  starts, so a bad argument refuses here the same way a foreground run's
+  does. It prints one line with the run's process id and the log's path:
 
 ```sh
-node -e '
-const fs = require("node:fs");
-const [log, start, pid] = [process.argv[1], Number(process.argv[2] || 1), Number(process.argv[3] || 0)];
-const re = /^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)/;
-const alive = () => { if (!pid) return true; try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-const scan = () => {
-  if (!fs.existsSync(log)) return;
-  const lines = fs.readFileSync(log, "utf8").split(/\r?\n/);
-  for (let i = Math.max(1, start); i < lines.length; i++) {
-    if (re.test(lines[i - 1])) { console.log(`${i}: ${lines[i - 1]}`); process.exit(0); }
-  }
-};
-const check = () => {
-  scan();
-  if (!alive()) { scan(); console.log("process exited without done"); process.exit(1); }
-};
-check();
-try { fs.watch(log, check); } catch {}
-setInterval(check, 500);
-' "$LOG" "$LINE" "$PID"
+oracle-gaps start --package <package dir> --source <src/file.ts> --seed <n>
+# oracle-gaps: started pid=<pid> log=<log>
 ```
 
-When that command exits, read the new newline-terminated lines from `"$LOG"`
-starting at `LINE`. If the process exited without `done`, inspect `"$LOG"` and
-the saved exit status in `"$LOG.exit"` (the watcher's own exit code is only 0
-or 1), handle the failure, and do not re-arm the watcher. Otherwise, set
-`LINE` to one past the last newline-terminated line you read (use the printed
-line number only if you did not read any later line, and never advance past a
-trailing partial line) and act on what arrived. If `done` has not appeared
-yet, check whether `"$PID"` is still running: if it is, re-arm the watcher; if
-it has exited, do one final read of `"$LOG"` from `LINE` (and inspect
-`"$LOG.exit"` if `done` is still absent) rather than re-arming. Use `busy` and
-`progress` lines only when diagnosing a stuck run, never as wakeup triggers.
-
-The run is over when the `done` line appears. Act on a `baseline fail` or `blocked` line first: fix that oracle, because the
-mutants it owns cannot be judged. Then start on the first gaps while the
-run goes on. Stop the run early only when it is clearly wrong, for example
-a gap count far beyond what the oracle owns. Record the run's process ID
-when you start it (`$!`), and stop it by that ID. Never stop it by name
-(`pkill -f oracle-gaps`, `killall`): that kills every matching process on
-the machine, including other people's and other agents' runs.
-
-Other agents may run the gap check on the same machine at the same time, so
-give each run's log a path of its own. Never use a fixed path under `/tmp`
-for a log, or for a file that points to one (`/tmp/oracle-gaps.log`): two
-runs would write to the same file, and each agent would read the other's
-results. Make the path unique, and keep it in a shell variable:
+- In a background call, block until a line to act on arrives — a `baseline
+fail`, the decisive `baseline <k> of <n> oracle files failed`, `blocked`,
+  `gap `, or `done` — or the run ends without one. If your harness has a
+  streaming `Monitor` tool, you can filter it to those lines (and watch for
+  process exit so a crash before `done` still wakes you) instead; otherwise:
 
 ```sh
-LOG=$(mktemp "${TMPDIR:-/tmp}/oracle-gaps-$(basename "$PWD").XXXXXX")
-sh -c '
-  c=""
-  trap '\''[ -n "$c" ] && kill -TERM "$c" 2>/dev/null; wait "$c"; printf "%s\n" "$?" > "$0.exit"; exit 143'\'' INT TERM
-  "$@" > "$0" 2>&1 &
-  c=$!
-  wait "$c"
-  printf "%s\n" "$?" > "$0.exit"
-' "$LOG" npx oracle-gaps … &
-PID=$!
+oracle-gaps watch --log "$LOG" --pid "$PID"
 ```
 
-If your shell does not keep variables between commands, write the path, the
-process ID, and `LINE` to a file in the probe's scratch directory (its
-`mktemp -d` directory), never to a shared fixed path, and update `LINE` there
-whenever it advances.
+`watch` exits 0 and prints each new actionable line as `<line>: <text>`.
+A cursor file beside the log (`<log>.cursor`) keeps the next line between
+calls, so calling `watch` again continues where it left off; `--from-line
+  <n>` overrides the start for one call. When the run dies before writing
+`done`, it exits 1 with `oracle-gaps: watch exited without done` on stderr.
+
+- Stop the run — the whole process tree, on every platform — by the pid
+  `start` printed. Never stop it by name (`pkill -f oracle-gaps`,
+  `killall`): that kills every matching process on the machine, including
+  other people's and other agents' runs:
+
+```sh
+oracle-gaps stop --pid "$PID"
+```
+
+When `watch` exits, read the new lines from the log (starting where `watch`
+said), act on a `baseline fail` or `blocked` line first — the mutants that
+oracle owns cannot be judged until it passes — then start on the first gaps
+while the run goes on. If `done` has not appeared, call `watch` again; if the
+run exited without it, inspect the log, handle the failure, and do not
+re-arm the watch. Use `busy` and `progress` lines only when diagnosing a
+stuck run, never as wakeup triggers. The run is over when the `done` line
+appears. Stop it early only when it is clearly wrong, for example a gap
+count far beyond what the oracle owns.
+
+Each run's log is a file of its own under the OS temp directory, so two
+runs — including two agents' — never share one, and nothing is left in the
+repository. If your shell does not keep variables between commands, write
+the pid and the log path to a file in the probe's scratch directory (its
+`mktemp -d` directory), never to a shared fixed path.
 
 Run the gap check on affected owned code and every changed source file,
 including files no oracle lists. Pass an unlisted file with at least one owned
