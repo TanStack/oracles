@@ -66,7 +66,9 @@ export function scanLog(log, fromLine) {
   try {
     text = readFileSync(log, `utf8`)
   } catch (error) {
-    if (error?.code !== `ENOENT`) throw error
+    // A read that fails for any reason but the log's absence (it is a
+    // directory, or the caller may not read it) is the caller's to fix.
+    if (error.code !== `ENOENT`) throw error
     // The run has not created the log yet.
   }
   // A line ends at its newline (issue #83): whatever follows the last

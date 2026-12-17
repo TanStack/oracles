@@ -68,11 +68,12 @@
  * is partial, the lines each read of the plan holds and the liveness
  * answers, the argument list's kind and value, and the cursor's text. The
  * driver writes real log files (a directory of its own per history,
- * removed after), moves into a directory of its own to read the default
- * working directory through it (naming it by a token, never by its path),
- * and calls the real functions; it starts no process, so the detached
- * spawn, the wait for the log to change, the signal, and the endings are
- * wiring this oracle does not observe.
+ * removed after), reads the parser's default working directory by
+ * comparing a call with none against one given that directory (no path of
+ * the process is compared, changed, or patched), and calls the real
+ * functions; it starts no process, so the detached spawn, the wait for
+ * the log to change, the signal, and the endings are wiring this oracle
+ * does not observe.
  *
  * Limits: the wiring — `startCommand`, `watchCommand`, `stopCommand`,
  * `runSubcommand`, `nextChange`, and `signalTree` — is owned by no property
@@ -90,9 +91,9 @@
  * one nonempty line, not by its text.
  */
 import fc from 'fast-check'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import { Refusal } from './ending.mjs'
 import {
@@ -164,17 +165,20 @@ const threw = (law, trace) =>
 // The rows the run has ended: a trailing row it may still be writing is not
 // one of them, and a log that does not exist has none.
 const completeRowsOf = (h) =>
-  h.exists ? (h.partial ? h.rows.slice(0, -1) : h.rows) : []
+  h.exists === true ? (h.partial ? h.rows.slice(0, -1) : h.rows) : []
 
 const scanArbitrary = fc.record({
   rows: fc.array(fc.constantFrom(...ROWS), { maxLength: 8 }),
   crlf: fc.boolean(),
   partial: fc.boolean(),
   fromLine: fc.integer({ min: 1, max: 10 }),
-  exists: fc.boolean(),
+  // The log is a readable file, does not exist yet, or is a directory: a
+  // path the caller can fix, which the scan must name, not wait on.
+  exists: fc.constantFrom(true, false, `directory`),
 })
 
 const scanModel = (h) => {
+  if (h.exists === `directory`) return { scan: { threw: `EISDIR` } }
   const complete = completeRowsOf(h)
   const lines = []
   let done = false
@@ -194,7 +198,8 @@ const scanDriver = (h, observe) => {
   const dir = mkdtempSync(join(tmpdir(), `watch-oracle-`))
   try {
     const log = join(dir, `log`)
-    if (h.exists) {
+    if (h.exists === `directory`) mkdirSync(log)
+    else if (h.exists) {
       // The world, not the expectation: the complete rows, each ended by a
       // newline (CRLF when the history says so), and the trailing partial
       // row with none.
@@ -204,7 +209,11 @@ const scanDriver = (h, observe) => {
         `${complete.map((row) => `${row}${h.crlf ? `\r\n` : `\n`}`).join(``)}${h.partial ? (h.rows.at(-1) ?? ``) : ``}`,
       )
     }
-    observe(`scan`, scanLog(log, h.fromLine))
+    try {
+      observe(`scan`, scanLog(log, h.fromLine))
+    } catch (error) {
+      observe(`scan`, { threw: error.code })
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -220,7 +229,8 @@ const scanReach = (h) => {
   const returned = complete.filter(
     (row, i) => i + 1 >= start && actionableRow(row),
   )
-  if (!h.exists) states.push(`no log yet`)
+  if (h.exists === false) states.push(`no log yet`)
+  else if (h.exists === `directory`) states.push(`an unreadable log`)
   else if (h.partial) states.push(`a partial trailing line`)
   else if (complete.length === 0) states.push(`an empty log`)
   if (h.crlf && complete.length > 0) states.push(`CRLF rows`)
@@ -342,6 +352,7 @@ const readAt = (outcome, at) => {
 const planModel = (h) => {
   const reads = readsOf(h)
   const scans = []
+  const waits = []
   let line = h.fromLine
   let look = 0
   for (let call = 0; call < reads.length; call += 1) {
@@ -353,22 +364,26 @@ const planModel = (h) => {
       return {
         plan: { code: 0, lines: read.lines, nextLine: read.nextLine },
         scans,
+        waits,
       }
     // The run it watches decides the next read: no run, or a live one,
-    // reads on from the line after the ones this read completed.
+    // waits once and reads on from the line after the ones this read
+    // completed.
     const runs = h.watched ? (h.alive[look++] ?? false) : true
     if (!h.watched || runs) {
+      waits.push(1)
       line = read.nextLine
       continue
     }
-    // The run has ended: one more read, at the same line, and if that holds
-    // nothing to act on, the exit stands.
+    // The run has ended: one more read, at the same line and with no wait
+    // before it, and if that holds nothing to act on, the exit stands.
     const after = readAt(reads[call + 1], line)
     const lastScans = [...scans, line]
     if (after.lines.length > 0)
       return {
         plan: { code: 0, lines: after.lines, nextLine: after.nextLine },
         scans: lastScans,
+        waits,
       }
     return {
       plan: {
@@ -378,6 +393,7 @@ const planModel = (h) => {
         exitedWithoutDone: true,
       },
       scans: lastScans,
+      waits,
     }
   }
   throw new Error(`the grammar owes the plan its termination`)
@@ -388,6 +404,7 @@ const planDriver = async (h, observe) => {
   let calls = 0
   let looks = 0
   const scans = []
+  const waits = []
   const plan = await planWatch({
     fromLine: h.fromLine,
     pid: h.watched ? 4242 : undefined,
@@ -396,10 +413,15 @@ const planDriver = async (h, observe) => {
       scans.push(at)
       return readAt(reads[calls++], at)
     },
-    wait: () => {},
+    // The wait is part of the plan the watch owes: one between each read
+    // while the run lives, none before the post-death look.
+    wait: () => {
+      waits.push(1)
+    },
   })
   observe(`plan`, plan)
   observe(`scans`, scans)
+  observe(`waits`, waits)
 }
 
 const planReach = (h) => {
@@ -542,9 +564,10 @@ const argumentModel = (h) => {
     case `watch valid alone`:
       return { parsed: { log: resolve(WATCH_CWD, LOG) } }
     case `watch default cwd`:
-      // The named file, resolved against the caller's own working directory,
-      // under that directory's name (the token): no ambient path compared.
-      return { parsed: { log: join(`<cwd>`, LOG) } }
+      // The named file, resolved against the caller's own working
+      // directory, is what a call given that directory resolves, and is a
+      // path of its own.
+      return { parsed: { same: true, absolute: true } }
     case `watch log equals`:
       return { parsed: { log: resolve(WATCH_CWD, `run=7.log`) } }
     case `watch log empty inline`:
@@ -602,21 +625,18 @@ const argumentDriver = (h, observe) => {
     if (h.kind.startsWith(`watch`)) {
       try {
         if (h.kind === `watch default cwd`) {
-          // The parser's default working directory is the process's own: the
-          // driver moves there for one call, and the observation names it by
-          // a token (as the static oracle names a package by `<package>`).
-          const own = realpathSync(
-            mkdtempSync(join(tmpdir(), `watch-oracle-cwd-`)),
-          )
-          const was = process.cwd()
-          process.chdir(own)
-          try {
-            const parsed = parseWatchArgs(argv)
-            observe(`parsed`, { log: parsed.log.replaceAll(own, `<cwd>`) })
-          } finally {
-            process.chdir(was)
-            rmSync(own, { recursive: true, force: true })
-          }
+          // The parser's default working directory is the process's own: a
+          // call with no directory must resolve the named file exactly as a
+          // call given that directory does. The observation holds that
+          // relation and the path's shape, never the process's own path
+          // (neither a change of directory nor a patched cwd is possible
+          // beside the check's workers).
+          const given = parseWatchArgs(argv, process.cwd())
+          const onDefault = parseWatchArgs(argv)
+          observe(`parsed`, {
+            same: onDefault.log === given.log,
+            absolute: isAbsolute(onDefault.log),
+          })
         } else {
           observe(`parsed`, plainOf(parseWatchArgs(argv, WATCH_CWD)))
         }
@@ -655,7 +675,9 @@ const ARGUMENTS = `each subcommand's arguments`
 // ## Where the next watch resumes (resumeLine)
 
 const cursorArbitrary = fc.record({
-  fromLine: fc.integer({ min: 1, max: 9 }),
+  // The --from-line a direct caller can give: one the option validated, or
+  // one nothing validates (0, a negative, a fraction).
+  fromLine: fc.integer({ min: -2, max: 9 }),
   given: fc.boolean(),
   cursor: fc.constantFrom(
     `7`,
@@ -679,7 +701,12 @@ const namesLine = (text) => {
 }
 
 const cursorModel = (h) => ({
-  line: h.given ? h.fromLine : h.cursor === `missing` ? 1 : namesLine(h.cursor),
+  line:
+    h.given && Number.isSafeInteger(h.fromLine) && h.fromLine >= 1
+      ? h.fromLine
+      : h.cursor === `missing`
+        ? 1
+        : namesLine(h.cursor),
 })
 
 const cursorDriver = (h, observe) => {
@@ -693,7 +720,13 @@ const cursorDriver = (h, observe) => {
 }
 
 const cursorReach = (h) => {
-  if (h.given) return [`a --from-line override`]
+  // A from-line nothing validated (0, a negative) is the cursor's business,
+  // not an override.
+  if (h.given) {
+    if (Number.isSafeInteger(h.fromLine) && h.fromLine >= 1)
+      return [`a --from-line override`]
+    return [`a --from-line nothing validated`]
+  }
   if (h.cursor === `missing`) return [`a missing cursor`]
   if (namesLine(h.cursor) === 1) return [`a damaged cursor`]
   return [`a cursor naming a line`]
@@ -705,9 +738,9 @@ oracleProperty({
   id: `oracle-gaps.watch.scan`,
   owns: [`oracle-gaps/watch.mjs#scanLog`],
   law: {
-    statement: `For every log (LF or CRLF, with or without a trailing line the run has not ended, or none yet created) and every 1-based starting line, the scan returns exactly the complete lines at or after the start that are actionable — a failing oracle of the baseline (baseline fail), the baseline's decisive failing line in its singular or plural shape (baseline <k> of <n> oracle file(s) failed), blocked, a gap, or done, each kind ending at a space or the line's end — each with its line number, done only when one of them is a done line, and the next line at the greater of the start and the line after the last complete line; a heartbeat (config, note, a passing baseline line, the decisive passing baseline line, progress, busy), a word that starts like a kind, a line before the start, and a trailing line the run has not ended are never returned, and the next line never passes such a trailing line.`,
-    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: "Let's do it right in this PR. A native cli command is much better" — the actionable lines are the ones the oracles-setup skill's step-7 wait wakes on, and the partial-line rule is the capture's (issue #83).`,
-    limits: `Up to eight rows from a fixed set of the stream's line kinds and the neighboring words that start like them; the spelling of a row past its kind is not judged. The starting line is 1 to 10.`,
+    statement: `For every log (a readable file, LF or CRLF, with or without a trailing line the run has not ended; none yet created; or a directory, a path the caller can fix) and every 1-based starting line, the scan returns exactly the complete lines at or after the start that are actionable — a failing oracle of the baseline (baseline fail), the baseline's decisive failing line in its singular or plural shape (baseline <k> of <n> oracle file(s) failed), blocked, a gap, or done, each kind ending at a space or the line's end — each with its line number, done only when one of them is a done line, and the next line at the greater of the start and the line after the last complete line; a heartbeat (config, note, a passing baseline line, the decisive passing baseline line, progress, busy), a word that starts like a kind, a line before the start, and a trailing line the run has not ended are never returned, and the next line never passes such a trailing line; a log that is a directory cannot be scanned: the scan throws its error (EISDIR) rather than reporting the directory's lines or none.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: "Let's do it right in this PR. A native cli command is much better" — the actionable lines are the ones the oracles-setup skill's step-7 wait wakes on, the partial-line rule is the capture's (issue #83), and an unreadable log is the caller's to fix, not an empty one (the review of this pull request, three families).`,
+    limits: `Up to eight rows from a fixed set of the stream's line kinds and the neighboring words that start like them; the spelling of a row past its kind is not judged. The starting line is 1 to 10. A directory is the one unreadable shape a history builds; other read errors follow the same branch in production.`,
   },
   histories: {
     arbitrary: scanArbitrary,
@@ -724,6 +757,7 @@ oracleProperty({
       `neighboring non-events`,
       `a partial trailing line`,
       `no log yet`,
+      `an unreadable log`,
       `CRLF rows`,
       `an empty log`,
       `a cursor past every line`,
@@ -776,6 +810,11 @@ oracleProperty({
             rows: [ROWS[4], ROWS[9]],
             partial: true,
           }),
+      },
+      {
+        name: `an unreadable log`,
+        enters: [`an unreadable log`],
+        build: () => scanHistoryOf({ exists: `directory`, rows: [ROWS[9]] }),
       },
       {
         name: `no log yet`,
@@ -955,7 +994,7 @@ oracleProperty({
   id: `oracle-gaps.watch.plan`,
   owns: [`oracle-gaps/watch.mjs#planWatch`],
   law: {
-    statement: `For every sequence of reads of a log and every liveness of the run it watches, the first read that holds an actionable line reports those lines with the line after the last one they ended, whatever became of the run; a read that holds none moves the next read to the line after the ones it completed; and when the run has ended with nothing found, one more read at the same line decides between a report and the exit — a done written as the run died is reported, not missed — while a watch that names no run reads until a read reports. The reads the watch makes, in order, are part of what it owes: each starts where the plan's rule says.`,
+    statement: `For every sequence of reads of a log and every liveness of the run it watches, the first read that holds an actionable line reports those lines with the line after the last one they ended, whatever became of the run; a read that holds none waits once and moves the next read to the line after the ones it completed; and when the run has ended with nothing found, one more read at the same line, with no wait before it, decides between a report and the exit — a done written as the run died is reported, not missed — while a watch that names no run reads (and waits) until a read reports. The reads and waits the watch makes, in order, are part of what it owes.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: the watch replaces a shell wait that hung on the done line; the look-once-more keeps a done written as the run died, and the reads advance past the lines they completed (the review of this pull request, three families).`,
     limits: `Up to four reads, each holding at most two actionable lines from a fixed set, with at most four liveness answers (answers past them are false, the run is gone); the last read always holds a line, so the grammar owes the plan its termination. The pid, when one is named, is 4242.`,
   },
@@ -1027,6 +1066,7 @@ oracleProperty({
     threw(PLAN, trace) ??
     differs(`plan`, PLAN, seenOf(trace)(`plan`), expected.plan) ??
     differs(`scans`, PLAN, seenOf(trace)(`scans`), expected.scans) ??
+    differs(`waits`, PLAN, seenOf(trace)(`waits`), expected.waits) ??
     pass,
   calibrations: [
     {
@@ -1261,9 +1301,9 @@ oracleProperty({
   id: `oracle-gaps.watch.cursor`,
   owns: [`oracle-gaps/watch.mjs#resumeLine`],
   law: {
-    statement: `For every --from-line and every cursor file, the next watch resumes at the --from-line when one is given, else at the positive whole number the cursor file names and Node can count, else at line 1: no file, an empty file, or a text that names no such countable number starts at the first line, never skipping one.`,
+    statement: `For every --from-line and every cursor file, the next watch resumes at the --from-line when it names a positive whole number Node can count (as the option's own rule guarantees), else at the positive countable whole number the cursor file names, else at line 1: a --from-line nothing validated (0, a negative, a number past counting), no file, an empty file, or a text that names no such countable number falls to the cursor's line or the first one, never skipping one.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: the cursor keeps the watch's place between calls, and a damaged cursor falls back to the log's start rather than skipping lines (the skill's step-7 rule for the saved line); a number Node cannot count is damaged, not a line (the review of this pull request).`,
-    limits: `The cursor text is one of 7, x, 0, -3, 1.5, an empty line, 310 nines, or no file; a --from-line, when given, is 1 to 9.`,
+    limits: `The cursor text is one of 7, x, 0, -3, 1.5, an empty line, 310 nines, or no file; a --from-line, when given, is -2 to 9 (the option itself validates to 1 or more; the other values reach the function only as a direct call).`,
   },
   histories: {
     arbitrary: cursorArbitrary,
@@ -1271,6 +1311,7 @@ oracleProperty({
     runs: 100,
     states: [
       `a --from-line override`,
+      `a --from-line nothing validated`,
       `a cursor naming a line`,
       `a missing cursor`,
       `a damaged cursor`,
@@ -1281,6 +1322,11 @@ oracleProperty({
         name: `a --from-line override`,
         enters: [`a --from-line override`],
         build: () => ({ fromLine: 5, given: true, cursor: `x` }),
+      },
+      {
+        name: `a --from-line nothing validated`,
+        enters: [`a --from-line nothing validated`],
+        build: () => ({ fromLine: 0, given: true, cursor: `7` }),
       },
       {
         name: `a cursor naming a line`,
