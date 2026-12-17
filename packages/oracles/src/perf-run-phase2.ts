@@ -92,7 +92,12 @@ export function buildAtlasPhase2(
   const factorNames = [`op`, ...flagNames]
   const runtimeKeys = [...new Set(hypercubeCells.map((c) => c.runtime))]
   const subjectKey = source.subjectKey ?? runtimeKeys[0] ?? `subject`
-  const twinKey = source.twinKey ?? runtimeKeys[1] ?? `twin`
+  // The twin is another runtime: with only one measured, every twin side is
+  // missing, never the subject compared with itself.
+  const twinKey =
+    source.twinKey ??
+    runtimeKeys.find((k) => k !== subjectKey) ??
+    `${subjectKey} (no twin)`
   const cellKey = (runtime: string, op: string, flags: FlagLevels): string =>
     `${runtime}|${op}|${flagNames.map((f) => String(flags[f])).join(`|`)}`
 
