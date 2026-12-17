@@ -2098,15 +2098,27 @@ oracleProperty({
     if (h.kind === `zipf`) {
       const valid = h.universe >= 1 && h.count >= 1 && h.skew >= 0
       try {
-        const idxs = zipfIndices(h.universe, h.count, h.skew)
-        const inRange =
-          idxs.length === h.count &&
-          idxs.every((x) => Number.isInteger(x) && x >= 0 && x < h.universe)
-        const c0 = idxs.filter((x) => x === 0).length
-        const cLast = idxs.filter((x) => x === h.universe - 1).length
-        const skewOk =
-          h.universe === 1 || h.skew === 0 || h.count < 10 || c0 >= cLast
-        observe(`result`, { ok: valid && inRange && skewOk })
+        const idxs =
+          h.skew === 1.2
+            ? zipfIndices(h.universe, h.count)
+            : zipfIndices(h.universe, h.count, h.skew)
+        const weights = Array.from(
+          { length: h.universe },
+          (_, k) => 1 / Math.pow(k + 1, h.skew),
+        )
+        const total = weights.reduce((a, b) => a + b, 0)
+        const expected = Array.from({ length: h.count }, (_, i) => {
+          const target = ((i + 0.5) / h.count) * total
+          let acc = 0
+          for (let j = 0; j < h.universe - 1; j++) {
+            acc += weights[j]!
+            if (acc >= target) return j
+          }
+          return h.universe - 1
+        })
+        observe(`result`, {
+          ok: valid && JSON.stringify(idxs) === JSON.stringify(expected),
+        })
       } catch (err) {
         observe(`result`, { ok: !valid && err instanceof RangeError })
       }
@@ -2116,15 +2128,19 @@ oracleProperty({
       const valid = h.capacity >= 1
       try {
         const sizes = workingSetSizes(h.capacity)
-        const sorted = sizes.every(
-          (v, i) =>
-            Number.isInteger(v) && v >= 1 && (i === 0 || v > sizes[i - 1]!),
-        )
-        const spans =
-          sizes.includes(h.capacity) &&
-          sizes[sizes.length - 1]! > h.capacity &&
-          (h.capacity === 1 || sizes[0]! < h.capacity)
-        observe(`result`, { ok: valid && sorted && spans })
+        const expected = [
+          ...new Set([
+            Math.max(1, Math.floor(h.capacity * 0.5)),
+            Math.max(1, h.capacity - 1),
+            h.capacity,
+            h.capacity + 1,
+            h.capacity * 2,
+            h.capacity * 4,
+          ]),
+        ].sort((a, b) => a - b)
+        observe(`result`, {
+          ok: valid && JSON.stringify(sizes) === JSON.stringify(expected),
+        })
       } catch (err) {
         observe(`result`, { ok: !valid && err instanceof RangeError })
       }
@@ -2134,11 +2150,12 @@ oracleProperty({
       const valid = h.count >= 1 && h.burstSize >= 1
       try {
         const gaps = burstySchedule(h.count, h.burstSize)
-        const lenOk = gaps.length === h.count
-        const patternOk = gaps.every((g, i) =>
-          (i + 1) % h.burstSize === 0 && i < h.count - 1 ? g > 0 : g === 0,
+        const expected = Array.from({ length: h.count }, (_, i) =>
+          (i + 1) % h.burstSize === 0 && i < h.count - 1 ? h.burstSize * 5 : 0,
         )
-        observe(`result`, { ok: valid && lenOk && patternOk })
+        observe(`result`, {
+          ok: valid && JSON.stringify(gaps) === JSON.stringify(expected),
+        })
       } catch (err) {
         observe(`result`, { ok: !valid && err instanceof RangeError })
       }
@@ -2146,17 +2163,21 @@ oracleProperty({
     }
     const valid = h.minBase >= 0 && h.maxBase >= h.minBase
     try {
-      const arb = restrictionPairs(fc.constantFrom(`p1`, `p2`, `p3`, `p4`), {
-        minBase: h.minBase,
-        maxBase: h.maxBase,
-      })
-      const samples = fc.sample(arb, { numRuns: 24, seed: h.seed })
+      const useDefaults = h.minBase === 1 && h.maxBase === 4
+      const arb = useDefaults
+        ? restrictionPairs(fc.constantFrom(`p1`, `p2`, `p3`, `p4`))
+        : restrictionPairs(fc.constantFrom(`p1`, `p2`, `p3`, `p4`), {
+            minBase: h.minBase,
+            maxBase: h.maxBase,
+          })
+      const samples = fc.sample(arb, { numRuns: 32, seed: h.seed })
       const ok = samples.every(
         (p) =>
           arb.canShrinkWithoutContext(p) &&
           p.base.length >= h.minBase &&
           p.base.length <= h.maxBase &&
-          p.restricted.length > p.base.length &&
+          p.restricted.length >= p.base.length + 1 &&
+          p.restricted.length <= p.base.length + 3 &&
           p.base.every((v, i) => p.restricted[i] === v),
       )
       observe(`result`, { ok: valid && ok })

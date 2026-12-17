@@ -66,15 +66,20 @@ import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
   classifyDivergences,
+  classifyWarmupRegime,
+  clusterCoScalingBlocks,
   cusumPlusStat,
   dolanMoreProfile,
   edivisive1dExact,
   energyDistance1d,
+  evaluateMetamorphicLaw,
+  evaluateMetamorphicSuite,
   fanovaPairwise,
   holmBonferroni,
   primBumpHunt,
   testStationaryTwinDiff,
   theilSenSlope,
+  updatePerfFuzzFrontier,
 } from '../src/perf-analyzer.js'
 import type { Observation } from '../src/index.js'
 import type {
@@ -1195,6 +1200,249 @@ oracleProperty({
           taus: [1, 2, 10],
           curves: { a: [1, 1, 1], b: [0.25, 1, 1] },
         }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 6: Barrett Warmup, trend-prof Clustering, PerfFuzz Frontier & Open Metamorphic Algebra
+// ============================================================================
+type ResearchToolsCase =
+  | `warmup-flat`
+  | `warmup-cooling`
+  | `warmup-slowdown`
+  | `warmup-no-steady`
+  | `warmup-too-short`
+  | `block-clustering`
+  | `perffuzz-frontier`
+  | `metamorphic-open-suite`
+
+const researchToolsArb = fc.constantFrom<ResearchToolsCase>(
+  `warmup-flat`,
+  `warmup-cooling`,
+  `warmup-slowdown`,
+  `warmup-no-steady`,
+  `warmup-too-short`,
+  `block-clustering`,
+  `perffuzz-frontier`,
+  `metamorphic-open-suite`,
+)
+
+oracleProperty({
+  id: `perf-analyzer.research-tools-and-open-metamorphic`,
+  owns: [
+    `src/perf-analyzer.ts#classifyWarmupRegime`,
+    `src/perf-analyzer.ts#clusterCoScalingBlocks`,
+    `src/perf-analyzer.ts#updatePerfFuzzFrontier`,
+    `src/perf-analyzer.ts#evaluateMetamorphicLaw`,
+    `src/perf-analyzer.ts#evaluateMetamorphicSuite`,
+  ],
+  law: {
+    statement: `classifyWarmupRegime separates flat, warmup, slowdown, and no-steady-state series (throwing RangeError for < 4 samples); clusterCoScalingBlocks groups co-scaling V8 blocks by rounded slope band sorted by descending slope and count; updatePerfFuzzFrontier retains per-range maxima across multi-dimensional inputs; evaluateMetamorphicLaw/Suite evaluates arbitrary open lists of order, symmetry, invariance, scaling, exact, and custom relational laws.`,
+    authority: `${AUTHORITY}: Barrett warmup, trend-prof clustering, PerfFuzz frontier, and open metamorphic law algebra`,
+    limits: `Covers bounded synthetic series and open relational operators.`,
+  },
+  model: () => ({ ok: true }),
+  histories: {
+    arbitrary: researchToolsArb,
+    runs: 30,
+    fixedSeeds: [20261216],
+    states: [
+      `warmup-flat`,
+      `warmup-cooling`,
+      `warmup-slowdown`,
+      `warmup-no-steady`,
+      `warmup-too-short`,
+      `block-clustering`,
+      `perffuzz-frontier`,
+      `metamorphic-open-suite`,
+    ],
+    constructed: (
+      [
+        `warmup-flat`,
+        `warmup-cooling`,
+        `warmup-slowdown`,
+        `warmup-no-steady`,
+        `warmup-too-short`,
+        `block-clustering`,
+        `perffuzz-frontier`,
+        `metamorphic-open-suite`,
+      ] as const
+    ).map((k) => ({
+      name: k,
+      enters: [k],
+      build: (): ResearchToolsCase => k,
+    })),
+  },
+  reached: (k) => [k],
+  driver: (kind, observe) => {
+    try {
+      if (kind === `warmup-too-short`) {
+        let threw = false
+        try {
+          classifyWarmupRegime([1, 2, 3])
+        } catch (err) {
+          threw = err instanceof RangeError
+        }
+        observe(`result`, { ok: threw })
+        return
+      }
+      if (kind === `warmup-flat`) {
+        const r = classifyWarmupRegime([10, 10.1, 9.9, 10, 10.1, 9.9, 10, 10])
+        const zeroFlat = classifyWarmupRegime([0, 0, 0, 0])
+        observe(`result`, {
+          ok:
+            r.regime === `flat` &&
+            zeroFlat.regime === `flat` &&
+            zeroFlat.tailCv === 0,
+        })
+        return
+      }
+      if (kind === `warmup-cooling`) {
+        const r = classifyWarmupRegime([40, 38, 35, 30, 10, 10.1, 9.9, 10])
+        observe(`result`, {
+          ok: r.regime === `warmup` && r.headMean > r.tailMean,
+        })
+        return
+      }
+      if (kind === `warmup-slowdown`) {
+        const r = classifyWarmupRegime([10, 10.1, 9.9, 10, 30, 30.2, 29.8, 30])
+        observe(`result`, {
+          ok: r.regime === `slowdown` && r.tailMean > r.headMean,
+        })
+        return
+      }
+      if (kind === `warmup-no-steady`) {
+        const r = classifyWarmupRegime([10, 10, 10, 10, 5, 50, 2, 60])
+        observe(`result`, {
+          ok: r.regime === `no-steady-state` && r.tailCv > 0.25,
+        })
+        return
+      }
+      if (kind === `block-clustering`) {
+        const clusters = clusterCoScalingBlocks([
+          { loc: `a.ts:1`, fnName: `f1`, b: 1.02, maxCount: 100 },
+          { loc: `a.ts:2`, fnName: `f2`, b: 0.98, maxCount: 500 },
+          { loc: `b.ts:9`, fnName: `quad`, b: 1.97, maxCount: 9000 },
+          { loc: `b.ts:10`, fnName: `quad2`, b: 2.02, maxCount: 4000 },
+        ])
+        observe(`result`, {
+          ok:
+            clusters.length === 2 &&
+            clusters[0]!.slopeBand === 2 &&
+            clusters[0]!.representative.loc === `b.ts:9` &&
+            clusters[0]!.members.length === 2 &&
+            clusters[1]!.slopeBand === 1 &&
+            clusters[1]!.representative.loc === `a.ts:2`,
+        })
+        return
+      }
+      if (kind === `perffuzz-frontier`) {
+        const frontier = new Map<string, { maxCount: number; input: string }>()
+        const u1 = updatePerfFuzzFrontier(
+          frontier,
+          { r1: 5, r2: 1, r0: 0 },
+          `seedA`,
+        )
+        const u2 = updatePerfFuzzFrontier(frontier, { r1: 3, r2: 10 }, `seedB`)
+        const u3 = updatePerfFuzzFrontier(frontier, { r1: 5, r2: 10 }, `seedC`)
+        observe(`result`, {
+          ok:
+            u1.join(`,`) === `r1,r2` &&
+            u2.join(`,`) === `r2` &&
+            u3.length === 0 &&
+            frontier.get(`r1`)?.input === `seedA` &&
+            frontier.get(`r2`)?.input === `seedB` &&
+            !frontier.has(`r0`),
+        })
+        return
+      }
+      const suite = evaluateMetamorphicSuite([
+        { id: `ord-ok`, kind: `order`, lhs: 10, rhs: 10 },
+        { id: `ord-bad`, kind: `order`, lhs: 15, rhs: 10, tolerance: 1.1 },
+        { id: `sym-ok`, kind: `symmetry`, left: 10, right: 11, tolerance: 1.2 },
+        { id: `sym-zero`, kind: `symmetry`, left: 0, right: 0 },
+        {
+          id: `sym-bad`,
+          kind: `symmetry`,
+          left: 1,
+          right: 199,
+          tolerance: 1.5,
+        },
+        { id: `inv-ok`, kind: `invariance`, baseline: 10, perturbed: 10 },
+        {
+          id: `inv-bad`,
+          kind: `invariance`,
+          baseline: 10,
+          perturbed: 25,
+          absTolerance: 2,
+        },
+        {
+          id: `scale-ok`,
+          kind: `scaling`,
+          sizes: [10, 20, 40],
+          costs: [10, 20, 40],
+          maxExponent: 1.15,
+        },
+        {
+          id: `scale-bad`,
+          kind: `scaling`,
+          sizes: [10, 20, 40],
+          costs: [100, 400, 1600],
+          maxExponent: 1.2,
+        },
+        {
+          id: `exact-ok`,
+          kind: `exact`,
+          left: { a: [1, 2] },
+          right: { a: [1, 2] },
+        },
+        { id: `exact-bad`, kind: `exact`, left: { a: 1 }, right: { b: 1 } },
+        {
+          id: `cust-ok`,
+          kind: `custom`,
+          evaluate: () => ({ ok: true, detail: `custom passed` }),
+        },
+        {
+          id: `cust-bad`,
+          kind: `custom`,
+          evaluate: () => ({ ok: false, detail: `custom failed` }),
+        },
+      ])
+      const single = evaluateMetamorphicLaw({
+        id: `s1`,
+        kind: `order`,
+        lhs: 1,
+        rhs: 2,
+      })
+      observe(`result`, {
+        ok:
+          !suite.ok &&
+          suite.passedCount === 7 &&
+          suite.violated.map((v) => v.id).join(`,`) ===
+            `ord-bad,sym-bad,inv-bad,scale-bad,exact-bad,cust-bad` &&
+          single.status === `pass` &&
+          evaluateMetamorphicSuite([
+            { id: `only`, kind: `exact`, left: 1, right: 1 },
+          ]).ok,
+      })
+    } catch {
+      observe(`result`, { ok: false })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult(trace)
+    return (
+      differs(`result`, `research-tools-and-open-metamorphic`, obs, expected) ??
+      pass
+    )
+  },
+  calibrations: [
+    {
+      name: `broken-research-tool`,
+      history: { constructed: `metamorphic-open-suite` },
+      law: `research-tools-and-open-metamorphic`,
+      corrupt: () => replaceResult({ ok: false }),
     },
   ],
 })

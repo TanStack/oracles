@@ -594,7 +594,8 @@ export function coveringArray2(
     }
   }
   const rows: Array<Record<string, string | number | boolean>> = []
-  while (uncovered.size > 0) {
+  const maxRows = uncovered.size
+  for (let step = 0; step < maxRows && uncovered.size > 0; step++) {
     const chosen: Array<number> = new Array(names.length).fill(0)
     // Pick the first uncovered pair to seed the row
     const first = uncovered.values().next().value!

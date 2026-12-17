@@ -440,3 +440,239 @@ export function dolanMoreProfile(
   }
   return { taus: [...taus], curves }
 }
+
+// ============================================================================
+// Barrett 4-Way Warmup Classifier, trend-prof Block Clustering,
+// PerfFuzz Frontier, Open Metamorphic Law Algebra, and Compact Agent Digest
+// ============================================================================
+export type WarmupRegime = `flat` | `warmup` | `slowdown` | `no-steady-state`
+
+export interface WarmupClassification {
+  readonly regime: WarmupRegime
+  readonly headMean: number
+  readonly tailMean: number
+  readonly tailCv: number
+}
+
+export interface CoScalingBlockInput {
+  readonly loc: string
+  readonly fnName: string
+  readonly b: number
+  readonly maxCount: number
+}
+
+export interface CoScalingBlockCluster {
+  readonly slopeBand: number
+  readonly representative: CoScalingBlockInput
+  readonly members: ReadonlyArray<CoScalingBlockInput>
+}
+
+export interface PerfFuzzFrontierEntry<T> {
+  readonly maxCount: number
+  readonly input: T
+}
+
+export type MetamorphicLawSpec =
+  | {
+      readonly id: string
+      readonly kind: `order`
+      readonly lhs: number
+      readonly rhs: number
+      readonly tolerance?: number
+    }
+  | {
+      readonly id: string
+      readonly kind: `symmetry`
+      readonly left: number
+      readonly right: number
+      readonly tolerance?: number
+    }
+  | {
+      readonly id: string
+      readonly kind: `invariance`
+      readonly baseline: number
+      readonly perturbed: number
+      readonly absTolerance?: number
+    }
+  | {
+      readonly id: string
+      readonly kind: `scaling`
+      readonly sizes: ReadonlyArray<number>
+      readonly costs: ReadonlyArray<number>
+      readonly maxExponent: number
+    }
+  | {
+      readonly id: string
+      readonly kind: `exact`
+      readonly left: unknown
+      readonly right: unknown
+    }
+  | {
+      readonly id: string
+      readonly kind: `custom`
+      readonly evaluate: () => { readonly ok: boolean; readonly detail: string }
+    }
+
+export interface MetamorphicVerdict {
+  readonly id: string
+  readonly status: `pass` | `violated`
+  readonly detail: string
+}
+
+export interface MetamorphicSuiteResult {
+  readonly ok: boolean
+  readonly passedCount: number
+  readonly violated: ReadonlyArray<MetamorphicVerdict>
+  readonly all: ReadonlyArray<MetamorphicVerdict>
+}
+
+export function classifyWarmupRegime(
+  samples: ReadonlyArray<number>,
+): WarmupClassification {
+  if (samples.length < 4) {
+    throw new RangeError(`classifyWarmupRegime requires at least 4 samples`)
+  }
+  const mid = Math.floor(samples.length / 2)
+  const head = samples.slice(0, mid)
+  const tail = samples.slice(mid)
+  const mean = (arr: ReadonlyArray<number>) =>
+    arr.reduce((s, v) => s + v, 0) / arr.length
+  const headMean = mean(head)
+  const tailMean = mean(tail)
+  const tailVar =
+    tail.reduce((s, v) => s + (v - tailMean) ** 2, 0) / tail.length
+  const tailCv = tailMean > 0 ? Math.sqrt(tailVar) / tailMean : 0
+  let regime: WarmupRegime = `flat`
+  if (tailCv > 0.25) {
+    regime = `no-steady-state`
+  } else if (headMean > 0 && (headMean - tailMean) / headMean > 0.15) {
+    regime = `warmup`
+  } else if (headMean > 0 && (tailMean - headMean) / headMean > 0.15) {
+    regime = `slowdown`
+  }
+  return { regime, headMean, tailMean, tailCv }
+}
+
+export function clusterCoScalingBlocks(
+  blocks: ReadonlyArray<CoScalingBlockInput>,
+  bandWidth = 0.25,
+): Array<CoScalingBlockCluster> {
+  const byBand = new Map<number, Array<CoScalingBlockInput>>()
+  for (const blk of blocks) {
+    const band = Math.round(blk.b / bandWidth) * bandWidth
+    const list = byBand.get(band) ?? []
+    list.push(blk)
+    byBand.set(band, list)
+  }
+  const clusters: Array<CoScalingBlockCluster> = []
+  for (const [slopeBand, members] of byBand.entries()) {
+    const sorted = [...members].sort(
+      (a, b) => b.maxCount - a.maxCount || a.loc.localeCompare(b.loc),
+    )
+    clusters.push({
+      slopeBand,
+      representative: sorted[0]!,
+      members: sorted,
+    })
+  }
+  return clusters.sort(
+    (a, b) =>
+      b.slopeBand - a.slopeBand ||
+      b.representative.maxCount - a.representative.maxCount,
+  )
+}
+
+export function updatePerfFuzzFrontier<T>(
+  frontier: Map<string, PerfFuzzFrontierEntry<T>>,
+  rangeCounts: Readonly<Record<string, number>>,
+  input: T,
+): Array<string> {
+  const updated: Array<string> = []
+  for (const [rangeId, count] of Object.entries(rangeCounts)) {
+    if (count <= 0) continue
+    const prev = frontier.get(rangeId)
+    if (!prev || count > prev.maxCount) {
+      frontier.set(rangeId, { maxCount: count, input })
+      updated.push(rangeId)
+    }
+  }
+  return updated.sort((a, b) => a.localeCompare(b))
+}
+
+export function evaluateMetamorphicLaw(
+  law: MetamorphicLawSpec,
+): MetamorphicVerdict {
+  switch (law.kind) {
+    case `order`: {
+      const tol = law.tolerance ?? 1
+      const ok = law.lhs <= law.rhs * tol
+      return {
+        id: law.id,
+        status: ok ? `pass` : `violated`,
+        detail: `${law.lhs} <= ${law.rhs} * ${tol}`,
+      }
+    }
+    case `symmetry`: {
+      const tol = law.tolerance ?? 1.25
+      const hi = Math.max(law.left, law.right)
+      const lo = Math.min(law.left, law.right)
+      const ratio = lo <= 0 ? (hi <= 0 ? 1 : Number.POSITIVE_INFINITY) : hi / lo
+      const ok = ratio <= tol
+      return {
+        id: law.id,
+        status: ok ? `pass` : `violated`,
+        detail: `ratio ${ratio.toFixed(2)}x (limit ${tol}x)`,
+      }
+    }
+    case `invariance`: {
+      const tol = law.absTolerance ?? 0
+      const diff = Math.abs(law.perturbed - law.baseline)
+      const ok = diff <= tol
+      return {
+        id: law.id,
+        status: ok ? `pass` : `violated`,
+        detail: `|${law.perturbed} - ${law.baseline}| = ${diff} (limit ${tol})`,
+      }
+    }
+    case `scaling`: {
+      const xs = law.sizes.map((s) => Math.log(s))
+      const ys = law.costs.map((c) => Math.log(Math.max(c, 1e-9)))
+      const slope = theilSenSlope(xs, ys)
+      const ok = slope <= law.maxExponent
+      return {
+        id: law.id,
+        status: ok ? `pass` : `violated`,
+        detail: `slope b=${slope.toFixed(2)} (limit ${law.maxExponent})`,
+      }
+    }
+    case `exact`: {
+      const ok = JSON.stringify(law.left) === JSON.stringify(law.right)
+      return {
+        id: law.id,
+        status: ok ? `pass` : `violated`,
+        detail: ok ? `exact match` : `mismatch`,
+      }
+    }
+    case `custom`: {
+      const res = law.evaluate()
+      return {
+        id: law.id,
+        status: res.ok ? `pass` : `violated`,
+        detail: res.detail,
+      }
+    }
+  }
+}
+
+export function evaluateMetamorphicSuite(
+  laws: ReadonlyArray<MetamorphicLawSpec>,
+): MetamorphicSuiteResult {
+  const all = laws.map(evaluateMetamorphicLaw)
+  const violated = all.filter((v) => v.status === `violated`)
+  return {
+    ok: violated.length === 0,
+    passedCount: all.length - violated.length,
+    violated,
+    all,
+  }
+}
