@@ -102,6 +102,11 @@ interface CubePlan {
   readonly opCount: number
   readonly namedKeys: boolean
   readonly regimeGrid: boolean
+  /**
+   * A runtime side reports `ok` with a zero median: what a measure that never
+   * ran its function returns. It is not a measurement, so Phase 2 rejects it.
+   */
+  readonly unmeasuredCell: boolean
   readonly cells: ReadonlyArray<CellPlan>
 }
 
@@ -128,6 +133,7 @@ const cubeArb: fc.Arbitrary<CubePlan> = fc.record({
   opCount: fc.integer({ min: 1, max: 3 }),
   namedKeys: fc.boolean(),
   regimeGrid: fc.boolean(),
+  unmeasuredCell: fc.constantFrom(false, false, false, true),
   cells: fc.array(cellArb, { minLength: 24, maxLength: 24 }),
 })
 
@@ -167,12 +173,22 @@ const REGIME_GRID = [{ n: 100, deltaFrac: 0.05 }]
 function buildSource(plan: CubePlan) {
   const hypercubeCells: Array<HypercubeCellInput> = []
   const allocCells: Array<AllocCellInput> = []
-  for (const { op, flags, cell } of cellsInOrder(plan)) {
+  for (const [i, { op, flags, cell }] of cellsInOrder(plan).entries()) {
+    if (plan.unmeasuredCell && i === 0) {
+      hypercubeCells.push({
+        runtime: `subject`,
+        op,
+        flags,
+        status: `ok`,
+        medianMs: 0,
+      })
+    }
     for (const [runtime, side, allocB] of [
       [`subject`, cell.subject, cell.subjectAllocB],
       [`twin`, cell.twin, cell.twinAllocB],
     ] as const) {
       if (side === `absent`) continue
+      if (plan.unmeasuredCell && i === 0 && runtime === `subject`) continue
       hypercubeCells.push({
         runtime,
         op,
@@ -344,6 +360,7 @@ const STATES = [
   `no-alloc-at-all`,
   `regime-grid`,
   `lone-slow-cell`,
+  `unmeasured-cell`,
 ]
 
 function reachedCube(plan: CubePlan): Array<string> {
@@ -370,6 +387,7 @@ function reachedCube(plan: CubePlan): Array<string> {
   if (used.some((c) => !c.allocMeasured)) st.push(`alloc-unmeasured`)
   if (used.every((c) => !c.allocMeasured)) st.push(`no-alloc-at-all`)
   if (plan.regimeGrid) st.push(`regime-grid`)
+  if (plan.unmeasuredCell) st.push(`unmeasured-cell`)
   // One slow cell among at least 21 that ran: isolating it leaves under 5%.
   const ranCount = (
     predictPairing(plan).primCells as Array<{ crashed: boolean }>
@@ -380,10 +398,16 @@ function reachedCube(plan: CubePlan): Array<string> {
 
 const CONSTRUCTED = [
   {
+    name: `unmeasured-cell`,
+    enters: [`unmeasured-cell`],
+    build: (base: CubePlan): CubePlan => ({ ...base, unmeasuredCell: true }),
+  },
+  {
     name: `lone-slow-cell`,
     enters: [`lone-slow-cell`, `slow-edge-cell`],
     build: (base: CubePlan): CubePlan => ({
       ...base,
+      unmeasuredCell: false,
       flagCount: 3,
       opCount: 3,
       cells: base.cells.map((c, i) => ({
@@ -398,6 +422,7 @@ const CONSTRUCTED = [
     enters: [`extreme-slow-cell`, `subject-crash`, `slow-edge-cell`],
     build: (base: CubePlan): CubePlan => ({
       ...base,
+      unmeasuredCell: false,
       // At least four cells in the matrix, so all three planted cells are used.
       flagCount: Math.max(base.flagCount, 2),
       cells: [
@@ -413,6 +438,7 @@ const CONSTRUCTED = [
     enters: [`unnamed-roles-swap`, `missing-side`],
     build: (base: CubePlan): CubePlan => ({
       ...base,
+      unmeasuredCell: false,
       namedKeys: false,
       cells: [
         { ...base.cells[0]!, subject: `absent`, twin: `ok-slow` },
@@ -425,6 +451,7 @@ const CONSTRUCTED = [
     enters: [`single-runtime`, `unnamed-roles-swap`, `missing-side`],
     build: (base: CubePlan): CubePlan => ({
       ...base,
+      unmeasuredCell: false,
       namedKeys: false,
       cells: base.cells.map((c) => ({
         ...c,
@@ -438,6 +465,7 @@ const CONSTRUCTED = [
     enters: [`missing-side`, `alloc-unmeasured`],
     build: (base: CubePlan): CubePlan => ({
       ...base,
+      unmeasuredCell: false,
       cells: [
         { ...base.cells[0]!, twin: `absent`, allocMeasured: false },
         ...base.cells.slice(1),
@@ -449,6 +477,7 @@ const CONSTRUCTED = [
     enters: [`no-alloc-at-all`, `alloc-unmeasured`, `regime-grid`],
     build: (base: CubePlan): CubePlan => ({
       ...base,
+      unmeasuredCell: false,
       regimeGrid: true,
       cells: base.cells.map((c) => ({ ...c, allocMeasured: false })),
     }),
@@ -458,6 +487,7 @@ const CONSTRUCTED = [
     enters: [`no-bad-cells`],
     build: (base: CubePlan): CubePlan => ({
       ...base,
+      unmeasuredCell: false,
       cells: base.cells.map((c) => ({
         ...c,
         subject: `ok-even` as const,
@@ -487,7 +517,10 @@ oracleProperty({
     constructed: CONSTRUCTED,
   },
   reached: reachedCube,
-  model: (plan) => ({ crashed: false, pairing: predictPairing(plan) }),
+  model: (plan) =>
+    plan.unmeasuredCell
+      ? { crashed: true, errorName: `RangeError` }
+      : { crashed: false, pairing: predictPairing(plan) },
   driver: (plan, observe) => {
     const { source, allocCells } = buildSource(plan)
     try {
@@ -496,7 +529,10 @@ oracleProperty({
         pairing: pairHypercube(source, allocCells),
       })
     } catch (error) {
-      observe(`result`, { crashed: true, error: String(error) })
+      observe(`result`, {
+        crashed: true,
+        errorName: error instanceof Error ? error.name : typeof error,
+      })
     }
   },
   check: (_plan, trace, expected) =>
@@ -540,23 +576,26 @@ oracleProperty({
     constructed: CONSTRUCTED,
   },
   reached: reachedCube,
-  model: (plan) => ({
-    crashed: false,
-    boxBad: predictBoxes(plan),
-    // Friedman & Fisher's minimum support, for the slow box only (decision
-    // 2026-12-17): it keeps at least 5% of the cells that ran.
-    slowBoxSupported: true,
-    echoesPairing: true,
-    regimeGrid: plan.regimeGrid ? REGIME_GRID : [],
-    hypercubeFlags: flagSettingsOf(plan),
-    analysesOverPairing: true,
-    allocProfile: cellsInOrder(plan).some(
-      ({ cell }) =>
-        cell.allocMeasured &&
-        cell.subject !== `absent` &&
-        cell.twin !== `absent`,
-    ),
-  }),
+  model: (plan) =>
+    plan.unmeasuredCell
+      ? { crashed: true, errorName: `RangeError` }
+      : {
+          crashed: false,
+          boxBad: predictBoxes(plan),
+          // Friedman & Fisher's minimum support, for the slow box only (decision
+          // 2026-12-17): it keeps at least 5% of the cells that ran.
+          slowBoxSupported: true,
+          echoesPairing: true,
+          regimeGrid: plan.regimeGrid ? REGIME_GRID : [],
+          hypercubeFlags: flagSettingsOf(plan),
+          analysesOverPairing: true,
+          allocProfile: cellsInOrder(plan).some(
+            ({ cell }) =>
+              cell.allocMeasured &&
+              cell.subject !== `absent` &&
+              cell.twin !== `absent`,
+          ),
+        },
   driver: (plan, observe) => {
     const { source, allocCells } = buildSource(plan)
     try {
@@ -615,7 +654,10 @@ oracleProperty({
         allocProfile: a.dolanMore.alloc !== null,
       })
     } catch (error) {
-      observe(`result`, { crashed: true, error: String(error) })
+      observe(`result`, {
+        crashed: true,
+        errorName: error instanceof Error ? error.name : typeof error,
+      })
     }
   },
   check: (_plan, trace, expected) =>

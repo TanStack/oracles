@@ -106,6 +106,18 @@ export function pairHypercube(
   allocCells: ReadonlyArray<AllocCellInput>,
 ): HypercubePairing {
   const { hypercubeFlags, ops, hypercubeCells } = source
+  // A side that ran reports a positive, finite median; zero is what a measure
+  // that never ran its function returns, not a measurement.
+  for (const c of hypercubeCells) {
+    if (
+      c.status === `ok` &&
+      !(Number.isFinite(c.medianMs) && (c.medianMs ?? 0) > 0)
+    ) {
+      throw new RangeError(
+        `hypercube cell ${c.runtime}/${c.op} ran (status ok) but reports medianMs ${c.medianMs}: not a measurement`,
+      )
+    }
+  }
   const flagNames = Object.keys(hypercubeFlags[0] ?? {})
   const factorNames = [`op`, ...flagNames]
   const runtimeKeys = [...new Set(hypercubeCells.map((c) => c.runtime))]
