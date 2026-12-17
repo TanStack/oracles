@@ -261,6 +261,7 @@ async function startCommand(argv) {
   child.on(`error`, (error) => {
     const ending = endRun(error)
     process.stderr.write(ending.stderr)
+    process.stdout.write(`${ending.done}\n`)
     process.exitCode = ending.exitCode
   })
   console.log(`oracle-gaps: started pid=${child.pid} log=${posix(log)}`)
@@ -383,8 +384,11 @@ export async function runSubcommand(name, argv) {
           : stopCommand(argv)
     process.exitCode = code
   } catch (error) {
+    // The same ending a check's own arguments print (ending.mjs): the block
+    // on stderr, the done line last on both streams.
     const ending = endRun(error)
     process.stderr.write(ending.stderr)
+    process.stdout.write(`${ending.done}\n`)
     process.exitCode = ending.exitCode
   }
 }

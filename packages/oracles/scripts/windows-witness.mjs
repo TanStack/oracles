@@ -24,6 +24,19 @@
 //     streams there; stdout gets the summary only at the end). The run must end
 //     with its stopped line on both streams and exit 130 (SIGINT). A run that
 //     completes first, or ends with another line or code, fails.
+//
+//   node scripts/windows-witness.mjs background <dir>
+//     The background subcommands (watch.mjs), which replaced a POSIX-only
+//     launcher whose pid, under Windows Git Bash, named the MSYS2 shell and
+//     not the run. A watch with no --log refuses (exit 2, its refused block
+//     and done line). start runs a check of a fixture package (<dir>, which
+//     the witness writes into the repository) detached, printing its pid and
+//     its log's path; watch blocks until the log's done line, prints it with
+//     its line number and exits 0; stop ends a second run and every process
+//     it started, after which a watch of it returns: with the run's stopped
+//     line (exit 0, a graceful POSIX stop) or saying the run ended without
+//     done (exit 1, a taskkill on Windows, which is forceful). A watch that
+//     does not return fails.
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
@@ -36,6 +49,29 @@ const [command, ...args] = process.argv.slice(2)
 const fail = (message) => {
   console.error(`windows-witness ${command}: ${message}`)
   process.exitCode = 1
+}
+
+// A watch that must return on its own: its collected streams and exit, or
+// nothing when, past `ms`, it still runs (a watch that hangs).
+const bounded = (child, ms = 300_000) => {
+  const collected = new Promise((resolve) => {
+    let stdout = ``
+    let stderr = ``
+    child.stdout.on(`data`, (chunk) => {
+      stdout += chunk
+    })
+    child.stderr.on(`data`, (chunk) => {
+      stderr += chunk
+    })
+    child.on(`close`, (code) => resolve({ status: code, stdout, stderr }))
+  })
+  const timed = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), ms)
+    timer.unref()
+  })
+  return Promise.race([collected, timed]).finally(() => {
+    child.kill()
+  })
 }
 
 // The done status each exit code names (P10).
@@ -349,6 +385,169 @@ if (command === `done`) {
         `${checked} printed commands reproduce the failure (PowerShell 7, Windows PowerShell 5.1, cmd)`,
       )
   }
+} else if (command === `background`) {
+  // The background subcommands, on the platform whose shell broke the
+  // launcher they replace. The fixture is a package of one passing oracle
+  // (its framework from the built dist, as an install serves it), so a
+  // check of it completes in seconds.
+  const [dir] = args
+  const run = (subcommand, ...subArgs) =>
+    spawnSync(process.execPath, [cli, subcommand, ...subArgs], {
+      encoding: `utf8`,
+    })
+  // A watch with no --log refuses, as a check's own arguments do.
+  const refused = run(`watch`)
+  const refusedProblems = [
+    refused.status !== 2 ? `watch exited ${refused.status}, want 2` : undefined,
+    /^refused: watch --log is required$/m.test(refused.stderr)
+      ? undefined
+      : `the refusal does not name --log`,
+    checkDone(`stdout`, refused.stdout, refused.status),
+    checkDone(`stderr`, refused.stderr, refused.status),
+  ].filter(Boolean)
+  // The fixture package, written into the repository (the oracle's framework
+  // and fast-check resolve from its node_modules, as .ci-replay's do).
+  mkdirSync(dir, { recursive: true })
+  rmSync(join(dir, `src`), { recursive: true, force: true })
+  rmSync(join(dir, `tests`), { recursive: true, force: true })
+  writeFileSync(
+    join(dir, `package.json`),
+    `{ "name": "ci-background", "private": true }\n`,
+  )
+  writeFileSync(
+    join(dir, `vitest.config.mjs`),
+    `export default { test: { include: ['tests/**/*.test.ts'], environment: 'node', coverage: { enabled: false } } }\n`,
+  )
+  mkdirSync(join(dir, `tests`), { recursive: true })
+  mkdirSync(join(dir, `src`), { recursive: true })
+  writeFileSync(
+    join(dir, `tests`, `one.property.test.ts`),
+    `import fc from 'fast-check'
+import { differs, oracleProperty, pass } from '../../packages/oracles/dist/esm/index.js'
+
+oracleProperty({
+  id: 'one',
+  owns: ['src/x.ts'],
+  law: {
+    statement: 'x is x',
+    authority: 'the CI witness for the background subcommands',
+    limits: 'integers 0 to 9',
+  },
+  histories: {
+    arbitrary: fc.integer({ min: 0, max: 9 }),
+    runs: 10,
+    fixedSeeds: [1],
+    states: [],
+    measured: [],
+  },
+  model: (x: number) => x,
+  driver: (x: number, observe: (checkpoint: string, value: unknown) => void) => {
+    observe('x', x)
+  },
+  check: (
+    x: number,
+    trace: ReadonlyArray<{ checkpoint: string; value: unknown }>,
+    expected: number,
+  ) =>
+    differs(
+      'x',
+      'one',
+      trace.find((row) => row.checkpoint === 'x')?.value,
+      expected,
+    ) ?? pass,
+})
+`,
+  )
+  writeFileSync(join(dir, `src`, `x.ts`), `export const x = (n: number) => n\n`)
+  // start: one line, the run's pid and its log's path.
+  const started = run(
+    `start`,
+    `--package`,
+    dir,
+    `--source`,
+    `src/x.ts`,
+    `--config`,
+    `vitest.config.mjs`,
+    `--contexts`,
+    `1`,
+  )
+  const head = started.stdout.match(
+    /^oracle-gaps: started pid=(\d+) log=(.*)$/m,
+  )
+  const startedProblems = [
+    started.status !== 0
+      ? `start exited ${started.status}: ${started.stderr}`
+      : undefined,
+    head === null
+      ? `start printed no started line: ${started.stdout}`
+      : undefined,
+  ].filter(Boolean)
+  // watch, bounded: it must return on its own, with the done line.
+  const problems = [...refusedProblems, ...startedProblems]
+  if (problems.length === 0) {
+    const [, pidText, log] = head
+    const watched = await bounded(
+      spawn(process.execPath, [cli, `watch`, `--log`, log, `--pid`, pidText], {
+        stdio: [`ignore`, `pipe`, `pipe`],
+      }),
+    )
+    const watchProblems = [
+      watched === undefined ? `watch did not return` : undefined,
+      watched?.status !== 0
+        ? `watch exited ${watched?.status}, want 0`
+        : undefined,
+      /^\d+: oracle-gaps: done /m.test(watched?.stdout ?? ``)
+        ? undefined
+        : `watch printed no done line: ${watched?.stdout ?? ``}`,
+    ].filter(Boolean)
+    problems.push(...watchProblems)
+    // stop: a second run, ended by its pid with its whole tree.
+    const second = run(
+      `start`,
+      `--package`,
+      dir,
+      `--source`,
+      `src/x.ts`,
+      `--config`,
+      `vitest.config.mjs`,
+      `--contexts`,
+      `1`,
+    )
+    const secondHead = second.stdout.match(
+      /^oracle-gaps: started pid=(\d+) log=(.*)$/m,
+    )
+    if (second.status !== 0 || secondHead === null) {
+      problems.push(`the second start failed: ${second.stdout}${second.stderr}`)
+    } else {
+      const [, pid2, log2] = secondHead
+      const stopped = run(`stop`, `--pid`, pid2)
+      if (stopped.status !== 0)
+        problems.push(`stop exited ${stopped.status}, want 0`)
+      // The run is gone, and the watch of it returns: with the stopped line
+      // of a graceful stop (POSIX), or saying the run ended without done
+      // (taskkill on Windows is forceful).
+      const after = await bounded(
+        spawn(process.execPath, [cli, `watch`, `--log`, log2, `--pid`, pid2], {
+          stdio: [`ignore`, `pipe`, `pipe`],
+        }),
+      )
+      if (after === undefined)
+        problems.push(`the watch of the stopped run did not return`)
+      else if (!(
+        (after.status === 0 &&
+          /^\d+: oracle-gaps: done stopped/m.test(after.stdout)) ||
+        (after.status === 1 && /exited without done/.test(after.stderr))
+      ))
+        problems.push(
+          `the watch of the stopped run exited ${after.status} (stdout ${JSON.stringify(after.stdout)}, stderr ${JSON.stringify(after.stderr)})`,
+        )
+    }
+  }
+  if (problems.length > 0) fail(problems.join('; ').slice(0, 1500))
+  else
+    console.log(
+      `background subcommands ok: a refusal, a watched run to its done line, and a stopped run`,
+    )
 } else if (command === `stop`) {
   // The stop is the CLI's test-only hook (ORACLE_GAPS_TEST_STOP): a file that
   // appears takes the same stop as a SIGINT. Node on Windows cannot deliver a
