@@ -318,7 +318,17 @@ const childLog = join(
   `child-writes-${process.pid}-${threadId}-${(globalThis.__oracleGapsCopies = (globalThis.__oracleGapsCopies ?? 0) + 1)}.log`,
 )
 let childRead = 0
+// A run whose child resolutions were not all logged cannot be stored.
 let nativeUncacheable = false
+// Native work in this file, a launch or a child's telemetry: its clocks run
+// outside this realm's wrappers, so every later test's count could follow
+// the clock (a module-load child can feed later tests).
+let nativeClocked = false
+// The processes and workers this copy launched, and how many of them checked
+// in through the preload (child-writes.mjs `S`): a launch that never checks
+// in logged none of its reads, so the copy is not stored.
+let launches = 0
+let checkedIn = 0
 /**
  * Folds the log lines that the copy's process tree wrote since the last fold,
  * in the order they were written (child-writes.mjs). A child's read of a file
@@ -363,6 +373,10 @@ function foldChildren() {
       nativeUncacheable = true
       continue
     }
+    if (op === `S`) {
+      if (key === childLog) checkedIn += 1
+      continue
+    }
     if (op === `M`) {
       // A child belongs to the test that spawned it, even if it outlives that test.
       // Late events cannot become evidence for a different test.
@@ -370,8 +384,11 @@ function foldChildren() {
       const [kind, id, value] = event.slice(2)
       const inOwner = key !== null
       // Child clocks and timers are outside this realm's wrappers. Native
-      // work is measured, but it cannot certify a count-only verdict.
-      nativeUncacheable = true
+      // work is measured, but it cannot certify a count-only verdict. Its
+      // reads are logged (child-writes.mjs and the loader's resolution
+      // inputs), so the unit stays storable (decision by Kyle Mathews,
+      // 2026-12-17).
+      nativeClocked = true
       clocked = true
       if (kind === `hit`) {
         ;(inOwner ? hits : background).add(id)
@@ -465,6 +482,7 @@ if (!globalThis.__oracleGapsChildren) {
     `${process.env.NODE_OPTIONS ?? ``} --import=${pathToFileURL(join(home, `child-writes.mjs`)).href}`.trim()
 }
 process.env.ORACLE_GAPS_CHILD_WRITES = childLog
+process.env.ORACLE_GAPS_LAUNCH = childLog
 if (state.childSources)
   process.env.ORACLE_GAPS_CHILD_SCHEMATA = state.childSources
 else delete process.env.ORACLE_GAPS_CHILD_SCHEMATA
@@ -479,6 +497,7 @@ delete process.env.ORACLE_GAPS_CHILD_TEST
 function childContext() {
   return {
     ORACLE_GAPS_CHILD_WRITES: childLog,
+    ORACLE_GAPS_LAUNCH: childLog,
     ...(state.childSources
       ? { ORACLE_GAPS_CHILD_SCHEMATA: state.childSources }
       : {}),
@@ -1105,12 +1124,14 @@ globalThis.__oracleGapsClock = () => {
   if (inTest && !clocked && fromTest()) clocked = true
 }
 
-// Native code can read clocks and inputs outside this realm's wrappers.
-// Keep that uncertainty for the file: a module-load child can feed later
-// tests, and telemetry loss cannot restore proof of independence or reuse.
+// Native code can read clocks outside this realm's wrappers, so a test that
+// launches a process or a worker is clocked. Its reads are logged by the
+// preload, and the launch counts until the child checks in (`launches`): a
+// child that dropped the preload keeps the copy from being stored.
 globalThis.__oracleGapsNativeClock = () => {
+  launches += 1
   if (!fromTest()) return
-  nativeUncacheable = true
+  nativeClocked = true
   clocked = true
 }
 
@@ -1166,7 +1187,7 @@ function beginTest(context) {
   siteHistories = new Map()
   route = undefined
   workBound = undefined
-  clocked = nativeUncacheable
+  clocked = nativeClocked
   inTest = true
   childOwner = `${process.pid}:${threadId}:${childLog}:${++childExecutions}`
   process.env.ORACLE_GAPS_CHILD_TEST = childOwner
@@ -1461,7 +1482,8 @@ afterAll(() => {
     .map((key) => key.slice(`fs:`.length))
   // A child process that lost a line of its log (child-writes.mjs) left the
   // marker, so the run's reads are not all here (CR-19).
-  const childLost = nativeUncacheable || existsSync(`${childLog}.lost`)
+  const childLost =
+    nativeUncacheable || checkedIn < launches || existsSync(`${childLog}.lost`)
   appendClosingRow(
     `${JSON.stringify({ file: thisFile, closed: true, at: realNow(), loaded, readAt, own, childLost, ...(skippedCopy ? { skipped: true } : {}) })}\n`,
   )

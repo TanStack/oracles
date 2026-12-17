@@ -230,7 +230,7 @@ const spelledAbsolute = (path) =>
 // marker of a mid-run check, and Vitest's results caches (`.vite/vitest` and
 // `.vitest-cache`, rewritten by every run of Vitest with the run's timings, so
 // no run finds the same text; a nested run of Vitest writes them too).
-const isRunnerFile = (path) =>
+export const isRunnerFile = (path) =>
   /\/\.oracle-gaps-\d+[-/]/.test(path) ||
   path.endsWith(`/.oracle-gaps-midrun.txt`) ||
   /\/node_modules\/\.vite\/vitest\//.test(path) ||

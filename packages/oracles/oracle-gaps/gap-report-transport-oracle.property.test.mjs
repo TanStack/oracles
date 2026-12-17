@@ -446,6 +446,9 @@ const cacheHistories = [
     (target) => [false, true].map((initial) => ({ target, initial })),
   ),
   { target: `missing native dependency`, initial: false },
+  // A child launched with a clean environment drops the preload, so none of
+  // its reads are logged: its copy never checks in, and is never reused.
+  { target: `clean environment child`, initial: true },
 ]
 const baselineState = (report) => {
   if (report.baseline.length !== 1) return `missing`
@@ -457,8 +460,14 @@ const baselineState = (report) => {
     : `broken`
 }
 const cacheState = (value) => (value ? `pass` : `violation`)
-const cacheModel = ({ initial }) =>
-  [initial, !initial, !initial, initial, initial].map(cacheState)
+// Each phase's baseline outcome, and whether its check reused a stored run:
+// only the cached check after the bytes were restored finds one (law 9, and
+// the store must keep native runs: "gotta be fast", Kyle Mathews,
+// 2026-12-17).
+const cacheModel = ({ initial, target }) => ({
+  baselines: [initial, !initial, !initial, initial, initial].map(cacheState),
+  reuse: [false, false, false, target !== `clean environment child`, false],
+})
 
 async function cacheDriver(history, observe) {
   const dir = realpathSync(
@@ -529,7 +538,7 @@ oracleProperty({
   law: { statement: 'The native value is true.', authority: 'cache fixture contract', limits: 'One native return value.' },
   histories: { enumerated: [0], states: [] }, model: () => true,
   driver: (_history, observe) => {
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', 'import('+JSON.stringify(source)+').then(async m=>console.log(await m.run()))'], { encoding: 'utf8' })
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', 'import('+JSON.stringify(source)+').then(async m=>console.log(await m.run()))'], { encoding: 'utf8'${history.target === `clean environment child` ? `, env: { PATH: process.env.PATH }` : ``} })
     observe('value', result.status === 0 ? result.stdout.trim() === 'true' : { status: result.status, stderr: result.stderr })
   },
   check: (_history, trace, expected) => differs('value', 'native cache value', trace[0]?.value, expected) ?? pass,
@@ -537,6 +546,7 @@ oracleProperty({
 `,
     )
     const phases = []
+    const reuse = []
     for (let index = 0; index < 5; index++) {
       if (index === 1) writeFileSync(edited, body(!history.initial))
       if (index === 3) {
@@ -563,13 +573,12 @@ oracleProperty({
         timeout: 60_000,
       })
       if (cli.status !== 0) throw new Error(`CLI ${cli.status}: ${cli.stderr}`)
-      phases.push(
-        baselineState(
-          JSON.parse(readFileSync(join(out, `results.json`), `utf8`)),
-        ),
-      )
+      const report = JSON.parse(readFileSync(join(out, `results.json`), `utf8`))
+      phases.push(baselineState(report))
+      reuse.push((report.evidence?.reused ?? 0) > 0)
     }
     observe(`baselines`, phases)
+    observe(`reuse`, reuse)
   } catch (error) {
     observe(`baselines`, { error: error.message })
   } finally {
@@ -584,7 +593,7 @@ oracleProperty({
     `oracle-gaps/capture-setup.mjs`,
   ],
   law: {
-    statement: `For every native selected source or native-only dependency, cached checks after an edit or byte-for-byte restoration report the same baseline law outcome as fresh checks on those bytes.`,
+    statement: `For every native selected source or native-only dependency, cached checks after an edit or byte-for-byte restoration report the same baseline law outcome as fresh checks on those bytes, and the cached check after the restoration reuses its stored run, while no earlier check does.`,
     authority: `README.md and check.mjs law 9: a stored run is reusable only while every input still has the content that run read; a cold no-store run is the reference.`,
     limits: `Seven bounded native ESM histories cross selected sources, dynamically imported native dependencies and package exports with initially passing and failing laws, plus an absent dependency created and removed. They restore the exact bytes or absence. Concurrent edits, custom loaders and non-ESM modules are not generated here.`,
   },
@@ -595,6 +604,7 @@ oracleProperty({
       `native dependency edited`,
       `package exports edited`,
       `missing native dependency edited`,
+      `clean environment child edited`,
       `passing baseline restored`,
       `failing baseline restored`,
     ],
@@ -617,8 +627,15 @@ oracleProperty({
       `baselines`,
       `native input content`,
       trace.find((row) => row.checkpoint === `baselines`)?.value,
-      expected,
-    ) ?? pass,
+      expected.baselines,
+    ) ??
+    differs(
+      `reuse`,
+      `native reuse`,
+      trace.find((row) => row.checkpoint === `reuse`)?.value,
+      expected.reuse,
+    ) ??
+    pass,
   calibrations: [
     {
       name: `cached edited source keeps the old verdict`,
@@ -633,6 +650,34 @@ oracleProperty({
                   index === 1 ? row.value[0] : value,
                 ),
               }
+            : row,
+        ),
+    },
+    {
+      // A child that dropped the preload, reused anyway: its unlogged reads
+      // could have changed.
+      name: `a clean-environment child is reused`,
+      law: `native reuse`,
+      history: { enumerated: 7 },
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `reuse`
+            ? {
+                ...row,
+                value: row.value.map((value, index) => value || index === 3),
+              }
+            : row,
+        ),
+    },
+    {
+      // Native runs never stored: the restored bytes run again.
+      name: `a restored native check runs again`,
+      law: `native reuse`,
+      history: { enumerated: 1 },
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `reuse`
+            ? { ...row, value: row.value.map(() => false) }
             : row,
         ),
     },
