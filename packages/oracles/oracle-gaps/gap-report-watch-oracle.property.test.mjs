@@ -466,6 +466,7 @@ const ARGUMENT_KINDS = [
   `watch bad from-line`,
   `stop valid`,
   `stop by its log`,
+  `stop by its log on the default cwd`,
   `stop by log and pid`,
   `stop no pid`,
   `stop pid no value`,
@@ -483,6 +484,7 @@ const parsedKinds = new Set([
   `watch log equals`,
   `stop valid`,
   `stop by its log`,
+  `stop by its log on the default cwd`,
   `stop by log and pid`,
   `start help`,
 ])
@@ -537,6 +539,8 @@ function argumentFaultOf(h, dir) {
     case `stop valid`:
       return { argv: [`--pid`, `4242`] }
     case `stop by its log`:
+      return { argv: [`--log`, LOG] }
+    case `stop by its log on the default cwd`:
       return { argv: [`--log`, LOG] }
     case `stop by log and pid`:
       return { argv: [`--pid`, `4242`, `--log`, LOG] }
@@ -601,6 +605,11 @@ const argumentModel = (h) => {
       return { parsed: { pid: 4242 } }
     case `stop by its log`:
       return { parsed: { log: resolve(WATCH_CWD, LOG) } }
+    case `stop by its log on the default cwd`:
+      // The log, resolved against the caller's own working directory, is
+      // what a call given that directory resolves, and is a path of its
+      // own.
+      return { parsed: { same: true, absolute: true } }
     case `stop by log and pid`:
       return { parsed: { pid: 4242, log: resolve(WATCH_CWD, LOG) } }
     case `stop no pid`:
@@ -664,7 +673,20 @@ const argumentDriver = (h, observe) => {
       }
     } else if (h.kind.startsWith(`stop`)) {
       try {
-        observe(`parsed`, plainOf(parseStopArgs(argv, WATCH_CWD)))
+        if (h.kind === `stop by its log on the default cwd`) {
+          // The parser's default working directory is the process's own: a
+          // call with no directory must resolve the named log exactly as a
+          // call given that directory does (the same relation the watch's
+          // default-cwd history judges).
+          const given = parseStopArgs(argv, process.cwd())
+          const onDefault = parseStopArgs(argv)
+          observe(`parsed`, {
+            same: onDefault.log === given.log,
+            absolute: isAbsolute(onDefault.log),
+          })
+        } else {
+          observe(`parsed`, plainOf(parseStopArgs(argv, WATCH_CWD)))
+        }
       } catch (error) {
         observe(`refused`, refusalOf(error))
       }
@@ -1236,6 +1258,15 @@ oracleProperty({
         name: `stop by its log`,
         enters: [`stop parsed`],
         build: () => ({ kind: `stop by its log`, value: `0`, inline: false }),
+      },
+      {
+        name: `stop by its log on the default cwd`,
+        enters: [`stop parsed`],
+        build: () => ({
+          kind: `stop by its log on the default cwd`,
+          value: `0`,
+          inline: false,
+        }),
       },
       {
         name: `stop log no value`,
