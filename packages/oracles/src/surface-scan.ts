@@ -170,11 +170,12 @@ function isStringLiteralUnion(typeNode: ts.TypeNode): boolean {
   )
 }
 
-/** The mode-flag kind a type gives a switch, or null when it is not a switch. */
-function switchKind(type: ts.TypeNode | undefined): `boolean` | `union` | null {
-  if (!type) return null
-  if (type.kind === ts.SyntaxKind.BooleanKeyword) return `boolean`
-  return isStringLiteralUnion(type) ? `union` : null
+/** The mode-flag kind a type gives a switch; undefined when it is not a switch. */
+function switchKind(
+  type: ts.TypeNode | undefined,
+): `boolean` | `union` | undefined {
+  if (type?.kind === ts.SyntaxKind.BooleanKeyword) return `boolean`
+  return type && isStringLiteralUnion(type) ? `union` : undefined
 }
 
 /** Names every identifier the module assigns after its declaration (`x = …`, `x += …`, `x++`). */
@@ -298,7 +299,8 @@ export function analyzeSourceText(
     if (/^(?:enable|disable)[A-Z]/.test(name) && params.length === 0) {
       addFlag(name, `toggle`, node, owner)
     }
-    const setterKind = params.length === 1 ? switchKind(params[0]!.type) : null
+    const setterKind =
+      params.length === 1 ? switchKind(params[0]!.type) : undefined
     if (/^set[A-Z]/.test(name) && setterKind) {
       addFlag(
         name[3]!.toLowerCase() + name.slice(4),
@@ -529,19 +531,20 @@ export function analyzeSourceText(
             member,
           )
         }
-        const body =
+        // The function a caller invokes through this member, if any.
+        const fn =
           ts.isMethodDeclaration(member) ||
           ts.isGetAccessorDeclaration(member) ||
           ts.isSetAccessorDeclaration(member)
-            ? member.body
+            ? member
             : ts.isPropertyDeclaration(member) &&
                 member.initializer &&
                 (ts.isArrowFunction(member.initializer) ||
                   ts.isFunctionExpression(member.initializer))
-              ? member.initializer.body
+              ? member.initializer
               : null
         if (
-          body === null ||
+          fn === null ||
           member.name === undefined ||
           !ts.isIdentifier(member.name) ||
           hasModifier(member, ts.SyntaxKind.PrivateKeyword) ||
@@ -549,28 +552,20 @@ export function analyzeSourceText(
         ) {
           continue
         }
-        const params = ts.isMethodDeclaration(member)
-          ? member.parameters
-          : ts.isPropertyDeclaration(member) &&
-              member.initializer &&
-              (ts.isArrowFunction(member.initializer) ||
-                ts.isFunctionExpression(member.initializer))
-            ? member.initializer.parameters
-            : null
-        if (params && classNames.length > 0) {
+        if (classNames.length > 0) {
           collectCallableFlags(
             `${classNames[0]!}.${member.name.text}`,
             member.name.text,
-            params,
+            fn.parameters,
             member,
           )
         }
         const entry = callableMembers.get(member.name.text)
-        if (entry) entry.bodies.push(body)
+        if (entry) entry.bodies.push(fn.body)
         else {
           callableMembers.set(member.name.text, {
             line: lineOf(sf, member),
-            bodies: [body],
+            bodies: [fn.body],
           })
         }
       }

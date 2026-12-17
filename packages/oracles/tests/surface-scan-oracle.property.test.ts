@@ -192,6 +192,22 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`export function enablePlugins() {}`)
     lines.push(`export function enableWith(x: number) {}`)
     lines.push(`function setHidden(on: boolean) {}`)
+    // Each owner kind and each type form carries its own flag, so no path can
+    // stand in for another: a parenthesized/optional named bag (tuned), a
+    // self-referencing alias (loopFlag), a disable toggle, an exported arrow's
+    // bag (compact). An imported type, an untyped setter argument, and every
+    // unexported owner (setHidden, quietArrow, Quiet) set nothing.
+    lines.push(`interface TuneOpts { tuned?: boolean }`)
+    lines.push(`export function tune(opts?: (TuneOpts) | undefined) {}`)
+    lines.push(`type LoopA = LoopB & { loopFlag?: boolean }`)
+    lines.push(`type LoopB = LoopA`)
+    lines.push(`export function loop(o: LoopA) {}`)
+    lines.push(`export function useExternal(o: ExternalOpts) {}`)
+    lines.push(`export function setLoose(v) {}`)
+    lines.push(`export function disableCache() {}`)
+    lines.push(`export const makeWidget = (o: { compact?: boolean }) => o`)
+    lines.push(`const quietArrow = (o: { secretFlag?: boolean }) => o`)
+    lines.push(`class Quiet { constructor(o: { quiet?: boolean }) {} }`)
   }
   if (f.withMutableGlobal) {
     lines.push(`const queue = new Map<string, number>()`)
@@ -206,6 +222,10 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`let depth = 0`)
     lines.push(`let fnLike = () => 1`)
     lines.push(`let reassignedLater = 0`)
+    lines.push(`let preInc = 0`)
+    lines.push(`let postDec = 5`)
+    lines.push(`let xorred = 1`)
+    lines.push(`let negatedOnly = 1`)
   }
   lines.push(`function helper(x: number) { return x + 1 }`)
   lines.push(`export function run(x: any, items: any[]) {`)
@@ -215,7 +235,7 @@ function synthesizeSource(f: AstFeatureFlags): string {
   )
   if (f.withMutableGlobal) {
     lines.push(
-      `  depth++; reassignedLater = 1; queue.set('a', depth); bag.add('a'); buf.push(1)`,
+      `  depth++; reassignedLater = 1; ++preInc; postDec--; xorred ^= 1; out -= -negatedOnly; queue.set('a', depth); bag.add('a'); buf.push(1)`,
     )
   }
   if (f.withThrow) lines.push(`  if (x < 0) throw new RangeError('neg')`)
@@ -257,7 +277,7 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`class InternalBox { ping() { return 1 } }`)
     lines.push(`export default class { anon() { return 0 } }`)
     lines.push(
-      `export class Store { #buf: number[] = []; prop = 1; constructor(config?: { autoFreeze?: boolean }) {} 'str-m'() {} set(v: number) { this.#buf.push(v + this.prop); this.prot(); return run(v, []) } setAutoFreeze(value: boolean) {} protected prot() {} private hidden() {} }`,
+      `export class Store { #buf: number[] = []; prop = 1; constructor(config?: { autoFreeze?: boolean; ctorOnly?: boolean }) {} 'str-m'() {} set(v: number) { this.#buf.push(v + this.prop); this.prot(); return run(v, []) } setAutoFreeze(value: boolean) {} setStrictMode(value: boolean) {} configureLater = (o: { lazyFlag?: boolean }) => o; legacyConfigure = function (o: { legacyFlag?: boolean }) { return o }; protected prot() {} private hidden() {} }`,
     )
   }
   if (f.withArrowAndConstExport) {
@@ -305,18 +325,27 @@ function predictAst(f: AstFeatureFlags) {
   if (f.withClassMethod) {
     expectedExports.push(
       `class:Store`,
+      `method:Store.configureLater`,
+      `method:Store.legacyConfigure`,
       `method:Store.set`,
       `method:Store.setAutoFreeze`,
+      `method:Store.setStrictMode`,
     )
   }
   if (f.withOptionsModeFlags) {
     expectedExports.push(
       `function:configure`,
       `function:createThing`,
+      `function:disableCache`,
       `function:enablePlugins`,
       `function:enableWith`,
+      `function:loop`,
       `function:setDebugMode`,
+      `function:setLoose`,
       `function:setPair`,
+      `function:tune`,
+      `function:useExternal`,
+      `value:makeWidget`,
     )
   }
   if (f.withArrowAndConstExport) {
@@ -352,15 +381,28 @@ function predictAst(f: AstFeatureFlags) {
     ...(f.withOptionsModeFlags
       ? [
           `boolean:carry`,
+          `boolean:compact`,
           `boolean:debugMode`,
           `boolean:fast`,
+          `boolean:loopFlag`,
           `boolean:strict`,
+          `boolean:tuned`,
+          `toggle:disableCache`,
           `toggle:enablePlugins`,
           `union:mode`,
           `union:tier`,
         ]
       : []),
-    ...(f.withClassMethod ? [`boolean:autoFreeze`] : []),
+    // autoFreeze arrives twice (constructor bag and setter) and is one flag.
+    ...(f.withClassMethod
+      ? [
+          `boolean:autoFreeze`,
+          `boolean:ctorOnly`,
+          `boolean:lazyFlag`,
+          `boolean:legacyFlag`,
+          `boolean:strictMode`,
+        ]
+      : []),
   ].sort()
   const expectedRedFlags: Array<AstRedFlagKind> = []
   if (f.withSpreadInCall) expectedRedFlags.push(`spread-in-call`)
@@ -375,17 +417,31 @@ function predictAst(f: AstFeatureFlags) {
   expectedRedFlags.sort()
   const expectedUnits = [`helper`, `run`]
   if (f.withClassMethod) {
-    expectedUnits.push(`InternalBox.ping`, `Store.set`, `Store.setAutoFreeze`)
+    expectedUnits.push(
+      `InternalBox.ping`,
+      `Store.configureLater`,
+      `Store.legacyConfigure`,
+      `Store.set`,
+      `Store.setAutoFreeze`,
+      `Store.setStrictMode`,
+    )
   }
   if (f.withOptionsModeFlags) {
     expectedUnits.push(
       `configure`,
       `createThing`,
+      `disableCache`,
       `enablePlugins`,
       `enableWith`,
+      `loop`,
+      `makeWidget`,
+      `quietArrow`,
       `setDebugMode`,
       `setHidden`,
+      `setLoose`,
       `setPair`,
+      `tune`,
+      `useExternal`,
     )
   }
   if (f.withMutableGlobal) expectedUnits.push(`fnLike`)
@@ -419,7 +475,16 @@ function predictAst(f: AstFeatureFlags) {
     modeFlags: expectedFlags,
     throwCount: f.withThrow ? 1 : 0,
     mutableGlobals: f.withMutableGlobal
-      ? [`bag`, `buf`, `depth`, `queue`, `reassignedLater`]
+      ? [
+          `bag`,
+          `buf`,
+          `depth`,
+          `postDec`,
+          `preInc`,
+          `queue`,
+          `reassignedLater`,
+          `xorred`,
+        ]
       : [],
     hasTryFinally: f.withTryFinally,
     redFlags: expectedRedFlags,
@@ -448,7 +513,16 @@ function predictAst(f: AstFeatureFlags) {
     runCallsHelper: true,
     storeTouchesBuf: f.withClassMethod ? [`Store.#buf`, `Store.prop`] : [],
     runTouchesGlobals: f.withMutableGlobal
-      ? [`bag`, `buf`, `depth`, `queue`, `reassignedLater`]
+      ? [
+          `bag`,
+          `buf`,
+          `depth`,
+          `postDec`,
+          `preInc`,
+          `queue`,
+          `reassignedLater`,
+          `xorred`,
+        ]
       : [],
     positiveWeight: true,
     allLocationsValid: true,
@@ -479,7 +553,7 @@ oracleProperty({
     `src/surface-scan.ts#isMutableContainerInit`,
     `src/surface-scan.ts#analyzeSourceText`,
   ],
-  work: { ratio: 1.05 },
+  work: { ratio: 1.0 },
   law: {
     statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), the mode flags a caller sets through the exported call surface (boolean or string-union members of option objects passed to exported functions and constructors, including same-file named and intersected types; the flag of an exported one-argument set<Flag> setter; exported zero-argument enable/disable toggles), throw sites, module-level mutable state (a let assigned after its declaration, or a Map/Set/array container) with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
     authority: `${AUTHORITY}: Deterministic TS AST signal & conceptual weight extractor; decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: mode flags are what a caller sets through public interfaces, and a let is mutable state only when reassigned`,
