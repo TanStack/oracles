@@ -174,8 +174,12 @@ export function validateCartographyPackage(
     for (const value of samples) {
       try {
         const out = gen.probe(value)
-        attemptedActions += out.attemptedActions
-        executedActions += out.executedActions
+        if (Number.isFinite(out.attemptedActions) && out.attemptedActions > 0) {
+          attemptedActions += out.attemptedActions
+        }
+        if (Number.isFinite(out.executedActions) && out.executedActions > 0) {
+          executedActions += out.executedActions
+        }
       } catch {
         crashes++
       }
@@ -196,7 +200,8 @@ export function validateCartographyPackage(
         target: gen.name,
         detail: `${crashes} of ${samples.length} probed histories threw`,
       })
-    } else if (actionRatio < minActionRatio) {
+    }
+    if (!Number.isFinite(actionRatio) || actionRatio < minActionRatio) {
       failures.push({
         gate: `action-ratio`,
         target: gen.name,
@@ -288,12 +293,22 @@ export function validateCartographyPackage(
   }
 
   for (const probe of pkg.probes) {
-    const hits = probe.runPositiveControl()
-    if (!Number.isFinite(hits) || hits <= 0) {
+    let hits: number
+    let threwMsg: string | null = null
+    try {
+      hits = probe.runPositiveControl()
+    } catch (err) {
+      hits = 0
+      threwMsg = err instanceof Error ? err.message : String(err)
+    }
+    if (threwMsg !== null || !Number.isFinite(hits) || hits <= 0) {
       failures.push({
         gate: `probe-calibration`,
         target: probe.name,
-        detail: `positive control reported ${hits} hits (expected > 0)`,
+        detail:
+          threwMsg !== null
+            ? `positive control threw: ${threwMsg}`
+            : `positive control reported ${hits} hits (expected > 0)`,
       })
     }
   }

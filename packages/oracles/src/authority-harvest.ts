@@ -34,7 +34,8 @@ const KIND_PRIORITY: Readonly<Record<AuthorityHitKind, number>> = {
 }
 
 const DECISION_RE = /\bdecision\s+by\b/i
-const TEST_TITLE_RE = /(?:describe|it|test)(?:\.\w+)?\s*\(\s*(['"`])([^'"`]+)\1/
+const TEST_TITLE_RE =
+  /\b(?:describe|it|test)(?:\.\w+)?\s*\(\s*(['"`])((?:\\.|(?!\1).)+)\1/
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
@@ -47,7 +48,8 @@ function buildSymbolMatchers(
   return unique.map((symbol) => ({
     symbol,
     re: new RegExp(
-      `(?<![A-Za-z0-9_$])${escapeRegExp(symbol)}(?![A-Za-z0-9_$])`,
+      `(?<![\\p{ID_Continue}$])${escapeRegExp(symbol)}(?![\\p{ID_Continue}$])`,
+      `u`,
     ),
   }))
 }
@@ -58,12 +60,39 @@ function clampExcerpt(text: string, maxChars: number): string {
   return `${clean.slice(0, maxChars - 3).trimEnd()}...`
 }
 
+function normalizeRelPath(path: string): string {
+  return path.replace(/\\/g, `/`).replace(/^(?:\.\/)+/, ``)
+}
+
 function isExcludedPath(
   path: string,
   excludePaths: ReadonlyArray<string>,
 ): boolean {
-  const norm = path.replace(/\\/g, `/`)
-  return excludePaths.some((prefix) => norm.startsWith(prefix))
+  const norm = normalizeRelPath(path)
+  return excludePaths.some((prefix) =>
+    norm.startsWith(normalizeRelPath(prefix)),
+  )
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function compareLocations(a: string, b: string): number {
+  const idxA = a.lastIndexOf(`:`)
+  const idxB = b.lastIndexOf(`:`)
+  if (idxA > 0 && idxB > 0) {
+    const pathA = a.slice(0, idxA)
+    const pathB = b.slice(0, idxB)
+    const lineA = Number(a.slice(idxA + 1))
+    const lineB = Number(b.slice(idxB + 1))
+    if (Number.isInteger(lineA) && Number.isInteger(lineB)) {
+      const pathCmp = compareStrings(pathA, pathB)
+      if (pathCmp !== 0) return pathCmp
+      return lineA - lineB
+    }
+  }
+  return compareStrings(a, b)
 }
 
 export function harvestAuthority(
@@ -92,7 +121,6 @@ export function harvestAuthority(
 
   const matchers = buildSymbolMatchers(symbols)
   const raw: Array<AuthorityHit> = []
-  const seen = new Set<string>()
 
   const pushHit = (
     symbol: string,
@@ -100,9 +128,6 @@ export function harvestAuthority(
     location: string,
     rawText: string,
   ) => {
-    const key = `${symbol}\0${location}`
-    if (seen.has(key)) return
-    seen.add(key)
     raw.push({
       symbol,
       kind,
@@ -144,14 +169,18 @@ export function harvestAuthority(
   raw.sort(
     (a, b) =>
       KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind] ||
-      a.symbol.localeCompare(b.symbol) ||
-      a.location.localeCompare(b.location),
+      compareStrings(a.symbol, b.symbol) ||
+      compareLocations(a.location, b.location),
   )
 
+  const seen = new Set<string>()
   const counts = new Map<string, number>()
   const out: Array<AuthorityHit> = []
   for (const hit of raw) {
     if (out.length >= maxTotalRefs) break
+    const key = `${hit.symbol}\0${hit.location}`
+    if (seen.has(key)) continue
+    seen.add(key)
     const cur = counts.get(hit.symbol) ?? 0
     if (cur >= maxRefsPerSymbol) continue
     counts.set(hit.symbol, cur + 1)

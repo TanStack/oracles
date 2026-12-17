@@ -73,7 +73,8 @@ type FaultFlags = {
   readonly badConstructedRoundTrip: boolean
   readonly badFixedRoundTrip: boolean
   readonly crashOnProbe: boolean
-  readonly actionMode: `exact-boundary` | `above` | `low` | `zero-attempted`
+  readonly actionMode:
+    `exact-boundary` | `above` | `low` | `zero-attempted` | `nan-executed`
   readonly missingStateReach: boolean
   readonly constructedMissesClaimedState: boolean
   readonly omitOptionalGenFields: boolean
@@ -85,7 +86,7 @@ type FaultFlags = {
   readonly uncoveredApi: boolean
   readonly uncoveredModeFlag: boolean
   readonly uncoveredMetamorphicFamily: boolean
-  readonly probeHits: `positive` | `zero` | `nan`
+  readonly probeHits: `positive` | `zero` | `nan` | `throws`
   readonly optionsMode: OptionsMode
 }
 
@@ -98,6 +99,7 @@ const faultHistoryArb: fc.Arbitrary<FaultFlags> = fc.record({
     `above` as const,
     `low` as const,
     `zero-attempted` as const,
+    `nan-executed` as const,
   ),
   missingStateReach: fc.boolean(),
   constructedMissesClaimedState: fc.boolean(),
@@ -114,6 +116,7 @@ const faultHistoryArb: fc.Arbitrary<FaultFlags> = fc.record({
     `positive` as const,
     `zero` as const,
     `nan` as const,
+    `throws` as const,
   ),
   optionsMode: fc.constantFrom(
     `defaults` as const,
@@ -303,6 +306,9 @@ function buildSyntheticPackage(f: FaultFlags): CartographyPackage {
           if (f.actionMode === `zero-attempted`) {
             return { attemptedActions: 0, executedActions: 0 }
           }
+          if (f.actionMode === `nan-executed`) {
+            return { attemptedActions: 10, executedActions: Number.NaN }
+          }
           const executedActions =
             f.actionMode === `above`
               ? 10
@@ -366,12 +372,14 @@ function buildSyntheticPackage(f: FaultFlags): CartographyPackage {
     probes: [
       {
         name: `proxy-elem-probe`,
-        runPositiveControl: () =>
-          f.probeHits === `positive`
+        runPositiveControl: () => {
+          if (f.probeHits === `throws`) throw new Error(`probe crashed`)
+          return f.probeHits === `positive`
             ? 12
             : f.probeHits === `zero`
               ? 0
-              : Number.NaN,
+              : Number.NaN
+        },
       },
     ],
   }
@@ -444,11 +452,13 @@ function predictFaults(f: FaultFlags) {
       ? 10
       : f.actionMode === `zero-attempted`
         ? 0
-        : f.actionMode === `above`
-          ? 10
-          : f.actionMode === `exact-boundary`
-            ? 5
-            : 2
+        : f.actionMode === `nan-executed`
+          ? 0
+          : f.actionMode === `above`
+            ? 10
+            : f.actionMode === `exact-boundary`
+              ? 5
+              : 2
   const attemptedActions = runs * perRunAttempted
   const executedActions = runs * perRunExecuted
   const actionRatio =
@@ -456,7 +466,8 @@ function predictFaults(f: FaultFlags) {
 
   if (crashes > 0) {
     keys.push(`crash-probe:gen-main`)
-  } else if (actionRatio < minRatio) {
+  }
+  if (!Number.isFinite(actionRatio) || actionRatio < minRatio) {
     keys.push(`action-ratio:gen-main`)
   }
 

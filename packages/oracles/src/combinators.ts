@@ -142,11 +142,11 @@ export function grayCodeHypercube<TName extends string>(
   const rows: Array<Record<TName, boolean>> = new Array(total)
   for (let i = 0; i < total; i++) {
     const gray = i ^ (i >> 1)
-    const row = {} as Record<TName, boolean>
+    const entries: Array<[TName, boolean]> = new Array(k)
     for (let bit = 0; bit < k; bit++) {
-      row[flagNames[bit]!] = ((gray >> bit) & 1) === 1
+      entries[bit] = [flagNames[bit]!, ((gray >> bit) & 1) === 1]
     }
-    rows[i] = row
+    rows[i] = Object.fromEntries(entries) as Record<TName, boolean>
   }
   return rows
 }
@@ -384,11 +384,17 @@ export function materializeTwin<T>(
       if (len < 2) {
         throw new RangeError(`order-permutation requires at least 2 items`)
       }
+      if (!Number.isInteger(plan.shift) || plan.shift < 1) {
+        throw new RangeError(`order-permutation requires an integer shift >= 1`)
+      }
       const step = 1 + ((plan.shift - 1) % (len - 1))
       const right = [...plan.items.slice(step), ...plan.items.slice(0, step)]
       return { kind: plan.kind, left: [...plan.items], right }
     }
     case `scale-up`: {
+      if (!Number.isInteger(plan.factor) || plan.factor < 2) {
+        throw new RangeError(`scale-up requires an integer factor >= 2`)
+      }
       const right: Array<T> = []
       for (let i = 0; i < plan.factor; i++) right.push(...plan.items)
       return { kind: plan.kind, left: [...plan.items], right }

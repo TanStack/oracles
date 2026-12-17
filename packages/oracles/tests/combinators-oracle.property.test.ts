@@ -222,11 +222,20 @@ oracleProperty({
       const adjDistances = cube.map((row, idx) =>
         hamming(row, cube[(idx + 1) % cube.length]!, names),
       )
+      const protoCube = grayCodeHypercube([`__proto__`, `strict`])
+      const protoOk =
+        protoCube.length === 4 &&
+        protoCube.every(
+          (row) =>
+            Object.keys(row).length === 2 &&
+            Object.prototype.hasOwnProperty.call(row, `__proto__`) &&
+            typeof row[`__proto__`] === `boolean`,
+        )
       observe(`result`, {
         threwRangeError: false,
         length: cube.length,
         uniqueCount: signatures.size,
-        allBooleans,
+        allBooleans: allBooleans && protoOk,
         startsAllFalse,
         allAdjHammingOne:
           adjDistances.length > 0 && adjDistances.every((d) => d === 1),
@@ -1270,16 +1279,50 @@ oracleProperty({
       const samples = fc.sample(arb, { seed: h.seed, numRuns: 96 })
       const allRoundTrip = samples.every((p) => arb.canShrinkWithoutContext(p))
       const allValid = samples.every((p) => checkMaterialized(p))
-      let singletonPermThrew = false
-      try {
-        materializeTwin({
-          kind: `order-permutation`,
-          items: [7],
-          shift: 1,
-        })
-      } catch (err) {
-        singletonPermThrew = err instanceof RangeError
+      const rejectsRange = (fn: () => unknown) => {
+        try {
+          fn()
+          return false
+        } catch (err) {
+          return err instanceof RangeError
+        }
       }
+      const singletonPermThrew =
+        rejectsRange(() =>
+          materializeTwin({
+            kind: `order-permutation`,
+            items: [7],
+            shift: 1,
+          }),
+        ) &&
+        rejectsRange(() =>
+          materializeTwin({
+            kind: `order-permutation`,
+            items: [1, 2, 3],
+            shift: 0,
+          }),
+        ) &&
+        rejectsRange(() =>
+          materializeTwin({
+            kind: `order-permutation`,
+            items: [1, 2, 3],
+            shift: -1,
+          }),
+        ) &&
+        rejectsRange(() =>
+          materializeTwin({
+            kind: `scale-up`,
+            items: [1, 2],
+            factor: 1,
+          }),
+        ) &&
+        rejectsRange(() =>
+          materializeTwin({
+            kind: `scale-up`,
+            items: [1, 2],
+            factor: 0,
+          }),
+        )
       const validItems = Array.from({ length: minLen }, (_, i) => i)
       const boundsEnforced =
         !arb.canShrinkWithoutContext({
@@ -1757,10 +1800,19 @@ oracleProperty({
         const lifoOk = schedules[1]!.order.every(
           (v, i) => v === h.count - 1 - i,
         )
-        const midOk = schedules[2]!.order[0] === Math.floor((h.count - 1) / 2)
+        const expectedMidOut: Array<number> = []
+        let l = Math.floor((h.count - 1) / 2)
+        let r = l + 1
+        while (l >= 0 || r < h.count) {
+          if (l >= 0) expectedMidOut.push(l--)
+          if (r < h.count) expectedMidOut.push(r++)
+        }
+        const expectedInter: Array<number> = []
+        for (let i = 0; i < h.count; i += 2) expectedInter.push(i)
+        for (let i = 1; i < h.count; i += 2) expectedInter.push(i)
+        const midOk = schedules[2]!.order.join(`,`) === expectedMidOut.join(`,`)
         const interOk =
-          h.count <= 2 ||
-          (schedules[3]!.order[0] === 0 && schedules[3]!.order[1] === 2)
+          schedules[3]!.order.join(`,`) === expectedInter.join(`,`)
         const oneOk = teardownOrders(1)[0]!.order.join(`,`) === `0`
         observe(`result`, {
           ok:
@@ -2093,8 +2145,9 @@ oracleProperty({
             }
           }
         }
-        const compact =
-          h.factorCount < 5 || rows.length < 3 * (1 << (h.factorCount - 1))
+        // Tight compactness bound (R1-5): greedy IPOG covering array on (3, 2, 2, ..., 2)
+        // must stay <= 12 rows for 5..6 factors (vs 48..96 full Cartesian and >18 without gain scoring)
+        const compact = h.factorCount < 5 || rows.length <= 12
         observe(`result`, { ok: valid && allPairsCovered && compact })
       } catch (err) {
         observe(`result`, { ok: !valid && err instanceof RangeError })

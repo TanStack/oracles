@@ -128,7 +128,9 @@ function buildInputs(h: HarvestHistory): {
 } {
   const docLines: Array<string> = []
   if (h.includeSubstrDecoy) {
-    docLines.push(`offset reset ${h.symbol}Extra prefix${h.symbol}`)
+    docLines.push(
+      `offset reset ${h.symbol}Extra prefix${h.symbol} ${h.symbol}Ω`,
+    )
   }
   if (h.includeDoc) {
     docLines.push(`Public API \`${h.symbol}\` guarantees deterministic order.`)
@@ -146,7 +148,7 @@ function buildInputs(h: HarvestHistory): {
   ]
   if (h.includeExcludedOracleFile) {
     sources.push({
-      path: `oracles/secret-oracle.ts`,
+      path: `./oracles/secret-oracle.ts`,
       kind: `doc`,
       text: `Decision by secret: ${h.symbol} leaked`,
     })
@@ -159,9 +161,13 @@ function buildInputs(h: HarvestHistory): {
     })
   }
   if (h.includeTest) {
-    const testLines: Array<string> = [`const helper = 1`]
+    const testLines: Array<string> = [
+      `const helper = 1`,
+      `emit('${h.symbol} false positive decoy', () => {})`,
+      `submit("${h.symbol} false positive decoy", () => {})`,
+    ]
     for (let i = 0; i < h.duplicateLineCount; i++) {
-      testLines.push(`it('${h.symbol} handles edge ${i}', () => {})`)
+      testLines.push(`it("${h.symbol} doesn't drop edge ${i}", () => {})`)
     }
     testLines.push(`it('unrelated offset check', () => {})`)
     sources.push({
@@ -181,7 +187,21 @@ function buildInputs(h: HarvestHistory): {
   if (h.optionsMode === `exact-boundaries`) {
     return {
       sources: [
-        { path: `README.md`, kind: `doc`, text: `set and batch 16` },
+        // Duplicate location where lower-priority test precedes higher-priority doc (doc must win!)
+        {
+          path: `README.md`,
+          kind: `test`,
+          text: `it('set and batch test', () => {})`,
+        },
+        {
+          path: `README.md`,
+          kind: `doc`,
+          text: [
+            `set and batch 16`,
+            ...Array.from({ length: 8 }, () => `filler`),
+            `set line ten`,
+          ].join(`\n`),
+        },
         {
           path: `tests/t.test.ts`,
           kind: `test`,
@@ -192,7 +212,7 @@ function buildInputs(h: HarvestHistory): {
       commits: [{ hash: `c1`, subject: `fix set and batch` }],
       options: {
         maxRefsPerSymbol: 2,
-        maxTotalRefs: 3,
+        maxTotalRefs: 4,
         maxExcerptChars: 16,
       },
     }
@@ -246,6 +266,12 @@ function predictHits(h: HarvestHistory) {
           kind: `doc` as const,
           location: `README.md:1`,
           excerpt: `set and batch 16`,
+        },
+        {
+          symbol: `set`,
+          kind: `doc` as const,
+          location: `README.md:10`,
+          excerpt: `set line ten`,
         },
         {
           symbol: `batch`,
@@ -303,7 +329,7 @@ function predictHits(h: HarvestHistory) {
     candidates.push({
       symbol: h.symbol,
       kind: `decision`,
-      location: `oracles/secret-oracle.ts:1`,
+      location: `./oracles/secret-oracle.ts:1`,
       excerpt: clampExcerpt(`Decision by secret: ${h.symbol} leaked`, maxChars),
     })
   }
@@ -320,8 +346,8 @@ function predictHits(h: HarvestHistory) {
       candidates.push({
         symbol: h.symbol,
         kind: `test`,
-        location: `tests/core.test.ts:${i + 2}`,
-        excerpt: clampExcerpt(`${h.symbol} handles edge ${i}`, maxChars),
+        location: `tests/core.test.ts:${i + 4}`,
+        excerpt: clampExcerpt(`${h.symbol} doesn't drop edge ${i}`, maxChars),
       })
     }
   }
