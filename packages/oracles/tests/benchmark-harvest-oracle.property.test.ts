@@ -60,6 +60,21 @@ interface HarvestSpec {
   readonly withAllModes: boolean
   readonly maxWorkloads: number
   readonly reverseOrder: boolean
+  readonly withDecoys: boolean
+  readonly excludeSpelling: ExcludeSpelling
+}
+
+/**
+ * How the caller spells the excluded directory. A path names whole segments,
+ * so `oracles`, `oracles/`, and `./oracles/` all exclude `oracles/…` and none
+ * of them excludes the sibling `oracles-public/…`.
+ */
+type ExcludeSpelling = `plain` | `dot-slash` | `no-slash`
+
+const EXCLUDE_SPELLINGS: Record<ExcludeSpelling, string> = {
+  plain: `oracles/`,
+  'dot-slash': `./oracles/`,
+  'no-slash': `oracles`,
 }
 
 function buildSyntheticCase(spec: HarvestSpec) {
@@ -227,6 +242,28 @@ function buildSyntheticCase(spec: HarvestSpec) {
     })
   }
 
+  // Negative controls (L-B1 "without hallucination"): script names that only
+  // contain `size`/`perf` inside another word, and a `_`-prefixed helper
+  // directory under `benchmarks/`, are not benchmarks. A camelCase script
+  // (`sizeCheck`) and a sibling directory of the excluded one stay harvested.
+  if (spec.withDecoys) {
+    scripts[`resize:images`] = `node scripts/resize.mjs`
+    scripts[`perfect-scrollbar:build`] = `rollup -c`
+    scripts[`sizeCheck`] = `node scripts/size.mjs`
+    record(`script:sizeCheck`, `npm-script`)
+    files.push({
+      path: `scripts/bench/benchmarks/_shared/util.js`,
+      kind: `code`,
+      text: `export const noop = () => {}`,
+    })
+    files.push({
+      path: `oracles-public/keep-bench.mjs`,
+      kind: `code`,
+      text: `bench('kept-sibling-bench', () => {})`,
+    })
+    record(`kept-sibling-bench`, `code`)
+  }
+
   const orderedFiles = spec.reverseOrder ? [...files].reverse() : files
   const sortedIds = Object.keys(expectedBackingById).sort((a, b) => {
     const d =
@@ -239,7 +276,7 @@ function buildSyntheticCase(spec: HarvestSpec) {
   return {
     scripts,
     files: orderedFiles,
-    excludePaths: [`oracles/`],
+    excludePaths: [EXCLUDE_SPELLINGS[spec.excludeSpelling]],
     maxWorkloads: spec.maxWorkloads,
     expectedWorkloads,
     expectedBackingById,
@@ -259,6 +296,12 @@ const harvestSpecArb = fc.record({
   withAllModes: fc.boolean(),
   maxWorkloads: fc.constantFrom(2, 5, 25),
   reverseOrder: fc.boolean(),
+  withDecoys: fc.boolean(),
+  excludeSpelling: fc.constantFrom<ExcludeSpelling>(
+    `plain`,
+    `dot-slash`,
+    `no-slash`,
+  ),
 })
 
 const ALL_ON_SPEC: HarvestSpec = {
@@ -272,6 +315,8 @@ const ALL_ON_SPEC: HarvestSpec = {
   withAllModes: true,
   maxWorkloads: 25,
   reverseOrder: false,
+  withDecoys: true,
+  excludeSpelling: `plain`,
 }
 
 oracleProperty({
@@ -292,6 +337,8 @@ oracleProperty({
       `excluded-filtered`,
       `budget-capped`,
       `dedup-strongest-backing`,
+      `decoys-rejected`,
+      `exclude-spelling-variant`,
     ],
     constructed: [
       {
@@ -308,6 +355,8 @@ oracleProperty({
           withAllModes: false,
           maxWorkloads: base.maxWorkloads,
           reverseOrder: base.reverseOrder,
+          withDecoys: false,
+          excludeSpelling: base.excludeSpelling,
         }),
       },
       {
@@ -344,6 +393,29 @@ oracleProperty({
           maxWorkloads: 25,
         }),
       },
+      {
+        name: `decoys-rejected`,
+        enters: [`decoys-rejected`],
+        build: (base: HarvestSpec): HarvestSpec => ({
+          ...base,
+          withDecoys: true,
+          maxWorkloads: 25,
+        }),
+      },
+      {
+        name: `exclude-spelling-variant`,
+        enters: [`exclude-spelling-variant`, `excluded-filtered`],
+        build: (base: HarvestSpec): HarvestSpec => ({
+          ...base,
+          withExcluded: true,
+          withDecoys: true,
+          maxWorkloads: 25,
+          excludeSpelling:
+            base.excludeSpelling === `plain`
+              ? `dot-slash`
+              : base.excludeSpelling,
+        }),
+      },
     ],
   },
   reached: (s) => {
@@ -372,6 +444,10 @@ oracleProperty({
       st.push(`budget-capped`)
     }
     if (s.withDuplicateAcrossBackings) st.push(`dedup-strongest-backing`)
+    if (s.withDecoys && s.maxWorkloads === 25) st.push(`decoys-rejected`)
+    if (s.withExcluded && s.withDecoys && s.excludeSpelling !== `plain`) {
+      st.push(`exclude-spelling-variant`)
+    }
     return st
   },
   model: (spec) => {
@@ -455,6 +531,7 @@ type EdgeKind =
   | `markdown-separators`
   | `windows-exclude`
   | `json-non-object`
+  | `invalid-budget`
 
 const edgeKindArb = fc.constantFrom<EdgeKind>(
   `invalid-json`,
@@ -462,13 +539,14 @@ const edgeKindArb = fc.constantFrom<EdgeKind>(
   `markdown-separators`,
   `windows-exclude`,
   `json-non-object`,
+  `invalid-budget`,
 )
 
 oracleProperty({
   id: `benchmark-harvest.edge-parsing`,
   owns: [`src/benchmark-harvest.ts`],
   law: {
-    statement: `For malformed JSON, default options, markdown separator/header/empty rows, Windows path separators in excludePaths, and non-object JSON arrays, harvestBenchmarks stays safe, deterministic, and accurate.`,
+    statement: `For malformed JSON, default options, markdown separator/header/empty rows, Windows path separators in excludePaths, and non-object JSON arrays, harvestBenchmarks stays safe, deterministic, and accurate; a maxWorkloads that is not a non-negative integer (or +Infinity) is a caller error and throws RangeError, while 0 yields no workloads.`,
     authority: `${AUTHORITY}: L-B1/L-B3 edge hygiene`,
     limits: `Covers bounded edge shapes.`,
   },
@@ -482,6 +560,7 @@ oracleProperty({
       `markdown-separators`,
       `windows-exclude`,
       `json-non-object`,
+      `invalid-budget`,
     ],
     constructed: (
       [
@@ -490,6 +569,7 @@ oracleProperty({
         `markdown-separators`,
         `windows-exclude`,
         `json-non-object`,
+        `invalid-budget`,
       ] as const
     ).map((k) => ({
       name: k,
@@ -568,6 +648,31 @@ oracleProperty({
           { excludePaths: [`oracles/`] },
         )
         observe(`result`, { crashed: false, ok: r.workloads.length === 0 })
+        return
+      }
+      if (kind === `invalid-budget`) {
+        const scripts = { 'bench:a': `x`, 'bench:b': `y` }
+        const rejects = [-1, 1.5, Number.NaN, Number.NEGATIVE_INFINITY].every(
+          (maxWorkloads) => {
+            try {
+              harvestBenchmarks(scripts, [], { maxWorkloads })
+              return false
+            } catch (error) {
+              return error instanceof RangeError
+            }
+          },
+        )
+        const zero = harvestBenchmarks(scripts, [], { maxWorkloads: 0 })
+        const unbounded = harvestBenchmarks(scripts, [], {
+          maxWorkloads: Number.POSITIVE_INFINITY,
+        })
+        observe(`result`, {
+          crashed: false,
+          ok:
+            rejects &&
+            zero.workloads.length === 0 &&
+            unbounded.workloads.length === 2,
+        })
         return
       }
       const r = harvestBenchmarks({}, [

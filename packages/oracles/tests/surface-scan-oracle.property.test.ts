@@ -103,6 +103,7 @@ type AstFeatureFlags = {
   readonly withTimer: boolean
   readonly withRecursion: boolean
   readonly withHostWindow: boolean
+  readonly withIndirectExports: boolean
 }
 
 const astFlagsArb: fc.Arbitrary<AstFeatureFlags> = fc.record({
@@ -122,6 +123,7 @@ const astFlagsArb: fc.Arbitrary<AstFeatureFlags> = fc.record({
   withTimer: fc.boolean(),
   withRecursion: fc.boolean(),
   withHostWindow: fc.boolean(),
+  withIndirectExports: fc.boolean(),
 })
 
 const ALL_TRUE_AST: AstFeatureFlags = {
@@ -141,6 +143,7 @@ const ALL_TRUE_AST: AstFeatureFlags = {
   withTimer: true,
   withRecursion: true,
   withHostWindow: true,
+  withIndirectExports: true,
 }
 
 const ALL_FALSE_AST: AstFeatureFlags = {
@@ -160,6 +163,7 @@ const ALL_FALSE_AST: AstFeatureFlags = {
   withTimer: false,
   withRecursion: false,
   withHostWindow: false,
+  withIndirectExports: false,
 }
 
 function synthesizeSource(f: AstFeatureFlags): string {
@@ -238,6 +242,19 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`export const fnExpr = function() { return helper(3) }`)
     lines.push(`export declare function ambient(): void`)
   }
+  if (f.withIndirectExports) {
+    // A declaration exported through a later `export { … }` list is as public
+    // as one with an `export` modifier. Accessors and arrow-valued properties
+    // are callable members of the class surface; a getter and setter of one
+    // name are one member. `this.m()` and `Gauge.m()` name the member they call.
+    lines.push(`function inner() { return helper(4) }`)
+    lines.push(
+      `class Gauge { lvl = 0; get level() { return helper(5) } set level(v: number) { this.lvl = v } tick = () => this.bump(); bump() { this.lvl++ } static create() { return Gauge.reset() } static reset() { return 0 } private hiddenArrow = () => 1 }`,
+    )
+    lines.push(`const viaArrow = () => inner()`)
+    lines.push(`export { inner, Gauge }`)
+    lines.push(`export { remote } from './remote'`)
+  }
   return lines.join(`\n`)
 }
 
@@ -252,6 +269,17 @@ function predictAst(f: AstFeatureFlags) {
       `value:VERSION`,
       `value:fnExpr`,
       `value:quick`,
+    )
+  }
+  if (f.withIndirectExports) {
+    expectedExports.push(
+      `function:inner`,
+      `class:Gauge`,
+      `method:Gauge.bump`,
+      `method:Gauge.create`,
+      `method:Gauge.level`,
+      `method:Gauge.reset`,
+      `method:Gauge.tick`,
     )
   }
   expectedExports.sort()
@@ -273,6 +301,17 @@ function predictAst(f: AstFeatureFlags) {
   if (f.withClassMethod) expectedUnits.push(`InternalBox.ping`, `Store.set`)
   if (f.withArrowAndConstExport) {
     expectedUnits.push(`ambient`, `fnExpr`, `quick`)
+  }
+  if (f.withIndirectExports) {
+    expectedUnits.push(
+      `Gauge.bump`,
+      `Gauge.create`,
+      `Gauge.level`,
+      `Gauge.reset`,
+      `Gauge.tick`,
+      `inner`,
+      `viaArrow`,
+    )
   }
   expectedUnits.sort()
   return {
@@ -315,6 +354,15 @@ function predictAst(f: AstFeatureFlags) {
       : [],
     positiveWeight: true,
     allLocationsValid: true,
+    indirect: f.withIndirectExports
+      ? {
+          allExported: true,
+          levelCalls: [`helper`],
+          levelTouches: [`Gauge.lvl`],
+          tickCalls: [`Gauge.bump`],
+          createCalls: [`Gauge.reset`],
+        }
+      : null,
   }
 }
 
@@ -332,7 +380,7 @@ oracleProperty({
   law: {
     statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), boolean/union option modeFlags, throw sites, module-level mutable state with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
     authority: `${AUTHORITY}: Deterministic TS AST signal & conceptual weight extractor`,
-    limits: `Syntactic call and red-flag detection without whole-program type resolution.`,
+    limits: `Syntactic call and red-flag detection without whole-program type resolution. A member call resolves to \`Class.method\` only through \`this\` inside the class or through a class declared in the same file; aliased (\`export { a as b }\`), destructured, and re-exported (\`export … from\`) names are not recorded.`,
   },
   model: (f) => predictAst(f),
   histories: {
@@ -343,6 +391,7 @@ oracleProperty({
       `all-signals-present`,
       `minimal-clean-source`,
       `unprotected-global`,
+      `indirect-exports-and-accessors`,
     ],
     constructed: [
       {
@@ -364,6 +413,14 @@ oracleProperty({
           withTryFinally: false,
         }),
       },
+      {
+        name: `indirect-exports-and-accessors`,
+        enters: [`indirect-exports-and-accessors`],
+        build: (base: AstFeatureFlags): AstFeatureFlags => ({
+          ...base,
+          withIndirectExports: true,
+        }),
+      },
     ],
   },
   reached: (f) => {
@@ -381,7 +438,8 @@ oracleProperty({
       f.withUndefinedGuard &&
       f.withTimer &&
       f.withRecursion &&
-      f.withHostWindow
+      f.withHostWindow &&
+      f.withIndirectExports
     ) {
       states.push(`all-signals-present`)
     }
@@ -400,10 +458,12 @@ oracleProperty({
       !f.withUndefinedGuard &&
       !f.withTimer &&
       !f.withRecursion &&
-      !f.withHostWindow
+      !f.withHostWindow &&
+      !f.withIndirectExports
     ) {
       states.push(`minimal-clean-source`)
     }
+    if (f.withIndirectExports) states.push(`indirect-exports-and-accessors`)
     if (f.withMutableGlobal && !f.withTryFinally) {
       states.push(`unprotected-global`)
     }
@@ -417,6 +477,15 @@ oracleProperty({
       const storeSetUnit = res.units.find((u) => u.id === `Store.set`)
       const helperUnit = res.units.find((u) => u.id === `helper`)
       const quickUnit = res.units.find((u) => u.id === `quick`)
+      const unitById = new Map(res.units.map((u) => [u.id, u]))
+      const indirectIds = [
+        `inner`,
+        `Gauge.bump`,
+        `Gauge.create`,
+        `Gauge.level`,
+        `Gauge.reset`,
+        `Gauge.tick`,
+      ]
       const allLocs = [
         ...res.exports.map((e) => e.location),
         ...res.modeFlags.map((m) => m.location),
@@ -466,6 +535,19 @@ oracleProperty({
         runTouchesGlobals: [...(runUnit?.touchesState ?? [])].sort(),
         positiveWeight: res.conceptualWeight >= 1 + res.exports.length,
         allLocationsValid,
+        indirect: f.withIndirectExports
+          ? {
+              allExported: indirectIds.every(
+                (id) => unitById.get(id)?.exported === true,
+              ),
+              levelCalls: [...(unitById.get(`Gauge.level`)?.calls ?? [])],
+              levelTouches: [
+                ...(unitById.get(`Gauge.level`)?.touchesState ?? []),
+              ],
+              tickCalls: [...(unitById.get(`Gauge.tick`)?.calls ?? [])],
+              createCalls: [...(unitById.get(`Gauge.create`)?.calls ?? [])],
+            }
+          : null,
       })
     } catch {
       observe(`result`, { crashed: true })
@@ -497,7 +579,11 @@ type ReconcileHistory = {
   readonly includeRuntimeOnlyFn: boolean
   readonly hasProdBundle: boolean
   readonly hasReactDomTwin: boolean
+  readonly bundleSpelling: BundleSpelling
 }
+
+/** File names of a production build: `.production`/`.prod`, optionally minified. */
+type BundleSpelling = `production.mjs` | `production.min.js` | `prod.cjs`
 
 const reconcileArb: fc.Arbitrary<ReconcileHistory> = fc.record({
   hasRuntimeExports: fc.boolean(),
@@ -505,6 +591,11 @@ const reconcileArb: fc.Arbitrary<ReconcileHistory> = fc.record({
   includeRuntimeOnlyFn: fc.boolean(),
   hasProdBundle: fc.boolean(),
   hasReactDomTwin: fc.boolean(),
+  bundleSpelling: fc.constantFrom<BundleSpelling>(
+    `production.mjs`,
+    `production.min.js`,
+    `prod.cjs`,
+  ),
 })
 
 oracleProperty({
@@ -513,7 +604,7 @@ oracleProperty({
   law: {
     statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, falls back to AST exports when runtimeExports is null, pins *.production.*/*.prod.* bundles, and lists devDependencies matching reference twin candidates.`,
     authority: `${AUTHORITY}: Runtime-vs-AST public surface reconciliation`,
-    limits: `Production bundle detection matches *.production.* and *.prod.* file names.`,
+    limits: `Production bundle detection matches *.production.{js,mjs,cjs} and *.prod.* file names, minified (.min.js) or not.`,
   },
   model: (h) => ({
     crashed: false,
@@ -528,7 +619,7 @@ oracleProperty({
     internalOnly:
       h.hasRuntimeExports && h.includeUnexportedSignal ? [`signal`] : [],
     modeFlags: [`strict`],
-    productionBundle: h.hasProdBundle ? `dist/pkg.production.mjs` : null,
+    productionBundle: h.hasProdBundle ? `dist/pkg.${h.bundleSpelling}` : null,
     referenceTwins: h.hasReactDomTwin ? [`react-dom`] : [],
   }),
   histories: {
@@ -539,6 +630,7 @@ oracleProperty({
       `runtime-verified-with-internal-leak`,
       `ast-fallback-no-runtime`,
       `prod-bundle-and-twin`,
+      `minified-prod-bundle`,
     ],
     constructed: [
       {
@@ -550,6 +642,7 @@ oracleProperty({
           includeRuntimeOnlyFn: true,
           hasProdBundle: false,
           hasReactDomTwin: false,
+          bundleSpelling: `production.mjs`,
         }),
       },
       {
@@ -561,17 +654,29 @@ oracleProperty({
           includeRuntimeOnlyFn: false,
           hasProdBundle: false,
           hasReactDomTwin: false,
+          bundleSpelling: `production.mjs`,
         }),
       },
       {
         name: `prod-bundle-and-twin`,
         enters: [`prod-bundle-and-twin`],
-        build: (): ReconcileHistory => ({
+        build: (base: ReconcileHistory): ReconcileHistory => ({
           hasRuntimeExports: true,
           includeUnexportedSignal: false,
           includeRuntimeOnlyFn: false,
           hasProdBundle: true,
           hasReactDomTwin: true,
+          bundleSpelling: base.bundleSpelling,
+        }),
+      },
+      {
+        name: `minified-prod-bundle`,
+        enters: [`minified-prod-bundle`, `prod-bundle-and-twin`],
+        build: (base: ReconcileHistory): ReconcileHistory => ({
+          ...base,
+          hasProdBundle: true,
+          hasReactDomTwin: true,
+          bundleSpelling: `production.min.js`,
         }),
       },
     ],
@@ -582,6 +687,9 @@ oracleProperty({
       : []),
     ...(!h.hasRuntimeExports ? [`ast-fallback-no-runtime`] : []),
     ...(h.hasProdBundle && h.hasReactDomTwin ? [`prod-bundle-and-twin`] : []),
+    ...(h.hasProdBundle && h.bundleSpelling === `production.min.js`
+      ? [`minified-prod-bundle`]
+      : []),
   ],
   driver: (h, observe) => {
     const atomScan = analyzeSourceText(
@@ -604,7 +712,7 @@ oracleProperty({
         runtimeExports,
         astFiles,
         distFiles: h.hasProdBundle
-          ? [`dist/index.js`, `dist/pkg.production.mjs`]
+          ? [`dist/index.js`, `dist/pkg.${h.bundleSpelling}`]
           : [`dist/index.js`],
         devDependencies: h.hasReactDomTwin
           ? [`vitest`, `react-dom`]
@@ -652,6 +760,8 @@ type ClusterHistory =
   | { readonly shape: `edgeless-nodes` }
   | { readonly shape: `empty-graph` }
   | { readonly shape: `coupling-reasons` }
+  | { readonly shape: `coupling-through-api` }
+  | { readonly shape: `unknown-endpoint` }
 
 const clusterHistoryArb: fc.Arbitrary<ClusterHistory> = fc.oneof(
   fc.record({ shape: fc.constant(`two-disconnected-islands` as const) }),
@@ -663,6 +773,8 @@ const clusterHistoryArb: fc.Arbitrary<ClusterHistory> = fc.oneof(
   fc.record({ shape: fc.constant(`edgeless-nodes` as const) }),
   fc.record({ shape: fc.constant(`empty-graph` as const) }),
   fc.record({ shape: fc.constant(`coupling-reasons` as const) }),
+  fc.record({ shape: fc.constant(`coupling-through-api` as const) }),
+  fc.record({ shape: fc.constant(`unknown-endpoint` as const) }),
 )
 
 function computeReferenceModularityQ(
@@ -705,7 +817,7 @@ oracleProperty({
   ],
   work: { ratio: 1.05 },
   law: {
-    statement: `buildApiCouplingGraph computes exact typed coupling weights (shared-state: +4, direct-call: +3, shared-helper: +2) across transitive call cones; clusterApiGraph never merges disconnected components, splits weakly bridged dense cliques with positive modularity Q, enforces maxClusterWeight when individual nodes fit, reports exact modularityQ and cluster sharedStates, and lists every inter-cluster edge in crossBoundaryEdges.`,
+    statement: `buildApiCouplingGraph computes exact typed coupling weights (shared-state: +4, direct-call: +3, shared-helper: +2) across transitive call cones, which continue through calls into other exported APIs; clusterApiGraph rejects an edge whose endpoint is not a listed API unit with RangeError,  never merges disconnected components, splits weakly bridged dense cliques with positive modularity Q, enforces maxClusterWeight when individual nodes fit, reports exact modularityQ and cluster sharedStates, and lists every inter-cluster edge in crossBoundaryEdges.`,
     authority: `${AUTHORITY}: API call/state graph and Newman-Girvan Louvain modularity clustering`,
     limits: `Single-level Louvain Phase 1 over undirected weighted API graphs.`,
   },
@@ -721,6 +833,8 @@ oracleProperty({
       `edgeless-nodes`,
       `empty-graph`,
       `all-three-coupling-reasons`,
+      `coupling-through-api`,
+      `unknown-endpoint`,
     ],
     constructed: [
       {
@@ -753,6 +867,16 @@ oracleProperty({
         enters: [`all-three-coupling-reasons`],
         build: (): ClusterHistory => ({ shape: `coupling-reasons` }),
       },
+      {
+        name: `coupling-through-api`,
+        enters: [`coupling-through-api`],
+        build: (): ClusterHistory => ({ shape: `coupling-through-api` }),
+      },
+      {
+        name: `unknown-endpoint`,
+        enters: [`unknown-endpoint`],
+        build: (): ClusterHistory => ({ shape: `unknown-endpoint` }),
+      },
     ],
   },
   reached: (h) => {
@@ -769,6 +893,10 @@ oracleProperty({
         return [`empty-graph`]
       case `coupling-reasons`:
         return [`all-three-coupling-reasons`]
+      case `coupling-through-api`:
+        return [`coupling-through-api`]
+      case `unknown-endpoint`:
+        return [`unknown-endpoint`]
     }
   },
   driver: (h, observe) => {
@@ -800,6 +928,65 @@ oracleProperty({
             res.clusters[1]!.id === `cluster-z` &&
             res.crossBoundaryEdges.length === 0 &&
             res.modularityQ === 0,
+        })
+        return
+      }
+      if (h.shape === `unknown-endpoint`) {
+        // An edge to an id outside apiUnits is a caller error, in either slot.
+        const mk = (from: string, to: string): ApiCouplingEdge => ({
+          from,
+          to,
+          weight: 1,
+          reasons: [`direct-call`],
+          sharedStates: [],
+        })
+        const rejects = [mk(`a`, `ghost`), mk(`ghost`, `a`)].every((edge) => {
+          try {
+            clusterApiGraph([{ id: `a`, weight: 1 }], [edge])
+            return false
+          } catch (error) {
+            return error instanceof RangeError
+          }
+        })
+        observe(`result`, { crashed: false, ok: rejects })
+        return
+      }
+      if (h.shape === `coupling-through-api`) {
+        // `outer` reaches `ledger` and `deepWrite` only through the exported
+        // API `middle`. Its cone still contains them, so all three APIs share
+        // the state and the helper.
+        const unit = (
+          id: string,
+          exported: boolean,
+          calls: Array<string>,
+          touchesState: Array<string>,
+        ): CallGraphUnit => ({
+          id,
+          file: `c.ts`,
+          exported,
+          weight: 1,
+          calls,
+          touchesState,
+        })
+        const edges = buildApiCouplingGraph([
+          unit(`peer`, true, [`deepWrite`], []),
+          unit(`outer`, true, [`middle`], []),
+          unit(`middle`, true, [`deepWrite`], []),
+          unit(`deepWrite`, false, [], [`ledger`]),
+        ])
+        const shown = edges.map(
+          (e) =>
+            `${e.from}-${e.to}:${e.weight}:${e.reasons.join(`+`)}:${e.sharedStates.join(`+`)}`,
+        )
+        observe(`result`, {
+          crashed: false,
+          ok:
+            shown.join(`|`) ===
+            [
+              `middle-outer:9:shared-state+direct-call+shared-helper:ledger`,
+              `middle-peer:6:shared-state+shared-helper:ledger`,
+              `outer-peer:6:shared-state+shared-helper:ledger`,
+            ].join(`|`),
         })
         return
       }

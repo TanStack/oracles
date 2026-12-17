@@ -99,8 +99,18 @@ const MODE_RULES: ReadonlyArray<readonly [BenchmarkRuntimeMode, RegExp]> = [
   [`cpu-throttle`, /\b(?:cpuRate|setCPUThrottlingRate)\b/],
 ]
 
-const SCRIPT_NAME_RE = /(?:bench|perf|size)/i
-const BENCH_DIR_RE = /(?:^|\/)benchmarks\/([^/]+)\/[^/]+$/
+/** Script-name words that mark a benchmark script (`bench:x`, `sizeCheck`, `perf-ci`). */
+const SCRIPT_WORDS = new Set([
+  `bench`,
+  `benches`,
+  `benchmark`,
+  `benchmarks`,
+  `perf`,
+  `performance`,
+  `size`,
+])
+/** One workload per `benchmarks/<name>/` directory; `_`-prefixed dirs hold shared helpers. */
+const BENCH_DIR_RE = /(?:^|\/)benchmarks\/([^/_][^/]*)\/[^/]+$/
 const WORKLOAD_JSON_SECTIONS = new Set([
   `throughput`,
   `interactions`,
@@ -111,7 +121,22 @@ const WORKLOAD_JSON_SECTIONS = new Set([
 ])
 
 function normalizePath(p: string): string {
-  return p.replace(/\\/g, `/`)
+  return p.replace(/\\/g, `/`).replace(/^(?:\.\/)+/, ``)
+}
+
+/** Splits `perf-ci`, `bench:browser`, and `sizeCheck` into lower-case words. */
+function isBenchmarkScriptName(name: string): boolean {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, `$1 $2`)
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((word) => SCRIPT_WORDS.has(word))
+}
+
+/** Whether `path` is `dir` itself or lies inside it (whole path segments). */
+function isWithin(path: string, dir: string): boolean {
+  const base = dir.replace(/\/+$/, ``)
+  return base.length > 0 && (path === base || path.startsWith(`${base}/`))
 }
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
@@ -259,13 +284,21 @@ export function harvestBenchmarks(
 ): BenchmarkHarvestResult {
   const excludePaths = (options?.excludePaths ?? []).map(normalizePath)
   const maxWorkloads = options?.maxWorkloads ?? Number.POSITIVE_INFINITY
+  if (
+    !(Number.isInteger(maxWorkloads) && maxWorkloads >= 0) &&
+    maxWorkloads !== Number.POSITIVE_INFINITY
+  ) {
+    throw new RangeError(
+      `maxWorkloads must be a non-negative integer or Infinity, got ${maxWorkloads}`,
+    )
+  }
   const workloadMap = new Map<string, HarvestedWorkload>()
   const metrics = new Set<BenchmarkMetricFamily>()
   const modes = new Set<BenchmarkRuntimeMode>()
   const scannedFiles: Array<string> = []
 
   for (const [name, cmd] of Object.entries(packageScripts)) {
-    if (!SCRIPT_NAME_RE.test(name)) continue
+    if (!isBenchmarkScriptName(name)) continue
     addWorkload(workloadMap, {
       id: `script:${name}`,
       backing: `npm-script`,
@@ -281,7 +314,7 @@ export function harvestBenchmarks(
 
   for (const file of sortedFiles) {
     const { normPath } = file
-    if (excludePaths.some((p) => normPath.startsWith(p))) continue
+    if (excludePaths.some((dir) => isWithin(normPath, dir))) continue
     scannedFiles.push(normPath)
     if (file.kind === `result-json`) {
       harvestResultJson(normPath, file.text, workloadMap, metrics, modes)

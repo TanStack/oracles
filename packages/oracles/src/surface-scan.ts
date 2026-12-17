@@ -143,7 +143,7 @@ const LOOP_KINDS = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.WhileStatement,
   ts.SyntaxKind.DoStatement,
 ])
-const PROD_BUNDLE_RE = /\.(?:production|prod)\.(?:m?js|cjs)$/
+const PROD_BUNDLE_RE = /\.(?:production|prod)(?:\.min)?\.(?:m?js|cjs)$/
 
 function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined
@@ -224,8 +224,26 @@ export function analyzeSourceText(
   const units: Array<CallGraphUnit> = []
   let hasTryFinallyInFile = false
   let statementCount = 0
+  /** Local names published by `export { a, B }` (no alias, no `from`). */
+  const listedExports = new Set<string>()
+  /** Classes declared here, so `Gauge.reset()` resolves to the unit `Gauge.reset`. */
+  const localClasses = new Set<string>()
 
   for (const stmt of sf.statements) {
+    if (
+      ts.isExportDeclaration(stmt) &&
+      !stmt.moduleSpecifier &&
+      !stmt.isTypeOnly &&
+      stmt.exportClause &&
+      ts.isNamedExports(stmt.exportClause)
+    ) {
+      for (const el of stmt.exportClause.elements) {
+        if (!el.propertyName && !el.isTypeOnly) listedExports.add(el.name.text)
+      }
+    }
+    if (ts.isClassDeclaration(stmt) && stmt.name) {
+      localClasses.add(stmt.name.text)
+    }
     if (!ts.isVariableStatement(stmt)) continue
     const isLet = (stmt.declarationList.flags & ts.NodeFlags.Let) !== 0
     for (const decl of stmt.declarationList.declarations) {
@@ -243,8 +261,7 @@ export function analyzeSourceText(
   const recordUnit = (
     id: string,
     exported: boolean,
-    selfName: string,
-    body: ts.Node | undefined,
+    bodies: ReadonlyArray<ts.Node | undefined>,
     classScope?: {
       readonly className: string
       readonly fields: ReadonlySet<string>
@@ -306,14 +323,24 @@ export function analyzeSourceText(
       if (ts.isCallExpression(node)) {
         const loc = `${fileName}:${lineOf(sf, node)}`
         let calleeName = ``
+        let callId = ``
         if (ts.isIdentifier(node.expression)) {
           calleeName = node.expression.text
+          callId = calleeName
         } else if (ts.isPropertyAccessExpression(node.expression)) {
           calleeName = node.expression.name.text
+          const receiver = node.expression.expression
+          const owner =
+            receiver.kind === ts.SyntaxKind.ThisKeyword
+              ? classScope?.className
+              : ts.isIdentifier(receiver) && localClasses.has(receiver.text)
+                ? receiver.text
+                : undefined
+          callId = owner ? `${owner}.${calleeName}` : calleeName
         }
         if (calleeName) {
-          calls.add(calleeName)
-          if (calleeName === selfName) {
+          calls.add(callId)
+          if (callId === id) {
             redFlags.push({ kind: `recursive-call`, location: loc })
           }
           if (TIMER_FNS.has(calleeName)) {
@@ -339,7 +366,7 @@ export function analyzeSourceText(
       const nextLoop = insideLoop || LOOP_KINDS.has(node.kind)
       ts.forEachChild(node, (child) => visit(child, nextLoop))
     }
-    if (body) visit(body, false)
+    for (const body of bodies) if (body) visit(body, false)
     units.push({
       id,
       file: fileName,
@@ -351,7 +378,12 @@ export function analyzeSourceText(
   }
 
   for (const stmt of sf.statements) {
-    const exported = hasModifier(stmt, ts.SyntaxKind.ExportKeyword)
+    const hasExportModifier = hasModifier(stmt, ts.SyntaxKind.ExportKeyword)
+    const exported =
+      hasExportModifier ||
+      ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) &&
+        stmt.name !== undefined &&
+        listedExports.has(stmt.name.text))
     if (ts.isInterfaceDeclaration(stmt) && exported) {
       collectModeFlagsFromMembers(sf, fileName, stmt.members, modeFlags)
       continue
@@ -377,7 +409,7 @@ export function analyzeSourceText(
           location: `${fileName}:${lineOf(sf, stmt)}`,
         })
       }
-      recordUnit(name, exported, name, stmt.body)
+      recordUnit(name, exported, [stmt.body])
       continue
     }
     if (ts.isClassDeclaration(stmt) && stmt.name) {
@@ -398,46 +430,76 @@ export function analyzeSourceText(
           location: `${fileName}:${lineOf(sf, stmt)}`,
         })
       }
+      // Callable public members: methods, accessors (a getter and setter of
+      // one name are one member), and properties holding a function.
+      const callableMembers = new Map<
+        string,
+        { line: number; bodies: Array<ts.Node | undefined> }
+      >()
       for (const member of stmt.members) {
-        if (!ts.isMethodDeclaration(member)) continue
+        const body =
+          ts.isMethodDeclaration(member) ||
+          ts.isGetAccessorDeclaration(member) ||
+          ts.isSetAccessorDeclaration(member)
+            ? member.body
+            : ts.isPropertyDeclaration(member) &&
+                member.initializer &&
+                (ts.isArrowFunction(member.initializer) ||
+                  ts.isFunctionExpression(member.initializer))
+              ? member.initializer.body
+              : null
         if (
+          body === null ||
+          member.name === undefined ||
+          !ts.isIdentifier(member.name) ||
           hasModifier(member, ts.SyntaxKind.PrivateKeyword) ||
           hasModifier(member, ts.SyntaxKind.ProtectedKeyword)
         ) {
           continue
         }
-        if (!ts.isIdentifier(member.name)) continue
-        const methodName = member.name.text
-        const fullId = `${className}.${methodName}`
+        const entry = callableMembers.get(member.name.text)
+        if (entry) entry.bodies.push(body)
+        else {
+          callableMembers.set(member.name.text, {
+            line: lineOf(sf, member),
+            bodies: [body],
+          })
+        }
+      }
+      for (const [memberName, { line, bodies }] of callableMembers) {
+        const fullId = `${className}.${memberName}`
         if (exported) {
           exportedSymbols.push({
             name: fullId,
             kind: `method`,
-            location: `${fileName}:${lineOf(sf, member)}`,
+            location: `${fileName}:${line}`,
           })
         }
-        recordUnit(fullId, exported, methodName, member.body, {
+        recordUnit(fullId, exported, bodies, {
           className,
           fields: classFields,
         })
       }
       continue
     }
-    if (ts.isVariableStatement(stmt) && exported) {
+    if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
         if (!ts.isIdentifier(decl.name)) continue
         const name = decl.name.text
-        exportedSymbols.push({
-          name,
-          kind: `value`,
-          location: `${fileName}:${lineOf(sf, decl)}`,
-        })
+        const declExported = hasExportModifier || listedExports.has(name)
+        if (declExported) {
+          exportedSymbols.push({
+            name,
+            kind: `value`,
+            location: `${fileName}:${lineOf(sf, decl)}`,
+          })
+        }
         if (
           decl.initializer &&
           (ts.isArrowFunction(decl.initializer) ||
             ts.isFunctionExpression(decl.initializer))
         ) {
-          recordUnit(name, true, name, decl.initializer.body)
+          recordUnit(name, declExported, [decl.initializer.body])
         }
       }
     }
@@ -542,10 +604,8 @@ export function buildApiCouplingGraph(
       const target = byId.get(next)
       if (!target) continue
       for (const s of target.touchesState) states.add(s)
-      if (!target.exported) {
-        helpers.add(target.id)
-        for (const c of target.calls) queue.push(c)
-      }
+      if (!target.exported) helpers.add(target.id)
+      for (const c of target.calls) queue.push(c)
     }
     reachHelpers.set(api.id, helpers)
     reachStates.set(api.id, states)
@@ -650,6 +710,11 @@ export function clusterApiGraph(
 
   let twoM = 0
   for (const e of edges) {
+    if (!adj.has(e.from) || !adj.has(e.to)) {
+      throw new RangeError(
+        `clusterApiGraph edge ${e.from} -> ${e.to} names an id that is not an API unit`,
+      )
+    }
     adj.get(e.from)!.push({ to: e.to, weight: e.weight })
     adj.get(e.to)!.push({ to: e.from, weight: e.weight })
     deg.set(e.from, deg.get(e.from)! + e.weight)
