@@ -158,7 +158,7 @@ const directive = {
   // sooner.
   timeout: (g) =>
     g.detail === `out of time`
-      ? `Its copies ran for ${MUTANT_LIMIT_MS / 1000} s without a kill${g.cut ? `, after ${g.cut.ran} of ${g.cut.of} reaching tests; the next was \`${escapeControls(g.cut.next)}\`` : ``}. Give the property a named history that reaches this code sooner, or a generator that does.`
+      ? `Its copies ran for ${MUTANT_LIMIT_MS / 1000} s without a kill${g.cut ? `, after ${g.cut.ran} of ${g.cut.of} reaching tests; the next was \`${escapeControls(g.cut.next)}\`` : ``}. Give the property a named history that reaches this code sooner, change its generator so its histories reach it, or add a check that rejects this change.`
       : `Bound the run of the owner tests so that they end, and let a law reject a run that does not.`,
   'setup-error': () =>
     `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.`,
