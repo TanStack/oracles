@@ -73,6 +73,8 @@ import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
   CLIFF_ATTRACTORS,
+  burstySchedule,
+  coveringArray2,
   edgeKeys,
   edgeNumbers,
   edgeRecordPairs,
@@ -84,9 +86,12 @@ import {
   metamorphicTwinPlan,
   positionalEdit,
   regimeGrid,
+  restrictionPairs,
   teardownOrders,
   widthDepthGrid,
   withCliffs,
+  workingSetSizes,
+  zipfIndices,
 } from '../src/combinators.js'
 import type { Observation } from '../src/index.js'
 import type { MetamorphicTwinPlan, PositionalEdit } from '../src/combinators.js'
@@ -1838,6 +1843,336 @@ oracleProperty({
       name: `broken-latent-axis`,
       history: { constructed: `edge-records` },
       law: `latent-space-axes`,
+      corrupt: () => replaceResult({ ok: false }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 7: Pairwise covering array, Gregg workload axes & CERT restriction pairs
+// ============================================================================
+type ExhaustiveAxesHistory =
+  | {
+      readonly kind: `covering-array`
+      readonly factorCount: number
+      readonly emptyDomain: boolean
+    }
+  | {
+      readonly kind: `zipf`
+      readonly universe: number
+      readonly count: number
+      readonly skew: number
+    }
+  | { readonly kind: `working-set`; readonly capacity: number }
+  | {
+      readonly kind: `bursty`
+      readonly count: number
+      readonly burstSize: number
+    }
+  | {
+      readonly kind: `restriction`
+      readonly minBase: number
+      readonly maxBase: number
+      readonly seed: number
+    }
+
+const exhaustiveAxesArb: fc.Arbitrary<ExhaustiveAxesHistory> = fc.oneof(
+  fc.record({
+    kind: fc.constant(`covering-array` as const),
+    factorCount: fc.integer({ min: 0, max: 6 }),
+    emptyDomain: fc.boolean(),
+  }),
+  fc.record({
+    kind: fc.constant(`zipf` as const),
+    universe: fc.integer({ min: 0, max: 20 }),
+    count: fc.integer({ min: 0, max: 40 }),
+    skew: fc.constantFrom(-1, 0, 1.2, 2.0),
+  }),
+  fc.record({
+    kind: fc.constant(`working-set` as const),
+    capacity: fc.integer({ min: 0, max: 200 }),
+  }),
+  fc.record({
+    kind: fc.constant(`bursty` as const),
+    count: fc.integer({ min: 0, max: 16 }),
+    burstSize: fc.integer({ min: 0, max: 6 }),
+  }),
+  fc.record({
+    kind: fc.constant(`restriction` as const),
+    minBase: fc.integer({ min: -1, max: 3 }),
+    maxBase: fc.integer({ min: 0, max: 5 }),
+    seed: fc.integer({ min: 1, max: 10000 }),
+  }),
+)
+
+oracleProperty({
+  id: `combinators.exhaustive-workload-axes`,
+  owns: [
+    `src/combinators.ts#coveringArray2`,
+    `src/combinators.ts#zipfIndices`,
+    `src/combinators.ts#workingSetSizes`,
+    `src/combinators.ts#burstySchedule`,
+    `src/combinators.ts#restrictionPairs`,
+  ],
+  law: {
+    statement: `coveringArray2 covers 100% of all pairwise factor-value pairs across k>=1 factors (throwing on empty factors/domains) in sub-exponential rows; zipfIndices yields count valid indices in [0,universe) with index 0 most frequent for skew>0; workingSetSizes spans below, at, and above capacity; burstySchedule returns count non-negative gaps with 0 inside bursts and >0 between bursts; restrictionPairs preserves canShrinkWithoutContext and guarantees restricted strictly extends base by >=1 predicate.`,
+    authority: `${AUTHORITY}: Pairwise covering arrays, Gregg workload axes, and CERT restriction monotonicity`,
+    limits: `Tests finite integer domains and deterministic inverse-CDF Zipf draws.`,
+  },
+  model: () => ({ ok: true }),
+  histories: {
+    arbitrary: exhaustiveAxesArb,
+    runs: 60,
+    fixedSeeds: [20261216],
+    states: [
+      `valid-covering-array`,
+      `invalid-covering-array`,
+      `valid-zipf`,
+      `invalid-zipf`,
+      `valid-working-set`,
+      `invalid-working-set`,
+      `valid-bursty`,
+      `invalid-bursty`,
+      `valid-restriction`,
+      `invalid-restriction`,
+    ],
+    constructed: [
+      {
+        name: `valid-covering-array`,
+        enters: [`valid-covering-array`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `covering-array`,
+          factorCount: 5,
+          emptyDomain: false,
+        }),
+      },
+      {
+        name: `invalid-covering-array`,
+        enters: [`invalid-covering-array`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `covering-array`,
+          factorCount: 2,
+          emptyDomain: true,
+        }),
+      },
+      {
+        name: `valid-zipf`,
+        enters: [`valid-zipf`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `zipf`,
+          universe: 10,
+          count: 30,
+          skew: 1.2,
+        }),
+      },
+      {
+        name: `invalid-zipf`,
+        enters: [`invalid-zipf`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `zipf`,
+          universe: 0,
+          count: 10,
+          skew: 1.2,
+        }),
+      },
+      {
+        name: `valid-working-set`,
+        enters: [`valid-working-set`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `working-set`,
+          capacity: 100,
+        }),
+      },
+      {
+        name: `invalid-working-set`,
+        enters: [`invalid-working-set`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `working-set`,
+          capacity: 0,
+        }),
+      },
+      {
+        name: `valid-bursty`,
+        enters: [`valid-bursty`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `bursty`,
+          count: 10,
+          burstSize: 3,
+        }),
+      },
+      {
+        name: `invalid-bursty`,
+        enters: [`invalid-bursty`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `bursty`,
+          count: 0,
+          burstSize: 2,
+        }),
+      },
+      {
+        name: `valid-restriction`,
+        enters: [`valid-restriction`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `restriction`,
+          minBase: 1,
+          maxBase: 3,
+          seed: 7,
+        }),
+      },
+      {
+        name: `invalid-restriction`,
+        enters: [`invalid-restriction`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `restriction`,
+          minBase: 3,
+          maxBase: 1,
+          seed: 7,
+        }),
+      },
+    ],
+  },
+  reached: (h) => {
+    if (h.kind === `covering-array`) {
+      return h.factorCount >= 1 && !h.emptyDomain
+        ? [`valid-covering-array`]
+        : [`invalid-covering-array`]
+    }
+    if (h.kind === `zipf`) {
+      return h.universe >= 1 && h.count >= 1 && h.skew >= 0
+        ? [`valid-zipf`]
+        : [`invalid-zipf`]
+    }
+    if (h.kind === `working-set`) {
+      return h.capacity >= 1 ? [`valid-working-set`] : [`invalid-working-set`]
+    }
+    if (h.kind === `bursty`) {
+      return h.count >= 1 && h.burstSize >= 1
+        ? [`valid-bursty`]
+        : [`invalid-bursty`]
+    }
+    return h.minBase >= 0 && h.maxBase >= h.minBase
+      ? [`valid-restriction`]
+      : [`invalid-restriction`]
+  },
+  driver: (h, observe) => {
+    if (h.kind === `covering-array`) {
+      const valid = h.factorCount >= 1 && !h.emptyDomain
+      const factors: Record<string, Array<string | boolean>> = {}
+      for (let i = 0; i < h.factorCount; i++) {
+        factors[`f${i}`] =
+          i === 0 && h.emptyDomain
+            ? []
+            : i === 0
+              ? [`a`, `b`, `c`]
+              : [false, true]
+      }
+      try {
+        const rows = coveringArray2(factors)
+        const names = Object.keys(factors)
+        // Verify 100% of all single-factor values and all pairwise combinations covered
+        let allPairsCovered = rows.length >= 1
+        for (let i = 0; i < names.length; i++) {
+          const ki = names[i]!
+          for (const vi of factors[ki]!) {
+            if (!rows.some((r) => r[ki] === vi)) allPairsCovered = false
+          }
+          for (let j = i + 1; j < names.length; j++) {
+            const kj = names[j]!
+            for (const vi of factors[ki]!) {
+              for (const vj of factors[kj]!) {
+                if (!rows.some((r) => r[ki] === vi && r[kj] === vj)) {
+                  allPairsCovered = false
+                }
+              }
+            }
+          }
+        }
+        const compact =
+          h.factorCount < 5 || rows.length < 3 * (1 << (h.factorCount - 1))
+        observe(`result`, { ok: valid && allPairsCovered && compact })
+      } catch (err) {
+        observe(`result`, { ok: !valid && err instanceof RangeError })
+      }
+      return
+    }
+    if (h.kind === `zipf`) {
+      const valid = h.universe >= 1 && h.count >= 1 && h.skew >= 0
+      try {
+        const idxs = zipfIndices(h.universe, h.count, h.skew)
+        const inRange =
+          idxs.length === h.count &&
+          idxs.every((x) => Number.isInteger(x) && x >= 0 && x < h.universe)
+        const c0 = idxs.filter((x) => x === 0).length
+        const cLast = idxs.filter((x) => x === h.universe - 1).length
+        const skewOk =
+          h.universe === 1 || h.skew === 0 || h.count < 10 || c0 >= cLast
+        observe(`result`, { ok: valid && inRange && skewOk })
+      } catch (err) {
+        observe(`result`, { ok: !valid && err instanceof RangeError })
+      }
+      return
+    }
+    if (h.kind === `working-set`) {
+      const valid = h.capacity >= 1
+      try {
+        const sizes = workingSetSizes(h.capacity)
+        const sorted = sizes.every(
+          (v, i) =>
+            Number.isInteger(v) && v >= 1 && (i === 0 || v > sizes[i - 1]!),
+        )
+        const spans =
+          sizes.includes(h.capacity) &&
+          sizes[sizes.length - 1]! > h.capacity &&
+          (h.capacity === 1 || sizes[0]! < h.capacity)
+        observe(`result`, { ok: valid && sorted && spans })
+      } catch (err) {
+        observe(`result`, { ok: !valid && err instanceof RangeError })
+      }
+      return
+    }
+    if (h.kind === `bursty`) {
+      const valid = h.count >= 1 && h.burstSize >= 1
+      try {
+        const gaps = burstySchedule(h.count, h.burstSize)
+        const lenOk = gaps.length === h.count
+        const patternOk = gaps.every((g, i) =>
+          (i + 1) % h.burstSize === 0 && i < h.count - 1 ? g > 0 : g === 0,
+        )
+        observe(`result`, { ok: valid && lenOk && patternOk })
+      } catch (err) {
+        observe(`result`, { ok: !valid && err instanceof RangeError })
+      }
+      return
+    }
+    const valid = h.minBase >= 0 && h.maxBase >= h.minBase
+    try {
+      const arb = restrictionPairs(fc.constantFrom(`p1`, `p2`, `p3`, `p4`), {
+        minBase: h.minBase,
+        maxBase: h.maxBase,
+      })
+      const samples = fc.sample(arb, { numRuns: 24, seed: h.seed })
+      const ok = samples.every(
+        (p) =>
+          arb.canShrinkWithoutContext(p) &&
+          p.base.length >= h.minBase &&
+          p.base.length <= h.maxBase &&
+          p.restricted.length > p.base.length &&
+          p.base.every((v, i) => p.restricted[i] === v),
+      )
+      observe(`result`, { ok: valid && ok })
+    } catch (err) {
+      observe(`result`, { ok: !valid && err instanceof RangeError })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult(trace)
+    return differs(`result`, `exhaustive-workload-axes`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `broken-exhaustive-axis`,
+      history: { constructed: `valid-covering-array` },
+      law: `exhaustive-workload-axes`,
       corrupt: () => replaceResult({ ok: false }),
     },
   ],

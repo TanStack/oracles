@@ -561,3 +561,184 @@ export function edgeRecordPairs(): fc.Arbitrary<EdgeRecordPair> {
     },
   )
 }
+
+export function coveringArray2(
+  factors: Readonly<Record<string, ReadonlyArray<string | number | boolean>>>,
+): Array<Record<string, string | number | boolean>> {
+  const names = Object.keys(factors)
+  if (names.length === 0) {
+    throw new RangeError(`coveringArray2 requires at least 1 factor`)
+  }
+  for (const name of names) {
+    if (factors[name]!.length === 0) {
+      throw new RangeError(`coveringArray2 factor "${name}" cannot be empty`)
+    }
+  }
+  if (names.length === 1) {
+    const k = names[0]!
+    return factors[k]!.map((v) => ({ [k]: v }))
+  }
+  // Track all uncovered pairs (i, vi, j, vj) and greedily build rows that maximize new pairs covered
+  const uncovered = new Set<string>()
+  const pairKey = (i: number, vi: number, j: number, vj: number) =>
+    `${i}:${vi}|${j}:${vj}`
+  for (let i = 0; i < names.length; i++) {
+    const di = factors[names[i]!]!
+    for (let j = i + 1; j < names.length; j++) {
+      const dj = factors[names[j]!]!
+      for (let vi = 0; vi < di.length; vi++) {
+        for (let vj = 0; vj < dj.length; vj++) {
+          uncovered.add(pairKey(i, vi, j, vj))
+        }
+      }
+    }
+  }
+  const rows: Array<Record<string, string | number | boolean>> = []
+  while (uncovered.size > 0) {
+    const chosen: Array<number> = new Array(names.length).fill(0)
+    // Pick the first uncovered pair to seed the row
+    const first = uncovered.values().next().value!
+    const [p1, p2] = first.split(`|`)
+    const [i0, vi0] = p1!.split(`:`).map(Number)
+    const [j0, vj0] = p2!.split(`:`).map(Number)
+    const fixed = new Set<number>([i0!, j0!])
+    chosen[i0!] = vi0!
+    chosen[j0!] = vj0!
+    for (let f = 0; f < names.length; f++) {
+      if (fixed.has(f)) continue
+      const dom = factors[names[f]!]!
+      let bestV = 0
+      let bestGain = -1
+      for (let v = 0; v < dom.length; v++) {
+        let gain = 0
+        for (const other of fixed) {
+          const k =
+            f < other
+              ? pairKey(f, v, other, chosen[other]!)
+              : pairKey(other, chosen[other]!, f, v)
+          if (uncovered.has(k)) gain++
+        }
+        if (gain > bestGain) {
+          bestGain = gain
+          bestV = v
+        }
+      }
+      chosen[f] = bestV
+      fixed.add(f)
+    }
+    const row: Record<string, string | number | boolean> = {}
+    for (let i = 0; i < names.length; i++) {
+      row[names[i]!] = factors[names[i]!]![chosen[i]!]!
+      for (let j = i + 1; j < names.length; j++) {
+        uncovered.delete(pairKey(i, chosen[i]!, j, chosen[j]!))
+      }
+    }
+    rows.push(row)
+  }
+  return rows
+}
+
+export function zipfIndices(
+  universeSize: number,
+  count: number,
+  skew = 1.2,
+): Array<number> {
+  if (
+    !Number.isInteger(universeSize) ||
+    universeSize < 1 ||
+    !Number.isInteger(count) ||
+    count < 1 ||
+    !Number.isFinite(skew) ||
+    skew < 0
+  ) {
+    throw new RangeError(
+      `zipfIndices requires integer universeSize>=1, count>=1, and finite skew>=0`,
+    )
+  }
+  const cdf: Array<number> = []
+  let sum = 0
+  for (let rank = 1; rank <= universeSize; rank++) {
+    sum += 1 / Math.pow(rank, skew)
+    cdf.push(sum)
+  }
+  const out: Array<number> = []
+  for (let i = 0; i < count; i++) {
+    // Stratified deterministic quantile over (0, 1)
+    const u = ((i + 0.5) / count) * sum
+    let idx = 0
+    while (idx < universeSize - 1 && cdf[idx]! < u) idx++
+    out.push(idx)
+  }
+  return out
+}
+
+export function workingSetSizes(capacity: number): Array<number> {
+  if (!Number.isInteger(capacity) || capacity < 1) {
+    throw new RangeError(`workingSetSizes requires an integer capacity >= 1`)
+  }
+  const candidates = [
+    Math.max(1, Math.floor(capacity * 0.5)),
+    Math.max(1, capacity - 1),
+    capacity,
+    capacity + 1,
+    capacity * 2,
+    capacity * 4,
+  ]
+  return [...new Set(candidates)].sort((a, b) => a - b)
+}
+
+export function burstySchedule(
+  count: number,
+  burstSize: number,
+): Array<number> {
+  if (
+    !Number.isInteger(count) ||
+    count < 1 ||
+    !Number.isInteger(burstSize) ||
+    burstSize < 1
+  ) {
+    throw new RangeError(
+      `burstySchedule requires integers count >= 1 and burstSize >= 1`,
+    )
+  }
+  const gaps: Array<number> = []
+  for (let i = 0; i < count; i++) {
+    gaps.push((i + 1) % burstSize === 0 && i < count - 1 ? burstSize * 5 : 0)
+  }
+  return gaps
+}
+
+export interface RestrictionPairPlan<T> {
+  readonly base: ReadonlyArray<T>
+  readonly restricted: ReadonlyArray<T>
+}
+
+export function restrictionPairs<T>(
+  predicateArb: fc.Arbitrary<T>,
+  options?: { minBase?: number; maxBase?: number },
+): fc.Arbitrary<RestrictionPairPlan<T>> {
+  const minBase = options?.minBase ?? 1
+  const maxBase = options?.maxBase ?? 4
+  if (
+    !Number.isInteger(minBase) ||
+    !Number.isInteger(maxBase) ||
+    minBase < 0 ||
+    maxBase < minBase
+  ) {
+    throw new RangeError(
+      `restrictionPairs requires integers 0 <= minBase <= maxBase`,
+    )
+  }
+  return fc
+    .record({
+      base: fc.array(predicateArb, { minLength: minBase, maxLength: maxBase }),
+      extra: fc.array(predicateArb, { minLength: 1, maxLength: 3 }),
+    })
+    .map(
+      ({ base, extra }) => ({ base, restricted: [...base, ...extra] }),
+      (value) => {
+        const { base, restricted } = value as RestrictionPairPlan<T>
+        return { base: [...base], extra: restricted.slice(base.length) }
+      },
+    )
+}
