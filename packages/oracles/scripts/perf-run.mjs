@@ -510,7 +510,7 @@ if (runStage(`pass0`)) {
         const mapped = resolveMappedLocation(sm, line1, col0)
         if (mapped) {
           const cleanSrc = mapped.source.replace(/^(?:\.\.\/)+/, ``)
-          return `${cleanSrc}:${mapped.line}:${mapped.column}`
+          return `${cleanSrc}:${mapped.line}:${mapped.col}`
         }
       }
       return `${filePath}:${line1}:${col0}`
