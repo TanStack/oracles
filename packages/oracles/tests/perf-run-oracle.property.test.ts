@@ -302,8 +302,9 @@ oracleProperty({
     // so the source-mapped workload's hot frames name target-src.ts.
     passDMapped: true,
     // Pass D attributes the target's CPU time: it profiles each flagged
-    // workload for its whole 40 ms budget, and the runner's own frames and
-    // Node's internals (the instrument) take no place among its top functions.
+    // workload for its whole 40 ms budget, and every frame outside the
+    // target's scripts and native code (the runner, Node's internals, the
+    // spec's own closures) takes no place among its top functions.
     passDTargetOnly: { fullBudget: true, noHarnessFrames: true },
     // A function's hottest line locates time inside it, including a builtin
     // V8 charges to its caller (A-1b): drain's is the line calling shift.
@@ -1227,7 +1228,10 @@ oracleProperty({
           noHarnessFrames: passD.every((e) =>
             e.topFunctions.every(
               (f) =>
-                !f.loc.includes(`perf-run.mjs`) && !f.loc.startsWith(`node:`),
+                !f.loc.includes(`perf-run.mjs`) &&
+                !f.loc.startsWith(`node:`) &&
+                // The spec's closures are harness too (Immer r2 I4).
+                !f.loc.includes(`spec.mjs`),
             ),
           ),
         },

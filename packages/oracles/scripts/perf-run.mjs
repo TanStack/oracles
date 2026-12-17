@@ -24,6 +24,7 @@ import {
 import { createRequire, registerHooks } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { Session } from 'node:inspector/promises'
+import v8 from 'node:v8'
 import { monitorEventLoopDelay, PerformanceObserver } from 'node:perf_hooks'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 // Note: `.ts` modules are dynamically imported ONLY in normal-JIT workers/orchestrator
@@ -867,6 +868,13 @@ const tStart = performance.now()
 // bundle across passes): the workers force it, and so does the orchestrator,
 // which runs --validate and Pass D and imports the target through the spec.
 process.env.NODE_ENV = `production`
+// The orchestrator times nothing (the workers do); it profiles (Pass D) and
+// attributes. With inlining on, V8 charges an inlined target function's
+// time to its caller (a spec closure): linearWork's samples fell from 88%
+// to under 1%. So the orchestrator compiles without inlining, before it
+// imports the target.
+v8.setFlagsFromString(`--no-turbo-inlining`)
+v8.setFlagsFromString(`--no-maglev-inlining`)
 const spec = (await import(pathToFileURL(specPath).href)).default
 const validateOnly = args.includes(`--validate`)
 const onlyStage = flag(`--only`, `all`)
@@ -1666,8 +1674,18 @@ const PASS_D_BUDGET_MS = 40
 const PASS_D_MAX_ITERS = 1 << 22
 /** Profiler restarts cost milliseconds: a cold workload gets at most this many chunks. */
 const PASS_D_MAX_COLD_CHUNKS = 32
-/** The instrument's own frames: this runner and Node's internals. */
-const isHarnessUrl = (url) => url === import.meta.url || url.startsWith(`node:`)
+/**
+ * Frames that are not the target's: this runner, Node's internals, and,
+ * when the spec names the target's scripts (urlFilterSubstr), any other
+ * script, such as the spec's own closures. Native frames (no url) stay:
+ * they are builtins and GC the target causes.
+ */
+const isHarnessUrl = (url) =>
+  url === import.meta.url ||
+  url.startsWith(`node:`) ||
+  (Boolean(spec.urlFilterSubstr) &&
+    url !== `` &&
+    !url.includes(spec.urlFilterSubstr))
 if (flaggedIds.size > 0 && onlyStage === `all`) {
   const allWls = [...(spec.pass0Workloads ?? []), ...(spec.nodeWorkloads ?? [])]
   const profSession = new Session()
