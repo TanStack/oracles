@@ -230,8 +230,8 @@ export function diffPairedArms(
       const prev = changes.get(key(b))
       changes.set(key(b), { block: b, delta: (prev?.delta ?? 0) + b.last })
     }
+    // An unchanged block (delta 0) falls in neither list below.
     const deltas = [...changes.values()]
-      .filter((c) => c.delta !== 0)
       .map(({ block, delta }) => ({
         loc: block.loc,
         fnName: block.fnName,

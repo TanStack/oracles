@@ -273,6 +273,19 @@ function predictPass0(plan: Pass0Plan) {
     clusterMembers: listed
       .map((f) => [f.loc, f.fnName, f.b, f.counts.at(-1)!])
       .sort((a, z) => String(a[0]).localeCompare(String(z[0]))),
+    // Every block that ran at the largest size, once, with its final count,
+    // in V8's report order (shorter range first, then more executions).
+    blocks:
+      plan.snapshots === `per-size`
+        ? plan.blocks
+            .map((block, i) => ({ block, i, last: countsOf(block).at(-1)! }))
+            .filter((x) => x.last > 0)
+            .sort(
+              (a, z) =>
+                a.block.span - z.block.span || z.last - a.last || a.i - z.i,
+            )
+            .map((x) => [locOf(x.i), `f${x.i}`, x.last])
+        : [],
   }
 }
 
@@ -371,7 +384,7 @@ oracleProperty({
   id: `perf-run-pass0.classification`,
   owns: [`src/perf-run-pass0.ts#analyzePass0Workload`],
   law: {
-    statement: `For every Pass 0 workload, analyzePass0Workload reports each block that ran at the largest size with b (its log-log least-squares slope, 3 decimals), bHi (the slope over the last two sizes), r2 (4 decimals), its counts, fnName, location and callsPerElem (count at the largest size ÷ that size, 2 decimals); it lists blocks with b ≥ 0.75 under super-linear (b ≥ 1.35), log-linear (1.12 ≤ b < 1.35) or linear (b < 1.12), at most five each; the super-linear and log-linear lists put the steepest first with ties to the larger final count, the linear list puts the most calls per element first (a tie goes to the steeper block); blocks equal in both slope and final count keep V8's report order (shorter range first, then coverage order); maxObserved is the steepest valid block of any slope (ties to the larger final count, then report order); a script reported twice lists each block once with the larger count; totalHits sums every reported range per size; every listed block is a co-scaling cluster member with its location, fnName, b and final count; the result echoes id, desc, sizes and expectedMaxSlope (null when absent).`,
+    statement: `For every Pass 0 workload, analyzePass0Workload reports each block that ran at the largest size with b (its log-log least-squares slope, 3 decimals), bHi (the slope over the last two sizes), r2 (4 decimals), its counts, fnName, location and callsPerElem (count at the largest size ÷ that size, 2 decimals); it lists blocks with b ≥ 0.75 under super-linear (b ≥ 1.35), log-linear (1.12 ≤ b < 1.35) or linear (b < 1.12), at most five each; the super-linear and log-linear lists put the steepest first with ties to the larger final count, the linear list puts the most calls per element first (a tie goes to the steeper block); blocks equal in both slope and final count keep V8's report order (shorter range first, then coverage order); maxObserved is the steepest valid block of any slope (ties to the larger final count, then report order); a script reported twice lists each block once with the larger count; totalHits sums every reported range per size; every listed block is a co-scaling cluster member with its location, fnName, b and final count; blocks lists every block that ran at the largest size once, with that final count, in report order; the result echoes id, desc, sizes and expectedMaxSlope (null when absent).`,
     authority: AUTHORITY,
     limits: `Disjoint function-level ranges only; nested-range inheritance belongs to the perf-scanner-core oracle.`,
   },
@@ -512,6 +525,7 @@ oracleProperty({
             c.members.map((m) => [m.loc, m.fnName, m.b, m.maxCount]),
           )
           .sort((a, z) => String(a[0]).localeCompare(String(z[0]))),
+        blocks: r.blocks.map((b) => [b.loc, b.fnName, b.last]),
       })
     } catch (error) {
       observe(`result`, { crashed: true, error: String(error) })
@@ -737,7 +751,8 @@ oracleProperty({
  * element: what the variant adds is the cost of the flag, even when every
  * block scales linearly and no slope differs.
  */
-type PairingMode = `suffix` | `explicit` | `none` | `missing-base`
+type PairingMode =
+  `suffix` | `explicit` | `none` | `missing-base` | `at-prefixed`
 
 interface ArmBlockPlan {
   /** Executions per element in the baseline (0: only the variant runs it). */
@@ -765,6 +780,7 @@ const pairedPlanArb: fc.Arbitrary<PairedPlan> = fc.record({
     `explicit`,
     `none`,
     `missing-base`,
+    `at-prefixed`,
   ),
   sameSizes: fc.boolean(),
 })
@@ -804,10 +820,17 @@ function armSnapshots(
 }
 
 const variantIdOf = (mode: PairingMode): string =>
-  mode === `suffix` ? `w@on` : `v`
+  mode === `suffix` ? `w@on` : mode === `at-prefixed` ? `@solo` : `v`
+/** An id that begins with `@` names an empty baseline; a workload named `` must not pair with it. */
+const baselineIdOf = (mode: PairingMode): string =>
+  mode === `at-prefixed` ? `` : `w`
 
 function predictPaired(plan: PairedPlan) {
-  if (plan.mode === `none` || plan.mode === `missing-base`) {
+  if (
+    plan.mode === `none` ||
+    plan.mode === `missing-base` ||
+    plan.mode === `at-prefixed`
+  ) {
     return { crashed: false, diffs: [] }
   }
   const comparable = plan.sameSizes
@@ -849,7 +872,7 @@ oracleProperty({
   id: `perf-run-pass0.paired-arm-diff`,
   owns: [`src/perf-run-pass0.ts#diffPairedArms`],
   law: {
-    statement: `For every pair of Pass 0 workloads where one names the other in pairsWith or is named baseline@variant, diffPairedArms reports, for the variant, every block whose execution count at the largest size differs from the baseline's (a block missing from one arm counts 0), as executions per element (2 decimals): blocks the variant runs more under added, fewer under removed, each the five largest changes first (ties by location); arms whose largest sizes differ are reported as not comparable with no blocks; unpaired workloads and a pairsWith naming no workload give no diff.`,
+    statement: `For every pair of Pass 0 workloads where one names the other in pairsWith or is named baseline@variant, diffPairedArms reports, for the variant, every block whose execution count at the largest size differs from the baseline's (a block missing from one arm counts 0), as executions per element (2 decimals): blocks the variant runs more under added, fewer under removed, each the five largest changes first (ties by location); arms whose largest sizes differ are reported as not comparable with no blocks; unpaired workloads, a pairsWith naming no workload, and an id beginning with @ (an empty baseline name) give no diff.`,
     authority: `${AUTHORITY}; decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: emit a per-block count diff for every paired arm (flag, plugin or patches on vs off)`,
     limits: `Blocks are matched by location and function name; one variant per baseline per history.`,
   },
@@ -865,6 +888,7 @@ oracleProperty({
       `diff-capped`,
       `sizes-differ`,
       `unpaired`,
+      `at-prefixed-id`,
     ],
     constructed: [
       {
@@ -908,14 +932,28 @@ oracleProperty({
           mode: `missing-base`,
         }),
       },
+      {
+        name: `at-prefixed-id`,
+        enters: [`at-prefixed-id`, `unpaired`],
+        build: (base: PairedPlan): PairedPlan => ({
+          ...base,
+          mode: `at-prefixed`,
+        }),
+      },
     ],
   },
   reached: (plan) => {
     const st: Array<string> = []
     if (plan.mode === `suffix`) st.push(`suffix-pairing`)
     if (plan.mode === `explicit`) st.push(`explicit-pairing`)
-    if (plan.mode === `none` || plan.mode === `missing-base`)
+    if (
+      plan.mode === `none` ||
+      plan.mode === `missing-base` ||
+      plan.mode === `at-prefixed`
+    ) {
       st.push(`unpaired`)
+    }
+    if (plan.mode === `at-prefixed`) st.push(`at-prefixed-id`)
     const paired = plan.mode === `suffix` || plan.mode === `explicit`
     if (paired && !plan.sameSizes) st.push(`sizes-differ`)
     if (paired && plan.sameSizes) {
@@ -943,7 +981,7 @@ oracleProperty({
       const resolve = (url: string, offset: number) => `${url}@${offset}`
       const baseline = analyzePass0Workload(
         {
-          id: `w`,
+          id: baselineIdOf(plan.mode),
           sizes: BASE_SIZES,
           rawSnapshots: armSnapshots(
             plan.blocks,
