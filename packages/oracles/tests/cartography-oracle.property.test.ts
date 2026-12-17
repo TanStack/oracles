@@ -43,6 +43,7 @@
  * Limits: probes are synchronous in v1; async drivers are wrapped before
  * calling `validateCartographyPackage`.
  */
+import { runInNewContext } from 'node:vm'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import { validateCartographyPackage } from '../src/cartography.js'
@@ -53,6 +54,17 @@ import type {
   CartographyValidationOptions,
   CartographyValidationResult,
 } from '../src/cartography.js'
+
+/**
+ * The synthetic target's public API, as V8 coverage names it: a generator
+ * that claims `move` must run `move` (decision 2026-12-17, R1-13).
+ */
+function update(n: number): number {
+  return n + 1
+}
+function move(n: number): number {
+  return n - 1
+}
 
 type OptionsMode =
   | `defaults`
@@ -67,13 +79,22 @@ type OptionsMode =
   | `bad-ratio-nan`
   | `bad-min-exclusions-neg`
   | `bad-seed-float`
+  | `bad-attest-empty`
+  | `bad-attest-number`
 
 type FaultFlags = {
   readonly badConstructedRoundTrip: boolean
   readonly badFixedRoundTrip: boolean
   readonly crashOnProbe: boolean
   readonly actionMode:
-    `exact-boundary` | `above` | `low` | `zero-attempted` | `nan-executed`
+    | `exact-boundary`
+    | `above`
+    | `low`
+    | `zero-attempted`
+    | `nan-executed`
+    | `nan-attempted`
+    | `negative-attempted`
+    | `negative-executed`
   readonly missingStateReach: boolean
   readonly constructedMissesClaimedState: boolean
   readonly omitOptionalGenFields: boolean
@@ -91,8 +112,14 @@ type FaultFlags = {
   readonly uncoveredApi: boolean
   readonly uncoveredModeFlag: boolean
   readonly uncoveredMetamorphicFamily: boolean
-  readonly probeHits: `positive` | `zero` | `nan` | `throws`
+  readonly probeHits: `positive` | `zero` | `nan` | `throws` | `foreign-throw`
   readonly optionsMode: OptionsMode
+  /**
+   * Coverage attestation: off, or on with a probe that calls every API it
+   * claims, or one that claims `move` but never calls it.
+   */
+  readonly apiAttestation:
+    `off` | `all-called` | `move-never-called` | `move-only-outside-probe`
 }
 
 const faultHistoryArb: fc.Arbitrary<FaultFlags> = fc.record({
@@ -105,6 +132,9 @@ const faultHistoryArb: fc.Arbitrary<FaultFlags> = fc.record({
     `low` as const,
     `zero-attempted` as const,
     `nan-executed` as const,
+    `nan-attempted` as const,
+    `negative-attempted` as const,
+    `negative-executed` as const,
   ),
   missingStateReach: fc.boolean(),
   constructedMissesClaimedState: fc.boolean(),
@@ -127,6 +157,7 @@ const faultHistoryArb: fc.Arbitrary<FaultFlags> = fc.record({
     `zero` as const,
     `nan` as const,
     `throws` as const,
+    `foreign-throw` as const,
   ),
   optionsMode: fc.constantFrom(
     `defaults` as const,
@@ -141,6 +172,15 @@ const faultHistoryArb: fc.Arbitrary<FaultFlags> = fc.record({
     `bad-ratio-nan` as const,
     `bad-min-exclusions-neg` as const,
     `bad-seed-float` as const,
+    `bad-attest-empty` as const,
+    `bad-attest-number` as const,
+  ),
+  apiAttestation: fc.constantFrom(
+    `off` as const,
+    `off` as const,
+    `all-called` as const,
+    `move-never-called` as const,
+    `move-only-outside-probe` as const,
   ),
 })
 
@@ -162,6 +202,7 @@ const ALL_CLEAN: FaultFlags = {
   uncoveredMetamorphicFamily: false,
   probeHits: `positive`,
   optionsMode: `custom-valid`,
+  apiAttestation: `off`,
 }
 
 function resolveOptions(mode: OptionsMode): {
@@ -278,6 +319,24 @@ function resolveOptions(mode: OptionsMode): {
         minRatio: 0.5,
         minExclusions: 1,
       }
+    case `bad-attest-empty`:
+      return {
+        opts: { attestCoverageUrl: `` },
+        invalid: true,
+        runs: 25,
+        minRatio: 0.5,
+        minExclusions: 1,
+      }
+    case `bad-attest-number`:
+      return {
+        opts: {
+          attestCoverageUrl: 42 as unknown as string,
+        },
+        invalid: true,
+        runs: 25,
+        minRatio: 0.5,
+        minExclusions: 1,
+      }
   }
 }
 
@@ -328,12 +387,26 @@ function buildSyntheticPackage(f: FaultFlags): CartographyPackage {
               accepted: f.runtimeExclusionAccepted,
             }
           }
+          if (f.apiAttestation !== `off`) {
+            update(value)
+            if (f.apiAttestation === `all-called`) move(value)
+          }
           if (f.crashOnProbe) throw new Error(`internal validation boom`)
           if (f.actionMode === `zero-attempted`) {
             return { attemptedActions: 0, executedActions: 0 }
           }
           if (f.actionMode === `nan-executed`) {
             return { attemptedActions: 10, executedActions: Number.NaN }
+          }
+          // A count that is not a finite non-negative number counts as 0.
+          if (f.actionMode === `nan-attempted`) {
+            return { attemptedActions: Number.NaN, executedActions: 10 }
+          }
+          if (f.actionMode === `negative-attempted`) {
+            return { attemptedActions: -10, executedActions: 10 }
+          }
+          if (f.actionMode === `negative-executed`) {
+            return { attemptedActions: 10, executedActions: -3 }
           }
           const executedActions =
             f.actionMode === `above`
@@ -343,8 +416,14 @@ function buildSyntheticPackage(f: FaultFlags): CartographyPackage {
                 : 2
           return { attemptedActions: 10, executedActions }
         },
-        reached: (value: number) =>
-          !f.constructedMissesClaimedState && value === 10 ? [`edge-hit`] : [],
+        // Reach is judged outside the probes: a call to move here does not
+        // attest that the generator's probes exercise move.
+        reached: (value: number) => {
+          if (f.apiAttestation === `move-only-outside-probe`) move(value)
+          return !f.constructedMissesClaimedState && value === 10
+            ? [`edge-hit`]
+            : []
+        },
         constructed: f.missingStateReach
           ? []
           : [
@@ -403,6 +482,11 @@ function buildSyntheticPackage(f: FaultFlags): CartographyPackage {
         name: `proxy-elem-probe`,
         runPositiveControl: () => {
           if (f.probeHits === `throws`) throw new Error(`probe crashed`)
+          // An Error from another realm (vm, jsdom, a worker) is not an
+          // instanceof this realm's Error: it is reported by its string form.
+          if (f.probeHits === `foreign-throw`) {
+            runInNewContext(`throw new Error('no hits')`)
+          }
           return f.probeHits === `positive`
             ? 12
             : f.probeHits === `zero`
@@ -424,6 +508,7 @@ function predictFaults(f: FaultFlags) {
       ok: false,
       failureKeys: [] as Array<string>,
       allDetailsNonEmpty: true,
+      probeDetail: null,
       receipt: {
         generators: [] as Array<{
           name: string
@@ -461,6 +546,15 @@ function predictFaults(f: FaultFlags) {
     }
     if (!reachedEdge) keys.push(`state-reach:edge-hit`)
     if (f.uncoveredApi) keys.push(`surface-coverage:api:move`)
+    // A claimed API whose function never ran is not covered.
+    if (
+      (f.apiAttestation === `move-never-called` ||
+        f.apiAttestation === `move-only-outside-probe`) &&
+      !f.uncoveredApi
+    ) {
+      keys.push(`coverage-attestation:gen-main/api:move`)
+      keys.push(`surface-coverage:api:move`)
+    }
     if (f.uncoveredModeFlag) keys.push(`surface-coverage:modeFlag:freeze`)
     if (f.uncoveredMetamorphicFamily) {
       keys.push(`metamorphic-coverage:order-independence`)
@@ -472,7 +566,9 @@ function predictFaults(f: FaultFlags) {
     ? 0
     : f.omitOptionalGenFields
       ? 10
-      : f.actionMode === `zero-attempted`
+      : f.actionMode === `zero-attempted` ||
+          f.actionMode === `nan-attempted` ||
+          f.actionMode === `negative-attempted`
         ? 0
         : 10
   const perRunExecuted = f.crashOnProbe
@@ -481,13 +577,17 @@ function predictFaults(f: FaultFlags) {
       ? 10
       : f.actionMode === `zero-attempted`
         ? 0
-        : f.actionMode === `nan-executed`
+        : f.actionMode === `nan-executed` ||
+            f.actionMode === `negative-executed`
           ? 0
-          : f.actionMode === `above`
+          : f.actionMode === `nan-attempted` ||
+              f.actionMode === `negative-attempted`
             ? 10
-            : f.actionMode === `exact-boundary`
-              ? 5
-              : 2
+            : f.actionMode === `above`
+              ? 10
+              : f.actionMode === `exact-boundary`
+                ? 5
+                : 2
   const attemptedActions = runs * perRunAttempted
   const executedActions = runs * perRunExecuted
   const actionRatio =
@@ -520,11 +620,21 @@ function predictFaults(f: FaultFlags) {
   }
   keys.sort()
 
+  // A throw is reported with its message (a foreign Error by its string
+  // form); a count that is not positive, with the count.
+  const PROBE_DETAIL: Record<FaultFlags[`probeHits`], string | null> = {
+    positive: null,
+    throws: `positive control threw: probe crashed`,
+    'foreign-throw': `positive control threw: Error: no hits`,
+    zero: `positive control reported 0 hits (expected > 0)`,
+    nan: `positive control reported NaN hits (expected > 0)`,
+  }
   return {
     threwRangeError: false,
     ok: keys.length === 0,
     failureKeys: keys,
     allDetailsNonEmpty: true,
+    probeDetail: PROBE_DETAIL[f.probeHits],
     receipt: {
       generators: [
         {
@@ -554,7 +664,7 @@ oracleProperty({
   id: `cartography.validate-package`,
   owns: [`src/cartography.ts#validateCartographyPackage`],
   law: {
-    statement: `For every candidate cartography package and options, validateCartographyPackage returns ok: true with exact receipts iff all eight gates pass, reports the exact (gate, target) and non-empty detail for every violation, and throws RangeError on invalid options.`,
+    statement: `For every candidate cartography package and options, validateCartographyPackage returns ok: true with exact receipts iff all gates pass (with attestCoverageUrl, a generator's claimed API counts as covered only when V8 coverage shows a function of that name, in a script whose URL contains it, ran during the generator's probes; otherwise a coverage-attestation failure names it), reports the exact (gate, target) and non-empty detail for every violation, and throws RangeError on invalid options.`,
     authority: `Kyle Mathews, 2026-12-16T15:23Z (cartography swarm with an agent "testing fast-check configurations to ensure they work and don't hit internal validation"), 16:05Z ("yeah let's do similar validation as sort of a temporary port") and 19:29Z approval of the minimum-exclusion gate (L7, "You're suggestions look great"); gates listed in oracles-cartography SKILL.md (8-gate validateCartographyPackage); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Synchronous probe callbacks; async probes must be wrapped by the caller.`,
   },
@@ -577,8 +687,60 @@ oracleProperty({
       `exclusion-throws-declared-error`,
       `exclusion-throws-other-error`,
       `exclusion-throws-undeclared`,
+      `api-attested`,
+      `api-claimed-never-called`,
+      `api-called-outside-probe`,
+      `invalid-attest-url`,
+      `foreign-realm-throw`,
+      `non-finite-action-counts`,
     ],
     constructed: [
+      {
+        name: `api-attested`,
+        enters: [`api-attested`, `all-gates-pass-custom`],
+        build: (): FaultFlags => ({
+          ...ALL_CLEAN,
+          apiAttestation: `all-called`,
+        }),
+      },
+      {
+        name: `api-called-outside-probe`,
+        enters: [`api-called-outside-probe`],
+        build: (): FaultFlags => ({
+          ...ALL_CLEAN,
+          apiAttestation: `move-only-outside-probe`,
+        }),
+      },
+      {
+        name: `invalid-attest-url`,
+        enters: [`invalid-attest-url`, `invalid-options`],
+        build: (): FaultFlags => ({
+          ...ALL_CLEAN,
+          optionsMode: `bad-attest-number`,
+          apiAttestation: `all-called`,
+        }),
+      },
+      {
+        name: `foreign-realm-throw`,
+        enters: [`foreign-realm-throw`],
+        build: (): FaultFlags => ({ ...ALL_CLEAN, probeHits: `foreign-throw` }),
+      },
+      {
+        name: `non-finite-action-counts`,
+        enters: [`non-finite-action-counts`],
+        build: (): FaultFlags => ({
+          ...ALL_CLEAN,
+          actionMode: `nan-attempted`,
+        }),
+      },
+      {
+        name: `api-claimed-never-called`,
+        enters: [`api-claimed-never-called`],
+        build: (): FaultFlags => ({
+          ...ALL_CLEAN,
+          apiAttestation: `move-never-called`,
+        }),
+      },
       ...([`declared`, `other`, `undeclared`] as const).map((mode) => ({
         name: `exclusion-throws-${mode === `declared` ? `declared-error` : mode === `other` ? `other-error` : `undeclared`}`,
         enters: [
@@ -739,6 +901,35 @@ oracleProperty({
     ) {
       states.push(`single-probe-bypass`)
     }
+    if (
+      f.optionsMode === `bad-attest-empty` ||
+      f.optionsMode === `bad-attest-number`
+    ) {
+      states.push(`invalid-attest-url`)
+    }
+    if (f.probeHits === `foreign-throw`) states.push(`foreign-realm-throw`)
+    if (
+      !f.crashOnProbe &&
+      !f.omitOptionalGenFields &&
+      [`nan-attempted`, `negative-attempted`, `negative-executed`].includes(
+        f.actionMode,
+      )
+    ) {
+      states.push(`non-finite-action-counts`)
+    }
+    const validRun = !resolveOptions(f.optionsMode).invalid
+    if (validRun && !f.omitOptionalGenFields && !f.uncoveredApi) {
+      if (f.apiAttestation === `all-called`) states.push(`api-attested`)
+      if (f.apiAttestation === `move-never-called`) {
+        states.push(`api-claimed-never-called`)
+      }
+      if (
+        f.apiAttestation === `move-only-outside-probe` &&
+        !f.missingStateReach
+      ) {
+        states.push(`api-called-outside-probe`)
+      }
+    }
     return states
   },
   driver: (f, observe) => {
@@ -759,11 +950,16 @@ oracleProperty({
     }
     const { opts, runs } = resolveOptions(f.optionsMode)
     const effectiveSeed = opts?.seed ?? 20261216
+    // Attestation reads coverage of this file's update and move.
+    const attest =
+      f.apiAttestation === `off`
+        ? undefined
+        : { attestCoverageUrl: `cartography-oracle` }
     try {
       const res: CartographyValidationResult =
-        opts === undefined
+        opts === undefined && attest === undefined
           ? validateCartographyPackage(pkg)
-          : validateCartographyPackage(pkg, opts)
+          : validateCartographyPackage(pkg, { ...attest, ...opts })
       const expectedSamples = fc.sample(fc.integer({ min: 1, max: 10 }), {
         seed: effectiveSeed,
         numRuns: runs,
@@ -785,6 +981,9 @@ oracleProperty({
         ok: res.ok,
         failureKeys,
         allDetailsNonEmpty: allDetailsNonEmpty && seededDeterministic,
+        probeDetail:
+          res.failures.find((entry) => entry.gate === `probe-calibration`)
+            ?.detail ?? null,
         receipt: res.receipt,
       })
     } catch (err) {
@@ -793,6 +992,7 @@ oracleProperty({
         ok: false,
         failureKeys: [],
         allDetailsNonEmpty: true,
+        probeDetail: null,
         receipt: { generators: [], reachedStates: [] },
       })
     }

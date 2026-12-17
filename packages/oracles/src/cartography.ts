@@ -1,3 +1,4 @@
+import { Session } from 'node:inspector'
 import fc from 'fast-check'
 
 export type CartographyFailureGate =
@@ -9,6 +10,7 @@ export type CartographyFailureGate =
   | `surface-coverage`
   | `metamorphic-coverage`
   | `probe-calibration`
+  | `coverage-attestation`
 
 export interface CartographyFailure {
   readonly gate: CartographyFailureGate
@@ -78,6 +80,56 @@ export interface CartographyValidationOptions {
   readonly minActionRatio?: number
   readonly minExclusions?: number
   readonly seed?: number
+  /**
+   * Attest each generator's claimed APIs with V8 coverage: a claimed API
+   * counts as covered only when a function of its name (`Class.method` →
+   * `method`), in a script whose URL contains this string, ran during the
+   * generator's probes. Without it, `covers` is taken as declared.
+   */
+  readonly attestCoverageUrl?: string
+}
+
+/** A reported action count: one that is not a finite number counts as 0, as does a negative one. */
+const countOf = (n: number): number => (Number.isFinite(n) ? Math.max(0, n) : 0)
+
+/** One inspector call on this thread: in-thread sessions answer synchronously. */
+function postSync(
+  session: Session,
+  method: string,
+  params?: object,
+): Record<string, unknown> {
+  let reply: { err: Error | null; result?: object } | undefined
+  session.post(method, params, (err, result) => {
+    reply = { err, result }
+  })
+  if (reply === undefined) {
+    throw new Error(`inspector ${method} did not answer synchronously`)
+  }
+  if (reply.err) throw reply.err
+  return (reply.result ?? {}) as Record<string, unknown>
+}
+
+interface CoverageScript {
+  readonly url: string
+  readonly functions: ReadonlyArray<{
+    readonly functionName: string
+    readonly ranges: ReadonlyArray<{ readonly count: number }>
+  }>
+}
+
+/** Names of functions that ran since the last take, in scripts whose URL contains `url`. */
+function takeRanFunctions(session: Session, url: string): Set<string> {
+  const { result } = postSync(session, `Profiler.takePreciseCoverage`) as {
+    result: ReadonlyArray<CoverageScript>
+  }
+  const ran = new Set<string>()
+  for (const script of result) {
+    if (!script.url.includes(url)) continue
+    for (const fn of script.functions) {
+      if ((fn.ranges[0]?.count ?? 0) > 0) ran.add(fn.functionName)
+    }
+  }
+  return ran
 }
 
 export interface GeneratorValidationReceipt {
@@ -108,6 +160,7 @@ export function validateCartographyPackage(
   const minActionRatio = options?.minActionRatio ?? 0.5
   const minExclusions = options?.minExclusions ?? 1
   const seed = options?.seed ?? 20261216
+  const attestUrl = options?.attestCoverageUrl
   if (
     !Number.isInteger(runsPerGenerator) ||
     runsPerGenerator < 1 ||
@@ -116,11 +169,23 @@ export function validateCartographyPackage(
     minActionRatio > 1 ||
     !Number.isInteger(minExclusions) ||
     minExclusions < 0 ||
-    !Number.isInteger(seed)
+    !Number.isInteger(seed) ||
+    (attestUrl !== undefined &&
+      (typeof attestUrl !== `string` || attestUrl === ``))
   ) {
     throw new RangeError(
-      `validateCartographyPackage requires integer runsPerGenerator >= 1, minActionRatio in [0, 1], integer minExclusions >= 0, and integer seed`,
+      `validateCartographyPackage requires integer runsPerGenerator >= 1, minActionRatio in [0, 1], integer minExclusions >= 0, integer seed, and a non-empty attestCoverageUrl when given`,
     )
+  }
+  const attest =
+    attestUrl === undefined ? null : { session: new Session(), url: attestUrl }
+  if (attest) {
+    attest.session.connect()
+    postSync(attest.session, `Profiler.enable`)
+    // Function-level counts (detailed is off by default).
+    postSync(attest.session, `Profiler.startPreciseCoverage`, {
+      callCount: true,
+    })
   }
 
   const failures: Array<CartographyFailure> = []
@@ -131,87 +196,104 @@ export function validateCartographyPackage(
   const coveredFamilies = new Set<string>()
   const byName = new Map<string, CartographyGeneratorSpec<any>>()
 
-  for (const gen of pkg.generators) {
-    byName.set(gen.name, gen)
-    for (const api of gen.covers?.apis ?? []) coveredApis.add(api)
-    for (const flag of gen.covers?.modeFlags ?? []) coveredFlags.add(flag)
-    for (const fam of gen.covers?.metamorphicFamilies ?? []) {
-      coveredFamilies.add(fam)
-    }
-
-    for (const fixed of gen.fixed ?? []) {
-      if (!gen.arbitrary.canShrinkWithoutContext(fixed.history)) {
-        failures.push({
-          gate: `round-trip`,
-          target: `${gen.name}/${fixed.name}`,
-          detail: `fixed history cannot be taken back by arbitrary`,
-        })
+  try {
+    for (const gen of pkg.generators) {
+      byName.set(gen.name, gen)
+      for (const flag of gen.covers?.modeFlags ?? []) coveredFlags.add(flag)
+      for (const fam of gen.covers?.metamorphicFamilies ?? []) {
+        coveredFamilies.add(fam)
       }
-    }
 
-    for (const entry of gen.constructed ?? []) {
-      if (!gen.arbitrary.canShrinkWithoutContext(entry.history)) {
-        failures.push({
-          gate: `round-trip`,
-          target: `${gen.name}/${entry.name}`,
-          detail: `constructed history cannot be taken back by arbitrary`,
-        })
-      }
-      const actualStates = new Set(gen.reached?.(entry.history) ?? [])
-      const missed = entry.enters.filter((s) => !actualStates.has(s))
-      if (missed.length > 0) {
-        failures.push({
-          gate: `state-reach`,
-          target: `${gen.name}/${entry.name}`,
-          detail: `constructed history missed claimed states: ${missed.join(`, `)}`,
-        })
-      }
-      for (const s of actualStates) reachedStates.add(s)
-    }
-
-    const samples = fc.sample(gen.arbitrary, {
-      seed,
-      numRuns: runsPerGenerator,
-    })
-    let crashes = 0
-    let attemptedActions = 0
-    let executedActions = 0
-    for (const value of samples) {
-      try {
-        const out = gen.probe(value)
-        if (Number.isFinite(out.attemptedActions) && out.attemptedActions > 0) {
-          attemptedActions += out.attemptedActions
+      for (const fixed of gen.fixed ?? []) {
+        if (!gen.arbitrary.canShrinkWithoutContext(fixed.history)) {
+          failures.push({
+            gate: `round-trip`,
+            target: `${gen.name}/${fixed.name}`,
+            detail: `fixed history cannot be taken back by arbitrary`,
+          })
         }
-        if (Number.isFinite(out.executedActions) && out.executedActions > 0) {
-          executedActions += out.executedActions
+      }
+
+      for (const entry of gen.constructed ?? []) {
+        if (!gen.arbitrary.canShrinkWithoutContext(entry.history)) {
+          failures.push({
+            gate: `round-trip`,
+            target: `${gen.name}/${entry.name}`,
+            detail: `constructed history cannot be taken back by arbitrary`,
+          })
         }
-      } catch {
-        crashes++
+        const actualStates = new Set(gen.reached?.(entry.history) ?? [])
+        const missed = entry.enters.filter((s) => !actualStates.has(s))
+        if (missed.length > 0) {
+          failures.push({
+            gate: `state-reach`,
+            target: `${gen.name}/${entry.name}`,
+            detail: `constructed history missed claimed states: ${missed.join(`, `)}`,
+          })
+        }
+        for (const s of actualStates) reachedStates.add(s)
+      }
+
+      const samples = fc.sample(gen.arbitrary, {
+        seed,
+        numRuns: runsPerGenerator,
+      })
+      // Counts reset on each take: what runs from here on is this generator's.
+      if (attest) takeRanFunctions(attest.session, attest.url)
+      let crashes = 0
+      let attemptedActions = 0
+      let executedActions = 0
+      for (const value of samples) {
+        try {
+          const out = gen.probe(value)
+          attemptedActions += countOf(out.attemptedActions)
+          executedActions += countOf(out.executedActions)
+        } catch {
+          crashes++
+        }
+      }
+      const ran = attest ? takeRanFunctions(attest.session, attest.url) : null
+      for (const api of gen.covers?.apis ?? []) {
+        const fnName = api.split(`.`).at(-1)!
+        if (ran === null || ran.has(fnName)) {
+          coveredApis.add(api)
+        } else {
+          failures.push({
+            gate: `coverage-attestation`,
+            target: `${gen.name}/api:${api}`,
+            detail: `claims ${api}, but no function named ${fnName} ran during its probes`,
+          })
+        }
+      }
+      const actionRatio =
+        attemptedActions > 0 ? executedActions / attemptedActions : 0
+      generatorReceipts.push({
+        name: gen.name,
+        runs: samples.length,
+        crashes,
+        attemptedActions,
+        executedActions,
+        actionRatio,
+      })
+      if (crashes > 0) {
+        failures.push({
+          gate: `crash-probe`,
+          target: gen.name,
+          detail: `${crashes} of ${samples.length} probed histories threw`,
+        })
+      }
+      if (!Number.isFinite(actionRatio) || actionRatio < minActionRatio) {
+        failures.push({
+          gate: `action-ratio`,
+          target: gen.name,
+          detail: `executed action ratio ${actionRatio.toFixed(2)} below ${minActionRatio}`,
+        })
       }
     }
-    const actionRatio =
-      attemptedActions > 0 ? executedActions / attemptedActions : 0
-    generatorReceipts.push({
-      name: gen.name,
-      runs: samples.length,
-      crashes,
-      attemptedActions,
-      executedActions,
-      actionRatio,
-    })
-    if (crashes > 0) {
-      failures.push({
-        gate: `crash-probe`,
-        target: gen.name,
-        detail: `${crashes} of ${samples.length} probed histories threw`,
-      })
-    }
-    if (!Number.isFinite(actionRatio) || actionRatio < minActionRatio) {
-      failures.push({
-        gate: `action-ratio`,
-        target: gen.name,
-        detail: `executed action ratio ${actionRatio.toFixed(2)} below ${minActionRatio}`,
-      })
+  } finally {
+    if (attest) {
+      postSync(attest.session, `Profiler.stopPreciseCoverage`)
+      attest.session.disconnect()
     }
   }
 

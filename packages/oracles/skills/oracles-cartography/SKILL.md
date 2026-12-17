@@ -98,6 +98,11 @@ cartography/
      inside `probe()`, never in `fc.constantFrom` — `ProbeOutcome = {
 attemptedActions, executedActions, accepted? }`, and `>= 1` real exclusion,
      enforced by `validateCartographyPackage`!).
+   - Pass `attestCoverageUrl` (a path fragment of the target's own source
+     or dist, such as `/packages/immer/src/`) to `validateCartographyPackage`:
+     a claimed API then counts as covered only when V8 coverage shows its
+     function ran during that generator's probes, so a `covers` entry the
+     probes never exercise fails the `coverage-attestation` gate.
    - Run `node generators.mjs` until `ok: true` (`0` crashes, `0` failures).
    - Write `candidate-laws.json` and `surface-map.md` (`<= 80` lines), append 1
      line to `.bus/bus.jsonl`, and **STOP IMMEDIATELY** (do NOT build Phase-1
