@@ -1,3 +1,4 @@
+import type { DivergenceReport } from './perf-run-findings'
 import type { AtlasPhase2 } from './perf-run-phase2'
 import type { Pass0Result } from './perf-run-pass0'
 
@@ -63,6 +64,9 @@ export interface PerfReportForDigest {
   readonly probeCalibrationWarnings: unknown
   readonly slopeViolations: unknown
   readonly pairedArmDiffs: unknown
+  readonly divergences: ReadonlyArray<DivergenceReport>
+  readonly warmupCollapses: unknown
+  readonly lowActivity: unknown
   readonly passDCpuAttribution: unknown
   readonly metamorphicSuite: unknown
 }
@@ -136,6 +140,10 @@ export function buildPerfDigest(
     probeCalibrationWarnings: report.probeCalibrationWarnings,
     slopeViolations: report.slopeViolations,
     pairedArmDiffs: report.pairedArmDiffs,
+    // A divergence report without a flag is a clean workload, not an anomaly.
+    divergences: report.divergences.filter((d) => d.flags.length > 0),
+    warmupCollapses: report.warmupCollapses,
+    lowActivity: report.lowActivity,
     passDCpuAttribution: report.passDCpuAttribution,
     metamorphicSuite: report.metamorphicSuite,
     counters: compactRecord(node1.counters),

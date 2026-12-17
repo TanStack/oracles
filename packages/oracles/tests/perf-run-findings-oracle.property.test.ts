@@ -9,7 +9,7 @@
  * findProbeCalibrationWarnings(retention, counters) // → a control that was not freed; a mutation counter left at 0
  * findSlopeViolations(pass0Results, snippets) // → workloads whose steepest valid fit exceeds expectedMaxSlope
  * flaggedWorkloadIds(pass0Results, violations) // → super-linear workloads ∪ slope violations (Pass D's targets)
- * summarizeCpuProfile(nodes, resolveFrame) // → the five functions-at-a-position with the most self samples, as %
+ * summarizeCpuProfile(nodes, resolveFrame, isHarness) // → the five target functions-at-a-position with the most self samples, as % of all
  * ```
  *
  * The hook: a workload can break its declared slope while every listed block
@@ -80,11 +80,14 @@ interface WorkloadPlan {
   readonly expectedMaxSlope: 0.25 | 1 | 1.5 | null
 }
 
+type ProfileUrl = `x.mjs` | `` | `harness.mjs` | `node:inspector`
+
 interface ProfilePlan {
   /** Self samples per frame; frames that share fn, url and line merge. */
   readonly frames: ReadonlyArray<{
     readonly fn: `a` | `b` | `` | `c`
-    readonly url: `x.mjs` | ``
+    /** `harness.mjs` and `node:inspector` are the instrument's own frames. */
+    readonly url: ProfileUrl
     readonly line: 0 | 4 | 9
     /** Minified bundles put everything on one line; the column tells functions apart. */
     readonly col: 0 | 7 | 30
@@ -148,7 +151,13 @@ const findingsPlanArb: fc.Arbitrary<FindingsPlan> = fc.record({
     frames: fc.array(
       fc.record({
         fn: fc.constantFrom<`a` | `b` | `` | `c`>(`a`, `b`, ``, `c`),
-        url: fc.constantFrom<`x.mjs` | ``>(`x.mjs`, ``),
+        url: fc.constantFrom<ProfileUrl>(
+          `x.mjs`,
+          `x.mjs`,
+          ``,
+          `harness.mjs`,
+          `node:inspector`,
+        ),
         line: fc.constantFrom<0 | 4 | 9>(0, 4, 9),
         col: fc.constantFrom<0 | 7 | 30>(0, 7, 30),
         hits: fc.integer({ min: 0, max: 40 }),
@@ -251,6 +260,15 @@ function inputsOf(plan: FindingsPlan) {
 const positionOf = (url: string, line0: number, col0: number): string =>
   url === `` ? `(native)` : `${url}:${line0 + 1}:${col0 + 1}`
 
+/**
+ * The harness predicate the driver injects: the runner's own script and
+ * Node's internals are the instrument, not the target. Pass D promises the
+ * target's self time, so these frames take no place among the top five; their
+ * samples still count in the total, so a share stays a share of all CPU.
+ */
+const isHarnessUrl = (url: string): boolean =>
+  url === `harness.mjs` || url.startsWith(`node:`)
+
 function predictFindings(plan: FindingsPlan) {
   const unflushed: Array<unknown> = []
   plan.nodeLadders.forEach((l, i) => {
@@ -306,6 +324,7 @@ function predictFindings(plan: FindingsPlan) {
   for (const f of plan.profile.frames) {
     if (f.hits <= 0) continue
     total += f.hits
+    if (isHarnessUrl(f.url)) continue
     // Grouped by function and location; the group reports its first frame's
     // script and line (frames without a script share the location (native)).
     const key = [
@@ -368,15 +387,20 @@ function reachedFindings(plan: FindingsPlan): Array<string> {
   ) {
     st.push(`violation-only-in-maxObserved`)
   }
+  const sampled = plan.profile.frames.filter((f) => f.hits > 0)
+  const targetFrames = sampled.filter((f) => !isHarnessUrl(f.url))
   const merged = new Set(
-    plan.profile.frames
-      .filter((f) => f.hits > 0)
-      .map((f) => `${f.fn}|${positionOf(f.url, f.line, f.col)}`),
+    targetFrames.map((f) => `${f.fn}|${positionOf(f.url, f.line, f.col)}`),
   )
-  if (merged.size < plan.profile.frames.filter((f) => f.hits > 0).length) {
-    st.push(`profile-frames-merge`)
-  }
+  if (merged.size < targetFrames.length) st.push(`profile-frames-merge`)
   if (merged.size > 5) st.push(`profile-capped`)
+  const harnessHits = Math.max(
+    0,
+    ...sampled.filter((f) => isHarnessUrl(f.url)).map((f) => f.hits),
+  )
+  if (targetFrames.some((f) => f.hits < harnessHits)) {
+    st.push(`harness-outranks-target`)
+  }
   const scripted = plan.profile.frames.filter((f) => f.hits > 0 && f.url !== ``)
   if (
     scripted.some((a) =>
@@ -394,7 +418,7 @@ oracleProperty({
   id: `perf-run-findings.derived-findings`,
   owns: [`src/perf-run-findings.ts`],
   law: {
-    statement: `For every measurement campaign: a ladder whose largest point has N ≥ 100 and a median under 0.0005 ms is a suspect unflushed async workload; a retention check whose control (d1) was not freed and a counter whose name mentions mutation and reads 0 each give one probe-calibration warning; a workload whose steepest valid fit (maxObserved, else its first listed block) exceeds its declared expectedMaxSlope is a slope violation carrying that fit (slope, fnName, location, counts) and the workload's snippet, and a fit equal to the declared slope is not; Pass D profiles every super-linear workload and every slope violation; a CPU profile summary resolves each frame's line and column with the injected resolver, groups self samples by function name (empty: (anon)) and resolved location, so two functions on one minified line stay apart, and reports the five largest groups with their script (empty: (native)), 1-based line and location as a percentage of all samples, 1 decimal, ties in first-seen order.`,
+    statement: `For every measurement campaign: a ladder whose largest point has N ≥ 100 and a median under 0.0005 ms is a suspect unflushed async workload; a retention check whose control (d1) was not freed and a counter whose name mentions mutation and reads 0 each give one probe-calibration warning; a workload whose steepest valid fit (maxObserved, else its first listed block) exceeds its declared expectedMaxSlope is a slope violation carrying that fit (slope, fnName, location, counts) and the workload's snippet, and a fit equal to the declared slope is not; Pass D profiles every super-linear workload and every slope violation; a CPU profile summary resolves each frame's line and column with the injected resolver, groups self samples by function name (empty: (anon)) and resolved location, so two functions on one minified line stay apart, and reports the five largest groups outside the harness (frames whose script the injected harness predicate names; their samples still count in the total) with their script (empty: (native)), 1-based line and location as a percentage of all samples, 1 decimal, ties in first-seen order.`,
     authority: AUTHORITY,
     limits: `Browser ladders are the runner's summary; CPU profile nodes are flat.`,
   },
@@ -412,6 +436,7 @@ oracleProperty({
       `profile-frames-merge`,
       `profile-capped`,
       `same-line-different-column`,
+      `harness-outranks-target`,
     ],
     constructed: [
       {
@@ -451,6 +476,7 @@ oracleProperty({
           `profile-frames-merge`,
           `profile-capped`,
           `same-line-different-column`,
+          `harness-outranks-target`,
         ],
         build: (base: FindingsPlan): FindingsPlan => ({
           ...base,
@@ -465,6 +491,7 @@ oracleProperty({
               { fn: `b`, url: `x.mjs`, line: 0, col: 0, hits: 1 },
               { fn: `c`, url: ``, line: 9, col: 7, hits: 1 },
               { fn: `a`, url: ``, line: 9, col: 0, hits: 0 },
+              { fn: `a`, url: `harness.mjs`, line: 4, col: 0, hits: 20 },
             ],
           },
         }),
@@ -477,7 +504,11 @@ oracleProperty({
     const i = inputsOf(plan)
     try {
       const violations = findSlopeViolations(i.pass0Results, i.snippets)
-      const profile = summarizeCpuProfile(i.profileNodes, positionOf)
+      const profile = summarizeCpuProfile(
+        i.profileNodes,
+        positionOf,
+        isHarnessUrl,
+      )
       observe(`result`, {
         crashed: false,
         unflushed: findSuspectUnflushedAsync(

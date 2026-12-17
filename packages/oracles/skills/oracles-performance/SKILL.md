@@ -69,8 +69,10 @@ Atlas Triage → Mutant-Calibrated Zero-Monkeypatch CI Promotion.**
      only, `CountingSet`/`CountingMap`, property getters, callback counters,
      `WeakRef` + macrotask checks, stack-depth checks). Never patch globals.
 3. **Cross-instrument divergence is mandatory.** Pair work/block counts with
-   clean wall-time and GC-inclusive `HeapProfiler` allocations and run
-   `classifyDivergences`:
+   clean wall-time and GC-inclusive `HeapProfiler` allocations through
+   `classifyDivergences`. `perf-run.mjs` does this for every Node ladder and
+   writes `divergences` (each ladder's slopes and flags; the digest keeps the
+   flagged ones):
    - `UNCOUNTED_INTERNAL_SCAN`: `b_work === 0 && b_wall > 0.45`
    - `WORK_WALL_DIV`: `b_work !== 0 && |b_work - b_wall| > 0.35`
    - `HIDDEN_CLONE`: `b_alloc - b_work > 0.35`
@@ -122,8 +124,13 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
   `fitScalingModels` to pinpoint `O(N)`, `O(N²)`, `O(2^L)`, and `catch` storms
   to original `src/...:line:col` in `< 200 ms`, while separating real JS bugs
   from jsdom DOM quirks immediately.
-- Run with `freshCtxPerRun: true` and check `WARMUP_COLLAPSE` /
-  `LOW_OR_ZERO_ACTIVITY`.
+- Set `freshCtxPerRun: true` on a Node workload whose target caches per
+  context: every timed run then gets its own context, built off the clock,
+  and the ladder is marked `cold` (what `SUSPECT_COLD_CACHE_HIT` needs). The
+  runner reports `warmupCollapses` (a largest-size point whose last samples
+  fell below a tenth of its first) and `lowActivity` (a Pass 0 workload with
+  fewer than 10 block hits at every size: it barely ran the target). Read
+  them in the digest; do not compute them by hand.
 
 ### Phase 1 Sweeps — Experimental Design Split & Hygiene
 

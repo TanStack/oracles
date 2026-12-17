@@ -30,7 +30,10 @@
  * 512 bytes is kept (a value with no JSON text, such as undefined, is kept
  * as it is), a larger one becomes `{ omittedBytes }`, and at most 30 compat
  * divergences are listed with their count. A workload's blocks can fall in
- * several bands: its steepest band decides which list it joins.
+ * several bands: its steepest band decides which list it joins. A
+ * cross-instrument divergence report is an anomaly only when it carries a
+ * flag; warmup collapses and low-activity workloads are findings and pass
+ * through.
  *
  * The model restates each part over the report the plan builds: a table of
  * pass-through fields, the per-workload rules, and the free-form rule. It
@@ -71,6 +74,8 @@ type Band = `super` | `log` | `linear`
  */
 interface WorkloadPlan {
   readonly bands: ReadonlyArray<Band>
+  /** Whether its cross-instrument divergence report carries a flag. */
+  readonly diverges: boolean
   readonly snippetBytes: 40 | 2000
   readonly clusterMembers: 1 | 12
   readonly ladder:
@@ -103,6 +108,7 @@ interface DigestPlan {
 
 const workloadArb: fc.Arbitrary<WorkloadPlan> = fc.record({
   bands: fc.subarray<Band>([`super`, `log`, `linear`]),
+  diverges: fc.boolean(),
   snippetBytes: fc.constantFrom<40 | 2000>(40, 2000),
   clusterMembers: fc.constantFrom<1 | 12>(1, 12),
   ladder: fc.constantFrom<WorkloadPlan[`ladder`]>(
@@ -151,6 +157,7 @@ const digestPlanArb: fc.Arbitrary<DigestPlan> = fc.record({
 
 const CLEAN_COPY: WorkloadPlan = {
   bands: [`linear`],
+  diverges: false,
   snippetBytes: 2000,
   clusterMembers: 12,
   ladder: `with-twin`,
@@ -367,6 +374,20 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
     probeCalibrationWarnings: [`warning`],
     slopeViolations: [marker(`slopeViolation`)],
     pairedArmDiffs: [marker(`pairedArmDiff`)],
+    divergences: workloads.map((w, i) => ({
+      id: `w${i}`,
+      input: {
+        bWall: 1 + i,
+        bAlloc: null,
+        bWork: 1,
+        bBlocks: null,
+        maxWork: 40,
+        isCold: false,
+      },
+      flags: w.diverges ? [`WORK_WALL_DIV` as const] : [],
+    })),
+    warmupCollapses: [marker(`warmupCollapse`)],
+    lowActivity: [marker(`lowActivity`)],
     passDCpuAttribution: [marker(`passD`)],
     metamorphicSuite: marker(`metamorphic`),
   }
@@ -392,6 +413,8 @@ const PASS_THROUGH: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   [`probeCalibrationWarnings`, [`probeCalibrationWarnings`]],
   [`slopeViolations`, [`slopeViolations`]],
   [`pairedArmDiffs`, [`pairedArmDiffs`]],
+  [`warmupCollapses`, [`warmupCollapses`]],
+  [`lowActivity`, [`lowActivity`]],
   [`passDCpuAttribution`, [`passDCpuAttribution`]],
   [`metamorphicSuite`, [`metamorphicSuite`]],
   [`browserProbes`, [`browserProbes`]],
@@ -429,6 +452,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 function expectedDigest(report: PerfReportForDigest): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, path] of PASS_THROUGH) out[key] = at(report, path)
+  // A divergence report without a flag is a clean workload, not an anomaly.
+  out.divergences = report.divergences.filter((d) => d.flags.length > 0)
   out.uncaughtEscapes = report.pass0.uncaughtEscapes ?? []
   out.errorPathEscapes = report.pass0.errorPathEscapes ?? []
   const counters = report.node1.counters
@@ -584,6 +609,8 @@ function reachedDigest(plan: DigestPlan): Array<string> {
   }
   if (plan.workloads.some((w) => w.ladder === `no-points`))
     st.push(`node-ladder-without-points`)
+  if (allWorkloads(plan).some((w) => w.diverges)) st.push(`divergence-flagged`)
+  if (allWorkloads(plan).some((w) => !w.diverges)) st.push(`divergence-clean`)
   if (!plan.escapesRecorded) st.push(`escapes-missing`)
   if (plan.atlas) st.push(`with-atlas`)
   if (plan.browserLadders === 2) st.push(`browser-ladder-without-points`)
@@ -596,7 +623,7 @@ oracleProperty({
   id: `perf-run-digest.anomalies-and-concision`,
   owns: [`src/perf-run-digest.ts`],
   law: {
-    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent), keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
+    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent), keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, keeps every cross-instrument divergence report that carries a flag (verbatim, in report order) and no other, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
     authority: AUTHORITY,
     limits: `Browser data, active search and Phase 2 pass through unchanged; the budget counts them as the runner produced them.`,
   },
@@ -622,6 +649,8 @@ oracleProperty({
       `counter-at-limit`,
       `counter-without-json`,
       `node-ladder-without-points`,
+      `divergence-flagged`,
+      `divergence-clean`,
     ],
     constructed: [
       {
@@ -630,18 +659,22 @@ oracleProperty({
           `pathological-clean-spec`,
           `super-linear-anomaly`,
           `log-linear-anomaly`,
+          `divergence-flagged`,
+          `divergence-clean`,
         ],
         build: (base: DigestPlan): DigestPlan => ({
           ...base,
           workloads: [
             {
               bands: [`super`],
+              diverges: true,
               snippetBytes: 2000,
               clusterMembers: 12,
               ladder: `with-twin`,
             },
             {
               bands: [`log`],
+              diverges: false,
               snippetBytes: 2000,
               clusterMembers: 12,
               ladder: `bare-point`,
@@ -686,6 +719,7 @@ oracleProperty({
           workloads: [
             {
               bands: [`linear`],
+              diverges: false,
               snippetBytes: 40,
               clusterMembers: 1,
               ladder: `bare-point`,
@@ -721,6 +755,7 @@ oracleProperty({
           workloads: [
             {
               bands: [`log`, `linear`],
+              diverges: true,
               snippetBytes: 40,
               clusterMembers: 1,
               ladder: `no-points`,

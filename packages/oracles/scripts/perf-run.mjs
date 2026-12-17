@@ -228,7 +228,10 @@ const {
 } = await import(`../src/perf-run-pass0.ts`)
 const { buildAtlasPhase2 } = await import(`../src/perf-run-phase2.ts`)
 const {
+  findDivergences,
+  findLowActivity,
   findProbeCalibrationWarnings,
+  findWarmupCollapses,
   findSlopeViolations,
   findSuspectUnflushedAsync,
   flaggedWorkloadIds,
@@ -246,6 +249,52 @@ function sumHeapProfileBytes(node) {
   let s = node?.selfSize || 0
   if (node?.children) for (const c of node.children) s += sumHeapProfileBytes(c)
   return s
+}
+
+/**
+ * A workload's contexts at size `n`. Without `fresh`, one context serves
+ * every run, so caches stay warm. With `fresh` (the workload's
+ * `freshCtxPerRun`), each run of a batch gets its own context, built before
+ * the batch so building stays off the clock and released after it. `run`,
+ * `setup` and `cleanup` are the workload's own or its twin's.
+ */
+/**
+ * Runs `batch` from index `from` up to `to`, awaiting only a run that returns
+ * a promise: a microtask per synchronous run would cost more than a fast
+ * target does. Returns whether any run was awaited.
+ */
+async function runBatch(batch, from, to) {
+  let awaited = false
+  for (let j = from; j < to; j++) {
+    const result = batch.run(j)
+    if (typeof result?.then === `function`) {
+      awaited = true
+      await result
+    }
+  }
+  return awaited
+}
+
+async function contextSource(fresh, n, { run, setup, cleanup }) {
+  const build = async () => (setup ? await setup(n) : n)
+  const release = async (ctxs) => {
+    if (cleanup) for (const c of ctxs) await cleanup(c)
+  }
+  if (!fresh) {
+    const shared = await build()
+    return {
+      batch: async () => ({ run: () => run(shared, n), done: async () => {} }),
+      close: () => release([shared]),
+    }
+  }
+  return {
+    batch: async (count) => {
+      const ctxs = []
+      for (let i = 0; i < count; i++) ctxs.push(await build())
+      return { run: (j) => run(ctxs[j], n), done: () => release(ctxs) }
+    },
+    close: async () => {},
+  }
 }
 
 // ============================================================================
@@ -271,44 +320,58 @@ if (mode === `node`) {
   const eld = monitorEventLoopDelay({ resolution: 10 })
   eld.enable()
 
-  function sumBytes(node) {
-    let s = node.selfSize || 0
-    if (node.children) for (const c of node.children) s += sumBytes(c)
-    return s
-  }
-  async function measureAllocBytes(fn, reps = 3) {
+  async function measureAllocBytes(source, reps = 3) {
+    const batch = await source.batch(reps)
     await session.post(`HeapProfiler.startSampling`, {
       samplingInterval: 1024,
       includeObjectsCollectedByMajorGC: true,
       includeObjectsCollectedByMinorGC: true,
     })
-    for (let i = 0; i < reps; i++) await fn()
+    await runBatch(batch, 0, reps)
     const { profile } = await session.post(`HeapProfiler.stopSampling`)
-    return Math.round(sumBytes(profile.head) / reps)
+    await batch.done()
+    return Math.round(sumHeapProfileBytes(profile.head) / reps)
   }
 
-  async function timeNodeOp(fn, warmup = 4, reps = 11) {
-    for (let i = 0; i < warmup; i++) await fn()
+  /** Wall time of `count` runs from one batch of `source`, and whether any was awaited. */
+  async function timeBatch(source, count) {
+    const batch = await source.batch(count)
+    const t0 = process.hrtime.bigint()
+    const awaited = await runBatch(batch, 0, count)
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6
+    await batch.done()
+    return { ms, awaited }
+  }
+
+  const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
+
+  async function timeNodeOp(source, warmup = 4, reps = 11) {
+    let { awaited } = await timeBatch(source, warmup)
+    // Repeat each sample until it lasts at least 0.5 ms (the 50 µs floor, with margin).
     let inner = 1
-    while (inner < 1 << 22) {
-      const t0 = process.hrtime.bigint()
-      for (let j = 0; j < inner; j++) await fn()
-      const dtMs = Number(process.hrtime.bigint() - t0) / 1e6
-      if (dtMs >= 0.5) break
+    while (inner < 1 << 22 && (await timeBatch(source, inner)).ms < 0.5) {
       inner *= 4
     }
     const samples = []
     for (let i = 0; i < reps; i++) {
-      const t0 = process.hrtime.bigint()
-      for (let j = 0; j < inner; j++) await fn()
-      samples.push(Number(process.hrtime.bigint() - t0) / 1e6 / inner)
+      const sample = await timeBatch(source, inner)
+      awaited ||= sample.awaited
+      samples.push(sample.ms / inner)
     }
     return {
       medianMs: Number(pct(samples, 0.5).toFixed(5)),
       p95Ms: Number(pct(samples, 0.95).toFixed(5)),
       warmupRegime: classifyWarmupRegime(samples).regime,
       innerRepeats: inner,
+      // Whether the workload returned promises (each run then costs a microtask).
+      awaited,
       sampleMs: Number((pct(samples, 0.5) * inner).toFixed(5)),
+      // The first and last three samples: a tail far below the head means the
+      // JIT optimized the work away while sampling (a warmup collapse).
+      warmup: {
+        headMs: Number(mean(samples.slice(0, 3)).toFixed(5)),
+        tailMs: Number(mean(samples.slice(-3)).toFixed(5)),
+      },
     }
   }
 
@@ -378,25 +441,25 @@ if (mode === `node`) {
   const nodeLadders = {}
   for (const wl of spec.nodeWorkloads ?? []) {
     const points = []
+    const cold = wl.freshCtxPerRun === true
     for (const n of wl.sizes) {
-      const ctx = wl.setup ? await wl.setup(n) : n
-      const wall = await timeNodeOp(() => wl.run(ctx, n))
-      const allocB = await measureAllocBytes(
-        () => wl.run(ctx, n),
-        n <= 400 ? 5 : 2,
-      )
+      const allocReps = n <= 400 ? 5 : 2
+      const subject = await contextSource(cold, n, wl)
+      const wall = await timeNodeOp(subject)
+      const allocB = await measureAllocBytes(subject, allocReps)
+      await subject.close()
       let twin = null
       if (wl.twinRun) {
-        const tCtx = wl.twinSetup ? await wl.twinSetup(n) : n
-        const tWall = await timeNodeOp(() => wl.twinRun(tCtx, n))
-        const tAllocB = await measureAllocBytes(
-          () => wl.twinRun(tCtx, n),
-          n <= 400 ? 5 : 2,
-        )
-        if (wl.twinCleanup) await wl.twinCleanup(tCtx)
+        const twinSource = await contextSource(cold, n, {
+          run: wl.twinRun,
+          setup: wl.twinSetup,
+          cleanup: wl.twinCleanup,
+        })
+        const tWall = await timeNodeOp(twinSource)
+        const tAllocB = await measureAllocBytes(twinSource, allocReps)
+        await twinSource.close()
         twin = { ...tWall, allocKB: Number((tAllocB / 1024).toFixed(1)) }
       }
-      if (wl.cleanup) await wl.cleanup(ctx)
       points.push({
         n,
         ...wall,
@@ -411,6 +474,13 @@ if (mode === `node`) {
         points.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
       ).toFixed(2),
     )
+    // Heap sampling resolves 1 KB (its 1024-byte interval): smaller is unmeasured.
+    const bAlloc = Number(
+      theilSenSlope(
+        xs,
+        points.map((p) => Math.log(Math.max(p.allocKB, 1))),
+      ).toFixed(2),
+    )
     const bTwin = points[0]?.twin
       ? Number(
           theilSenSlope(
@@ -422,7 +492,9 @@ if (mode === `node`) {
     nodeLadders[wl.id] = {
       desc: wl.desc ?? wl.id,
       bWall,
+      bAlloc,
       bTwin,
+      cold,
       warmupRegime: points.at(-1)?.warmupRegime ?? `flat`,
       points,
     }
@@ -1066,6 +1138,11 @@ const slopeViolations = findSlopeViolations(pass0.pass0Results, autoSnippets)
 // What each variant arm (a flag, plugin or option on) adds over its baseline, per element
 const pairedArmDiffs = diffPairedArms(pass0.pass0Results)
 
+// The measurement checks the runner owns: cross-instrument divergence, warmup collapse, low activity
+const divergences = findDivergences(pass0.pass0Results, node1.nodeLadders ?? {})
+const warmupCollapses = findWarmupCollapses(node1.nodeLadders ?? {})
+const lowActivity = findLowActivity(pass0.pass0Results)
+
 // Pass D (Auto-escalated CPU self-time attribution ONLY on flagged super-linear / slope-violation workloads!)
 const flaggedIds = flaggedWorkloadIds(pass0.pass0Results, slopeViolations)
 const passDCpuAttribution = []
@@ -1090,6 +1167,12 @@ const resolveCpuFrame = (url, line0, col0) => {
     passDSourceMaps.get(filePath),
   )
 }
+/** Pass D profiles each flagged workload for this long. */
+const PASS_D_BUDGET_MS = 40
+const PASS_D_MAX_ITERS = 1 << 22
+const PASS_D_MAX_COLD_CONTEXTS = 1 << 16
+/** The instrument's own frames: this runner and Node's internals. */
+const isHarnessUrl = (url) => url === import.meta.url || url.startsWith(`node:`)
 if (flaggedIds.size > 0 && onlyStage === `all`) {
   const allWls = [...(spec.pass0Workloads ?? []), ...(spec.nodeWorkloads ?? [])]
   const profSession = new Session()
@@ -1100,21 +1183,53 @@ if (flaggedIds.size > 0 && onlyStage === `all`) {
     const wl = allWls.find((w) => w.id === id)
     if (!wl) continue
     const n = wl.sizes.at(-1)
-    const ctx = wl.setup ? await wl.setup(n) : n
+    const cold = wl.freshCtxPerRun === true
+    const source = await contextSource(cold, n, wl)
+    // Runs enough for the whole budget. A cold workload prebuilds one fresh
+    // context per run, sized from an unprofiled probe batch.
+    let maxIters = PASS_D_MAX_ITERS
+    if (cold) {
+      const t = performance.now()
+      const probe = await source.batch(16)
+      await runBatch(probe, 0, 16)
+      await probe.done()
+      const perRunMs = Math.max((performance.now() - t) / 16, 1e-4)
+      maxIters = Math.min(
+        PASS_D_MAX_COLD_CONTEXTS,
+        Math.ceil((2 * PASS_D_BUDGET_MS) / perRunMs),
+      )
+    }
+    const batch = await source.batch(maxIters)
     await profSession.post(`Profiler.start`)
     const t0 = performance.now()
+    // Doubling chunks between clock reads keep the clock off the profile.
     let iters = 0
-    while (performance.now() - t0 < 40 && iters < 2000) {
-      await wl.run(ctx, n)
-      iters++
+    for (
+      let chunk = 1;
+      iters < maxIters && performance.now() - t0 < PASS_D_BUDGET_MS;
+      chunk *= 2
+    ) {
+      const end = Math.min(maxIters, iters + chunk)
+      await runBatch(batch, iters, end)
+      iters = end
     }
+    const profiledMs = Number((performance.now() - t0).toFixed(1))
     const { profile } = await profSession.post(`Profiler.stop`)
-    if (wl.cleanup) await wl.cleanup(ctx)
+    await batch.done()
+    await source.close()
     const { totalHits, topFunctions } = summarizeCpuProfile(
       profile?.nodes ?? [],
       resolveCpuFrame,
+      isHarnessUrl,
     )
-    passDCpuAttribution.push({ id, n, iters, totalHits, topFunctions })
+    passDCpuAttribution.push({
+      id,
+      n,
+      iters,
+      profiledMs,
+      totalHits,
+      topFunctions,
+    })
   }
   await profSession.post(`Profiler.disable`)
   profSession.disconnect()
@@ -1168,6 +1283,9 @@ const report = {
   probeCalibrationWarnings,
   slopeViolations,
   pairedArmDiffs,
+  divergences,
+  warmupCollapses,
+  lowActivity,
   passDCpuAttribution,
   metamorphicSuite,
 }

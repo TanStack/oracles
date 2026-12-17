@@ -110,7 +110,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, passes WeakRef retention, auto-slices a matching source snippet, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, and times every Node sample for at least 50 µs.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, passes WeakRef retention, auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
     authority: AUTHORITY,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -188,9 +188,23 @@ oracleProperty({
     // Pass D resolves profile frames through the same source maps as Pass 0,
     // so the source-mapped workload's hot frames name target-src.ts.
     passDMapped: true,
+    // Pass D attributes the target's CPU time: it profiles each flagged
+    // workload for its whole 40 ms budget, and the runner's own frames and
+    // Node's internals (the instrument) take no place among its top functions.
+    passDTargetOnly: { fullBudget: true, noHarnessFrames: true },
     // A variant arm named baseline@variant is diffed against its baseline:
     // running linearWork twice adds its loop body once more per element.
     pairedArmDiffed: true,
+    // The runner runs the measurement checks (decision A-4, 2026-12-17):
+    // agents do not wire them. `coldOnce` throws if a context is reused.
+    measurementChecks: {
+      divergencePerLadder: true,
+      allocSlopeRecorded: true,
+      warmupRecorded: true,
+      coldLadder: true,
+      lowActivityNoop: true,
+      digestCarries: true,
+    },
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -242,6 +256,7 @@ oracleProperty({
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           `    { id: 'linear@double', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) + linearWork(n) },`,
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
+          `    { id: 'coldOnce', freshCtxPerRun: true, sizes: ${JSON.stringify(sizes)}, setup: () => ({ used: false }), run: (ctx, n) => { if (ctx.used) throw new Error('context reused'); ctx.used = true; return linearWork(n) } },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
             : ``,
@@ -438,6 +453,55 @@ oracleProperty({
           }
         >,
       ).flatMap((l) => l.points)
+      type MeasuredLadder = {
+        bWall: number
+        bAlloc?: unknown
+        cold?: unknown
+        points: Array<{ warmup?: { headMs?: unknown; tailMs?: unknown } }>
+      }
+      const ladders = rep.node1.nodeLadders as Record<string, MeasuredLadder>
+      const divergences = (rep.divergences ?? []) as Array<{
+        id: string
+        input: { bWall: number; isCold: boolean }
+      }>
+      const lowActivityIds = ((rep.lowActivity ?? []) as Array<{ id: string }>)
+        .map((l) => l.id)
+        .sort()
+      const measurementChecks = {
+        divergencePerLadder:
+          divergences
+            .map((d) => d.id)
+            .sort()
+            .join(`,`) === Object.keys(ladders).sort().join(`,`) &&
+          divergences.every((d) => d.input.bWall === ladders[d.id]?.bWall),
+        allocSlopeRecorded: Object.values(ladders).every(
+          (l) => typeof l.bAlloc === `number`,
+        ),
+        warmupRecorded: Object.values(ladders).every((l) =>
+          l.points.every(
+            (p) =>
+              typeof p.warmup?.headMs === `number` &&
+              typeof p.warmup.tailMs === `number`,
+          ),
+        ),
+        coldLadder:
+          ladders.coldOnce?.cold === true &&
+          ladders.linear?.cold === false &&
+          divergences.find((d) => d.id === `coldOnce`)?.input.isCold === true,
+        lowActivityNoop:
+          lowActivityIds.includes(`unflushedNoop`) &&
+          !lowActivityIds.includes(`linear`),
+        digestCarries:
+          Array.isArray(digest.warmupCollapses) &&
+          Array.isArray(digest.divergences) &&
+          (digest.lowActivity as Array<{ id: string }> | undefined)?.some(
+            (l) => l.id === `unflushedNoop`,
+          ) === true,
+      }
+      const passD = (rep.passDCpuAttribution ?? []) as Array<{
+        profiledMs?: number
+        topFunctions: Array<{ loc: string }>
+      }>
       const linearLogLinearDisjoint = rep.pass0.pass0Results.every(
         (r: {
           topLinear: Array<{ b: number }>
@@ -601,6 +665,17 @@ oracleProperty({
               (p.sampleMs ?? 0) >= 0.05 &&
               (p.twin == null || (p.twin.sampleMs ?? 0) >= 0.05),
           ),
+        measurementChecks,
+        passDTargetOnly: {
+          fullBudget:
+            passD.length > 0 && passD.every((e) => (e.profiledMs ?? 0) >= 40),
+          noHarnessFrames: passD.every((e) =>
+            e.topFunctions.every(
+              (f) =>
+                !f.loc.includes(`perf-run.mjs`) && !f.loc.startsWith(`node:`),
+            ),
+          ),
+        },
       })
     } catch {
       observe(`result`, { crashed: true })

@@ -145,13 +145,16 @@ export interface CpuTopFunction {
 }
 
 /**
- * The five functions-at-a-location with the most self samples, as a share of
- * all samples. Frames are told apart by resolved location, so two functions
- * on one minified line stay separate.
+ * The five target functions-at-a-location with the most self samples, as a
+ * share of all samples. Frames are told apart by resolved location, so two
+ * functions on one minified line stay separate. Frames whose script
+ * `isHarness` names are the instrument: they count in the total but take no
+ * place in the list.
  */
 export function summarizeCpuProfile(
   nodes: ReadonlyArray<CpuProfileNode>,
   resolveFrame: ResolveFrame,
+  isHarness: (url: string) => boolean,
 ): {
   readonly totalHits: number
   readonly topFunctions: Array<CpuTopFunction>
@@ -166,6 +169,7 @@ export function summarizeCpuProfile(
     if (hits <= 0) continue
     totalHits += hits
     const cf = node.callFrame
+    if (isHarness(cf.url)) continue
     const line0 = cf.lineNumber ?? 0
     const fnName = cf.functionName || `(anon)`
     const loc = resolveFrame(cf.url, line0, cf.columnNumber ?? 0)
