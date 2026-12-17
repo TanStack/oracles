@@ -90,7 +90,13 @@ export function decodeSourceMapV3(map: SourceMapV3Input): DecodedSourceMap {
     let shift = 0
     let digit: number
     do {
+      if (i >= len) {
+        throw new RangeError(`Truncated VLQ sequence in source map mappings`)
+      }
       digit = VLQ_CHARS.indexOf(mappings[i++]!)
+      if (digit < 0) {
+        throw new RangeError(`Invalid base64 VLQ character in source map`)
+      }
       result += (digit & 31) << shift
       shift += 5
     } while ((digit & 32) !== 0)
@@ -117,6 +123,8 @@ export function decodeSourceMapV3(map: SourceMapV3Input): DecodedSourceMap {
       origCol += readVlq()
       if (hasMoreFields()) readVlq()
       lineSegs.push([genCol, srcIdx, origLine, origCol])
+    } else {
+      lineSegs.push([genCol, -1, 0, 0])
     }
   }
   lines.push(lineSegs)
@@ -140,6 +148,7 @@ export function resolveMappedLocation(
     else hi = mid - 1
   }
   const [, srcIdx, origLine0, origCol0] = segs[lo]!
+  if (srcIdx < 0) return null
   const source = map.sources[srcIdx]
   if (!source) return null
   const lines = map.contentLines[srcIdx]
@@ -160,7 +169,7 @@ export function buildCoverageSnapshot(
   const keys = new Map<string, number>()
   let totalHits = 0
   for (const script of scripts) {
-    const ranges: Array<CoverageRangeEntry> = []
+    const ranges = byScript.get(script.url) ?? []
     for (const fn of script.functions) {
       const fnName = fn.functionName || `(anon)`
       for (const range of fn.ranges) {
@@ -182,8 +191,10 @@ export function buildCoverageSnapshot(
         totalHits += range.count
       }
     }
-    ranges.sort((a, b) => a.span - b.span)
     byScript.set(script.url, ranges)
+  }
+  for (const ranges of byScript.values()) {
+    ranges.sort((a, b) => a.span - b.span || b.count - a.count)
   }
   return { byScript, keys, totalHits }
 }
@@ -200,7 +211,7 @@ export function lookupInheritedCount(
   const ranges = snapshot.byScript.get(url)
   if (!ranges) return 0
   for (const r of ranges) {
-    if (r.start <= start && r.end >= end) return r.count
+    if (r.fnName === fnName && r.start <= start && r.end >= end) return r.count
   }
   return 0
 }
@@ -234,7 +245,10 @@ export function fitScalingModels(
       return { valid: false, reason: `interior-zero-dropout` }
     }
   }
-  if (n === 0 || ys[n - 1]! <= 0) {
+  if (n === 0) {
+    return { valid: false, reason: `too-few-positive-points` }
+  }
+  if (ys[n - 1]! <= 0) {
     return { valid: false, reason: `trailing-zero` }
   }
   const pts: Array<readonly [number, number]> = []
@@ -242,7 +256,11 @@ export function fitScalingModels(
     const y = ys[i]!
     if (x > 0 && y > 0) pts.push([x, y])
   }
-  if (pts.length < 3) {
+  if (
+    pts.length < 3 ||
+    new Set(pts.map((p) => p[0])).size < 2 ||
+    pts[pts.length - 1]![0] === pts[pts.length - 2]![0]
+  ) {
     return { valid: false, reason: `too-few-positive-points` }
   }
   const lxs = pts.map((p) => Math.log(p[0]))

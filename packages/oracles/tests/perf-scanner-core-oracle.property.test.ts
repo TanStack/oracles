@@ -202,12 +202,12 @@ function expectedLookup(h: SourceMapHistory) {
   if (h.queryLine1 < 1 || h.queryCol1 < 1) return null
   const targetLine = h.queryLine1 - 1
   const targetCol = h.queryCol1 - 1
-  const onLine = sorted.filter((s) => s.genLine0 === targetLine && !s.unmapped)
+  const onLine = sorted.filter((s) => s.genLine0 === targetLine)
   let match: MapSeg | null = null
   for (const s of onLine) {
     if (s.genCol0 <= targetCol) match = s
   }
-  if (!match) return null
+  if (!match || match.unmapped) return null
   const source = sources[match.srcIdx]
   if (!source) return null
   const snippet = h.withContent
@@ -554,20 +554,23 @@ oracleProperty({
   },
   model: (h) => {
     const { outer, mid, inner } = effectiveTreeCounts(h)
+    const effectiveOuter = Math.max(outer, h.dupHigherCount)
+    const effectiveMid = h.omitEqualMid ? effectiveOuter : mid
+    const effectiveInner = h.omitEqualInner ? effectiveMid : inner
     const primaryFn = h.anonymousFn ? `(anon)` : `work`
     let expectedCount = 0
     switch (h.queryTarget) {
       case `outer`:
-        expectedCount = Math.max(outer, h.dupHigherCount)
+        expectedCount = effectiveOuter
         break
       case `mid`:
-        expectedCount = mid
+        expectedCount = effectiveMid
         break
       case `inner`:
-        expectedCount = inner
+        expectedCount = effectiveInner
         break
       case `inner-boundary`:
-        expectedCount = h.omitEqualMid ? outer : mid
+        expectedCount = effectiveMid
         break
       case `sibling-fn`:
         expectedCount = h.siblingOuterCount
@@ -788,9 +791,9 @@ oracleProperty({
         inner: { url: `file:///target.js`, start: 20, end: 40, fn: primaryFn },
         'inner-boundary': {
           url: `file:///target.js`,
-          start: 10,
-          end: 80,
-          fn: `otherChild`,
+          start: 15,
+          end: 75,
+          fn: primaryFn,
         },
         'sibling-fn': {
           url: `file:///target.js`,
@@ -935,8 +938,8 @@ oracleProperty({
         return { kind: `invalid` as const, reason: `interior-zero-dropout` }
       case `trailing-zero`:
       case `trailing-double-zero`:
-      case `empty`:
         return { kind: `invalid` as const, reason: `trailing-zero` }
+      case `empty`:
       case `too-few`:
       case `leading-double-zero`:
       case `leading-zero-x-invalid`:
@@ -1342,6 +1345,151 @@ oracleProperty({
             expR2: null,
           },
         }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 4: Malformed VLQ rejection, unmapped ranges, fn-scoped/merged inheritance, degenerate-x
+// ============================================================================
+type HardeningHistory =
+  | { readonly kind: `malformed-vlq`; readonly mappings: string }
+  | { readonly kind: `unmapped-after-mapped` }
+  | { readonly kind: `fn-scoped-and-dup-url`; readonly reverse: boolean }
+  | { readonly kind: `duplicate-x`; readonly xVal: number }
+
+const hardeningArb: fc.Arbitrary<HardeningHistory> = fc.oneof(
+  fc.record({
+    kind: fc.constant(`malformed-vlq` as const),
+    mappings: fc.constantFrom(`g`, `AAAA,g`, `!`, `A!AA`),
+  }),
+  fc.record({ kind: fc.constant(`unmapped-after-mapped` as const) }),
+  fc.record({
+    kind: fc.constant(`fn-scoped-and-dup-url` as const),
+    reverse: fc.boolean(),
+  }),
+  fc.record({
+    kind: fc.constant(`duplicate-x` as const),
+    xVal: fc.integer({ min: 1, max: 50 }),
+  }),
+)
+
+oracleProperty({
+  id: `perf-scanner-core.review-hardening`,
+  owns: [
+    `src/perf-scanner-core.ts#decodeSourceMapV3`,
+    `src/perf-scanner-core.ts#resolveMappedLocation`,
+    `src/perf-scanner-core.ts#buildCoverageSnapshot`,
+    `src/perf-scanner-core.ts#lookupInheritedCount`,
+    `src/perf-scanner-core.ts#fitScalingModels`,
+  ],
+  law: {
+    statement: `decodeSourceMapV3 throws RangeError (never hangs) on truncated or invalid VLQ; resolveMappedLocation returns null inside 1-field unmapped ranges; lookupInheritedCount scopes fallback to fnName, merges duplicate script URLs, and picks max on equal-span ties regardless of input order; fitScalingModels rejects duplicate-x series cleanly.`,
+    authority: `${AUTHORITY}: Source Map v3 ECMA-426 & V8 coverage review closure`,
+    limits: `Covers bounded malformed VLQ strings and 2-script merges.`,
+  },
+  model: () => ({ ok: true }),
+  histories: {
+    arbitrary: hardeningArb,
+    runs: 30,
+    fixedSeeds: [20261216],
+    states: [
+      `malformed-vlq`,
+      `unmapped-after-mapped`,
+      `fn-scoped-and-dup-url`,
+      `duplicate-x`,
+    ],
+    constructed: [
+      {
+        name: `malformed-vlq`,
+        enters: [`malformed-vlq`],
+        build: (): HardeningHistory => ({
+          kind: `malformed-vlq`,
+          mappings: `g`,
+        }),
+      },
+      {
+        name: `unmapped-after-mapped`,
+        enters: [`unmapped-after-mapped`],
+        build: (): HardeningHistory => ({ kind: `unmapped-after-mapped` }),
+      },
+      {
+        name: `fn-scoped-and-dup-url`,
+        enters: [`fn-scoped-and-dup-url`],
+        build: (): HardeningHistory => ({
+          kind: `fn-scoped-and-dup-url`,
+          reverse: true,
+        }),
+      },
+      {
+        name: `duplicate-x`,
+        enters: [`duplicate-x`],
+        build: (): HardeningHistory => ({ kind: `duplicate-x`, xVal: 10 }),
+      },
+    ],
+  },
+  reached: (h) => [h.kind],
+  driver: (h, observe) => {
+    if (h.kind === `malformed-vlq`) {
+      let threwRange = false
+      try {
+        decodeSourceMapV3({ mappings: h.mappings, sources: [`a.ts`] })
+      } catch (err) {
+        threwRange = err instanceof RangeError
+      }
+      observe(`result`, { ok: threwRange })
+      return
+    }
+    if (h.kind === `unmapped-after-mapped`) {
+      const dec = decodeSourceMapV3({ mappings: `AAAA,K`, sources: [`a.ts`] })
+      const hitBefore = resolveMappedLocation(dec, 1, 2)
+      const missInside = resolveMappedLocation(dec, 1, 7)
+      observe(`result`, {
+        ok: hitBefore?.source === `a.ts` && missInside === null,
+      })
+      return
+    }
+    if (h.kind === `fn-scoped-and-dup-url`) {
+      const ranges = [
+        { startOffset: 0, endOffset: 100, count: 10 },
+        { startOffset: 0, endOffset: 100, count: 20 },
+      ]
+      const ordered = h.reverse ? [...ranges].reverse() : ranges
+      const snap = buildCoverageSnapshot([
+        {
+          url: `file:///u.js`,
+          functions: [{ functionName: `f`, ranges: ordered }],
+        },
+        {
+          url: `file:///u.js`,
+          functions: [
+            {
+              functionName: `g`,
+              ranges: [{ startOffset: 0, endOffset: 50, count: 3 }],
+            },
+          ],
+        },
+      ])
+      const fChild = lookupInheritedCount(snap, `file:///u.js`, 10, 20, `f`)
+      const gChild = lookupInheritedCount(snap, `file:///u.js`, 10, 20, `g`)
+      observe(`result`, { ok: fChild === 20 && gChild === 3 })
+      return
+    }
+    const fit = fitScalingModels([h.xVal, h.xVal, h.xVal], [1, 2, 3])
+    observe(`result`, {
+      ok: !fit.valid && fit.reason === `too-few-positive-points`,
+    })
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult(trace)
+    return differs(`result`, `review-hardening`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `hardening-broken`,
+      history: { constructed: `unmapped-after-mapped` },
+      law: `review-hardening`,
+      corrupt: () => replaceResult({ ok: false }),
     },
   ],
 })
