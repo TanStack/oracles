@@ -45,6 +45,7 @@ import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/oracle-property'
 import {
   analyzePass0Workload,
+  diffPairedArms,
   formatCoverageLocation,
 } from '../src/perf-run-pass0'
 import type { Observation } from '../src/oracle-property'
@@ -721,6 +722,264 @@ oracleProperty({
           ),
         })
       },
+    },
+  ],
+})
+
+// ============================================================================
+// Law 3: paired-arm block diff
+// ============================================================================
+
+/**
+ * A variant arm (a flag, plugin or option turned on) pairs with its baseline
+ * by an explicit `pairsWith`, or by naming itself `baseline@variant`. The
+ * diff compares each block's execution count at the largest size, per
+ * element: what the variant adds is the cost of the flag, even when every
+ * block scales linearly and no slope differs.
+ */
+type PairingMode = `suffix` | `explicit` | `none` | `missing-base`
+
+interface ArmBlockPlan {
+  /** Executions per element in the baseline (0: only the variant runs it). */
+  readonly basePerElem: 0 | 1 | 2 | 4
+  /** Change in the variant, per element. */
+  readonly delta: -4 | -1 | 0 | 1 | 3
+}
+
+interface PairedPlan {
+  readonly blocks: ReadonlyArray<ArmBlockPlan>
+  readonly mode: PairingMode
+  readonly sameSizes: boolean
+}
+
+const pairedPlanArb: fc.Arbitrary<PairedPlan> = fc.record({
+  blocks: fc.array(
+    fc.record({
+      basePerElem: fc.constantFrom<0 | 1 | 2 | 4>(0, 1, 2, 4),
+      delta: fc.constantFrom<-4 | -1 | 0 | 1 | 3>(-4, -1, 0, 1, 3),
+    }),
+    { minLength: 1, maxLength: 9 },
+  ),
+  mode: fc.constantFrom<PairingMode>(
+    `suffix`,
+    `explicit`,
+    `none`,
+    `missing-base`,
+  ),
+  sameSizes: fc.boolean(),
+})
+
+const BASE_SIZES = [16, 64, 256, 1024] as const
+const SHORT_SIZES = [16, 64, 256, 512] as const
+
+const variantPerElem = (b: ArmBlockPlan): number =>
+  Math.max(0, b.basePerElem + b.delta)
+
+function armSnapshots(
+  blocks: ReadonlyArray<ArmBlockPlan>,
+  sizes: ReadonlyArray<number>,
+  perElem: (b: ArmBlockPlan) => number,
+) {
+  return sizes.map((n) => [
+    {
+      url: `file:///arm.mjs`,
+      functions: blocks.flatMap((b, i) =>
+        perElem(b) > 0
+          ? [
+              {
+                functionName: `g${i}`,
+                ranges: [
+                  {
+                    startOffset: i * 100,
+                    endOffset: i * 100 + 50,
+                    count: perElem(b) * n,
+                  },
+                ],
+              },
+            ]
+          : [],
+      ),
+    },
+  ])
+}
+
+const variantIdOf = (mode: PairingMode): string =>
+  mode === `suffix` ? `w@on` : `v`
+
+function predictPaired(plan: PairedPlan) {
+  if (plan.mode === `none` || plan.mode === `missing-base`) {
+    return { crashed: false, diffs: [] }
+  }
+  const comparable = plan.sameSizes
+  const deltas = plan.blocks.flatMap((b, i) => {
+    const d = variantPerElem(b) - b.basePerElem
+    return d === 0
+      ? []
+      : [{ loc: `file:///arm.mjs@${i * 100}`, fnName: `g${i}`, perElem: d }]
+  })
+  const order = (
+    a: { perElem: number; loc: string },
+    z: { perElem: number; loc: string },
+  ) => Math.abs(z.perElem) - Math.abs(a.perElem) || a.loc.localeCompare(z.loc)
+  return {
+    crashed: false,
+    diffs: [
+      {
+        id: variantIdOf(plan.mode),
+        baseId: `w`,
+        comparable,
+        added: comparable
+          ? deltas
+              .filter((d) => d.perElem > 0)
+              .sort(order)
+              .slice(0, 5)
+          : [],
+        removed: comparable
+          ? deltas
+              .filter((d) => d.perElem < 0)
+              .sort(order)
+              .slice(0, 5)
+          : [],
+      },
+    ],
+  }
+}
+
+oracleProperty({
+  id: `perf-run-pass0.paired-arm-diff`,
+  owns: [`src/perf-run-pass0.ts#diffPairedArms`],
+  law: {
+    statement: `For every pair of Pass 0 workloads where one names the other in pairsWith or is named baseline@variant, diffPairedArms reports, for the variant, every block whose execution count at the largest size differs from the baseline's (a block missing from one arm counts 0), as executions per element (2 decimals): blocks the variant runs more under added, fewer under removed, each the five largest changes first (ties by location); arms whose largest sizes differ are reported as not comparable with no blocks; unpaired workloads and a pairsWith naming no workload give no diff.`,
+    authority: `${AUTHORITY}; decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: emit a per-block count diff for every paired arm (flag, plugin or patches on vs off)`,
+    limits: `Blocks are matched by location and function name; one variant per baseline per history.`,
+  },
+  histories: {
+    arbitrary: pairedPlanArb,
+    runs: 100,
+    fixedSeeds: [20261217],
+    states: [
+      `suffix-pairing`,
+      `explicit-pairing`,
+      `variant-only-block`,
+      `block-dropped`,
+      `diff-capped`,
+      `sizes-differ`,
+      `unpaired`,
+    ],
+    constructed: [
+      {
+        name: `flag-adds-and-drops-work`,
+        enters: [
+          `suffix-pairing`,
+          `variant-only-block`,
+          `block-dropped`,
+          `diff-capped`,
+        ],
+        build: (base: PairedPlan): PairedPlan => ({
+          ...base,
+          mode: `suffix`,
+          sameSizes: true,
+          blocks: [
+            { basePerElem: 0, delta: 3 },
+            { basePerElem: 4, delta: -4 },
+            { basePerElem: 1, delta: 1 },
+            { basePerElem: 2, delta: 1 },
+            { basePerElem: 2, delta: 3 },
+            { basePerElem: 1, delta: 3 },
+            { basePerElem: 4, delta: 1 },
+            { basePerElem: 1, delta: 0 },
+          ],
+        }),
+      },
+      {
+        name: `explicit-pairing-other-sizes`,
+        enters: [`explicit-pairing`, `sizes-differ`],
+        build: (base: PairedPlan): PairedPlan => ({
+          ...base,
+          mode: `explicit`,
+          sameSizes: false,
+        }),
+      },
+      {
+        name: `unpaired`,
+        enters: [`unpaired`],
+        build: (base: PairedPlan): PairedPlan => ({
+          ...base,
+          mode: `missing-base`,
+        }),
+      },
+    ],
+  },
+  reached: (plan) => {
+    const st: Array<string> = []
+    if (plan.mode === `suffix`) st.push(`suffix-pairing`)
+    if (plan.mode === `explicit`) st.push(`explicit-pairing`)
+    if (plan.mode === `none` || plan.mode === `missing-base`)
+      st.push(`unpaired`)
+    const paired = plan.mode === `suffix` || plan.mode === `explicit`
+    if (paired && !plan.sameSizes) st.push(`sizes-differ`)
+    if (paired && plan.sameSizes) {
+      if (
+        plan.blocks.some((b) => b.basePerElem === 0 && variantPerElem(b) > 0)
+      ) {
+        st.push(`variant-only-block`)
+      }
+      if (
+        plan.blocks.some((b) => b.basePerElem > 0 && variantPerElem(b) === 0)
+      ) {
+        st.push(`block-dropped`)
+      }
+      if (
+        plan.blocks.filter((b) => variantPerElem(b) > b.basePerElem).length > 5
+      ) {
+        st.push(`diff-capped`)
+      }
+    }
+    return st
+  },
+  model: (plan) => predictPaired(plan),
+  driver: (plan, observe) => {
+    try {
+      const resolve = (url: string, offset: number) => `${url}@${offset}`
+      const baseline = analyzePass0Workload(
+        {
+          id: `w`,
+          sizes: BASE_SIZES,
+          rawSnapshots: armSnapshots(
+            plan.blocks,
+            BASE_SIZES,
+            (b) => b.basePerElem,
+          ),
+        },
+        resolve,
+      )
+      const variantSizes = plan.sameSizes ? BASE_SIZES : SHORT_SIZES
+      const variant = analyzePass0Workload(
+        {
+          id: variantIdOf(plan.mode),
+          sizes: variantSizes,
+          ...(plan.mode === `explicit` ? { pairsWith: `w` } : {}),
+          ...(plan.mode === `missing-base` ? { pairsWith: `nope` } : {}),
+          rawSnapshots: armSnapshots(plan.blocks, variantSizes, variantPerElem),
+        },
+        resolve,
+      )
+      observe(`result`, {
+        crashed: false,
+        diffs: diffPairedArms([baseline, variant]),
+      })
+    } catch (error) {
+      observe(`result`, { crashed: true, error: String(error) })
+    }
+  },
+  check: (_plan, trace, expected) =>
+    differs(`result`, `paired-arm-diff`, readResult(trace), expected) ?? pass,
+  calibrations: [
+    {
+      name: `diff-only-slopes`,
+      history: { constructed: `flag-adds-and-drops-work` },
+      law: `paired-arm-diff`,
+      corrupt: () => replaceResult({ crashed: false, diffs: [] }),
     },
   ],
 })

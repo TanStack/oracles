@@ -62,6 +62,7 @@ export interface PerfReportForDigest {
   readonly suspectUnflushedAsync: unknown
   readonly probeCalibrationWarnings: unknown
   readonly slopeViolations: unknown
+  readonly pairedArmDiffs: unknown
   readonly passDCpuAttribution: unknown
   readonly metamorphicSuite: unknown
 }
@@ -129,6 +130,7 @@ export function buildPerfDigest(
     suspectUnflushedAsync: report.suspectUnflushedAsync,
     probeCalibrationWarnings: report.probeCalibrationWarnings,
     slopeViolations: report.slopeViolations,
+    pairedArmDiffs: report.pairedArmDiffs,
     passDCpuAttribution: report.passDCpuAttribution,
     metamorphicSuite: report.metamorphicSuite,
     counters: compactRecord(node1.counters),

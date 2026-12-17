@@ -2,10 +2,11 @@
  * This oracle owns the agent digest, the one file an agent reads instead of
  * the raw report. It is checked on the object `buildPerfDigest(report)`
  * returns, and it owns `src/perf-run-digest.ts`. The digest promises every
- * anomaly with its evidence, one short line per clean workload, and a size
+ * finding with its evidence, one short line per clean workload, and a size
  * that stays proportionate however much the target and spec produced.
  *
  * ```ts
+ * buildPerfDigest(report).slopeViolations     // → the report's findings, verbatim
  * buildPerfDigest(report).superLinearClusters // → every super-linear workload, with its cluster and snippet
  * buildPerfDigest(report).linearHotspots      // → one line per linear workload: top block and its calls per element
  * buildPerfDigest(report).counters            // → small values verbatim, large ones as { omittedBytes }
@@ -17,25 +18,25 @@
  * digest embedded every linear workload's full block cluster and snippet,
  * so a 125-workload Immer run produced a 1 MB "compact" digest.
  *
- * An anomaly is a workload with a super-linear or log-linear block, a slope
- * violation, a suspect unflushed ladder, a probe-calibration warning, an
- * escape, a Pass D profile, a metamorphic violation, or a compat divergence.
- * Each keeps its evidence. A linear workload with nothing else is clean: it
- * appears once in `linearHotspots` as its top block (the one with the most
- * calls per element), with no snippet and no cluster. Spec-defined counters
- * and compat probes are free-form, so a value over 512 bytes is replaced by
- * its size. At most 30 compat divergences are kept, and their count is
- * reported.
+ * The digest has three kinds of part. The findings and measurements the
+ * runner already summarized (null gate, drift, GC, stack ceilings, escapes,
+ * retention, the coverage ledger, slope violations, paired-arm diffs, Pass D,
+ * metamorphic results, browser probes, PRIM, fANOVA, Dolan–Moré, active
+ * search) pass through verbatim; missing escape lists read as empty. Per
+ * workload it keeps every super-linear and log-linear workload with its top
+ * cluster or block and snippet, one `linearHotspots` line for a linear-only
+ * workload, and one verdict line per measured ladder. Spec-defined counters
+ * and compat probes are free-form: each value up to 512 bytes is kept, a
+ * larger one becomes `{ omittedBytes }`, and at most 30 compat divergences
+ * are listed with their count.
  *
- * The model reads the generated report plan: each workload's band, ladder,
- * snippet and cluster sizes, counter and probe values. It predicts which ids
- * appear in each section, which free-form values survive, and the size
- * budget. The driver builds the report from the plan, calls
- * `buildPerfDigest`, and observes the ids, the free-form values and the
- * serialized size.
+ * The model restates each part over the report the plan builds: a table of
+ * pass-through fields, the per-workload rules, and the free-form rule. It
+ * predicts the whole digest and its size budget. The driver calls
+ * `buildPerfDigest` and observes the whole digest and whether it fits.
  *
- * Limits: browser data, active search and Dolan–Moré pass through as the
- * runner produced them; their size is the runner's.
+ * Limits: browser data, active search and Phase 2 pass through as the
+ * runner produced them; the budget counts them as they are.
  */
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/oracle-property'
@@ -43,6 +44,7 @@ import { buildPerfDigest } from '../src/perf-run-digest'
 import type { Observation } from '../src/oracle-property'
 import type { PerfReportForDigest } from '../src/perf-run-digest'
 import type { Pass0Finding, Pass0Result } from '../src/perf-run-pass0'
+import type { AtlasPhase2 } from '../src/perf-run-phase2'
 
 const AUTHORITY = `skills/oracles-performance/SKILL.md (agents read the compact digest instead of raw dumps); decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17 (A-5): the digest holds the anomalies with their evidence and one line per clean workload, and stays clean and concise under pathological specs`
 
@@ -54,30 +56,47 @@ function replaceResult(value: unknown): Array<Observation> {
   return [{ checkpoint: `result`, value }]
 }
 
+// ============================================================================
+// History grammar: a report
+// ============================================================================
+
 type Band = `super` | `log` | `linear` | `none`
 
 interface WorkloadPlan {
   readonly band: Band
   readonly snippetBytes: 40 | 2000
   readonly clusterMembers: 1 | 12
-  readonly hasLadder: boolean
+  readonly ladder: `none` | `subject-only` | `with-twin` | `bare-point`
 }
+
+type FreeFormShape = `object` | `array` | `number` | `null`
 
 interface DigestPlan {
   readonly workloads: ReadonlyArray<WorkloadPlan>
   /** Extra copies of the clean linear workload: the pathological spec. */
   readonly cleanCopies: 0 | 40 | 200
   readonly counters: ReadonlyArray<`small` | `large`>
+  readonly counterShape: FreeFormShape
   readonly divergences: 0 | 3 | 45
   readonly divergenceBytes: 60 | 900
+  readonly divergencesAreList: boolean
   readonly probeExtra: `small` | `large`
+  readonly probeShape: `object` | `string`
+  readonly escapesRecorded: boolean
+  readonly atlas: boolean
+  readonly browserLadders: 0 | 1 | 2
 }
 
 const workloadArb: fc.Arbitrary<WorkloadPlan> = fc.record({
   band: fc.constantFrom<Band>(`super`, `log`, `linear`, `none`),
   snippetBytes: fc.constantFrom<40 | 2000>(40, 2000),
   clusterMembers: fc.constantFrom<1 | 12>(1, 12),
-  hasLadder: fc.boolean(),
+  ladder: fc.constantFrom<WorkloadPlan[`ladder`]>(
+    `none`,
+    `subject-only`,
+    `with-twin`,
+    `bare-point`,
+  ),
 })
 
 const digestPlanArb: fc.Arbitrary<DigestPlan> = fc.record({
@@ -86,16 +105,32 @@ const digestPlanArb: fc.Arbitrary<DigestPlan> = fc.record({
   counters: fc.array(fc.constantFrom<`small` | `large`>(`small`, `large`), {
     maxLength: 4,
   }),
+  counterShape: fc.constantFrom<FreeFormShape>(
+    `object`,
+    `object`,
+    `array`,
+    `number`,
+    `null`,
+  ),
   divergences: fc.constantFrom<0 | 3 | 45>(0, 3, 45),
   divergenceBytes: fc.constantFrom<60 | 900>(60, 900),
+  divergencesAreList: fc.boolean(),
   probeExtra: fc.constantFrom<`small` | `large`>(`small`, `large`),
+  probeShape: fc.constantFrom<`object` | `string`>(
+    `object`,
+    `object`,
+    `string`,
+  ),
+  escapesRecorded: fc.boolean(),
+  atlas: fc.boolean(),
+  browserLadders: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
 })
 
 const CLEAN_COPY: WorkloadPlan = {
   band: `linear`,
   snippetBytes: 2000,
   clusterMembers: 12,
-  hasLadder: true,
+  ladder: `with-twin`,
 }
 
 function allWorkloads(plan: DigestPlan): Array<WorkloadPlan> {
@@ -122,6 +157,26 @@ function findingOf(id: string, band: Band, k: number): Pass0Finding {
 const sizedValue = (bytes: number, tag: string): string =>
   `${tag}:`.padEnd(bytes, `x`)
 
+/** A distinct value per pass-through field, so a swapped or dropped field shows. */
+const marker = (field: string) => ({ field })
+
+function freeFormCounters(plan: DigestPlan): unknown {
+  const entries = plan.counters.map((c, k) => [
+    `counter${k}`,
+    c === `small` ? k : { samples: sizedValue(3000, `counter${k}`) },
+  ])
+  switch (plan.counterShape) {
+    case `object`:
+      return Object.fromEntries(entries)
+    case `array`:
+      return entries.map(([, v]) => v)
+    case `number`:
+      return 7
+    case `null`:
+      return null
+  }
+}
+
 function buildReport(plan: DigestPlan): PerfReportForDigest {
   const workloads = allWorkloads(plan)
   const pass0Results: Array<Pass0Result> = workloads.map((w, i) => {
@@ -141,7 +196,7 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
       topLogLinear: w.band === `log` ? listed : [],
       topLinear: w.band === `linear` ? listed : [],
       blockClusters:
-        w.band === `none`
+        w.band === `none` || w.band === `log`
           ? []
           : [
               {
@@ -160,78 +215,159 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
                 })),
               },
             ],
+      pairsWith: null,
+      blocks: [],
     }
   })
-  const autoSnippets = Object.fromEntries(
-    workloads.map((w, i) => [
-      `w${i}`,
-      { code: sizedValue(w.snippetBytes, `w${i}`) },
+  const nodeLadders = Object.fromEntries(
+    workloads.flatMap((w, i) => {
+      if (w.ladder === `none`) return []
+      const point =
+        w.ladder === `bare-point`
+          ? { n: 40, medianMs: 1 }
+          : {
+              n: 40,
+              medianMs: 1.5 + i,
+              p95Ms: 2 + i,
+              allocKB: 3 + i,
+              twin:
+                w.ladder === `with-twin`
+                  ? { medianMs: 0.5 + i, allocKB: 1 + i }
+                  : null,
+            }
+      return [
+        [
+          `w${i}`,
+          {
+            desc: `ladder ${i}`,
+            bWall: 1 + i,
+            bTwin: i,
+            warmupRegime: `flat`,
+            points: [point],
+          },
+        ],
+      ]
+    }),
+  )
+  const browserLadders = Object.fromEntries(
+    Array.from({ length: plan.browserLadders }, (_, k) => [
+      `b${k}`,
+      {
+        maxN: 100 + k,
+        bA: 1 + k,
+        bB: 2 + k,
+        ratio: 0.5 + k,
+        ...(k === 0
+          ? { aLast: { medianMs: 3, p95Ms: 4 }, bLast: { medianMs: 5 } }
+          : {}),
+      },
     ]),
   )
-  const nodeLadders = Object.fromEntries(
-    workloads.flatMap((w, i) =>
-      w.hasLadder
-        ? [
-            [
-              `w${i}`,
-              {
-                desc: `w${i}`,
-                bWall: 1,
-                bTwin: 1,
-                warmupRegime: `flat`,
-                points: [
-                  { n: 40, medianMs: 1, p95Ms: 1, allocKB: 1, twin: null },
-                ],
-              },
-            ],
-          ]
-        : [],
-    ),
-  )
+  const divergenceList = Array.from({ length: plan.divergences }, (_, k) => ({
+    id: `div${k}`,
+    detail: sizedValue(plan.divergenceBytes, `div${k}`),
+  }))
   return {
     name: `digest-oracle`,
-    elapsedSec: 1,
+    elapsedSec: 1.5,
     pass0: {
       pass0Results,
-      stackCeilings: {},
-      uncaughtEscapes: [],
-      errorPathEscapes: [],
+      stackCeilings: marker(`stackCeilings`),
+      ...(plan.escapesRecorded
+        ? {
+            uncaughtEscapes: [marker(`uncaught`)],
+            errorPathEscapes: [marker(`errorPath`)],
+          }
+        : {}),
     },
     node1: {
       nodeLadders,
-      retention: {},
-      counters: Object.fromEntries(
-        plan.counters.map((c, k) => [
-          `counter${k}`,
-          c === `small` ? k : { samples: sizedValue(3000, `counter${k}`) },
-        ]),
-      ),
-      compatProbes: {
-        divergences: Array.from({ length: plan.divergences }, (_, k) => ({
-          id: `div${k}`,
-          detail: sizedValue(plan.divergenceBytes, `div${k}`),
-        })),
-        examples:
-          plan.probeExtra === `small` ? `few` : sizedValue(50000, `examples`),
-      },
+      nullGate: marker(`nullGate`),
+      chainedDrift: marker(`chainedDrift`),
+      gcSummary: marker(`gcSummary`),
+      eventLoopLagP99Ms: 9.5,
+      retention: marker(`retention`),
+      counters: freeFormCounters(plan),
+      compatProbes:
+        plan.probeShape === `string`
+          ? sizedValue(plan.probeExtra === `small` ? 20 : 5000, `probes`)
+          : {
+              divergences: plan.divergencesAreList
+                ? divergenceList
+                : { count: plan.divergences },
+              examples:
+                plan.probeExtra === `small`
+                  ? `few`
+                  : sizedValue(50000, `examples`),
+            },
     },
-    browserLadders: {},
-    browserFrameMetrics: null,
-    browserProbes: null,
-    trustedClick: null,
-    retainedHeap: null,
-    devResults: null,
-    atlasPhase2: null,
-    activeSearch: null,
-    autoSnippets,
-    coverageLedger: null,
-    suspectUnflushedAsync: [],
-    probeCalibrationWarnings: [],
-    slopeViolations: [],
-    passDCpuAttribution: [],
-    metamorphicSuite: null,
+    browserLadders,
+    browserFrameMetrics: marker(`browserFrameMetrics`),
+    browserProbes: marker(`browserProbes`),
+    trustedClick: marker(`trustedClick`),
+    retainedHeap: marker(`retainedHeap`),
+    devResults: marker(`devResults`),
+    atlasPhase2: plan.atlas
+      ? ({
+          prim: marker(`prim`),
+          fanovaWall: marker(`fanova`),
+          dolanMore: marker(`dolanMore`),
+        } as unknown as AtlasPhase2)
+      : null,
+    activeSearch: marker(`activeSearch`),
+    autoSnippets: Object.fromEntries(
+      workloads.map((w, i) => [
+        `w${i}`,
+        { code: sizedValue(w.snippetBytes, `w${i}`) },
+      ]),
+    ),
+    coverageLedger: marker(`coverageLedger`),
+    suspectUnflushedAsync: [marker(`unflushed`)],
+    probeCalibrationWarnings: [`warning`],
+    slopeViolations: [marker(`slopeViolation`)],
+    pairedArmDiffs: [marker(`pairedArmDiff`)],
+    passDCpuAttribution: [marker(`passD`)],
+    metamorphicSuite: marker(`metamorphic`),
   }
 }
+
+// ============================================================================
+// Model
+// ============================================================================
+
+/** Digest fields copied verbatim from the report, by path. */
+const PASS_THROUGH: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+  [`name`, [`name`]],
+  [`elapsedSec`, [`elapsedSec`]],
+  [`nullGate`, [`node1`, `nullGate`]],
+  [`chainedDrift`, [`node1`, `chainedDrift`]],
+  [`gcSummary`, [`node1`, `gcSummary`]],
+  [`eventLoopLagP99Ms`, [`node1`, `eventLoopLagP99Ms`]],
+  [`browserFrameMetrics`, [`browserFrameMetrics`]],
+  [`stackCeilings`, [`pass0`, `stackCeilings`]],
+  [`retention`, [`node1`, `retention`]],
+  [`coverageLedger`, [`coverageLedger`]],
+  [`suspectUnflushedAsync`, [`suspectUnflushedAsync`]],
+  [`probeCalibrationWarnings`, [`probeCalibrationWarnings`]],
+  [`slopeViolations`, [`slopeViolations`]],
+  [`pairedArmDiffs`, [`pairedArmDiffs`]],
+  [`passDCpuAttribution`, [`passDCpuAttribution`]],
+  [`metamorphicSuite`, [`metamorphicSuite`]],
+  [`browserProbes`, [`browserProbes`]],
+  [`trustedClick`, [`trustedClick`]],
+  [`retainedHeap`, [`retainedHeap`]],
+  [`devResults`, [`devResults`]],
+  [`activeSearch`, [`activeSearch`]],
+]
+
+const at = (obj: unknown, path: ReadonlyArray<string>): unknown =>
+  path.reduce<unknown>(
+    (o, k) =>
+      o === null || o === undefined
+        ? undefined
+        : (o as Record<string, unknown>)[k],
+    obj,
+  )
 
 const jsonBytes = (v: unknown): number => JSON.stringify(v).length
 
@@ -241,60 +377,154 @@ function keptFreeForm(v: unknown): unknown {
   return bytes <= 512 ? v : { omittedBytes: bytes }
 }
 
-function predictDigest(plan: DigestPlan) {
-  const report = buildReport(plan)
-  const workloads = allWorkloads(plan)
-  const ids = (band: Band) =>
-    workloads.flatMap((w, i) => (w.band === band ? [`w${i}`] : []))
-  const counters = report.node1.counters as Record<string, unknown>
-  const probes = report.node1.compatProbes as {
-    divergences: Array<unknown>
-    examples: unknown
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === `object` && !Array.isArray(v)
+
+function expectedDigest(report: PerfReportForDigest): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, path] of PASS_THROUGH) out[key] = at(report, path)
+  out.uncaughtEscapes = report.pass0.uncaughtEscapes ?? []
+  out.errorPathEscapes = report.pass0.errorPathEscapes ?? []
+  const counters = report.node1.counters
+  out.counters = isRecord(counters)
+    ? Object.fromEntries(
+        Object.entries(counters).map(([k, v]) => [k, keptFreeForm(v)]),
+      )
+    : keptFreeForm(counters)
+  const probes = report.node1.compatProbes
+  if (isRecord(probes)) {
+    const kept: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(probes)) {
+      if (k === `divergences` && Array.isArray(v)) {
+        kept.divergenceCount = v.length
+        kept.divergences = v.slice(0, 30).map(keptFreeForm)
+      } else {
+        kept[k] = keptFreeForm(v)
+      }
+    }
+    out.compatProbes = kept
+  } else {
+    out.compatProbes = keptFreeForm(probes)
   }
+  const results = report.pass0.pass0Results
+  out.superLinearClusters = results
+    .filter((r) => r.topSuperLinear.length > 0)
+    .map((r) => ({
+      id: r.id,
+      topCluster: r.blockClusters[0] ?? null,
+      snippet: report.autoSnippets[r.id] ?? null,
+    }))
+  out.logLinearClusters = results
+    .filter((r) => r.topSuperLinear.length === 0 && r.topLogLinear.length > 0)
+    .map((r) => ({
+      id: r.id,
+      top: r.topLogLinear[0] ?? null,
+      snippet: report.autoSnippets[r.id] ?? null,
+    }))
+  out.linearHotspots = results.flatMap((r) =>
+    r.topSuperLinear.length === 0 &&
+    r.topLogLinear.length === 0 &&
+    r.topLinear[0]
+      ? [
+          {
+            id: r.id,
+            fnName: r.topLinear[0].fnName,
+            loc: r.topLinear[0].loc,
+            b: r.topLinear[0].b,
+            callsPerElem: r.topLinear[0].callsPerElem,
+          },
+        ]
+      : [],
+  )
+  out.nodeLadderVerdicts = Object.fromEntries(
+    Object.entries(report.node1.nodeLadders).map(([k, v]) => {
+      const last = v.points.at(-1)
+      return [
+        k,
+        {
+          desc: v.desc,
+          bWall: v.bWall,
+          bTwin: v.bTwin,
+          warmupRegime: v.warmupRegime,
+          maxN: last?.n ?? null,
+          lastMs: last?.medianMs ?? null,
+          lastP95Ms: last?.p95Ms ?? null,
+          lastAllocKB: last?.allocKB ?? null,
+          twinMs: last?.twin?.medianMs ?? null,
+          twinAllocKB: last?.twin?.allocKB ?? null,
+        },
+      ]
+    }),
+  )
+  out.browserLadderVerdicts = Object.fromEntries(
+    Object.entries(report.browserLadders).map(([k, v]) => [
+      k,
+      {
+        maxN: v.maxN,
+        bA: v.bA,
+        bB: v.bB,
+        aMs: v.aLast?.medianMs ?? null,
+        aP95Ms: v.aLast?.p95Ms ?? null,
+        bMs: v.bLast?.medianMs ?? null,
+        ratio: v.ratio,
+      },
+    ]),
+  )
+  out.primBoxes = report.atlasPhase2?.prim ?? null
+  out.topFanova = report.atlasPhase2?.fanovaWall ?? null
+  out.dolanMore = report.atlasPhase2?.dolanMore ?? null
+  return out
+}
+
+/** Keys in one order, so two digests compare by content alone. */
+function sortedKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortedKeys)
+  if (!isRecord(v)) return v
+  return Object.fromEntries(
+    Object.keys(v)
+      .sort()
+      .map((k) => [k, sortedKeys(v[k])]),
+  )
+}
+
+function budgetOf(plan: DigestPlan): number {
+  const workloads = allWorkloads(plan)
   const anomalies =
-    ids(`super`).length + ids(`log`).length + Math.min(plan.divergences, 30)
-  const budget =
+    workloads.filter((w) => w.band === `super` || w.band === `log`).length +
+    Math.min(plan.divergences, 30)
+  return (
     8192 +
     400 * workloads.length +
     4096 * anomalies +
-    512 * (Object.keys(counters).length + 2)
-  return {
-    crashed: false,
-    superLinear: ids(`super`),
-    logLinear: ids(`log`),
-    linearHotspots: ids(`linear`).map((id) => [
-      id,
-      `${id}-fn0`,
-      `src/${id}.ts:1:1`,
-      3,
-    ]),
-    ladderVerdicts: workloads.flatMap((w, i) => (w.hasLadder ? [`w${i}`] : [])),
-    counters: Object.fromEntries(
-      Object.entries(counters).map(([k, v]) => [k, keptFreeForm(v)]),
-    ),
-    compatProbes: {
-      divergenceCount: plan.divergences,
-      divergences: probes.divergences.slice(0, 30).map(keptFreeForm),
-      examples: keptFreeForm(probes.examples),
-    },
-    withinBudget: true,
-    budget,
-  }
+    512 * (plan.counters.length + 2)
+  )
 }
 
 function reachedDigest(plan: DigestPlan): Array<string> {
   const st: Array<string> = []
   if (plan.cleanCopies >= 200) st.push(`pathological-clean-spec`)
-  if (plan.counters.includes(`large`)) st.push(`large-counter`)
-  if (plan.divergences > 30) st.push(`divergences-capped`)
-  if (plan.divergenceBytes > 512 && plan.divergences > 0)
-    st.push(`large-divergence`)
-  if (plan.probeExtra === `large`) st.push(`large-probe-field`)
+  if (plan.counterShape === `object` && plan.counters.includes(`large`))
+    st.push(`large-counter`)
+  if (plan.counterShape !== `object`) st.push(`counters-not-a-record`)
+  if (
+    plan.probeShape === `object` &&
+    plan.divergencesAreList &&
+    plan.divergences > 30
+  ) {
+    st.push(`divergences-capped`)
+  }
+  if (plan.probeShape === `object` && !plan.divergencesAreList)
+    st.push(`divergences-not-a-list`)
+  if (plan.probeShape === `string`) st.push(`probes-not-a-record`)
   if (plan.workloads.some((w) => w.band === `super`))
     st.push(`super-linear-anomaly`)
-  if (plan.workloads.some((w) => w.band === `linear` && w.snippetBytes > 512)) {
-    st.push(`clean-workload-with-long-snippet`)
-  }
+  if (plan.workloads.some((w) => w.band === `log`))
+    st.push(`log-linear-anomaly`)
+  if (!plan.escapesRecorded) st.push(`escapes-missing`)
+  if (plan.atlas) st.push(`with-atlas`)
+  if (plan.browserLadders === 2) st.push(`browser-ladder-without-points`)
+  if (plan.workloads.some((w) => w.ladder === `bare-point`))
+    st.push(`bare-ladder-point`)
   return st
 }
 
@@ -302,9 +532,9 @@ oracleProperty({
   id: `perf-run-digest.anomalies-and-concision`,
   owns: [`src/perf-run-digest.ts`],
   law: {
-    statement: `For every report, buildPerfDigest keeps every super-linear and log-linear workload with its cluster and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location and callsPerElem of its top linear block, no snippet or cluster), keeps a verdict per measured ladder, keeps each spec-defined counter and compat-probe value verbatim when it serializes to at most 512 bytes and otherwise as { omittedBytes }, keeps at most 30 compat divergences with their count, and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
+    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent), keeps each spec-defined counter and compat-probe value verbatim up to 512 bytes and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
     authority: AUTHORITY,
-    limits: `Browser data, active search and Dolan–Moré pass through unchanged; the budget counts them as the runner produced them.`,
+    limits: `Browser data, active search and Phase 2 pass through unchanged; the budget counts them as the runner produced them.`,
   },
   histories: {
     arbitrary: digestPlanArb,
@@ -313,19 +543,24 @@ oracleProperty({
     states: [
       `pathological-clean-spec`,
       `large-counter`,
+      `counters-not-a-record`,
       `divergences-capped`,
-      `large-divergence`,
-      `large-probe-field`,
+      `divergences-not-a-list`,
+      `probes-not-a-record`,
       `super-linear-anomaly`,
-      `clean-workload-with-long-snippet`,
+      `log-linear-anomaly`,
+      `escapes-missing`,
+      `with-atlas`,
+      `browser-ladder-without-points`,
+      `bare-ladder-point`,
     ],
     constructed: [
       {
         name: `pathological-clean-spec`,
         enters: [
           `pathological-clean-spec`,
-          `clean-workload-with-long-snippet`,
           `super-linear-anomaly`,
+          `log-linear-anomaly`,
         ],
         build: (base: DigestPlan): DigestPlan => ({
           ...base,
@@ -334,7 +569,13 @@ oracleProperty({
               band: `super`,
               snippetBytes: 2000,
               clusterMembers: 12,
-              hasLadder: true,
+              ladder: `with-twin`,
+            },
+            {
+              band: `log`,
+              snippetBytes: 2000,
+              clusterMembers: 12,
+              ladder: `bare-point`,
             },
             CLEAN_COPY,
             ...base.workloads.slice(0, 2),
@@ -347,47 +588,71 @@ oracleProperty({
         enters: [
           `large-counter`,
           `divergences-capped`,
-          `large-divergence`,
-          `large-probe-field`,
+          `with-atlas`,
+          `escapes-missing`,
         ],
         build: (base: DigestPlan): DigestPlan => ({
           ...base,
           counters: [`small`, `large`],
+          counterShape: `object`,
           divergences: 45,
           divergenceBytes: 900,
+          divergencesAreList: true,
           probeExtra: `large`,
+          probeShape: `object`,
+          escapesRecorded: false,
+          atlas: true,
+        }),
+      },
+      {
+        name: `odd-shapes`,
+        enters: [
+          `counters-not-a-record`,
+          `divergences-not-a-list`,
+          `browser-ladder-without-points`,
+          `bare-ladder-point`,
+        ],
+        build: (base: DigestPlan): DigestPlan => ({
+          ...base,
+          workloads: [
+            {
+              band: `linear`,
+              snippetBytes: 40,
+              clusterMembers: 1,
+              ladder: `bare-point`,
+            },
+            ...base.workloads.slice(0, 2),
+          ],
+          counters: [`large`],
+          counterShape: `array`,
+          probeShape: `object`,
+          divergencesAreList: false,
+          browserLadders: 2,
+        }),
+      },
+      {
+        name: `probes-not-a-record`,
+        enters: [`probes-not-a-record`],
+        build: (base: DigestPlan): DigestPlan => ({
+          ...base,
+          probeShape: `string`,
         }),
       },
     ],
   },
   reached: reachedDigest,
-  model: (plan) => predictDigest(plan),
+  model: (plan) => ({
+    crashed: false,
+    digest: sortedKeys(expectedDigest(buildReport(plan))),
+    withinBudget: true,
+  }),
   driver: (plan, observe) => {
     try {
       const d = buildPerfDigest(buildReport(plan))
-      const budget = predictDigest(plan).budget
-      const bytes = jsonBytes(d)
       observe(`result`, {
         crashed: false,
-        superLinear: (
-          (d.superLinearClusters ?? []) as Array<{ id: string }>
-        ).map((c) => c.id),
-        logLinear: ((d.logLinearClusters ?? []) as Array<{ id: string }>).map(
-          (c) => c.id,
-        ),
-        linearHotspots: (
-          (d.linearHotspots ?? []) as Array<{
-            id: string
-            fnName: string
-            loc: string
-            callsPerElem: number
-          }>
-        ).map((h) => [h.id, h.fnName, h.loc, h.callsPerElem]),
-        ladderVerdicts: Object.keys(d.nodeLadderVerdicts ?? {}),
-        counters: d.counters,
-        compatProbes: d.compatProbes,
-        withinBudget: bytes <= budget,
-        budget,
+        digest: sortedKeys(d),
+        withinBudget: jsonBytes(d) <= budgetOf(plan),
       })
     } catch (error) {
       observe(`result`, { crashed: true, error: String(error) })
@@ -397,7 +662,7 @@ oracleProperty({
     differs(`result`, `digest`, readResult(trace), expected) ?? pass,
   calibrations: [
     {
-      name: `snippets-for-clean-workloads`,
+      name: `over-budget`,
       history: { constructed: `pathological-clean-spec` },
       law: `digest`,
       corrupt: (trace) =>

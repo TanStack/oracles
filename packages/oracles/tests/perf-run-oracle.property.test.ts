@@ -188,6 +188,9 @@ oracleProperty({
     // Pass D resolves profile frames through the same source maps as Pass 0,
     // so the source-mapped workload's hot frames name target-src.ts.
     passDMapped: true,
+    // A variant arm named baseline@variant is diffed against its baseline:
+    // running linearWork twice adds its loop body once more per element.
+    pairedArmDiffed: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -237,6 +240,7 @@ oracleProperty({
           `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, expectedMaxSlope: 0.25, verify: (_ctx, n) => n > 0, run: (_ctx, n) => linearWork(n) },`,
           `    { id: 'sublin', sizes: [16, 64, 256, 1024], expectedMaxSlope: 0.2, run: (_ctx, n) => subLinearWork(n) },`,
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
+          `    { id: 'linear@double', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) + linearWork(n) },`,
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
@@ -575,6 +579,20 @@ oracleProperty({
           (e) =>
             e.id === `mappedQuad` &&
             e.topFunctions.some((f) => f.loc.startsWith(`target-src.ts:`)),
+        ),
+        pairedArmDiffed: (
+          digest.pairedArmDiffs as Array<{
+            id: string
+            baseId: string
+            comparable: boolean
+            added: Array<{ perElem: number }>
+          }>
+        ).some(
+          (d) =>
+            d.id === `linear@double` &&
+            d.baseId === `linear` &&
+            d.comparable &&
+            d.added.some((a) => a.perElem >= 0.9),
         ),
         samplesAtLeast50us:
           ladderPoints.length > 0 &&

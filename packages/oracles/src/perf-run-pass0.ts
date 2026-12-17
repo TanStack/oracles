@@ -13,8 +13,33 @@ export interface RawPass0Workload {
   readonly id: string
   readonly desc?: string
   readonly sizes: ReadonlyArray<number>
-  readonly expectedMaxSlope?: number
+  readonly expectedMaxSlope?: number | null
+  /** The baseline arm this workload varies (a flag, plugin or option turned on). */
+  readonly pairsWith?: string | null
   readonly rawSnapshots: ReadonlyArray<ReadonlyArray<ScriptCoverageInput>>
+}
+
+/** A block's execution count at the largest size: what a paired-arm diff compares. */
+export interface BlockCount {
+  readonly loc: string
+  readonly fnName: string
+  readonly last: number
+}
+
+export interface PairedArmBlockDelta {
+  readonly loc: string
+  readonly fnName: string
+  /** Extra executions per element in the variant (negative: fewer). */
+  readonly perElem: number
+}
+
+export interface PairedArmDiff {
+  readonly id: string
+  readonly baseId: string
+  /** False when the arms ran at different largest sizes, so counts do not compare. */
+  readonly comparable: boolean
+  readonly added: ReadonlyArray<PairedArmBlockDelta>
+  readonly removed: ReadonlyArray<PairedArmBlockDelta>
 }
 
 /** A coverage block whose execution count fits a power law over the workload sizes. */
@@ -41,6 +66,8 @@ export interface Pass0Result {
   readonly topLogLinear: ReadonlyArray<Pass0Finding>
   readonly topLinear: ReadonlyArray<Pass0Finding>
   readonly blockClusters: ReadonlyArray<CoScalingBlockCluster>
+  readonly pairsWith: string | null
+  readonly blocks: ReadonlyArray<BlockCount>
 }
 
 /** Maps a script URL and a character offset in it to `path:line:col`. */
@@ -105,6 +132,7 @@ export function analyzePass0Workload(
   const lastSnap = snapshots[snapshots.length - 1]
   const largestN = workload.sizes.at(-1) ?? 1
   const findings: Array<Pass0Finding> = []
+  const blocks: Array<BlockCount> = []
   let maxValidFinding: Pass0Finding | null = null
   const seen = new Set<string>()
   for (const [url, ranges] of lastSnap?.byScript.entries() ?? []) {
@@ -115,6 +143,9 @@ export function analyzePass0Workload(
       const counts = snapshots.map((sn) =>
         lookupInheritedCount(sn, url, r.start, r.end, r.fnName),
       )
+      const last = counts.at(-1) ?? 0
+      if (last > 0)
+        blocks.push({ loc: resolveLoc(url, r.start), fnName: r.fnName, last })
       const fit = fitScalingModels(workload.sizes, counts)
       if (!fit.valid) continue
       const entry: Pass0Finding = {
@@ -163,5 +194,61 @@ export function analyzePass0Workload(
         maxCount: f.counts.at(-1) ?? 0,
       })),
     ).slice(0, 6),
+    pairsWith: workload.pairsWith ?? null,
+    blocks,
   }
+}
+
+/** Per-block differences between each variant arm and its baseline. */
+export function diffPairedArms(
+  results: ReadonlyArray<Pass0Result>,
+): Array<PairedArmDiff> {
+  const byId = new Map(results.map((r) => [r.id, r]))
+  const out: Array<PairedArmDiff> = []
+  for (const variant of results) {
+    const at = variant.id.indexOf(`@`)
+    const baseId =
+      variant.pairsWith ?? (at > 0 ? variant.id.slice(0, at) : null)
+    const base = baseId === null ? undefined : byId.get(baseId)
+    if (!base || baseId === null) continue
+    const n = variant.sizes.at(-1)
+    if (n === undefined || n !== base.sizes.at(-1)) {
+      out.push({
+        id: variant.id,
+        baseId,
+        comparable: false,
+        added: [],
+        removed: [],
+      })
+      continue
+    }
+    const key = (b: BlockCount): string => `${b.loc}|${b.fnName}`
+    const changes = new Map<string, { block: BlockCount; delta: number }>()
+    for (const b of base.blocks)
+      changes.set(key(b), { block: b, delta: -b.last })
+    for (const b of variant.blocks) {
+      const prev = changes.get(key(b))
+      changes.set(key(b), { block: b, delta: (prev?.delta ?? 0) + b.last })
+    }
+    const deltas = [...changes.values()]
+      .filter((c) => c.delta !== 0)
+      .map(({ block, delta }) => ({
+        loc: block.loc,
+        fnName: block.fnName,
+        perElem: Number((delta / n).toFixed(2)),
+      }))
+      .sort(
+        (a, z) =>
+          Math.abs(z.perElem) - Math.abs(a.perElem) ||
+          a.loc.localeCompare(z.loc),
+      )
+    out.push({
+      id: variant.id,
+      baseId,
+      comparable: true,
+      added: deltas.filter((d) => d.perElem > 0).slice(0, 5),
+      removed: deltas.filter((d) => d.perElem < 0).slice(0, 5),
+    })
+  }
+  return out
 }

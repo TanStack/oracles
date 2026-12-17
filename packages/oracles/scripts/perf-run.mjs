@@ -120,6 +120,7 @@ if (mode === `pass0`) {
       desc: wl.desc ?? wl.id,
       sizes,
       expectedMaxSlope: wl.expectedMaxSlope ?? null,
+      pairsWith: wl.pairsWith ?? null,
       rawSnapshots,
     })
   }
@@ -219,8 +220,12 @@ const {
   testStationaryTwinDiff,
   theilSenSlope,
 } = await import(`../src/perf-analyzer.ts`)
-const { analyzePass0Workload, formatCoverageLocation, formatMappedPosition } =
-  await import(`../src/perf-run-pass0.ts`)
+const {
+  analyzePass0Workload,
+  diffPairedArms,
+  formatCoverageLocation,
+  formatMappedPosition,
+} = await import(`../src/perf-run-pass0.ts`)
 const { buildAtlasPhase2 } = await import(`../src/perf-run-phase2.ts`)
 const {
   findProbeCalibrationWarnings,
@@ -1058,6 +1063,9 @@ const probeCalibrationWarnings = findProbeCalibrationWarnings(
 // Flag Pass 0 workloads exceeding their declared expectedMaxSlope (checks all valid fits, including b < 0.75!)
 const slopeViolations = findSlopeViolations(pass0.pass0Results, autoSnippets)
 
+// What each variant arm (a flag, plugin or option on) adds over its baseline, per element
+const pairedArmDiffs = diffPairedArms(pass0.pass0Results)
+
 // Pass D (Auto-escalated CPU self-time attribution ONLY on flagged super-linear / slope-violation workloads!)
 const flaggedIds = flaggedWorkloadIds(pass0.pass0Results, slopeViolations)
 const passDCpuAttribution = []
@@ -1159,6 +1167,7 @@ const report = {
   suspectUnflushedAsync,
   probeCalibrationWarnings,
   slopeViolations,
+  pairedArmDiffs,
   passDCpuAttribution,
   metamorphicSuite,
 }
@@ -1167,7 +1176,8 @@ writeFileSync(join(outDir, `perf-report.json`), JSON.stringify(report, null, 2))
 
 // Emit compact agent digest so cheap models read anomalies + snippets + all verdicts, not raw dumps!
 const digest = buildPerfDigest(report)
-writeFileSync(join(outDir, `perf-digest.json`), JSON.stringify(digest, null, 2))
+// Compact JSON: agents read the digest, and indentation is tokens without information.
+writeFileSync(join(outDir, `perf-digest.json`), JSON.stringify(digest))
 console.log(
   `[perf-run] DONE in ${report.elapsedSec}s -> ${join(outDir, `perf-report.json`)}`,
 )
