@@ -268,7 +268,7 @@ if (mode === `node`) {
   async function timeNodeOp(fn, warmup = 4, reps = 11) {
     for (let i = 0; i < warmup; i++) await fn()
     let inner = 1
-    while (inner < 64) {
+    while (inner < 1 << 22) {
       const t0 = process.hrtime.bigint()
       for (let j = 0; j < inner; j++) await fn()
       const dtMs = Number(process.hrtime.bigint() - t0) / 1e6
@@ -285,6 +285,8 @@ if (mode === `node`) {
       medianMs: Number(pct(samples, 0.5).toFixed(5)),
       p95Ms: Number(pct(samples, 0.95).toFixed(5)),
       warmupRegime: classifyWarmupRegime(samples).regime,
+      innerRepeats: inner,
+      sampleMs: Number((pct(samples, 0.5) * inner).toFixed(5)),
     }
   }
 
@@ -557,14 +559,15 @@ if (runStage(`pass0`)) {
         scriptSrcCache.set(filePath, readFileSync(filePath, `utf8`))
       }
       const text = scriptSrcCache.get(filePath) ?? ``
+      // 1-based line and column, the convention of resolveMappedLocation and of `path:line:col`.
       let line1 = 1
-      let col0 = 0
+      let col1 = 1
       for (let i = 0; i < Math.min(offset, text.length); i++) {
         if (text.charCodeAt(i) === 10) {
           line1++
-          col0 = 0
+          col1 = 1
         } else {
-          col0++
+          col1++
         }
       }
       const mapPath = `${filePath}.map`
@@ -578,13 +581,13 @@ if (runStage(`pass0`)) {
       }
       const sm = sourceMapCache.get(filePath)
       if (sm) {
-        const mapped = resolveMappedLocation(sm, line1, col0)
+        const mapped = resolveMappedLocation(sm, line1, col1)
         if (mapped) {
           const cleanSrc = mapped.source.replace(/^(?:\.\.\/)+/, ``)
           return `${cleanSrc}:${mapped.line}:${mapped.col}`
         }
       }
-      return `${filePath}:${line1}:${col0}`
+      return `${filePath}:${line1}:${col1}`
     }
 
     const pass0Results = []
@@ -1090,7 +1093,8 @@ if (hcSource) {
       })
       primCells.push({
         factors: factorObj,
-        value: chA?.status === `crash` ? 999 : (wallRatio ?? 1),
+        crashed: chA?.status === `crash`,
+        value: wallRatio ?? 1,
       })
       if (chA?.status === `ok` && wallRatio !== null) {
         fanovaCells.push({
@@ -1129,14 +1133,14 @@ if (hcSource) {
     hypercubeMatrix,
     fanovaWall: fanovaPairwise(fanovaCells, factorNames),
     prim: {
-      crashBox: primBumpHunt(primCells, (c) => c.value >= 100, factorNames),
+      crashBox: primBumpHunt(primCells, (c) => c.crashed, factorNames),
       slowBox: primBumpHunt(
-        primCells.filter((c) => c.value < 100),
+        primCells.filter((c) => !c.crashed),
         (c) => c.value >= 1.75,
         factorNames,
       ),
       winBox: primBumpHunt(
-        primCells.filter((c) => c.value < 100),
+        primCells.filter((c) => !c.crashed),
         (c) => c.value <= 0.5,
         factorNames,
       ),

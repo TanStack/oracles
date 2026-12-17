@@ -19,14 +19,72 @@
  *    target repo).
  */
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import fc from 'fast-check'
+import ts from 'typescript-for-tanstack-oracles'
 import { differs, oracleProperty, pass } from '../src/oracle-property'
 import type { Observation } from '../src/oracle-property'
 
 const AUTHORITY = `Maintainer decision (2026-12-16) — oracle-first perf-run.mjs`
+
+/**
+ * A source-mapped target: TypeScript source transpiled with a source map, the
+ * way a package ships `dist/` beside `src/`. Every function starts at column
+ * 0 of the emitted file, and the hot callee `cell` follows an unrelated
+ * function, so a location that lands one mapping segment early names the
+ * wrong function or no source at all. Pass 0 promises the original
+ * `src:line:col` (skills/oracles-performance/SKILL.md, Pass 0).
+ */
+const MAPPED_SOURCE = [
+  `export function unrelated(x: number): number {`,
+  `  return x + 1`,
+  `}`,
+  `function cell(i: number, j: number): number {`,
+  `  return (i ^ j) & 1`,
+  `}`,
+  `export function mappedQuad(n: number): number {`,
+  `  let s = 0`,
+  `  for (let i = 0; i < n; i++) {`,
+  `    for (let j = 0; j < n; j++) s += cell(i, j)`,
+  `  }`,
+  `  return s`,
+  `}`,
+].join(`\n`)
+
+/** 1-based source line on which `text` starts in MAPPED_SOURCE. */
+function mappedLine(text: string): number {
+  return MAPPED_SOURCE.split(`\n`).findIndex((l) => l.startsWith(text)) + 1
+}
+
+function writeMappedTarget(dir: string): void {
+  writeFileSync(join(dir, `target-src.ts`), MAPPED_SOURCE)
+  const out = ts.transpileModule(MAPPED_SOURCE, {
+    fileName: `target-src.ts`,
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+      sourceMap: true,
+      inlineSources: true,
+    },
+  })
+  mkdirSync(join(dir, `dist`), { recursive: true })
+  writeFileSync(
+    join(dir, `dist`, `target.mjs`),
+    out.outputText.replace(
+      /\/\/# sourceMappingURL=.*$/m,
+      `//# sourceMappingURL=target.mjs.map`,
+    ),
+  )
+  writeFileSync(join(dir, `dist`, `target.mjs.map`), out.sourceMapText!)
+}
 const RUNNER = resolve(process.cwd(), `scripts/perf-run.mjs`)
 
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
@@ -52,7 +110,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, bisects a finite stack ceiling, passes WeakRef retention, and auto-slices a matching source snippet.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, passes WeakRef retention, auto-slices a matching source snippet, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, and times every Node sample for at least 50 µs.`,
     authority: AUTHORITY,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -109,11 +167,30 @@ oracleProperty({
     depth1FailReportsZero: true,
     noStalePassDCarryover: true,
     linearLogLinearDisjoint: true,
+    // Pass 0 locations in a source-mapped target name the original source:
+    // every super-linear block of mappedQuad lies in cell or mappedQuad, and
+    // cell's own function range starts at its declaration, column 1.
+    // Every Pass 0 location, mapped or not, is `path:line:col` with 1-based
+    // line and column, the convention of `src/...:line:col`.
+    locationsOneBased: true,
+    mappedLocations: {
+      allInSource: true,
+      cellFunctionLoc: `target-src.ts:${mappedLine(`function cell`)}:1`,
+    },
+    // PRIM boxes (skills/oracles-performance/ATLAS.md §2): the crash box
+    // holds crash cells only, and the slow box sees every non-crash cell at
+    // least 1.75× slower than its twin, however extreme. In the spec's
+    // hypercube the subject crashes on one `bulk` cell (unindexed, batched)
+    // and runs 400× slower on the other unindexed `bulk` cell.
+    primBoxes: { crashBad: 1, slowTotalBad: 1 },
+    // Harness hygiene (SKILL.md): every timed Node sample is at least 50 µs.
+    samplesAtLeast50us: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
     try {
       const targetPath = join(dir, `target.mjs`)
+      writeMappedTarget(dir)
       writeFileSync(
         targetPath,
         [
@@ -148,6 +225,7 @@ oracleProperty({
         specPath,
         [
           `import { linearWork, subLinearWork, quadWork, recurse } from './target.mjs'`,
+          `import { mappedQuad } from './dist/target.mjs'`,
           `export default {`,
           `  name: 'synthetic-target',`,
           `  srcRoot: ${JSON.stringify(dir)},`,
@@ -156,6 +234,7 @@ oracleProperty({
           `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, expectedMaxSlope: 0.25, verify: (_ctx, n) => n > 0, run: (_ctx, n) => linearWork(n) },`,
           `    { id: 'sublin', sizes: [16, 64, 256, 1024], expectedMaxSlope: 0.2, run: (_ctx, n) => subLinearWork(n) },`,
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
+          `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
             : ``,
@@ -188,12 +267,13 @@ oracleProperty({
           `    subjectKey: 'incremental',`,
           `    twinKey: 'recompute',`,
           `    hypercubeFlags: [{ indexed: false, batched: false }, { indexed: true, batched: false }, { indexed: true, batched: true }, { indexed: false, batched: true }],`,
-          `    ops: ['insert', 'delete'],`,
+          `    ops: ['insert', 'delete', 'bulk'],`,
           `    hypercubeCells: ['incremental', 'recompute'].flatMap((runtime) =>`,
-          `      ['insert', 'delete'].flatMap((op) =>`,
+          `      ['insert', 'delete', 'bulk'].flatMap((op) =>`,
           `        [{ indexed: false, batched: false }, { indexed: true, batched: false }, { indexed: true, batched: true }, { indexed: false, batched: true }].map((flags) => ({`,
-          `          runtime, op, flags, status: 'ok',`,
-          `          medianMs: runtime === 'incremental' ? (flags.indexed ? 1 : 4) : 3,`,
+          `          runtime, op, flags,`,
+          `          status: op === 'bulk' && runtime === 'incremental' && !flags.indexed && flags.batched ? 'crash' : 'ok',`,
+          `          medianMs: op === 'bulk' ? (runtime === 'incremental' && !flags.indexed ? 400 : 1) : runtime === 'incremental' ? (flags.indexed ? 1 : 4) : 3,`,
           `        })),`,
           `      ),`,
           `    ),`,
@@ -317,6 +397,40 @@ oracleProperty({
       const cleanDigest = JSON.parse(
         readFileSync(join(outDir, `perf-digest.json`), `utf8`),
       )
+      const mappedPass0 = rep.pass0.pass0Results.find(
+        (r: { id: string }) => r.id === `mappedQuad`,
+      )
+      const sourceSpan = [
+        mappedLine(`function cell`),
+        MAPPED_SOURCE.split(`\n`).length,
+      ]
+      const superLinear: Array<{ loc: string; b: number }> = (
+        mappedPass0?.topSuperLinear ?? []
+      ).filter((f: { b: number }) => f.b >= 1.8)
+      const inSource = (loc: string): boolean => {
+        const m = /^target-src\.ts:(\d+):(\d+)$/.exec(loc)
+        return (
+          m !== null &&
+          Number(m[1]) >= sourceSpan[0]! &&
+          Number(m[1]) <= sourceSpan[1]!
+        )
+      }
+      const cellLoc = `target-src.ts:${mappedLine(`function cell`)}:1`
+      const prim = rep.atlasPhase2?.prim
+      const ladderPoints: Array<{
+        sampleMs?: number
+        twin?: { sampleMs?: number } | null
+      }> = Object.values(
+        rep.node1.nodeLadders as Record<
+          string,
+          {
+            points: Array<{
+              sampleMs?: number
+              twin?: { sampleMs?: number } | null
+            }>
+          }
+        >,
+      ).flatMap((l) => l.points)
       const linearLogLinearDisjoint = rep.pass0.pass0Results.every(
         (r: {
           topLinear: Array<{ b: number }>
@@ -397,7 +511,7 @@ oracleProperty({
           rep.atlasPhase2?.subjectKey === `incremental` &&
           rep.atlasPhase2?.twinKey === `recompute` &&
           rep.atlasPhase2?.flagNames?.join(`,`) === `indexed,batched` &&
-          rep.atlasPhase2?.hypercubeMatrix?.length === 2 &&
+          rep.atlasPhase2?.hypercubeMatrix?.length === 3 &&
           Boolean(rep.atlasPhase2?.dolanMore?.wall?.curves?.incremental),
         passDCpuAttributed:
           Array.isArray(digest.passDCpuAttribution) &&
@@ -421,6 +535,41 @@ oracleProperty({
           Array.isArray(cleanDigest.passDCpuAttribution) &&
           cleanDigest.passDCpuAttribution.length === 0,
         linearLogLinearDisjoint,
+        locationsOneBased: rep.pass0.pass0Results.every(
+          (r: {
+            topSuperLinear: Array<{ loc: string }>
+            topLinear: Array<{ loc: string }>
+          }) =>
+            [...r.topSuperLinear, ...r.topLinear].every((f) =>
+              /:[1-9]\d*:[1-9]\d*$/.test(f.loc),
+            ),
+        ),
+        mappedLocations: {
+          allInSource:
+            superLinear.length > 0 && superLinear.every((f) => inSource(f.loc)),
+          cellFunctionLoc:
+            superLinear.find((f) => f.loc === cellLoc)?.loc ??
+            superLinear.map((f) => f.loc).join(`,`),
+        },
+        primBoxes: {
+          crashBad:
+            prim?.crashBox?.coverage > 0
+              ? Math.round(
+                  prim.crashBox.badMatchedCount / prim.crashBox.coverage,
+                )
+              : 0,
+          slowTotalBad:
+            prim?.slowBox?.coverage > 0
+              ? Math.round(prim.slowBox.badMatchedCount / prim.slowBox.coverage)
+              : 0,
+        },
+        samplesAtLeast50us:
+          ladderPoints.length > 0 &&
+          ladderPoints.every(
+            (p) =>
+              (p.sampleMs ?? 0) >= 0.05 &&
+              (p.twin == null || (p.twin.sampleMs ?? 0) >= 0.05),
+          ),
       })
     } catch {
       observe(`result`, { crashed: true })
