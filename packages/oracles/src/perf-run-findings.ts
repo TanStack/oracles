@@ -182,8 +182,8 @@ export function summarizeCpuProfile(
     .slice(0, 5)
     .map(({ top, hits }) => ({
       ...top,
-      selfPct:
-        totalHits > 0 ? Number(((hits / totalHits) * 100).toFixed(1)) : 0,
+      // A group exists only for positive samples, so totalHits > 0 here.
+      selfPct: Number(((hits / totalHits) * 100).toFixed(1)),
     }))
   return { totalHits, topFunctions }
 }

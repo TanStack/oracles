@@ -70,7 +70,7 @@ interface LadderPlan {
 
 interface WorkloadPlan {
   /** Slope of the steepest valid block (null: no valid block at all). */
-  readonly steepest: 0.5 | 0.9 | 1.2 | 2 | null
+  readonly steepest: 0.5 | 0.9 | 1 | 1.2 | 2 | null
   /** Whether that steepest block is also listed (b ≥ 0.75) or only in maxObserved. */
   readonly listed: boolean
   readonly expectedMaxSlope: 0.25 | 1 | 1.5 | null
@@ -106,7 +106,14 @@ const ladderArb: fc.Arbitrary<LadderPlan> = fc.record({
 })
 
 const workloadArb: fc.Arbitrary<WorkloadPlan> = fc.record({
-  steepest: fc.constantFrom<0.5 | 0.9 | 1.2 | 2 | null>(0.5, 0.9, 1.2, 2, null),
+  steepest: fc.constantFrom<0.5 | 0.9 | 1 | 1.2 | 2 | null>(
+    0.5,
+    0.9,
+    1,
+    1.2,
+    2,
+    null,
+  ),
   listed: fc.boolean(),
   expectedMaxSlope: fc.constantFrom<0.25 | 1 | 1.5 | null>(0.25, 1, 1.5, null),
 })
@@ -177,6 +184,8 @@ function pass0ResultsOf(plan: FindingsPlan): Array<Pass0Result> {
       topLogLinear: shown.filter((f) => f.b >= 1.12 && f.b < 1.35),
       topLinear: shown.filter((f) => f.b < 1.12),
       blockClusters: [],
+      pairsWith: null,
+      blocks: [],
     }
   })
 }
@@ -267,7 +276,15 @@ function predictFindings(plan: FindingsPlan) {
       w.steepest !== null &&
       w.steepest > w.expectedMaxSlope
     ) {
-      violations.push([`w${i}`, w.expectedMaxSlope, w.steepest, `w${i}`])
+      violations.push([
+        `w${i}`,
+        w.expectedMaxSlope,
+        w.steepest,
+        `w${i}-fn`,
+        `w${i}.ts:1:1`,
+        [1, 2, 4],
+        `w${i}`,
+      ])
     }
   })
   const flagged = new Set<string>()
@@ -285,8 +302,15 @@ function predictFindings(plan: FindingsPlan) {
   for (const f of plan.profile.frames) {
     if (f.hits <= 0) continue
     total += f.hits
-    const key = [f.fn || `(anon)`, positionOf(f.url, f.line, f.col)]
-    const k = key.join(`|`)
+    // Grouped by function and location; the group reports its first frame's
+    // script and line (frames without a script share the location (native)).
+    const key = [
+      f.fn || `(anon)`,
+      f.url || `(native)`,
+      f.line + 1,
+      positionOf(f.url, f.line, f.col),
+    ]
+    const k = `${key[0]}|${key[3]}`
     const g = groups.get(k)
     if (g) g.hits += f.hits
     else groups.set(k, { key, hits: f.hits, order: groups.size })
@@ -324,6 +348,13 @@ function reachedFindings(plan: FindingsPlan): Array<string> {
     st.push(`zero-mutation-counter`)
   if (
     plan.workloads.some(
+      (w) => w.steepest !== null && w.steepest === w.expectedMaxSlope,
+    )
+  ) {
+    st.push(`slope-at-declared-max`)
+  }
+  if (
+    plan.workloads.some(
       (w) =>
         w.expectedMaxSlope !== null &&
         w.steepest !== null &&
@@ -359,7 +390,7 @@ oracleProperty({
   id: `perf-run-findings.derived-findings`,
   owns: [`src/perf-run-findings.ts`],
   law: {
-    statement: `For every measurement campaign: a ladder whose largest point has N ≥ 100 and a median under 0.0005 ms is a suspect unflushed async workload; a retention check whose control (d1) was not freed and a counter whose name mentions mutation and reads 0 each give one probe-calibration warning; a workload whose steepest valid fit (maxObserved, else its first listed block) exceeds its declared expectedMaxSlope is a slope violation carrying that fit and the workload's snippet; Pass D profiles every super-linear workload and every slope violation; a CPU profile summary resolves each frame's line and column with the injected resolver, groups self samples by function name (empty: (anon)) and resolved location, so two functions on one minified line stay apart, and reports the five largest groups with their location as a percentage of all samples, 1 decimal, ties in first-seen order.`,
+    statement: `For every measurement campaign: a ladder whose largest point has N ≥ 100 and a median under 0.0005 ms is a suspect unflushed async workload; a retention check whose control (d1) was not freed and a counter whose name mentions mutation and reads 0 each give one probe-calibration warning; a workload whose steepest valid fit (maxObserved, else its first listed block) exceeds its declared expectedMaxSlope is a slope violation carrying that fit (slope, fnName, location, counts) and the workload's snippet, and a fit equal to the declared slope is not; Pass D profiles every super-linear workload and every slope violation; a CPU profile summary resolves each frame's line and column with the injected resolver, groups self samples by function name (empty: (anon)) and resolved location, so two functions on one minified line stay apart, and reports the five largest groups with their script (empty: (native)), 1-based line and location as a percentage of all samples, 1 decimal, ties in first-seen order.`,
     authority: AUTHORITY,
     limits: `Browser ladders are the runner's summary; CPU profile nodes are flat.`,
   },
@@ -373,6 +404,7 @@ oracleProperty({
       `held-control`,
       `zero-mutation-counter`,
       `violation-only-in-maxObserved`,
+      `slope-at-declared-max`,
       `profile-frames-merge`,
       `profile-capped`,
       `same-line-different-column`,
@@ -386,6 +418,7 @@ oracleProperty({
           `held-control`,
           `zero-mutation-counter`,
           `violation-only-in-maxObserved`,
+          `slope-at-declared-max`,
         ],
         build: (base: FindingsPlan): FindingsPlan => ({
           ...base,
@@ -403,6 +436,7 @@ oracleProperty({
           workloads: [
             { steepest: 0.5, listed: false, expectedMaxSlope: 0.25 },
             { steepest: 2, listed: true, expectedMaxSlope: 1.5 },
+            { steepest: 1, listed: true, expectedMaxSlope: 1 },
             ...base.workloads.slice(0, 2),
           ],
         }),
@@ -456,12 +490,21 @@ oracleProperty({
           v.id,
           v.maxAllowed,
           v.observedSlope,
+          v.fnName,
+          v.loc,
+          [...v.counts],
           (v.snippet as { code: string } | null)?.code ?? null,
         ]),
         flagged: [...flaggedWorkloadIds(i.pass0Results, violations)].sort(),
         profile: {
           totalHits: profile.totalHits,
-          top: profile.topFunctions.map((f) => [f.fnName, f.loc, f.selfPct]),
+          top: profile.topFunctions.map((f) => [
+            f.fnName,
+            f.url,
+            f.line,
+            f.loc,
+            f.selfPct,
+          ]),
         },
       })
     } catch (error) {
