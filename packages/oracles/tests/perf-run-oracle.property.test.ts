@@ -332,10 +332,12 @@ oracleProperty({
     retentionSlotsNamed: true,
     // One throwing section is recorded; the other sections are kept and the
     // incomplete run writes its report, then exits non-zero (Redact r2 T3).
+    // A ladder whose verify() fails at any point is such a section (T6).
     sectionIsolated: {
       exitedNonZero: true,
       ladderKept: true,
       errors: [
+        [`nodeWorkloads`, `Error: verify() returned false at n=20`],
         [`pass0Workloads`, `RangeError: pass0 boom`],
         [`runCounters`, `TypeError: counter boom`],
       ],
@@ -657,7 +659,9 @@ oracleProperty({
           `import { linearWork } from './target.mjs'`,
           `export default {`,
           `  name: 'sections',`,
-          `  nodeWorkloads: [{ id: 'kept', sizes: [10, 20, 40], run: (_c, n) => linearWork(n) }],`,
+          // brokenArm stops doing its work above n=10 (like a dev arm that
+          // silently times an error path): verify fails at a ladder point.
+          `  nodeWorkloads: [{ id: 'kept', sizes: [10, 20, 40], run: (_c, n) => linearWork(n) }, { id: 'brokenArm', sizes: [10, 20, 40], run: (_c, n) => (n > 10 ? 0 : linearWork(n)), verify: (_c, n) => n <= 10 }],`,
           `  pass0Workloads: [{ id: 'boom', sizes: [10, 20, 40], run: (_c, n) => { if (n > 10) throw new RangeError('pass0 boom'); return n } }],`,
           // Both pass validation's smallest point and throw only in the stage:
           // section isolation covers what validation cannot see.

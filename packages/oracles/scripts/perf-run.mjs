@@ -683,6 +683,15 @@ if (mode === `node`) {
         const wall = await timeNodeOp(subject)
         const allocB = await measureAllocBytes(subject, allocReps)
         await subject.close()
+        // The arm still does its work at this size (off the clock): a run that
+        // fails verify is not a measurement of the workload.
+        if (wl.verify) {
+          const ctx = wl.setup ? await wl.setup(n) : n
+          await wl.run(ctx, n)
+          const verified = await wl.verify(ctx, n)
+          if (wl.cleanup) await wl.cleanup(ctx)
+          if (!verified) throw new Error(`verify() returned false at n=${n}`)
+        }
         let twin = null
         if (wl.twinRun) {
           const twinSource = await contextSource(cold, n, {
