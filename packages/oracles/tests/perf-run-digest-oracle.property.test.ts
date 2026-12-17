@@ -26,9 +26,11 @@
  * workload it keeps every super-linear and log-linear workload with its top
  * cluster or block and snippet, one `linearHotspots` line for a linear-only
  * workload, and one verdict line per measured ladder. Spec-defined counters
- * and compat probes are free-form: each value up to 512 bytes is kept, a
- * larger one becomes `{ omittedBytes }`, and at most 30 compat divergences
- * are listed with their count.
+ * and compat probes are free-form: each value whose JSON text is at most
+ * 512 bytes is kept (a value with no JSON text, such as undefined, is kept
+ * as it is), a larger one becomes `{ omittedBytes }`, and at most 30 compat
+ * divergences are listed with their count. A workload's blocks can fall in
+ * several bands: its steepest band decides which list it joins.
  *
  * The model restates each part over the report the plan builds: a table of
  * pass-through fields, the per-workload rules, and the free-form rule. It
@@ -60,35 +62,47 @@ function replaceResult(value: unknown): Array<Observation> {
 // History grammar: a report
 // ============================================================================
 
-type Band = `super` | `log` | `linear` | `none`
+type Band = `super` | `log` | `linear`
 
+/**
+ * A workload's blocks can fall in several bands at once (a sort's
+ * comparator super-linear, its copy loop linear); `bands` empty means no
+ * block scaled at all.
+ */
 interface WorkloadPlan {
-  readonly band: Band
+  readonly bands: ReadonlyArray<Band>
   readonly snippetBytes: 40 | 2000
   readonly clusterMembers: 1 | 12
-  readonly ladder: `none` | `subject-only` | `with-twin` | `bare-point`
+  readonly ladder:
+    `none` | `subject-only` | `with-twin` | `bare-point` | `no-points`
 }
 
 type FreeFormShape = `object` | `array` | `number` | `null`
+
+/**
+ * A spec-defined value: small, large, one with no JSON text (a counter that
+ * returned undefined), and the two sizes either side of the 512-byte limit.
+ */
+type FreeFormValue = `small` | `large` | `no-json` | `at-limit` | `over-limit`
 
 interface DigestPlan {
   readonly workloads: ReadonlyArray<WorkloadPlan>
   /** Extra copies of the clean linear workload: the pathological spec. */
   readonly cleanCopies: 0 | 40 | 200
-  readonly counters: ReadonlyArray<`small` | `large`>
+  readonly counters: ReadonlyArray<FreeFormValue>
   readonly counterShape: FreeFormShape
   readonly divergences: 0 | 3 | 45
   readonly divergenceBytes: 60 | 900
   readonly divergencesAreList: boolean
   readonly probeExtra: `small` | `large`
-  readonly probeShape: `object` | `string`
+  readonly probeShape: `object` | `string` | `list`
   readonly escapesRecorded: boolean
   readonly atlas: boolean
   readonly browserLadders: 0 | 1 | 2
 }
 
 const workloadArb: fc.Arbitrary<WorkloadPlan> = fc.record({
-  band: fc.constantFrom<Band>(`super`, `log`, `linear`, `none`),
+  bands: fc.subarray<Band>([`super`, `log`, `linear`]),
   snippetBytes: fc.constantFrom<40 | 2000>(40, 2000),
   clusterMembers: fc.constantFrom<1 | 12>(1, 12),
   ladder: fc.constantFrom<WorkloadPlan[`ladder`]>(
@@ -96,15 +110,23 @@ const workloadArb: fc.Arbitrary<WorkloadPlan> = fc.record({
     `subject-only`,
     `with-twin`,
     `bare-point`,
+    `no-points`,
   ),
 })
 
 const digestPlanArb: fc.Arbitrary<DigestPlan> = fc.record({
   workloads: fc.array(workloadArb, { minLength: 1, maxLength: 8 }),
   cleanCopies: fc.constantFrom<0 | 40 | 200>(0, 0, 40, 200),
-  counters: fc.array(fc.constantFrom<`small` | `large`>(`small`, `large`), {
-    maxLength: 4,
-  }),
+  counters: fc.array(
+    fc.constantFrom<FreeFormValue>(
+      `small`,
+      `large`,
+      `no-json`,
+      `at-limit`,
+      `over-limit`,
+    ),
+    { maxLength: 4 },
+  ),
   counterShape: fc.constantFrom<FreeFormShape>(
     `object`,
     `object`,
@@ -116,10 +138,11 @@ const digestPlanArb: fc.Arbitrary<DigestPlan> = fc.record({
   divergenceBytes: fc.constantFrom<60 | 900>(60, 900),
   divergencesAreList: fc.boolean(),
   probeExtra: fc.constantFrom<`small` | `large`>(`small`, `large`),
-  probeShape: fc.constantFrom<`object` | `string`>(
+  probeShape: fc.constantFrom<DigestPlan[`probeShape`]>(
     `object`,
     `object`,
     `string`,
+    `list`,
   ),
   escapesRecorded: fc.boolean(),
   atlas: fc.boolean(),
@@ -127,7 +150,7 @@ const digestPlanArb: fc.Arbitrary<DigestPlan> = fc.record({
 })
 
 const CLEAN_COPY: WorkloadPlan = {
-  band: `linear`,
+  bands: [`linear`],
   snippetBytes: 2000,
   clusterMembers: 12,
   ladder: `with-twin`,
@@ -140,16 +163,21 @@ function allWorkloads(plan: DigestPlan): Array<WorkloadPlan> {
   ]
 }
 
-const SLOPE: Record<Band, number> = { super: 2, log: 1.2, linear: 1, none: 0.5 }
+const SLOPE: Record<Band | `flat`, number> = {
+  super: 2,
+  log: 1.2,
+  linear: 1,
+  flat: 0.5,
+}
 
-function findingOf(id: string, band: Band, k: number): Pass0Finding {
+function findingOf(id: string, band: Band | `flat`, k: number): Pass0Finding {
   return {
     b: SLOPE[band],
     bHi: SLOPE[band],
     r2: 1,
     counts: [10, 20, 40],
-    fnName: `${id}-fn${k}`,
-    loc: `src/${id}.ts:${k + 1}:1`,
+    fnName: `${id}-${band}-fn${k}`,
+    loc: `src/${id}-${band}.ts:${k + 1}:1`,
     callsPerElem: 3 - k * 0.5,
   }
 }
@@ -161,10 +189,15 @@ const sizedValue = (bytes: number, tag: string): string =>
 const marker = (field: string) => ({ field })
 
 function freeFormCounters(plan: DigestPlan): unknown {
-  const entries = plan.counters.map((c, k) => [
-    `counter${k}`,
-    c === `small` ? k : { samples: sizedValue(3000, `counter${k}`) },
-  ])
+  // A string's JSON adds two quotes: 510 characters serialize to 512 bytes.
+  const VALUE: Record<FreeFormValue, (k: number) => unknown> = {
+    small: (k) => k,
+    large: (k) => ({ samples: sizedValue(3000, `counter${k}`) }),
+    'no-json': () => undefined,
+    'at-limit': (k) => sizedValue(510, `counter${k}`),
+    'over-limit': (k) => sizedValue(511, `counter${k}`),
+  }
+  const entries = plan.counters.map((c, k) => [`counter${k}`, VALUE[c](k)])
   switch (plan.counterShape) {
     case `object`:
       return Object.fromEntries(entries)
@@ -181,36 +214,42 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
   const workloads = allWorkloads(plan)
   const pass0Results: Array<Pass0Result> = workloads.map((w, i) => {
     const id = `w${i}`
-    const listed =
-      w.band === `none`
-        ? []
-        : Array.from({ length: 3 }, (_, k) => findingOf(id, w.band, k))
+    const listed = (band: Band): Array<Pass0Finding> =>
+      w.bands.includes(band)
+        ? Array.from({ length: 3 }, (_, k) => findingOf(id, band, k))
+        : []
+    const steepest = ([`super`, `log`, `linear`] as const).find((b) =>
+      w.bands.includes(b),
+    )
+    const clustered = ([`super`, `linear`] as const).find((b) =>
+      w.bands.includes(b),
+    )
     return {
       id,
       desc: undefined,
       sizes: [10, 20, 40],
       expectedMaxSlope: null,
-      maxObserved: listed[0] ?? findingOf(id, `none`, 0),
+      maxObserved: findingOf(id, steepest ?? `flat`, 0),
       totalHits: [10, 20, 40],
-      topSuperLinear: w.band === `super` ? listed : [],
-      topLogLinear: w.band === `log` ? listed : [],
-      topLinear: w.band === `linear` ? listed : [],
+      topSuperLinear: listed(`super`),
+      topLogLinear: listed(`log`),
+      topLinear: listed(`linear`),
       blockClusters:
-        w.band === `none` || w.band === `log`
+        clustered === undefined
           ? []
           : [
               {
-                slopeBand: SLOPE[w.band],
+                slopeBand: SLOPE[clustered],
                 representative: {
-                  loc: listed[0]!.loc,
-                  fnName: listed[0]!.fnName,
-                  b: SLOPE[w.band],
+                  loc: findingOf(id, clustered, 0).loc,
+                  fnName: findingOf(id, clustered, 0).fnName,
+                  b: SLOPE[clustered],
                   maxCount: 40,
                 },
                 members: Array.from({ length: w.clusterMembers }, (_, k) => ({
                   loc: `src/w${i}.ts:${k + 1}:1`,
                   fnName: `w${i}-member${k}`,
-                  b: SLOPE[w.band],
+                  b: SLOPE[clustered],
                   maxCount: 40,
                 })),
               },
@@ -243,7 +282,7 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
             bWall: 1 + i,
             bTwin: i,
             warmupRegime: `flat`,
-            points: [point],
+            points: w.ladder === `no-points` ? [] : [point],
           },
         ],
       ]
@@ -291,15 +330,17 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
       compatProbes:
         plan.probeShape === `string`
           ? sizedValue(plan.probeExtra === `small` ? 20 : 5000, `probes`)
-          : {
-              divergences: plan.divergencesAreList
-                ? divergenceList
-                : { count: plan.divergences },
-              examples:
-                plan.probeExtra === `small`
-                  ? `few`
-                  : sizedValue(50000, `examples`),
-            },
+          : plan.probeShape === `list`
+            ? divergenceList
+            : {
+                divergences: plan.divergencesAreList
+                  ? divergenceList
+                  : { count: plan.divergences },
+                examples:
+                  plan.probeExtra === `small`
+                    ? `few`
+                    : sizedValue(50000, `examples`),
+              },
     },
     browserLadders,
     browserFrameMetrics: marker(`browserFrameMetrics`),
@@ -371,10 +412,15 @@ const at = (obj: unknown, path: ReadonlyArray<string>): unknown =>
 
 const jsonBytes = (v: unknown): number => JSON.stringify(v).length
 
-/** A free-form value as the digest keeps it: verbatim up to 512 bytes, else its size. */
+/**
+ * A free-form value as the digest keeps it: verbatim when its JSON text is
+ * at most 512 bytes, else its size. A value with no JSON text (undefined) is
+ * kept as it is: it writes nothing.
+ */
 function keptFreeForm(v: unknown): unknown {
-  const bytes = jsonBytes(v)
-  return bytes <= 512 ? v : { omittedBytes: bytes }
+  const text = JSON.stringify(v) as string | undefined
+  if (text === undefined) return v
+  return text.length <= 512 ? v : { omittedBytes: text.length }
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -490,8 +536,9 @@ function sortedKeys(v: unknown): unknown {
 function budgetOf(plan: DigestPlan): number {
   const workloads = allWorkloads(plan)
   const anomalies =
-    workloads.filter((w) => w.band === `super` || w.band === `log`).length +
-    Math.min(plan.divergences, 30)
+    workloads.filter(
+      (w) => w.bands.includes(`super`) || w.bands.includes(`log`),
+    ).length + Math.min(plan.divergences, 30)
   return (
     8192 +
     400 * workloads.length +
@@ -516,10 +563,27 @@ function reachedDigest(plan: DigestPlan): Array<string> {
   if (plan.probeShape === `object` && !plan.divergencesAreList)
     st.push(`divergences-not-a-list`)
   if (plan.probeShape === `string`) st.push(`probes-not-a-record`)
-  if (plan.workloads.some((w) => w.band === `super`))
+  if (plan.probeShape === `list`) st.push(`probes-a-list`)
+  if (plan.workloads.some((w) => w.bands.includes(`super`)))
     st.push(`super-linear-anomaly`)
-  if (plan.workloads.some((w) => w.band === `log`))
+  if (plan.workloads.some((w) => w.bands.includes(`log`)))
     st.push(`log-linear-anomaly`)
+  if (
+    plan.workloads.some(
+      (w) =>
+        w.bands.includes(`log`) &&
+        w.bands.includes(`linear`) &&
+        !w.bands.includes(`super`),
+    )
+  ) {
+    st.push(`log-linear-with-linear-blocks`)
+  }
+  if (plan.counterShape === `object`) {
+    if (plan.counters.includes(`at-limit`)) st.push(`counter-at-limit`)
+    if (plan.counters.includes(`no-json`)) st.push(`counter-without-json`)
+  }
+  if (plan.workloads.some((w) => w.ladder === `no-points`))
+    st.push(`node-ladder-without-points`)
   if (!plan.escapesRecorded) st.push(`escapes-missing`)
   if (plan.atlas) st.push(`with-atlas`)
   if (plan.browserLadders === 2) st.push(`browser-ladder-without-points`)
@@ -532,7 +596,7 @@ oracleProperty({
   id: `perf-run-digest.anomalies-and-concision`,
   owns: [`src/perf-run-digest.ts`],
   law: {
-    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent), keeps each spec-defined counter and compat-probe value verbatim up to 512 bytes and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
+    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent), keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
     authority: AUTHORITY,
     limits: `Browser data, active search and Phase 2 pass through unchanged; the budget counts them as the runner produced them.`,
   },
@@ -553,6 +617,11 @@ oracleProperty({
       `with-atlas`,
       `browser-ladder-without-points`,
       `bare-ladder-point`,
+      `probes-a-list`,
+      `log-linear-with-linear-blocks`,
+      `counter-at-limit`,
+      `counter-without-json`,
+      `node-ladder-without-points`,
     ],
     constructed: [
       {
@@ -566,13 +635,13 @@ oracleProperty({
           ...base,
           workloads: [
             {
-              band: `super`,
+              bands: [`super`],
               snippetBytes: 2000,
               clusterMembers: 12,
               ladder: `with-twin`,
             },
             {
-              band: `log`,
+              bands: [`log`],
               snippetBytes: 2000,
               clusterMembers: 12,
               ladder: `bare-point`,
@@ -616,7 +685,7 @@ oracleProperty({
           ...base,
           workloads: [
             {
-              band: `linear`,
+              bands: [`linear`],
               snippetBytes: 40,
               clusterMembers: 1,
               ladder: `bare-point`,
@@ -636,6 +705,31 @@ oracleProperty({
         build: (base: DigestPlan): DigestPlan => ({
           ...base,
           probeShape: `string`,
+        }),
+      },
+      {
+        name: `edge-values`,
+        enters: [
+          `probes-a-list`,
+          `log-linear-with-linear-blocks`,
+          `counter-at-limit`,
+          `counter-without-json`,
+          `node-ladder-without-points`,
+        ],
+        build: (base: DigestPlan): DigestPlan => ({
+          ...base,
+          workloads: [
+            {
+              bands: [`log`, `linear`],
+              snippetBytes: 40,
+              clusterMembers: 1,
+              ladder: `no-points`,
+            },
+            ...base.workloads.slice(0, 2),
+          ],
+          counters: [`at-limit`, `over-limit`, `no-json`],
+          counterShape: `object`,
+          probeShape: `list`,
         }),
       },
     ],

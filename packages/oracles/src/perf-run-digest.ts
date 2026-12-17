@@ -79,30 +79,35 @@ function keepFreeForm(value: unknown): unknown {
   return bytes <= FREE_FORM_MAX_BYTES ? value : { omittedBytes: bytes }
 }
 
-function compactRecord(value: unknown): unknown {
-  if (value === null || typeof value !== `object` || Array.isArray(value)) {
-    return keepFreeForm(value)
-  }
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  v !== null && typeof v === `object` && !Array.isArray(v)
+
+function compactFields(
+  record: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [k, keepFreeForm(v)]),
+    Object.entries(record).map(([k, v]) => [k, keepFreeForm(v)]),
   )
+}
+
+/** A record keeps each field by the free-form rule; any other value is judged whole. */
+function compactRecord(value: unknown): unknown {
+  return isRecord(value) ? compactFields(value) : keepFreeForm(value)
 }
 
 /** Compat probes: their divergences are anomalies (first 30, with the count); other fields are free-form. */
 function compactCompatProbes(value: unknown): unknown {
-  if (value === null || typeof value !== `object` || Array.isArray(value)) {
-    return keepFreeForm(value)
+  if (!isRecord(value) || !Array.isArray(value.divergences)) {
+    return compactRecord(value)
   }
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value)) {
-    if (k === `divergences` && Array.isArray(v)) {
-      out.divergenceCount = v.length
-      out.divergences = v.slice(0, MAX_DIVERGENCES).map(keepFreeForm)
-    } else {
-      out[k] = keepFreeForm(v)
-    }
+  const { divergences, ...rest } = value as Readonly<
+    Record<string, unknown> & { divergences: ReadonlyArray<unknown> }
+  >
+  return {
+    ...compactFields(rest),
+    divergenceCount: divergences.length,
+    divergences: divergences.slice(0, MAX_DIVERGENCES).map(keepFreeForm),
   }
-  return out
 }
 
 /**

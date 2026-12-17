@@ -548,6 +548,9 @@ oracleProperty({
  * below a tenth of its head: the JIT optimized the work away, so the number
  * is not a measurement. Low activity is a Pass 0 workload that recorded
  * fewer than 10 block hits at every size: the library barely ran.
+ *
+ * A workload ran at 0, 1, 2 or 4 sizes (`sizes`): a Theil–Sen slope needs
+ * two, and a ladder whose every size failed has no point to judge.
  */
 interface MeasuredWorkloadPlan {
   readonly inLadders: boolean
@@ -556,9 +559,10 @@ interface MeasuredWorkloadPlan {
   readonly bAlloc: 1 | 2 | null
   readonly bWork: 0 | 1 | 2 | null
   readonly maxWork: 1 | 50
-  readonly hits: `growing` | `tiny` | `zero-at-largest`
+  readonly hits: `growing` | `tiny` | `ten` | `zero-at-largest`
   readonly warmup: `steady` | `collapsed` | `edge` | `absent`
   readonly cold: boolean
+  readonly sizes: 0 | 1 | 2 | 4
 }
 
 const measuredArb: fc.Arbitrary<ReadonlyArray<MeasuredWorkloadPlan>> = fc.array(
@@ -572,6 +576,7 @@ const measuredArb: fc.Arbitrary<ReadonlyArray<MeasuredWorkloadPlan>> = fc.array(
     hits: fc.constantFrom<MeasuredWorkloadPlan[`hits`]>(
       `growing`,
       `tiny`,
+      `ten`,
       `zero-at-largest`,
     ),
     warmup: fc.constantFrom<MeasuredWorkloadPlan[`warmup`]>(
@@ -581,6 +586,7 @@ const measuredArb: fc.Arbitrary<ReadonlyArray<MeasuredWorkloadPlan>> = fc.array(
       `absent`,
     ),
     cold: fc.boolean(),
+    sizes: fc.constantFrom<0 | 1 | 2 | 4>(4, 4, 2, 1, 0),
   }),
   { minLength: 1, maxLength: 6 },
 )
@@ -590,6 +596,7 @@ const MEASURED_SIZES = [10, 20, 40, 80]
 const HITS: Record<MeasuredWorkloadPlan[`hits`], Array<number>> = {
   growing: [100, 400, 1600, 6400],
   tiny: [2, 3, 4, 9],
+  ten: [2, 4, 8, 10],
   'zero-at-largest': [5, 3, 1, 0],
 }
 
@@ -609,6 +616,7 @@ function measuredInputs(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
   const ladders: Record<string, unknown> = {}
   plan.forEach((w, i) => {
     const id = `m${i}`
+    const sizes = MEASURED_SIZES.slice(0, w.sizes)
     if (w.inPass0) {
       const top =
         w.bWork === null
@@ -617,10 +625,10 @@ function measuredInputs(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
       pass0Results.push({
         id,
         desc: undefined,
-        sizes: MEASURED_SIZES,
+        sizes,
         expectedMaxSlope: null,
         maxObserved: top,
-        totalHits: HITS[w.hits],
+        totalHits: HITS[w.hits].slice(0, w.sizes),
         topSuperLinear: [],
         topLogLinear: [],
         topLinear: [],
@@ -635,10 +643,10 @@ function measuredInputs(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
         bWall: w.bWall,
         bAlloc: w.bAlloc,
         cold: w.cold,
-        points: MEASURED_SIZES.map((n) => ({
+        points: sizes.map((n) => ({
           n,
           medianMs: 1,
-          ...(warm ? { warmupHeadMs: warm.head, warmupTailMs: warm.tail } : {}),
+          ...(warm ? { warmup: { headMs: warm.head, tailMs: warm.tail } } : {}),
         })),
       }
     }
@@ -671,7 +679,7 @@ function predictMeasured(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
   plan.forEach((w, i) => {
     const id = `m${i}`
     const p0 = w.inPass0
-    const hits = HITS[w.hits]
+    const hits = HITS[w.hits].slice(0, w.sizes)
     if (w.inLadders) {
       divergenceInputs.push([
         id,
@@ -680,7 +688,7 @@ function predictMeasured(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
           bAlloc: w.bAlloc,
           bWork: p0 && w.bWork !== null ? w.bWork : null,
           bBlocks:
-            p0 && hits.every((h) => h > 0)
+            p0 && hits.length >= 2 && hits.every((h) => h > 0)
               ? Number(logLogTheilSen(hits).toFixed(2))
               : null,
           maxWork: p0 && w.bWork !== null ? w.maxWork : null,
@@ -688,11 +696,14 @@ function predictMeasured(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
         },
       ])
       const warm = WARMUP[w.warmup]
-      if (warm && warm.tail < 0.1 * warm.head) {
-        collapses.push([id, MEASURED_SIZES.at(-1), warm.head, warm.tail])
+      const largest = MEASURED_SIZES[w.sizes - 1]
+      if (largest !== undefined && warm && warm.tail < 0.1 * warm.head) {
+        collapses.push([id, largest, warm.head, warm.tail])
       }
     }
-    if (p0 && Math.max(...hits) < 10) lowActivity.push([id, Math.max(...hits)])
+    // No sizes recorded counts as no hits.
+    const maxHits = Math.max(0, ...hits)
+    if (p0 && maxHits < 10) lowActivity.push([id, maxHits])
   })
   return {
     crashed: false,
@@ -711,7 +722,7 @@ oracleProperty({
     `src/perf-run-findings.ts#findLowActivity`,
   ],
   law: {
-    statement: `For every set of measured workloads: each workload with a Node ladder gets a divergence report whose input is its ladder's wall and allocation slopes, its Pass 0 steepest-block slope and that block's final count (null without a Pass 0 result), the Theil–Sen log-log slope of its Pass 0 total hits (2 decimals; null when any total is 0) and its cold flag, and whose flags are classifyDivergences of that input; a ladder whose largest point's sample tail is below a tenth of its head is a warmup collapse; a Pass 0 workload with fewer than 10 block hits at every size is low activity.`,
+    statement: `For every set of measured workloads: each workload with a Node ladder gets a divergence report whose input is its ladder's wall and allocation slopes, its Pass 0 steepest-block slope and that block's final count (null without a Pass 0 result), the Theil–Sen log-log slope of its Pass 0 total hits (2 decimals; null with fewer than two sizes or when any total is 0) and its cold flag, and whose flags are classifyDivergences of that input; a ladder whose largest point's sample tail is below a tenth of its head is a warmup collapse; a Pass 0 workload with fewer than 10 block hits at every size (or no sizes) is low activity, reported with its largest total (0 without sizes).`,
     authority: `skills/oracles-performance/SKILL.md (cross-instrument divergence is mandatory; check WARMUP_COLLAPSE / LOW_OR_ZERO_ACTIVITY); decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17 (A-4): agents must not have to wire anything; the runner does all of these`,
     limits: `classifyDivergences thresholds are judged by the perf-analyzer oracle; a constant-work workload is not low activity unless it ran fewer than 10 blocks.`,
   },
@@ -726,6 +737,10 @@ oracleProperty({
       `collapse-edge`,
       `low-activity`,
       `zero-total-hits`,
+      `single-size`,
+      `two-sizes`,
+      `ladder-without-points`,
+      `hits-at-threshold`,
     ],
     constructed: [
       {
@@ -749,16 +764,66 @@ oracleProperty({
             bWall: 2,
             hits: `growing`,
             warmup: `collapsed`,
+            sizes: 4,
           },
-          { ...base[0]!, inLadders: true, inPass0: false, warmup: `edge` },
-          { ...base[0]!, inLadders: false, inPass0: true, hits: `tiny` },
+          {
+            ...base[0]!,
+            inLadders: true,
+            inPass0: false,
+            warmup: `edge`,
+            sizes: 4,
+          },
+          {
+            ...base[0]!,
+            inLadders: false,
+            inPass0: true,
+            hits: `tiny`,
+            sizes: 4,
+          },
           {
             ...base[0]!,
             inLadders: true,
             inPass0: true,
             bWork: 1,
             hits: `zero-at-largest`,
+            sizes: 4,
           },
+          ...base.slice(1, 3),
+        ],
+      },
+      {
+        name: `size-edges`,
+        enters: [
+          `single-size`,
+          `two-sizes`,
+          `ladder-without-points`,
+          `hits-at-threshold`,
+        ],
+        build: (
+          base: ReadonlyArray<MeasuredWorkloadPlan>,
+        ): ReadonlyArray<MeasuredWorkloadPlan> => [
+          {
+            ...base[0]!,
+            inLadders: true,
+            inPass0: true,
+            hits: `growing`,
+            sizes: 1,
+          },
+          {
+            ...base[0]!,
+            inLadders: true,
+            inPass0: true,
+            hits: `growing`,
+            sizes: 2,
+          },
+          {
+            ...base[0]!,
+            inLadders: true,
+            inPass0: true,
+            warmup: `collapsed`,
+            sizes: 0,
+          },
+          { ...base[0]!, inPass0: true, hits: `ten`, sizes: 4 },
           ...base.slice(1, 3),
         ],
       },
@@ -770,17 +835,33 @@ oracleProperty({
       st.push(`paired-instruments`)
     if (plan.some((w) => w.inLadders && !w.inPass0))
       st.push(`ladder-without-pass0`)
-    if (plan.some((w) => w.inLadders && w.warmup === `collapsed`))
+    const measured = (w: MeasuredWorkloadPlan): boolean =>
+      w.inLadders && w.sizes > 0
+    if (plan.some((w) => measured(w) && w.warmup === `collapsed`))
       st.push(`warmup-collapse`)
-    if (plan.some((w) => w.inLadders && w.warmup === `edge`))
+    if (plan.some((w) => measured(w) && w.warmup === `edge`))
       st.push(`collapse-edge`)
-    if (plan.some((w) => w.inPass0 && w.hits === `tiny`))
+    if (plan.some((w) => w.inPass0 && w.hits === `tiny` && w.sizes > 0))
       st.push(`low-activity`)
     if (
-      plan.some((w) => w.inLadders && w.inPass0 && w.hits === `zero-at-largest`)
+      plan.some(
+        (w) =>
+          measured(w) &&
+          w.inPass0 &&
+          w.hits === `zero-at-largest` &&
+          w.sizes === 4,
+      )
     ) {
       st.push(`zero-total-hits`)
     }
+    const paired = (w: MeasuredWorkloadPlan): boolean =>
+      w.inLadders && w.inPass0 && w.hits !== `zero-at-largest`
+    if (plan.some((w) => paired(w) && w.sizes === 1)) st.push(`single-size`)
+    if (plan.some((w) => paired(w) && w.sizes === 2)) st.push(`two-sizes`)
+    if (plan.some((w) => w.inLadders && w.sizes === 0))
+      st.push(`ladder-without-points`)
+    if (plan.some((w) => w.inPass0 && w.hits === `ten` && w.sizes === 4))
+      st.push(`hits-at-threshold`)
     return st
   },
   model: (plan) => predictMeasured(plan),

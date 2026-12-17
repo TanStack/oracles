@@ -205,8 +205,8 @@ export interface MeasuredLadder {
   readonly points: ReadonlyArray<{
     readonly n: number
     readonly medianMs: number
-    readonly warmupHeadMs?: number
-    readonly warmupTailMs?: number
+    /** Mean of the first and last samples at this size; absent when not sampled. */
+    readonly warmup?: { readonly headMs: number; readonly tailMs: number }
   }>
 }
 
@@ -223,13 +223,12 @@ export function findDivergences(
   return Object.entries(nodeLadders).map(([id, ladder]) => {
     const p0 = pass0ById.get(id)
     const top = p0?.maxObserved ?? null
-    const hits = p0?.totalHits ?? []
     const bBlocks =
-      p0 && hits.length >= 2 && hits.every((h) => h > 0)
+      p0 && p0.totalHits.length >= 2 && p0.totalHits.every((h) => h > 0)
         ? Number(
             theilSenSlope(
               p0.sizes.map((n) => Math.log(n)),
-              hits.map((h) => Math.log(h)),
+              p0.totalHits.map((h) => Math.log(h)),
             ).toFixed(2),
           )
         : null
@@ -261,16 +260,10 @@ export function findWarmupCollapses(
 ): Array<WarmupCollapse> {
   return Object.entries(nodeLadders).flatMap(([id, ladder]) => {
     const last = ladder.points.at(-1)
-    if (
-      last?.warmupHeadMs === undefined ||
-      last.warmupTailMs === undefined ||
-      !(last.warmupTailMs < COLLAPSE_RATIO * last.warmupHeadMs)
-    ) {
-      return []
-    }
-    return [
-      { id, n: last.n, headMs: last.warmupHeadMs, tailMs: last.warmupTailMs },
-    ]
+    const warm = last?.warmup
+    return last && warm && warm.tailMs < COLLAPSE_RATIO * warm.headMs
+      ? [{ id, n: last.n, headMs: warm.headMs, tailMs: warm.tailMs }]
+      : []
   })
 }
 
