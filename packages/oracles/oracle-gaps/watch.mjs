@@ -339,8 +339,8 @@ async function watchCommand(argv) {
     // The run ended after a scan that saw nothing: one last look before the
     // exit stands, so a `done` written as the run died is not missed.
     const last = scanLog(log, line)
-    writeFileSync(cursorFile, `${last.nextLine}\n`)
     if (last.lines.length > 0) return returnLines(last, cursorFile)
+    writeFileSync(cursorFile, `${last.nextLine}\n`)
     process.stderr.write(`oracle-gaps: watch exited without done\n`)
     return 1
   }
