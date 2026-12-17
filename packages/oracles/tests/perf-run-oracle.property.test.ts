@@ -20,6 +20,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -166,7 +167,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (whose --validate runs the smallest point of every spec section, lists every failing section and exits non-zero on any, and whose run with a coverage ledger that is not ok writes its report and exits non-zero) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (which validates every run first, running the smallest point of every spec section and the coverage ledger, listing every failing section and exiting non-zero before Pass 0 on any) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
     authority: `Kyle Mathews, 2026-12-16T23:53Z ("Oracle first?") and 2026-12-17T03:47Z ("Yup fix oracle first. Remember only goal is a clean fast excellent run in redact"); runner owns everything an agent would otherwise wire ("agents aren't supposed to have to connect anything", 2026-12-17T14:51Z; "make this as decision-free as possible for agents", 00:31Z); harness hygiene per oracles-performance SKILL.md (each timed Node sample above 50–200 µs; --jitless V8 Precise Coverage Pass 0) and ATLAS.md §2–3 (PRIM boxes, crash cells)`,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -212,8 +213,9 @@ oracleProperty({
     retentionFreed: true,
     snippetSliced: true,
     ledgerDetectedSilentDrop: true,
-    // A run whose coverage ledger is not ok writes its report, then exits
-    // non-zero; a complete run exits 0 (R3-4).
+    // A run whose coverage ledger is not ok stops at its start validation,
+    // naming the dropped modes; a complete run exits 0 (R3-4, validated
+    // first per the decision of 2026-12-17).
     mainLedgerOk: true,
     incompleteRunFailed: true,
     // --validate runs the smallest point of every spec section and lists
@@ -224,6 +226,13 @@ oracleProperty({
     // A depth check that throws at depth 1 is a ceiling of 0, a finding, so
     // validate warns instead of failing (alwaysFail).
     validateWarnsDepthZero: true,
+    // Every run validates first (decision 2026-12-17, "always validate at the
+    // start of a run"): a spec that fails validation stops before Pass 0.
+    validatesFirst: {
+      exitedNonZero: true,
+      wroteValidation: true,
+      ranPass0: false,
+    },
     validateListsEveryFailure: {
       exitedNonZero: true,
       failures: [`activeSearch`, `depthChecks:deep`, `retentionChecks:legacy`],
@@ -524,6 +533,24 @@ oracleProperty({
         exitedNonZero: brokenExitedNonZero,
         failures: brokenChecks,
       }
+      // 1a'. A full run validates first: the broken spec stops before Pass 0.
+      let brokenFullRunFailed = false
+      try {
+        execFileSync(
+          process.execPath,
+          [RUNNER, brokenSpecPath, `--out`, join(dir, `broken-full-out`)],
+          { stdio: `pipe` },
+        )
+      } catch {
+        brokenFullRunFailed = true
+      }
+      const validatesFirst = {
+        exitedNonZero: brokenFullRunFailed,
+        wroteValidation: existsSync(
+          join(dir, `broken-full-out`, `validate.json`),
+        ),
+        ranPass0: existsSync(join(dir, `broken-full-out`, `pass0.json`)),
+      }
       // 1c. Missing --scan path MUST fail closed (R3-4)
       let missingScanRejected = false
       try {
@@ -592,8 +619,10 @@ oracleProperty({
           `export default {`,
           `  name: 'sections',`,
           `  nodeWorkloads: [{ id: 'kept', sizes: [10, 20, 40], run: (_c, n) => linearWork(n) }],`,
-          `  pass0Workloads: [{ id: 'boom', sizes: [10, 20, 40], run: () => { throw new RangeError('pass0 boom') } }],`,
-          `  runCounters: () => { throw new TypeError('counter boom') },`,
+          `  pass0Workloads: [{ id: 'boom', sizes: [10, 20, 40], run: (_c, n) => { if (n > 10) throw new RangeError('pass0 boom'); return n } }],`,
+          // Both pass validation's smallest point and throw only in the stage:
+          // section isolation covers what validation cannot see.
+          `  runCounters: () => { if (process.argv.includes('--node-worker')) throw new TypeError('counter boom'); return {} },`,
           `}`,
         ].join(`\n`),
       )
@@ -664,24 +693,36 @@ oracleProperty({
           `}`,
         ].join(`\n`),
       )
-      // It claims none of the scan's modes: the run is incomplete, so it
-      // writes its report and then exits non-zero (R3-4).
+      execFileSync(process.execPath, [RUNNER, cleanSpecPath, `--out`, outDir], {
+        stdio: `pipe`,
+      })
+      const cleanDigest = JSON.parse(
+        readFileSync(join(outDir, `perf-digest.json`), `utf8`),
+      )
+      // It claims none of the scan's modes: the run is incomplete, so its
+      // start validation fails and names the dropped modes (R3-4).
       let incompleteRunFailed = false
       try {
         execFileSync(
           process.execPath,
-          [RUNNER, cleanSpecPath, `--scan`, scanPath, `--out`, outDir],
+          [
+            RUNNER,
+            cleanSpecPath,
+            `--scan`,
+            scanPath,
+            `--out`,
+            join(dir, `incomplete-out`),
+          ],
           { stdio: `pipe` },
         )
       } catch {
         incompleteRunFailed = true
       }
-      const cleanDigest = JSON.parse(
-        readFileSync(join(outDir, `perf-digest.json`), `utf8`),
-      )
-      const cleanRep = JSON.parse(
-        readFileSync(join(outDir, `perf-report.json`), `utf8`),
-      )
+      const incompleteLedger = (
+        JSON.parse(
+          readFileSync(join(dir, `incomplete-out`, `validate.json`), `utf8`),
+        ).checks as Array<{ section: string; ok: boolean; error?: string }>
+      ).find((check) => check.section === `coverageLedger`)
       const mappedPass0 = rep.pass0.pass0Results.find(
         (r: { id: string }) => r.id === `mappedQuad`,
       )
@@ -835,9 +876,8 @@ oracleProperty({
           rep.autoSnippets.linear?.code?.includes(`linearWork`),
         ),
         ledgerDetectedSilentDrop:
-          cleanRep.coverageLedger?.ok === false &&
-          Array.isArray(cleanRep.coverageLedger?.silentlyDropped) &&
-          cleanRep.coverageLedger.silentlyDropped.includes(`hydration`),
+          incompleteLedger?.ok === false &&
+          (incompleteLedger.error ?? ``).includes(`hydration`),
         mainLedgerOk: rep.coverageLedger?.ok === true,
         incompleteRunFailed,
         validateCoversSections: [
@@ -856,6 +896,7 @@ oracleProperty({
             check.section === `metamorphicLaws` && check.skipped !== undefined,
         ),
         validateListsEveryFailure: brokenValidate,
+        validatesFirst,
         validateWarnsDepthZero: valChecks.some(
           (check) =>
             check.id === `alwaysFail` &&

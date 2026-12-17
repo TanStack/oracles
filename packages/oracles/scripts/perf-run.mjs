@@ -810,10 +810,12 @@ const onlyStage = flag(`--only`, `all`)
 const runStage = (stage) => onlyStage === `all` || onlyStage === stage
 
 // Fast 1-point smoke validation (--validate): catches broken imports/setups/bundles in <2s!
-// --validate: the smallest point of every spec section, each judged on its
-// own, so one run shows every place the harness fails (A-3a). Exits
-// non-zero when any section fails.
-if (validateOnly) {
+// Validation: the smallest point of every spec section, each judged on its
+// own, so one run shows every place the harness fails (A-3a). Every run
+// validates first (decision 2026-12-17): a harness that fails, or a run that
+// would silently drop a scan mode, stops here, before Pass 0. --validate
+// stops after it; --only phase2 re-analyzes artifacts and skips it.
+if (validateOnly || onlyStage !== `phase2`) {
   const checks = []
   const check = async (section, id, fn) => {
     const at = id === undefined ? { section } : { section, id }
@@ -1002,15 +1004,16 @@ if (validateOnly) {
     JSON.stringify({ ok, checks }, null, 2),
   )
   if (ok) {
-    console.log(`[perf-run] --validate OK: ${checks.length} sections checked`)
+    console.log(`[perf-run] validation OK: ${checks.length} sections checked`)
   } else {
     for (const c of checks.filter((x) => !x.ok)) {
       console.error(
-        `[perf-run] --validate FAILED ${c.section}${c.id === undefined ? `` : `.${c.id}`}: ${c.error}`,
+        `[perf-run] validation FAILED ${c.section}${c.id === undefined ? `` : `.${c.id}`}: ${c.error}`,
       )
     }
+    process.exit(1)
   }
-  process.exit(ok ? 0 : 1)
+  if (validateOnly) process.exit(0)
 }
 
 if (runStage(`pass0`)) {
