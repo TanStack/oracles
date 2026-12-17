@@ -160,10 +160,23 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
        `WeakRef` + clearable box + macrotask `setTimeout(r, 15)` + 2× `gc()` over
        3-step histories (`d1→d2→d3`, `destroy()`); (4) zero-monkeypatch input
        probes paired with `workCount` on every ladder point.
-  5. **Probe Calibration Rule:** Never trust an input probe (`CountingMap`,
+  5. **Probe Calibration Rules:** Never trust an input probe (`CountingMap`,
      `CountingSet`, `Proxy`) until you observe it go **RED** on the unfixed
      baseline or an injected mutant — V8 C++ fast paths (`new Map(map)`,
-     `Object.assign`, `[...arr]`) routinely bypass JS hooks.
+     `Object.assign`, `[...arr]`) routinely bypass JS hooks. Always: (a) pass
+     `edgeRecordPairs()` directly as top-level props/records (never wrapped in
+     `{ rec }`), (b) drive `MutationObserver` on the target library's own
+     synchronous updates and drain with `mo.takeRecords()` before
+     `mo.disconnect()`, (c) null out `d1`/`d2` outside the retained closure in
+     `WeakRef` `retentionChecks` so `d1Freed === true` (enforced by
+     `perf-run.mjs`'s `probeCalibrationWarnings`), and (d) include
+     `null`/`boolean`/`undefined` slots when testing collection/children APIs.
+  6. **Fast Iteration (`--validate` + `--only`):** Always run
+     `perf-run.mjs --validate` (`< 2s`) before the full 4-pass run, and use
+     `--only pass0|node|browser|phase2` when tweaking a single stage. Check
+     `perf-digest.json` for `coverageLedger.ok === true`,
+     `suspectUnflushedAsync.length === 0`, and
+     `probeCalibrationWarnings.length === 0`.
 
 ---
 
