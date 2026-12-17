@@ -176,10 +176,12 @@ export function parseStopArgs(argv) {
  * The options of `start`: the check's own arguments (args.mjs), parsed once
  * in this process so a refusal names its cause before anything starts.
  * Help prints the usage text; `--stop-daemon` is another command's and
- * refuses.
+ * refuses. The working directory is `parseArgs`'s own (its default), not a
+ * second one here: a caller that gives none means the process's directory
+ * either way.
  */
-export function parseStartArgs(argv, cwd = process.cwd()) {
-  const options = parseArgs(argv, cwd)
+export function parseStartArgs(argv) {
+  const options = parseArgs(argv)
   if (options.stop)
     throw new Refusal(
       `start --stop-daemon begins a check, it does not end a daemon`,

@@ -276,6 +276,7 @@ const LOG = `log.txt`
 const ARGUMENT_KINDS = [
   `watch valid`,
   `watch valid alone`,
+  `watch default cwd`,
   `watch no log`,
   `watch unknown`,
   `watch log no value`,
@@ -283,6 +284,7 @@ const ARGUMENT_KINDS = [
   `watch bad from-line`,
   `stop valid`,
   `stop no pid`,
+  `stop pid no value`,
   `stop bad pid`,
   `stop unknown`,
   `start no package`,
@@ -292,6 +294,7 @@ const ARGUMENT_KINDS = [
 const parsedKinds = new Set([
   `watch valid`,
   `watch valid alone`,
+  `watch default cwd`,
   `stop valid`,
   `start help`,
 ])
@@ -321,6 +324,8 @@ function argumentFaultOf(h, dir) {
       }
     case `watch valid alone`:
       return { argv: [`--log`, LOG] }
+    case `watch default cwd`:
+      return { argv: [`--log`, LOG] }
     case `watch no log`:
       return { argv: [`--pid`, `7`] }
     case `watch unknown`:
@@ -335,6 +340,8 @@ function argumentFaultOf(h, dir) {
       return { argv: [`--pid`, `4242`] }
     case `stop no pid`:
       return { argv: [] }
+    case `stop pid no value`:
+      return { argv: [`--pid`] }
     case `stop bad pid`:
       return { argv: [`--pid`, value] }
     case `stop unknown`:
@@ -357,6 +364,10 @@ const argumentModel = (h) => {
       }
     case `watch valid alone`:
       return { parsed: { log: resolve(WATCH_CWD, LOG) } }
+    case `watch default cwd`:
+      // The named file, resolved against the caller's own working directory,
+      // ends with it: the model reads no path of the process.
+      return { parsed: { resolved: true } }
     case `watch no log`:
       return refused(`watch --log is required`)
     case `watch unknown`:
@@ -375,6 +386,8 @@ const argumentModel = (h) => {
       return { parsed: { pid: 4242 } }
     case `stop no pid`:
       return refused(`stop --pid is required`)
+    case `stop pid no value`:
+      return refused(`stop --pid has no value`)
     case `stop bad pid`:
       return refused(
         `stop --pid must be a positive whole number, not "${h.value}"`,
@@ -411,7 +424,22 @@ const argumentDriver = (h, observe) => {
     const { argv } = argumentFaultOf(h, dir)
     if (h.kind.startsWith(`watch`)) {
       try {
-        observe(`parsed`, plainOf(parseWatchArgs(argv, WATCH_CWD)))
+        // No cwd for the default's own kind, so the parser's default working
+        // directory resolves the log; the observation holds the relation (the
+        // resolved path ends with the named file), not the process's path.
+        const parsed = parseWatchArgs(
+          argv,
+          h.kind === `watch default cwd` ? undefined : WATCH_CWD,
+        )
+        observe(
+          `parsed`,
+          h.kind === `watch default cwd`
+            ? plainOf({
+                resolved:
+                  typeof parsed.log === `string` && parsed.log.endsWith(LOG),
+              })
+            : plainOf(parsed),
+        )
       } catch (error) {
         observe(`refused`, refusalOf(error))
       }
@@ -740,6 +768,15 @@ oracleProperty({
         build: () => ({ kind: `watch valid alone`, value: `0`, inline: false }),
       },
       {
+        name: `watch parsed on the default cwd`,
+        enters: [`watch parsed`],
+        build: () => ({
+          kind: `watch default cwd`,
+          value: `0`,
+          inline: false,
+        }),
+      },
+      {
         name: `watch no log`,
         enters: [`watch refused`],
         build: () => ({ kind: `watch no log`, value: `0`, inline: false }),
@@ -758,6 +795,15 @@ oracleProperty({
         name: `stop no pid`,
         enters: [`stop refused`],
         build: () => ({ kind: `stop no pid`, value: `0`, inline: false }),
+      },
+      {
+        name: `stop pid no value`,
+        enters: [`stop refused`],
+        build: () => ({
+          kind: `stop pid no value`,
+          value: `0`,
+          inline: false,
+        }),
       },
       {
         name: `start help`,
@@ -829,6 +875,10 @@ oracleProperty({
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: the cursor keeps the watch's place between calls, and a damaged cursor falls back to the log's start rather than skipping lines (the skill's step-7 rule for the saved line).`,
     limits: `The cursor text is one of 7, x, 0, -3, 1.5, an empty line, or no file; a --from-line, when given, is 1 to 9.`,
   },
+  // The work bound (the gap report's directive, run 6ad09ad6b52a): a resume
+  // that reads every cursor text twice is 1.09 times the work of one that
+  // stops at the first branch.
+  work: { ratio: 1.09 },
   histories: {
     arbitrary: cursorArbitrary,
     fixedSeeds: [20261217],
