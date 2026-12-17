@@ -226,6 +226,26 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`let postDec = 5`)
     lines.push(`let xorred = 1`)
     lines.push(`let negatedOnly = 1`)
+    // Destructuring assignment assigns every name in its pattern.
+    lines.push(`let swapA = 1`)
+    lines.push(`let swapB = 2`)
+    lines.push(`let fromObj = 0`)
+    lines.push(`let restLet: number[] = []`)
+    lines.push(`let shortLet = 0`)
+    lines.push(`let spreadLet = {}`)
+    // The parser recovers from a method in an assignment pattern (a syntax
+    // error): it assigns nothing, and the scan still reads the file.
+    lines.push(`;({ m() {} } = {})`)
+    // Weak containers are state like Map and Set. An object literal is state
+    // when the module writes or deletes one of its properties; a config
+    // object only read (frozenConfig) is not.
+    lines.push(`const cache = new WeakMap<object, number>()`)
+    lines.push(`const seen = new WeakSet<object>()`)
+    lines.push(`const registry: Record<string, number> = {}`)
+    lines.push(`const tally: Record<string, number> = {}`)
+    lines.push(`const purged: { a?: number } = { a: 1 }`)
+    lines.push(`const frozenConfig = { a: 1 }`)
+    lines.push(`const nested = { inner: { k: 0 } }`)
   }
   lines.push(`function helper(x: number) { return x + 1 }`)
   lines.push(`export function run(x: any, items: any[]) {`)
@@ -235,7 +255,7 @@ function synthesizeSource(f: AstFeatureFlags): string {
   )
   if (f.withMutableGlobal) {
     lines.push(
-      `  depth++; reassignedLater = 1; ++preInc; postDec--; xorred ^= 1; out -= -negatedOnly; queue.set('a', depth); bag.add('a'); buf.push(1)`,
+      `  depth++; reassignedLater = 1; ++preInc; postDec--; xorred ^= 1; out -= -negatedOnly; queue.set('a', depth); bag.add('a'); buf.push(1); cache.set(items, 1); seen.add(items); registry.k = 1; tally[String(x)] += 2; delete purged.a; nested.inner.k = 3; [swapA, swapB] = [swapB, swapA]; ({ v: fromObj } = { v: 1 }); [, ...restLet] = [1, 2]; ({ shortLet, ...spreadLet } = { shortLet: 1, z: 2 }); out += frozenConfig.a`,
     )
   }
   if (f.withThrow) lines.push(`  if (x < 0) throw new RangeError('neg')`)
@@ -281,7 +301,13 @@ function synthesizeSource(f: AstFeatureFlags): string {
     )
   }
   if (f.withArrowAndConstExport) {
+    // A destructuring export publishes every name it binds, nested or
+    // renamed; a hole binds nothing.
     lines.push(`export const VERSION = 1, { skip } = { skip: 0 }`)
+    lines.push(`export const [head, , tail] = [1, 2, 3]`)
+    lines.push(
+      `export const { deep: { inner: nestedName }, ...restOf } = { deep: { inner: 1 }, more: 2 }`,
+    )
     lines.push(`export const quick = () => helper(2)`)
     lines.push(`export const fnExpr = function() { return helper(3) }`)
     lines.push(`export declare function ambient(): void`)
@@ -312,6 +338,8 @@ function synthesizeSource(f: AstFeatureFlags): string {
       `const viaArrow = () => inner()`,
       `export { inner, Gauge, inner as innerAlias, aliasedImpl as publicName, Meter as PublicMeter, type typeSpecFn }`,
       `export { remote } from './remote'`,
+      `export { far as nearAlias, type FarType } from './far'`,
+      `export type { RemoteType } from './types'`,
       `export type { typeOnlyFn, ListedOpts, ListedAlias }`,
       `export * from './all'`,
       `export * as ns from './ns'`,
@@ -319,6 +347,29 @@ function synthesizeSource(f: AstFeatureFlags): string {
   }
   return lines.join(`\n`)
 }
+
+const MUTABLE_GLOBALS = [
+  `bag`,
+  `buf`,
+  `cache`,
+  `depth`,
+  `fromObj`,
+  `nested`,
+  `postDec`,
+  `preInc`,
+  `purged`,
+  `queue`,
+  `reassignedLater`,
+  `registry`,
+  `restLet`,
+  `seen`,
+  `shortLet`,
+  `spreadLet`,
+  `swapA`,
+  `swapB`,
+  `tally`,
+  `xorred`,
+]
 
 function predictAst(f: AstFeatureFlags) {
   const expectedExports: Array<string> = [`function:run`]
@@ -353,7 +404,12 @@ function predictAst(f: AstFeatureFlags) {
       `function:ambient`,
       `value:VERSION`,
       `value:fnExpr`,
+      `value:head`,
+      `value:nestedName`,
       `value:quick`,
+      `value:restOf`,
+      `value:skip`,
+      `value:tail`,
     )
   }
   if (f.withIndirectExports) {
@@ -474,16 +530,15 @@ function predictAst(f: AstFeatureFlags) {
     exports: expectedExports,
     modeFlags: expectedFlags,
     throwCount: f.withThrow ? 1 : 0,
-    mutableGlobals: f.withMutableGlobal
+    mutableGlobals: f.withMutableGlobal ? MUTABLE_GLOBALS : [],
+    // A re-export publishes another module's value binding under a name:
+    // public <- imported @ module (`*` for a namespace or star re-export).
+    reexports: f.withIndirectExports
       ? [
-          `bag`,
-          `buf`,
-          `depth`,
-          `postDec`,
-          `preInc`,
-          `queue`,
-          `reassignedLater`,
-          `xorred`,
+          `*<-*@./all`,
+          `nearAlias<-far@./far`,
+          `ns<-*@./ns`,
+          `remote<-remote@./remote`,
         ]
       : [],
     hasTryFinally: f.withTryFinally,
@@ -510,18 +565,7 @@ function predictAst(f: AstFeatureFlags) {
     allUnitsWellFormed: true,
     runCallsHelper: true,
     storeTouchesBuf: f.withClassMethod ? [`Store.#buf`, `Store.prop`] : [],
-    runTouchesGlobals: f.withMutableGlobal
-      ? [
-          `bag`,
-          `buf`,
-          `depth`,
-          `postDec`,
-          `preInc`,
-          `queue`,
-          `reassignedLater`,
-          `xorred`,
-        ]
-      : [],
+    runTouchesGlobals: f.withMutableGlobal ? MUTABLE_GLOBALS : [],
     positiveWeight: true,
     allLocationsValid: true,
     indirect: f.withIndirectExports
@@ -547,15 +591,17 @@ oracleProperty({
     `src/surface-scan.ts#hasModifier`,
     `src/surface-scan.ts#isStringLiteralUnion`,
     `src/surface-scan.ts#switchKind`,
-    `src/surface-scan.ts#collectAssignedNames`,
+    `src/surface-scan.ts#collectWrites`,
+    `src/surface-scan.ts#boundNames`,
+    `src/surface-scan.ts#MUTABLE_CONTAINERS`,
     `src/surface-scan.ts#isMutableContainerInit`,
     `src/surface-scan.ts#analyzeSourceText`,
   ],
   work: { ratio: 1.0 },
   law: {
-    statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), the mode flags a caller sets through the exported call surface (boolean or string-union members of option objects passed to exported functions and constructors, including same-file named and intersected types; the flag of an exported one-argument set<Flag> setter; exported zero-argument enable/disable toggles), throw sites, module-level mutable state (a let assigned after its declaration, or a Map/Set/array container) with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
+    statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), the mode flags a caller sets through the exported call surface (boolean or string-union members of option objects passed to exported functions and constructors, including same-file named and intersected types; the flag of an exported one-argument set<Flag> setter; exported zero-argument enable/disable toggles), throw sites, value re-exports (the public name, the imported binding or * and the module; type-only ones publish nothing), destructured exports (every name a pattern binds), module-level mutable state (a let assigned after its declaration, a Map/Set/WeakMap/WeakSet/array container, or an object literal whose property the module writes or deletes) with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
     authority: `${AUTHORITY}: Deterministic TS AST signal & conceptual weight extractor; decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: mode flags are what a caller sets through public interfaces, and a let is mutable state only when reassigned`,
-    limits: `Syntactic call and red-flag detection without whole-program type resolution. A member call resolves to \`Class.method\` only through \`this\` inside the class or through a class declared in the same file. Destructured exports and re-exports (\`export … from\`, \`export *\`) are not recorded here; the declaring module records them.`,
+    limits: `Syntactic call and red-flag detection without whole-program type resolution. A member call resolves to \`Class.method\` only through \`this\` inside the class or through a class declared in the same file. A re-export is recorded by name, not resolved: what \`export *\` publishes is the runtime entry's to say. Object-literal state written only through helpers (Object.assign) is not detected.`,
   },
   model: (f) => predictAst(f),
   histories: {
@@ -699,6 +745,9 @@ oracleProperty({
         modeFlags: res.modeFlags.map((m) => `${m.kind}:${m.name}`).sort(),
         throwCount: res.throwLocations.length,
         mutableGlobals: res.moduleMutableState.map((m) => m.name).sort(),
+        reexports: res.reexports
+          .map((r) => `${r.name}<-${r.imported}@${r.from}`)
+          .sort(),
         hasTryFinally:
           res.moduleMutableState.length > 0
             ? res.moduleMutableState.every((m) => m.hasTryFinallyInFile)
@@ -774,6 +823,11 @@ type ReconcileHistory = {
   /** Whether the caller names twin candidates; there is no built-in list. */
   readonly twinCandidates: boolean
   readonly bundleSpelling: BundleSpelling
+  /**
+   * A barrel re-exports `makeAtom as create`: the runtime entry names only
+   * `create`, so `makeAtom` and the flags it takes are public through it.
+   */
+  readonly aliasedBarrel: boolean
 }
 
 /** File names of a production build: `.production`/`.prod`, optionally minified. */
@@ -791,34 +845,40 @@ const reconcileArb: fc.Arbitrary<ReconcileHistory> = fc.record({
     `production.min.js`,
     `prod.cjs`,
   ),
+  aliasedBarrel: fc.boolean(),
 })
 
 oracleProperty({
   id: `surface-scan.reconcile-surface`,
   owns: [`src/surface-scan.ts#reconcileSurface`],
   law: {
-    statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, falls back to AST exports when runtimeExports is null, keeps exactly the mode flags whose owning API is public, pins *.production.*/*.prod.* bundles, and lists the devDependencies the caller names as reference twin candidates (none when it names none).`,
+    statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, treats a source export re-exported under a public name as public (with runtime exports, the name is public when the entry has it; without, every value re-export name is public), falls back to AST exports when runtimeExports is null, keeps exactly the mode flags whose owning API is public, pins *.production.*/*.prod.* bundles, and lists the devDependencies the caller names as reference twin candidates (none when it names none).`,
     authority: `${AUTHORITY}: Runtime-vs-AST public surface reconciliation`,
     limits: `Production bundle detection matches *.production.{js,mjs,cjs} and *.prod.* file names, minified (.min.js) or not.`,
   },
   model: (h) => ({
     crashed: false,
     runtimeVerified: h.hasRuntimeExports,
-    publicApis: h.hasRuntimeExports
-      ? h.includeRuntimeOnlyFn
-        ? [`Store`, `Store.set`, `createAtom`, `runtimeOnlyFn`]
-        : [`Store`, `Store.set`, `createAtom`]
-      : h.includeUnexportedSignal
-        ? [`Store`, `Store.set`, `createAtom`, `signal`]
-        : [`Store`, `Store.set`, `createAtom`],
+    publicApis: [
+      `Store`,
+      `Store.set`,
+      `createAtom`,
+      ...(h.hasRuntimeExports && h.includeRuntimeOnlyFn
+        ? [`runtimeOnlyFn`]
+        : []),
+      ...(!h.hasRuntimeExports && h.includeUnexportedSignal ? [`signal`] : []),
+      ...(h.aliasedBarrel ? [`create`, `makeAtom`] : []),
+      ...(h.aliasedBarrel && !h.hasRuntimeExports ? [`spawn`] : []),
+    ].sort(),
     internalOnly:
       h.hasRuntimeExports && h.includeUnexportedSignal ? [`signal`] : [],
     // A flag belongs to the API that takes it, so `lazy` is public only
-    // while `signal` is.
-    modeFlags:
-      h.includeUnexportedSignal && !h.hasRuntimeExports
-        ? [`lazy`, `strict`]
-        : [`strict`],
+    // while `signal` is, and `eager` while the barrel publishes makeAtom.
+    modeFlags: [
+      `strict`,
+      ...(h.includeUnexportedSignal && !h.hasRuntimeExports ? [`lazy`] : []),
+      ...(h.aliasedBarrel ? [`eager`] : []),
+    ].sort(),
     productionBundle: h.hasProdBundle ? `dist/pkg.${h.bundleSpelling}` : null,
     // A twin is a devDependency the caller names as a candidate; no list is built in.
     referenceTwins: h.hasReactDomTwin && h.twinCandidates ? [`react-dom`] : [],
@@ -832,8 +892,19 @@ oracleProperty({
       `ast-fallback-no-runtime`,
       `prod-bundle-and-twin`,
       `minified-prod-bundle`,
+      `aliased-barrel`,
     ],
     constructed: [
+      {
+        name: `aliased-barrel`,
+        enters: [`aliased-barrel`, `runtime-verified-with-internal-leak`],
+        build: (base: ReconcileHistory): ReconcileHistory => ({
+          ...base,
+          hasRuntimeExports: true,
+          includeUnexportedSignal: true,
+          aliasedBarrel: true,
+        }),
+      },
       {
         name: `runtime-verified-with-internal-leak`,
         enters: [`runtime-verified-with-internal-leak`],
@@ -845,6 +916,7 @@ oracleProperty({
           hasReactDomTwin: false,
           twinCandidates: false,
           bundleSpelling: `production.mjs`,
+          aliasedBarrel: false,
         }),
       },
       {
@@ -858,6 +930,7 @@ oracleProperty({
           hasReactDomTwin: false,
           twinCandidates: false,
           bundleSpelling: `production.mjs`,
+          aliasedBarrel: false,
         }),
       },
       {
@@ -871,6 +944,7 @@ oracleProperty({
           hasReactDomTwin: true,
           twinCandidates: true,
           bundleSpelling: base.bundleSpelling,
+          aliasedBarrel: base.aliasedBarrel,
         }),
       },
       {
@@ -897,6 +971,7 @@ oracleProperty({
     ...(h.hasProdBundle && h.bundleSpelling === `production.min.js`
       ? [`minified-prod-bundle`]
       : []),
+    ...(h.aliasedBarrel && h.hasRuntimeExports ? [`aliased-barrel`] : []),
   ],
   driver: (h, observe) => {
     const atomScan = analyzeSourceText(
@@ -912,10 +987,30 @@ oracleProperty({
         ),
       )
     }
+    if (h.aliasedBarrel) {
+      astFiles.push(
+        analyzeSourceText(
+          `src/make.ts`,
+          `export function makeAtom(opts?: { eager?: boolean }) {}`,
+        ),
+        analyzeSourceText(
+          `src/index.ts`,
+          `export { makeAtom as create } from './make'\nexport * from './atom'`,
+        ),
+        // A second barrel the runtime entry does not include.
+        analyzeSourceText(
+          `src/compat.ts`,
+          `export { makeAtom as spawn } from './make'`,
+        ),
+      )
+    }
     const runtimeExports = h.hasRuntimeExports
-      ? h.includeRuntimeOnlyFn
-        ? [`createAtom`, `Store`, `runtimeOnlyFn`]
-        : [`createAtom`, `Store`]
+      ? [
+          `createAtom`,
+          `Store`,
+          ...(h.includeRuntimeOnlyFn ? [`runtimeOnlyFn`] : []),
+          ...(h.aliasedBarrel ? [`create`] : []),
+        ]
       : null
     try {
       const res = reconcileSurface({

@@ -14,6 +14,13 @@ export interface ModeFlagInfo {
   readonly owner: string
 }
 
+/** `export { imported as name } from 'from'`; `*` for a star or namespace re-export. */
+export interface ReexportInfo {
+  readonly name: string
+  readonly imported: string
+  readonly from: string
+}
+
 export interface ModuleMutableStateInfo {
   readonly name: string
   readonly location: string
@@ -48,6 +55,7 @@ export interface CallGraphUnit {
 export interface SourceScanResult {
   readonly file: string
   readonly exports: ReadonlyArray<ExportedSymbol>
+  readonly reexports: ReadonlyArray<ReexportInfo>
   readonly modeFlags: ReadonlyArray<ModeFlagInfo>
   readonly throwLocations: ReadonlyArray<string>
   readonly moduleMutableState: ReadonlyArray<ModuleMutableStateInfo>
@@ -172,29 +180,70 @@ function switchKind(
 }
 
 /** Names every identifier the module assigns after its declaration (`x = …`, `x += …`, `x++`). */
-function collectAssignedNames(sf: ts.SourceFile): Set<string> {
+/**
+ * Names the module writes: `assigned` by assignment or `++`/`--` of the name
+ * itself, `propertyWritten` by assignment, `++`/`--` or `delete` of one of
+ * its properties at any depth (`name.k = v`, `name.a[k] += v`, `delete name.k`).
+ */
+function collectWrites(sf: ts.SourceFile): {
+  readonly assigned: Set<string>
+  readonly propertyWritten: Set<string>
+} {
   const assigned = new Set<string>()
+  const propertyWritten = new Set<string>()
+  const record = (target: ts.Expression): void => {
+    if (ts.isIdentifier(target)) {
+      assigned.add(target.text)
+      return
+    }
+    // A destructuring assignment assigns every target in its pattern.
+    if (ts.isArrayLiteralExpression(target)) {
+      for (const el of target.elements) {
+        record(ts.isSpreadElement(el) ? el.expression : el)
+      }
+      return
+    }
+    if (ts.isObjectLiteralExpression(target)) {
+      for (const prop of target.properties) {
+        if (ts.isPropertyAssignment(prop)) record(prop.initializer)
+        else if (ts.isShorthandPropertyAssignment(prop)) record(prop.name)
+        else if (ts.isSpreadAssignment(prop)) record(prop.expression)
+      }
+      return
+    }
+    // A property write at any depth (`name.a.b = v`) writes the root object.
+    let root = target
+    while (
+      ts.isPropertyAccessExpression(root) ||
+      ts.isElementAccessExpression(root)
+    ) {
+      root = root.expression
+    }
+    if (ts.isIdentifier(root)) propertyWritten.add(root.text)
+  }
   const visit = (node: ts.Node): void => {
     if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-      ts.isIdentifier(node.left)
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
     ) {
-      assigned.add(node.left.text)
+      record(node.left)
     } else if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
       (node.operator === ts.SyntaxKind.PlusPlusToken ||
-        node.operator === ts.SyntaxKind.MinusMinusToken) &&
-      ts.isIdentifier(node.operand)
+        node.operator === ts.SyntaxKind.MinusMinusToken)
     ) {
-      assigned.add(node.operand.text)
+      record(node.operand)
+    } else if (ts.isDeleteExpression(node)) {
+      record(node.expression)
     }
     ts.forEachChild(node, visit)
   }
   visit(sf)
-  return assigned
+  return { assigned, propertyWritten }
 }
+
+const MUTABLE_CONTAINERS = new Set([`Map`, `Set`, `WeakMap`, `WeakSet`])
 
 function isMutableContainerInit(init: ts.Expression | undefined): boolean {
   return (
@@ -202,7 +251,15 @@ function isMutableContainerInit(init: ts.Expression | undefined): boolean {
     (ts.isArrayLiteralExpression(init) ||
       (ts.isNewExpression(init) &&
         ts.isIdentifier(init.expression) &&
-        (init.expression.text === `Map` || init.expression.text === `Set`)))
+        MUTABLE_CONTAINERS.has(init.expression.text)))
+  )
+}
+
+/** Every name a binding binds, through nested and renamed patterns. */
+function boundNames(name: ts.BindingName): Array<string> {
+  if (ts.isIdentifier(name)) return [name.text]
+  return name.elements.flatMap((el) =>
+    ts.isOmittedExpression(el) ? [] : boundNames(el.name),
   )
 }
 
@@ -236,7 +293,8 @@ export function analyzeSourceText(
   const localClasses = new Set<string>()
   /** Interfaces (members) and type aliases (type) declared here, for option-bag parameter types. */
   const localTypes = new Map<string, ts.TypeNode | ts.InterfaceDeclaration>()
-  const assignedNames = collectAssignedNames(sf)
+  const writes = collectWrites(sf)
+  const reexports: Array<ReexportInfo> = []
   const flagNames = new Set<string>()
 
   const addFlag = (
@@ -306,6 +364,25 @@ export function analyzeSourceText(
   for (const stmt of sf.statements) {
     if (
       ts.isExportDeclaration(stmt) &&
+      stmt.moduleSpecifier &&
+      ts.isStringLiteral(stmt.moduleSpecifier) &&
+      !stmt.isTypeOnly
+    ) {
+      const from = stmt.moduleSpecifier.text
+      const clause = stmt.exportClause
+      if (!clause) reexports.push({ name: `*`, imported: `*`, from })
+      else if (ts.isNamespaceExport(clause)) {
+        reexports.push({ name: clause.name.text, imported: `*`, from })
+      } else {
+        for (const el of clause.elements) {
+          if (el.isTypeOnly) continue
+          const imported = (el.propertyName ?? el.name).text
+          reexports.push({ name: el.name.text, imported, from })
+        }
+      }
+    }
+    if (
+      ts.isExportDeclaration(stmt) &&
       stmt.exportClause &&
       ts.isNamedExports(stmt.exportClause) &&
       !stmt.moduleSpecifier
@@ -331,9 +408,13 @@ export function analyzeSourceText(
     const isLet = (stmt.declarationList.flags & ts.NodeFlags.Let) !== 0
     for (const decl of stmt.declarationList.declarations) {
       if (!ts.isIdentifier(decl.name)) continue
+      const name = decl.name.text
       if (
-        (isLet && assignedNames.has(decl.name.text)) ||
-        isMutableContainerInit(decl.initializer)
+        (isLet && writes.assigned.has(name)) ||
+        isMutableContainerInit(decl.initializer) ||
+        (decl.initializer !== undefined &&
+          ts.isObjectLiteralExpression(decl.initializer) &&
+          writes.propertyWritten.has(name))
       ) {
         mutableNames.add(decl.name.text)
         mutableDecls.push({
@@ -580,7 +661,19 @@ export function analyzeSourceText(
     }
     if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
-        if (!ts.isIdentifier(decl.name)) continue
+        if (!ts.isIdentifier(decl.name)) {
+          // A destructuring declaration publishes every name it binds.
+          for (const bound of boundNames(decl.name)) {
+            for (const publicName of publicNames(bound)) {
+              exportedSymbols.push({
+                name: publicName,
+                kind: `value`,
+                location: `${fileName}:${lineOf(sf, decl)}`,
+              })
+            }
+          }
+          continue
+        }
         const name = decl.name.text
         const names = publicNames(name)
         for (const publicName of names) {
@@ -632,6 +725,7 @@ export function analyzeSourceText(
     modeFlags,
     throwLocations,
     moduleMutableState,
+    reexports,
     redFlags,
     hostGuards: [...hostGuards].sort(),
     runtimeModes,
@@ -644,20 +738,36 @@ export function reconcileSurface(
   input: ReconcileSurfaceInput,
 ): ReconciledSurface {
   const astExports = new Set<string>()
+  /** A source binding → the names barrels re-export it under. */
+  const reexportedAs = new Map<string, Array<string>>()
   for (const file of input.astFiles) {
     for (const exp of file.exports) astExports.add(exp.name)
+    for (const r of file.reexports) {
+      if (r.imported === `*`) continue
+      reexportedAs.set(r.imported, [
+        ...(reexportedAs.get(r.imported) ?? []),
+        r.name,
+      ])
+    }
   }
 
   const publicApis = new Set<string>()
   const internalOnly = new Set<string>()
   if (input.runtimeExports === null) {
     for (const name of astExports) publicApis.add(name)
+    for (const names of reexportedAs.values()) {
+      for (const name of names) publicApis.add(name)
+    }
   } else {
     const runtimeSet = new Set(input.runtimeExports)
     for (const rt of runtimeSet) publicApis.add(rt)
     for (const name of astExports) {
       const root = name.split(`.`)[0]!
-      if (runtimeSet.has(root)) publicApis.add(name)
+      // Public under its own name, or under a name a barrel re-exports it as.
+      const isPublic = [root, ...(reexportedAs.get(root) ?? [])].some((n) =>
+        runtimeSet.has(n),
+      )
+      if (isPublic) publicApis.add(name)
       else internalOnly.add(name)
     }
   }
