@@ -107,7 +107,10 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
           label: `KPI1`,
           value: `2.0x`,
           tone: `good`,
-          sub: s.poisonUndefinedText ? `slope undefined vs NaN` : `sub`,
+          sub:
+            s.poisonUndefinedText && !s.includeCalloutStory
+              ? `slope undefined vs NaN`
+              : `sub`,
         },
       ],
     },

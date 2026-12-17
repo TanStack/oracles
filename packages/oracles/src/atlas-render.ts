@@ -271,6 +271,28 @@ function assertCleanAtlasDisplay(data: AtlasInput): void {
       }
     }
   }
+  for (const story of data.stories) {
+    const required = story.callout
+      ? [story.bodyHtml]
+      : [
+          story.userActionHtml,
+          story.symptomHtml,
+          story.rootCauseHtml,
+          story.optionsHtml,
+        ]
+    for (const field of required) {
+      if (typeof field !== `string` || field.trim().length === 0) {
+        throw new RangeError(
+          `Atlas story "${story.title}" is missing a required body field`,
+        )
+      }
+      if (POISONED_DISPLAY_RE.test(field)) {
+        throw new RangeError(
+          `Atlas story "${story.title}" contains unformatted value: "${field.slice(0, 60)}"`,
+        )
+      }
+    }
+  }
 }
 
 export function renderAtlasHtml(data: AtlasInput): string {
