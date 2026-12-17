@@ -83,6 +83,7 @@ oracleProperty({
   reached: (c) => [c.kind],
   model: (c) => ({
     crashed: false,
+    validateOk: true,
     linearDetected: true,
     quadraticDetected: c.kind === `quadratic-and-linear`,
     stackCeilingFinite: true,
@@ -92,6 +93,8 @@ oracleProperty({
     hasGcAndLagTelemetry: true,
     hasWarmupAndClusters: true,
     hasCompactDigest: true,
+    onlyPhase2Resumed: true,
+    guidedFuzzFoundInteraction: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -145,6 +148,13 @@ oracleProperty({
           `      return { w1, w2, w3, unmount() { d = null } }`,
           `    },`,
           `  }],`,
+          `  activeSearch: {`,
+          `    featureNames: ['a', 'b', 'c'],`,
+          `    candidatePool: [0,1].flatMap((a) => [0,1].flatMap((b) => [0,1].map((c) => ({ a, b, c })))),`,
+          `    initialCount: 3,`,
+          `    totalBudget: 8,`,
+          `    measure: (f) => 10 + 2 * f.a + f.b + 20 * f.a * f.b,`,
+          `  },`,
           `}`,
         ].join(`\n`),
       )
@@ -158,12 +168,37 @@ oracleProperty({
         }),
       )
       const outDir = join(dir, `out`)
+      // 1. --validate fast 1-point smoke check
+      execFileSync(
+        process.execPath,
+        [RUNNER, specPath, `--validate`, `--out`, join(dir, `val-out`)],
+        { stdio: `pipe` },
+      )
+      const valSummary = JSON.parse(
+        readFileSync(join(dir, `val-out`, `validate.json`), `utf8`),
+      )
+      // 2. Full run
       execFileSync(
         process.execPath,
         [RUNNER, specPath, `--scan`, scanPath, `--out`, outDir],
         {
           stdio: `pipe`,
         },
+      )
+      // 3. --only phase2 resume from existing artifacts
+      execFileSync(
+        process.execPath,
+        [
+          RUNNER,
+          specPath,
+          `--only`,
+          `phase2`,
+          `--scan`,
+          scanPath,
+          `--out`,
+          outDir,
+        ],
+        { stdio: `pipe` },
       )
       const rep = JSON.parse(
         readFileSync(join(outDir, `perf-report.json`), `utf8`),
@@ -174,8 +209,11 @@ oracleProperty({
       const quad = rep.pass0.pass0Results.find(
         (r: { id: string }) => r.id === `quad`,
       )
+      const digestRaw = readFileSync(join(outDir, `perf-digest.json`), `utf8`)
+      const digest = JSON.parse(digestRaw)
       observe(`result`, {
         crashed: false,
+        validateOk: valSummary.ok === true,
         linearDetected: Boolean(lin && lin.topLinear.length > 0),
         quadraticDetected: Boolean(
           quad && quad.topSuperLinear.some((f: { b: number }) => f.b >= 1.8),
@@ -204,15 +242,15 @@ oracleProperty({
           typeof rep.node1.nodeLadders.linear?.warmupRegime === `string` &&
           Array.isArray(lin?.blockClusters) &&
           lin.blockClusters.length >= 1,
-        hasCompactDigest: (() => {
-          const raw = readFileSync(join(outDir, `perf-digest.json`), `utf8`)
-          const digest = JSON.parse(raw)
-          return (
-            raw.length < 16384 &&
-            digest.name === `synthetic-target` &&
-            Array.isArray(digest.superLinearClusters)
-          )
-        })(),
+        hasCompactDigest:
+          digestRaw.length < 16384 &&
+          digest.name === `synthetic-target` &&
+          Array.isArray(digest.superLinearClusters),
+        onlyPhase2Resumed: rep.stageMode === `phase2`,
+        guidedFuzzFoundInteraction:
+          digest.activeSearch?.topTerms?.[0]?.term === `a*b` &&
+          digest.activeSearch.topTerms[0].weight > 15 &&
+          digest.activeSearch.budgetUsed === 8,
       })
     } catch {
       observe(`result`, { crashed: true })

@@ -159,6 +159,9 @@ const {
 const { reconcileBenchmarkCoverage } = await import(
   `../src/benchmark-harvest.ts`
 )
+const { fitInfluenceModel, selectNextCandidates } = await import(
+  `../src/influence-model.ts`
+)
 
 function sumHeapProfileBytes(node) {
   let s = node?.selfSize || 0
@@ -414,125 +417,176 @@ if (mode === `node`) {
 // ============================================================================
 const tStart = performance.now()
 const spec = (await import(pathToFileURL(specPath).href)).default
+const validateOnly = args.includes(`--validate`)
+const onlyStage = flag(`--only`, `all`)
+const runStage = (stage) => onlyStage === `all` || onlyStage === stage
 
-console.log(
-  `[perf-run] 1/4 Pass 0 (--jitless V8 block slopes + stack ceilings)...`,
-)
-execFileSync(
-  process.execPath,
-  [`--jitless`, SELF, specPath, `--out`, outDir, `--pass0-worker`],
-  {
-    env: { ...process.env, NODE_ENV: `production` },
-    stdio: `inherit`,
-  },
-)
-
-// Decode Pass 0 raw coverage & resolve source maps in normal-JIT parent (zero --jitless TS issues!)
-{
-  const raw = JSON.parse(readFileSync(join(outDir, `pass0-raw.json`), `utf8`))
-  const sourceMapCache = new Map()
-  const scriptSrcCache = new Map()
-  const resolveLoc = (url, offset) => {
-    const filePath = url.startsWith(`file://`) ? fileURLToPath(url) : url
-    if (!scriptSrcCache.has(filePath) && existsSync(filePath)) {
-      scriptSrcCache.set(filePath, readFileSync(filePath, `utf8`))
-    }
-    const text = scriptSrcCache.get(filePath) ?? ``
-    let line1 = 1
-    let col0 = 0
-    for (let i = 0; i < Math.min(offset, text.length); i++) {
-      if (text.charCodeAt(i) === 10) {
-        line1++
-        col0 = 0
-      } else {
-        col0++
-      }
-    }
-    const mapPath = `${filePath}.map`
-    if (!sourceMapCache.has(filePath)) {
-      sourceMapCache.set(
-        filePath,
-        existsSync(mapPath)
-          ? decodeSourceMapV3(JSON.parse(readFileSync(mapPath, `utf8`)))
-          : null,
-      )
-    }
-    const sm = sourceMapCache.get(filePath)
-    if (sm) {
-      const mapped = resolveMappedLocation(sm, line1, col0)
-      if (mapped) {
-        const cleanSrc = mapped.source.replace(/^(?:\.\.\/)+/, ``)
-        return `${cleanSrc}:${mapped.line}:${mapped.column}`
-      }
-    }
-    return `${filePath}:${line1}:${col0}`
+// Fast 1-point smoke validation (--validate): catches broken imports/setups/bundles in <2s!
+if (validateOnly) {
+  const checked = { pass0: 0, node: 0, browserBundled: false }
+  for (const wl of spec.pass0Workloads ?? []) {
+    const n = wl.sizes?.[0] ?? 10
+    const ctx = wl.setup ? await wl.setup(n) : n
+    await wl.run(ctx, n)
+    if (wl.cleanup) await wl.cleanup(ctx)
+    checked.pass0++
   }
-
-  const pass0Results = []
-  for (const wl of raw.rawWorkloads) {
-    const snapshots = wl.rawSnapshots.map((s) => buildCoverageSnapshot(s))
-    const lastSnap = snapshots[snapshots.length - 1]
-    const findings = []
-    const seen = new Set()
-    for (const [url, ranges] of lastSnap.byScript.entries()) {
-      for (const r of ranges) {
-        const k = `${url}|${r.start}|${r.end}|${r.fnName}`
-        if (seen.has(k)) continue
-        seen.add(k)
-        const counts = snapshots.map((sn) =>
-          lookupInheritedCount(sn, url, r.start, r.end, r.fnName),
-        )
-        const fit = fitScalingModels(wl.sizes, counts)
-        if (fit.valid && fit.b >= 0.75) {
-          findings.push({
-            b: Number(fit.b.toFixed(3)),
-            bHi: Number(fit.bHi.toFixed(3)),
-            r2: Number(fit.r2.toFixed(4)),
-            counts,
-            fnName: r.fnName,
-            loc: resolveLoc(url, r.start),
-          })
-        }
-      }
-    }
-    findings.sort((a, b) => b.b - a.b || b.counts.at(-1) - a.counts.at(-1))
-    pass0Results.push({
-      id: wl.id,
-      desc: wl.desc,
-      sizes: wl.sizes,
-      totalHits: snapshots.map((s) => s.totalHits),
-      topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
-      topLinear: findings.filter((f) => f.b < 1.35).slice(0, 5),
-      blockClusters: clusterCoScalingBlocks(
-        findings.map((f) => ({
-          loc: f.loc,
-          fnName: f.fnName,
-          b: f.b,
-          maxCount: f.counts.at(-1) ?? 0,
-        })),
-      ).slice(0, 6),
+  for (const wl of spec.nodeWorkloads ?? []) {
+    const n = wl.sizes?.[0] ?? 10
+    const ctx = wl.setup ? await wl.setup(n) : n
+    await wl.run(ctx, n)
+    if (wl.cleanup) await wl.cleanup(ctx)
+    checked.node++
+  }
+  if (spec.browserEntry && existsSync(spec.browserEntry)) {
+    const reqBase = spec.repoRoot
+      ? join(spec.repoRoot, `package.json`)
+      : join(dirname(specPath), `package.json`)
+    const req = createRequire(reqBase)
+    const esbuild = req(`esbuild`)
+    await esbuild.build({
+      entryPoints: [spec.browserEntry],
+      bundle: true,
+      format: `iife`,
+      write: false,
+      define: { 'process.env.NODE_ENV': `"production"` },
     })
+    checked.browserBundled = true
   }
   writeFileSync(
-    join(outDir, `pass0.json`),
-    JSON.stringify({ pass0Results, stackCeilings: raw.stackCeilings }, null, 2),
+    join(outDir, `validate.json`),
+    JSON.stringify({ ok: true, checked }, null, 2),
+  )
+  console.log(`[perf-run] --validate OK`, JSON.stringify(checked))
+  process.exit(0)
+}
+
+if (runStage(`pass0`)) {
+  console.log(
+    `[perf-run] 1/4 Pass 0 (--jitless V8 block slopes + stack ceilings)...`,
+  )
+  execFileSync(
+    process.execPath,
+    [`--jitless`, SELF, specPath, `--out`, outDir, `--pass0-worker`],
+    {
+      env: { ...process.env, NODE_ENV: `production` },
+      stdio: `inherit`,
+    },
+  )
+
+  // Decode Pass 0 raw coverage & resolve source maps in normal-JIT parent (zero --jitless TS issues!)
+  {
+    const raw = JSON.parse(readFileSync(join(outDir, `pass0-raw.json`), `utf8`))
+    const sourceMapCache = new Map()
+    const scriptSrcCache = new Map()
+    const resolveLoc = (url, offset) => {
+      const filePath = url.startsWith(`file://`) ? fileURLToPath(url) : url
+      if (!scriptSrcCache.has(filePath) && existsSync(filePath)) {
+        scriptSrcCache.set(filePath, readFileSync(filePath, `utf8`))
+      }
+      const text = scriptSrcCache.get(filePath) ?? ``
+      let line1 = 1
+      let col0 = 0
+      for (let i = 0; i < Math.min(offset, text.length); i++) {
+        if (text.charCodeAt(i) === 10) {
+          line1++
+          col0 = 0
+        } else {
+          col0++
+        }
+      }
+      const mapPath = `${filePath}.map`
+      if (!sourceMapCache.has(filePath)) {
+        sourceMapCache.set(
+          filePath,
+          existsSync(mapPath)
+            ? decodeSourceMapV3(JSON.parse(readFileSync(mapPath, `utf8`)))
+            : null,
+        )
+      }
+      const sm = sourceMapCache.get(filePath)
+      if (sm) {
+        const mapped = resolveMappedLocation(sm, line1, col0)
+        if (mapped) {
+          const cleanSrc = mapped.source.replace(/^(?:\.\.\/)+/, ``)
+          return `${cleanSrc}:${mapped.line}:${mapped.column}`
+        }
+      }
+      return `${filePath}:${line1}:${col0}`
+    }
+
+    const pass0Results = []
+    for (const wl of raw.rawWorkloads) {
+      const snapshots = wl.rawSnapshots.map((s) => buildCoverageSnapshot(s))
+      const lastSnap = snapshots[snapshots.length - 1]
+      const findings = []
+      const seen = new Set()
+      for (const [url, ranges] of lastSnap.byScript.entries()) {
+        for (const r of ranges) {
+          const k = `${url}|${r.start}|${r.end}|${r.fnName}`
+          if (seen.has(k)) continue
+          seen.add(k)
+          const counts = snapshots.map((sn) =>
+            lookupInheritedCount(sn, url, r.start, r.end, r.fnName),
+          )
+          const fit = fitScalingModels(wl.sizes, counts)
+          if (fit.valid && fit.b >= 0.75) {
+            findings.push({
+              b: Number(fit.b.toFixed(3)),
+              bHi: Number(fit.bHi.toFixed(3)),
+              r2: Number(fit.r2.toFixed(4)),
+              counts,
+              fnName: r.fnName,
+              loc: resolveLoc(url, r.start),
+            })
+          }
+        }
+      }
+      findings.sort((a, b) => b.b - a.b || b.counts.at(-1) - a.counts.at(-1))
+      pass0Results.push({
+        id: wl.id,
+        desc: wl.desc,
+        sizes: wl.sizes,
+        totalHits: snapshots.map((s) => s.totalHits),
+        topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
+        topLinear: findings.filter((f) => f.b < 1.35).slice(0, 5),
+        blockClusters: clusterCoScalingBlocks(
+          findings.map((f) => ({
+            loc: f.loc,
+            fnName: f.fnName,
+            b: f.b,
+            maxCount: f.counts.at(-1) ?? 0,
+          })),
+        ).slice(0, 6),
+      })
+    }
+    writeFileSync(
+      join(outDir, `pass0.json`),
+      JSON.stringify(
+        { pass0Results, stackCeilings: raw.stackCeilings },
+        null,
+        2,
+      ),
+    )
+  }
+}
+
+if (runStage(`node`)) {
+  console.log(
+    `[perf-run] 2/4 Phase 1 Node (--expose-gc: null gate, drift, wall/p95, allocs, WeakRef)...`,
+  )
+  execFileSync(
+    process.execPath,
+    [`--expose-gc`, SELF, specPath, `--out`, outDir, `--node-worker`],
+    {
+      env: { ...process.env, NODE_ENV: `production` },
+      stdio: `inherit`,
+    },
   )
 }
 
-console.log(
-  `[perf-run] 2/4 Phase 1 Node (--expose-gc: null gate, drift, wall/p95, allocs, WeakRef)...`,
-)
-execFileSync(
-  process.execPath,
-  [`--expose-gc`, SELF, specPath, `--out`, outDir, `--node-worker`],
-  {
-    env: { ...process.env, NODE_ENV: `production` },
-    stdio: `inherit`,
-  },
-)
-
 let browserData = null
-if (spec.browserEntry && existsSync(spec.browserEntry)) {
+if (runStage(`browser`) && spec.browserEntry && existsSync(spec.browserEntry)) {
   console.log(
     `[perf-run] 3/4 Phase 1 Headless Chromium (prod + dev+DevTools, >= 4ms/sample auto-calibrated)...`,
   )
@@ -779,11 +833,95 @@ if (spec.browserEntry && existsSync(spec.browserEntry)) {
   )
 }
 
+if (!runStage(`phase2`)) {
+  console.log(`[perf-run] --only ${onlyStage} complete -> ${outDir}`)
+  process.exit(0)
+}
+if (!browserData && existsSync(join(outDir, `phase1-browser.json`))) {
+  browserData = JSON.parse(
+    readFileSync(join(outDir, `phase1-browser.json`), `utf8`),
+  )
+}
 console.log(
-  `[perf-run] 4/4 Phase 2 (src/perf-analyzer.ts + auto source-snippet slicing)...`,
+  `[perf-run] 4/4 Phase 2 (src/perf-analyzer.ts + guided active search + auto source-snippet slicing)...`,
 )
 const pass0 = JSON.parse(readFileSync(join(outDir, `pass0.json`), `utf8`))
 const node1 = JSON.parse(readFileSync(join(outDir, `phase1-node.json`), `utf8`))
+
+// Optional Guided Active Search (Siegmund surrogate + active acquisition over candidatePool)
+let activeSearchSummary = null
+if (spec.activeSearch) {
+  const {
+    featureNames,
+    candidatePool,
+    measure,
+    initialCount = 4,
+    totalBudget = 16,
+    includeInteractions = true,
+    includeSquares = false,
+    mode: acqMode = `combined`,
+  } = spec.activeSearch
+  const measuredIdx = new Set()
+  const samples = []
+  const step = Math.max(1, Math.floor(candidatePool.length / initialCount))
+  for (
+    let i = 0;
+    i < candidatePool.length && samples.length < initialCount;
+    i += step
+  ) {
+    measuredIdx.add(i)
+    const features = candidatePool[i]
+    samples.push({ features, target: await measure(features) })
+  }
+  while (
+    samples.length < totalBudget &&
+    measuredIdx.size < candidatePool.length
+  ) {
+    const model = fitInfluenceModel(samples, {
+      featureNames,
+      includeInteractions,
+      includeSquares,
+    })
+    const remaining = []
+    const remainingIdx = []
+    for (let i = 0; i < candidatePool.length; i++) {
+      if (!measuredIdx.has(i)) {
+        remaining.push(candidatePool[i])
+        remainingIdx.push(i)
+      }
+    }
+    const pick = selectNextCandidates(model, remaining, {
+      count: 1,
+      mode: acqMode,
+    })[0]
+    const origIdx = remainingIdx[pick.index]
+    measuredIdx.add(origIdx)
+    const features = candidatePool[origIdx]
+    samples.push({ features, target: await measure(features) })
+  }
+  const finalModel = fitInfluenceModel(samples, {
+    featureNames,
+    includeInteractions,
+    includeSquares,
+  })
+  activeSearchSummary = {
+    budgetUsed: samples.length,
+    r2: Number(finalModel.r2.toFixed(4)),
+    rmse: Number(finalModel.rmse.toFixed(4)),
+    topTerms: finalModel.topTerms.slice(0, 6).map((t) => ({
+      term: t.term,
+      weight: Number(t.weight.toFixed(4)),
+      se: Number((finalModel.standardErrors[t.term] ?? 0).toFixed(4)),
+    })),
+    worstResiduals: finalModel.worstResiduals.slice(0, 4).map((r) => ({
+      index: r.index,
+      features: samples[r.index].features,
+      observed: Number(r.observed.toFixed(4)),
+      predicted: Number(r.predicted.toFixed(4)),
+      residual: Number(r.residual.toFixed(4)),
+    })),
+  }
+}
 
 // Phase 2 Atlas analysis if browserData provides hypercubeCells
 let atlasPhase2 = null
@@ -972,6 +1110,7 @@ if (scanArg && existsSync(resolve(scanArg))) {
 
 const report = {
   name: spec.name,
+  stageMode: onlyStage,
   elapsedSec: Number(((performance.now() - tStart) / 1000).toFixed(1)),
   pass0,
   node1,
@@ -982,6 +1121,7 @@ const report = {
   retainedHeap: browserData?.retainedHeap ?? null,
   browserProbes: browserData?.prod?.probes ?? null,
   atlasPhase2,
+  activeSearch: activeSearchSummary,
   autoSnippets,
   coverageLedger,
 }
@@ -1058,6 +1198,7 @@ const digest = {
   primBoxes: atlasPhase2?.prim ?? null,
   topFanova: atlasPhase2?.fanovaWall ?? null,
   dolanMore: atlasPhase2?.dolanMore ?? null,
+  activeSearch: activeSearchSummary,
 }
 writeFileSync(join(outDir, `perf-digest.json`), JSON.stringify(digest, null, 2))
 console.log(

@@ -627,6 +627,7 @@ export function renderAtlasHtml(data: AtlasInput): string {
     .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--fg-muted); margin-top: 9px; }
     .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
     .badge { display: inline-block; font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+    td .badge { white-space: normal; word-break: break-word; }
     .badge.pass { background: var(--good-soft); color: var(--good); border: 1px solid var(--good-border); }
     .badge.viol { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-border); }
     .badge.limit { background: var(--crit-soft); color: var(--crit); border: 1px solid var(--crit-border); }
