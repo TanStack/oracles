@@ -244,16 +244,34 @@ function synthesizeSource(f: AstFeatureFlags): string {
   }
   if (f.withIndirectExports) {
     // A declaration exported through a later `export { … }` list is as public
-    // as one with an `export` modifier. Accessors and arrow-valued properties
-    // are callable members of the class surface; a getter and setter of one
-    // name are one member. `this.m()` and `Gauge.m()` name the member they call.
-    lines.push(`function inner() { return helper(4) }`)
+    // as one with an `export` modifier, under the name the list gives it
+    // (`aliasedImpl as publicName`). A type-only specifier publishes no value;
+    // an interface or type alias is published by a type-only list too. A
+    // re-export (`export … from`) names another module's binding, even when a
+    // local declaration shares its name. Accessors and function-valued
+    // properties are callable members of the class surface; a getter and
+    // setter of one name are one member. `this.m()` inside a class and
+    // `Gauge.m()` name the member they call; elsewhere a call keeps its bare name.
     lines.push(
-      `class Gauge { lvl = 0; get level() { return helper(5) } set level(v: number) { this.lvl = v } tick = () => this.bump(); bump() { this.lvl++ } static create() { return Gauge.reset() } static reset() { return 0 } private hiddenArrow = () => 1 }`,
+      `function inner() { return helper(4) + other.compute() }`,
+      `function detached() { return this.ping() }`,
+      `function aliasedImpl() { return 1 }`,
+      `function remote() { return 0 }`,
+      `function typeOnlyFn() { return 0 }`,
+      `function typeSpecFn() { return 0 }`,
+      `interface ListedOpts { listedFlag?: boolean }`,
+      `type ListedAlias = { aliasFlag?: boolean }`,
+      `interface HiddenOpts { hiddenFlag?: boolean }`,
+      `class Gauge { lvl = 0; get level() { return helper(5) } set level(v: number) { this.lvl = v } tick = () => this.bump(); legacy = function () { return helper(8) }; bump() { this.lvl++ } static create() { return Gauge.reset() } static reset() { return 0 } private hiddenArrow = () => 1; pending?: () => void }`,
+      `class Meter { read() { return 1 } }`,
+      `class Hidden { peek() { return 0 } }`,
+      `const viaArrow = () => inner()`,
+      `export { inner, Gauge, inner as innerAlias, aliasedImpl as publicName, Meter as PublicMeter, type typeSpecFn }`,
+      `export { remote } from './remote'`,
+      `export type { typeOnlyFn, ListedOpts, ListedAlias }`,
+      `export * from './all'`,
+      `export * as ns from './ns'`,
     )
-    lines.push(`const viaArrow = () => inner()`)
-    lines.push(`export { inner, Gauge }`)
-    lines.push(`export { remote } from './remote'`)
   }
   return lines.join(`\n`)
 }
@@ -274,18 +292,28 @@ function predictAst(f: AstFeatureFlags) {
   if (f.withIndirectExports) {
     expectedExports.push(
       `function:inner`,
+      `function:innerAlias`,
+      `function:publicName`,
       `class:Gauge`,
+      `class:PublicMeter`,
       `method:Gauge.bump`,
       `method:Gauge.create`,
+      `method:Gauge.legacy`,
       `method:Gauge.level`,
       `method:Gauge.reset`,
       `method:Gauge.tick`,
+      `method:PublicMeter.read`,
     )
   }
   expectedExports.sort()
-  const expectedFlags = f.withOptionsModeFlags
-    ? [`boolean:carry`, `boolean:eager`, `boolean:strict`, `union:mode`]
-    : []
+  const expectedFlags = [
+    ...(f.withOptionsModeFlags
+      ? [`boolean:carry`, `boolean:eager`, `boolean:strict`, `union:mode`]
+      : []),
+    ...(f.withIndirectExports
+      ? [`boolean:aliasFlag`, `boolean:listedFlag`]
+      : []),
+  ].sort()
   const expectedRedFlags: Array<AstRedFlagKind> = []
   if (f.withSpreadInCall) expectedRedFlags.push(`spread-in-call`)
   if (f.withShiftInLoop) expectedRedFlags.push(`shift-in-loop`)
@@ -306,10 +334,18 @@ function predictAst(f: AstFeatureFlags) {
     expectedUnits.push(
       `Gauge.bump`,
       `Gauge.create`,
+      `Gauge.legacy`,
       `Gauge.level`,
       `Gauge.reset`,
       `Gauge.tick`,
+      `Hidden.peek`,
+      `Meter.read`,
+      `aliasedImpl`,
+      `detached`,
       `inner`,
+      `remote`,
+      `typeOnlyFn`,
+      `typeSpecFn`,
       `viaArrow`,
     )
   }
@@ -357,10 +393,14 @@ function predictAst(f: AstFeatureFlags) {
     indirect: f.withIndirectExports
       ? {
           allExported: true,
+          noneExported: true,
           levelCalls: [`helper`],
           levelTouches: [`Gauge.lvl`],
           tickCalls: [`Gauge.bump`],
           createCalls: [`Gauge.reset`],
+          legacyCalls: [`helper`],
+          innerCalls: [`compute`, `helper`],
+          detachedCalls: [`ping`],
         }
       : null,
   }
@@ -380,7 +420,7 @@ oracleProperty({
   law: {
     statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), boolean/union option modeFlags, throw sites, module-level mutable state with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
     authority: `${AUTHORITY}: Deterministic TS AST signal & conceptual weight extractor`,
-    limits: `Syntactic call and red-flag detection without whole-program type resolution. A member call resolves to \`Class.method\` only through \`this\` inside the class or through a class declared in the same file; aliased (\`export { a as b }\`), destructured, and re-exported (\`export … from\`) names are not recorded.`,
+    limits: `Syntactic call and red-flag detection without whole-program type resolution. A member call resolves to \`Class.method\` only through \`this\` inside the class or through a class declared in the same file. Destructured exports and re-exports (\`export … from\`, \`export *\`) are not recorded here; the declaring module records them.`,
   },
   model: (f) => predictAst(f),
   histories: {
@@ -480,11 +520,22 @@ oracleProperty({
       const unitById = new Map(res.units.map((u) => [u.id, u]))
       const indirectIds = [
         `inner`,
+        `aliasedImpl`,
         `Gauge.bump`,
         `Gauge.create`,
+        `Gauge.legacy`,
         `Gauge.level`,
         `Gauge.reset`,
         `Gauge.tick`,
+        `Meter.read`,
+      ]
+      const unpublishedIds = [
+        `Hidden.peek`,
+        `detached`,
+        `remote`,
+        `typeOnlyFn`,
+        `typeSpecFn`,
+        `viaArrow`,
       ]
       const allLocs = [
         ...res.exports.map((e) => e.location),
@@ -540,12 +591,18 @@ oracleProperty({
               allExported: indirectIds.every(
                 (id) => unitById.get(id)?.exported === true,
               ),
+              noneExported: unpublishedIds.every(
+                (id) => unitById.get(id)?.exported === false,
+              ),
               levelCalls: [...(unitById.get(`Gauge.level`)?.calls ?? [])],
               levelTouches: [
                 ...(unitById.get(`Gauge.level`)?.touchesState ?? []),
               ],
               tickCalls: [...(unitById.get(`Gauge.tick`)?.calls ?? [])],
               createCalls: [...(unitById.get(`Gauge.create`)?.calls ?? [])],
+              legacyCalls: [...(unitById.get(`Gauge.legacy`)?.calls ?? [])],
+              innerCalls: [...(unitById.get(`inner`)?.calls ?? [])],
+              detachedCalls: [...(unitById.get(`detached`)?.calls ?? [])],
             }
           : null,
       })
@@ -952,9 +1009,10 @@ oracleProperty({
         return
       }
       if (h.shape === `coupling-through-api`) {
-        // `outer` reaches `ledger` and `deepWrite` only through the exported
-        // API `middle`. Its cone still contains them, so all three APIs share
-        // the state and the helper.
+        // `outer` and `side` reach `ledger` and `deepWrite` only through the
+        // exported API `middle`. Their cones still contain them, so every pair
+        // shares the state and the helper; `middle` itself is an API, never a
+        // shared helper of `outer` and `side`.
         const unit = (
           id: string,
           exported: boolean,
@@ -969,6 +1027,7 @@ oracleProperty({
           touchesState,
         })
         const edges = buildApiCouplingGraph([
+          unit(`side`, true, [`middle`], []),
           unit(`peer`, true, [`deepWrite`], []),
           unit(`outer`, true, [`middle`], []),
           unit(`middle`, true, [`deepWrite`], []),
@@ -985,7 +1044,10 @@ oracleProperty({
             [
               `middle-outer:9:shared-state+direct-call+shared-helper:ledger`,
               `middle-peer:6:shared-state+shared-helper:ledger`,
+              `middle-side:9:shared-state+direct-call+shared-helper:ledger`,
               `outer-peer:6:shared-state+shared-helper:ledger`,
+              `outer-side:6:shared-state+shared-helper:ledger`,
+              `peer-side:6:shared-state+shared-helper:ledger`,
             ].join(`|`),
         })
         return

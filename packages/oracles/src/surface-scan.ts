@@ -224,21 +224,27 @@ export function analyzeSourceText(
   const units: Array<CallGraphUnit> = []
   let hasTryFinallyInFile = false
   let statementCount = 0
-  /** Local names published by `export { a, B }` (no alias, no `from`). */
-  const listedExports = new Set<string>()
+  /** Local value name → names it is published under by `export { a, b as c }`. */
+  const listedValues = new Map<string, Array<string>>()
+  /** Local names published by any `export { … }` list, type-only included. */
+  const listedTypes = new Set<string>()
   /** Classes declared here, so `Gauge.reset()` resolves to the unit `Gauge.reset`. */
   const localClasses = new Set<string>()
 
   for (const stmt of sf.statements) {
     if (
       ts.isExportDeclaration(stmt) &&
-      !stmt.moduleSpecifier &&
-      !stmt.isTypeOnly &&
       stmt.exportClause &&
-      ts.isNamedExports(stmt.exportClause)
+      ts.isNamedExports(stmt.exportClause) &&
+      !stmt.moduleSpecifier
     ) {
       for (const el of stmt.exportClause.elements) {
-        if (!el.propertyName && !el.isTypeOnly) listedExports.add(el.name.text)
+        const local = (el.propertyName ?? el.name).text
+        listedTypes.add(local)
+        if (stmt.isTypeOnly || el.isTypeOnly) continue
+        const names = listedValues.get(local) ?? []
+        names.push(el.name.text)
+        listedValues.set(local, names)
       }
     }
     if (ts.isClassDeclaration(stmt) && stmt.name) {
@@ -379,16 +385,22 @@ export function analyzeSourceText(
 
   for (const stmt of sf.statements) {
     const hasExportModifier = hasModifier(stmt, ts.SyntaxKind.ExportKeyword)
-    const exported =
-      hasExportModifier ||
-      ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) &&
-        stmt.name !== undefined &&
-        listedExports.has(stmt.name.text))
-    if (ts.isInterfaceDeclaration(stmt) && exported) {
+    /** The public names of a local value declaration (empty when unpublished). */
+    const publicNames = (local: string): ReadonlyArray<string> => [
+      ...(hasExportModifier ? [local] : []),
+      ...(listedValues.get(local) ?? []),
+    ]
+    if (
+      ts.isInterfaceDeclaration(stmt) &&
+      (hasExportModifier || listedTypes.has(stmt.name.text))
+    ) {
       collectModeFlagsFromMembers(sf, fileName, stmt.members, modeFlags)
       continue
     }
-    if (ts.isTypeAliasDeclaration(stmt) && exported) {
+    if (
+      ts.isTypeAliasDeclaration(stmt) &&
+      (hasExportModifier || listedTypes.has(stmt.name.text))
+    ) {
       if (ts.isTypeLiteralNode(stmt.type)) {
         collectModeFlagsFromMembers(sf, fileName, stmt.type.members, modeFlags)
       } else if (ts.isIntersectionTypeNode(stmt.type)) {
@@ -402,14 +414,15 @@ export function analyzeSourceText(
     }
     if (ts.isFunctionDeclaration(stmt) && stmt.name) {
       const name = stmt.name.text
-      if (exported) {
+      const names = publicNames(name)
+      for (const publicName of names) {
         exportedSymbols.push({
-          name,
+          name: publicName,
           kind: `function`,
           location: `${fileName}:${lineOf(sf, stmt)}`,
         })
       }
-      recordUnit(name, exported, [stmt.body])
+      recordUnit(name, names.length > 0, [stmt.body])
       continue
     }
     if (ts.isClassDeclaration(stmt) && stmt.name) {
@@ -423,9 +436,10 @@ export function analyzeSourceText(
           classFields.add(member.name.text)
         }
       }
-      if (exported) {
+      const classNames = publicNames(className)
+      for (const publicName of classNames) {
         exportedSymbols.push({
-          name: className,
+          name: publicName,
           kind: `class`,
           location: `${fileName}:${lineOf(sf, stmt)}`,
         })
@@ -467,18 +481,22 @@ export function analyzeSourceText(
         }
       }
       for (const [memberName, { line, bodies }] of callableMembers) {
-        const fullId = `${className}.${memberName}`
-        if (exported) {
+        for (const publicName of classNames) {
           exportedSymbols.push({
-            name: fullId,
+            name: `${publicName}.${memberName}`,
             kind: `method`,
             location: `${fileName}:${line}`,
           })
         }
-        recordUnit(fullId, exported, bodies, {
-          className,
-          fields: classFields,
-        })
+        recordUnit(
+          `${className}.${memberName}`,
+          classNames.length > 0,
+          bodies,
+          {
+            className,
+            fields: classFields,
+          },
+        )
       }
       continue
     }
@@ -486,10 +504,10 @@ export function analyzeSourceText(
       for (const decl of stmt.declarationList.declarations) {
         if (!ts.isIdentifier(decl.name)) continue
         const name = decl.name.text
-        const declExported = hasExportModifier || listedExports.has(name)
-        if (declExported) {
+        const names = publicNames(name)
+        for (const publicName of names) {
           exportedSymbols.push({
-            name,
+            name: publicName,
             kind: `value`,
             location: `${fileName}:${lineOf(sf, decl)}`,
           })
@@ -499,7 +517,7 @@ export function analyzeSourceText(
           (ts.isArrowFunction(decl.initializer) ||
             ts.isFunctionExpression(decl.initializer))
         ) {
-          recordUnit(name, declExported, [decl.initializer.body])
+          recordUnit(name, names.length > 0, [decl.initializer.body])
         }
       }
     }

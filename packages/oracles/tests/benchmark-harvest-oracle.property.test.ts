@@ -532,6 +532,7 @@ type EdgeKind =
   | `windows-exclude`
   | `json-non-object`
   | `invalid-budget`
+  | `empty-exclude`
 
 const edgeKindArb = fc.constantFrom<EdgeKind>(
   `invalid-json`,
@@ -540,13 +541,14 @@ const edgeKindArb = fc.constantFrom<EdgeKind>(
   `windows-exclude`,
   `json-non-object`,
   `invalid-budget`,
+  `empty-exclude`,
 )
 
 oracleProperty({
   id: `benchmark-harvest.edge-parsing`,
   owns: [`src/benchmark-harvest.ts`],
   law: {
-    statement: `For malformed JSON, default options, markdown separator/header/empty rows, Windows path separators in excludePaths, and non-object JSON arrays, harvestBenchmarks stays safe, deterministic, and accurate; a maxWorkloads that is not a non-negative integer (or +Infinity) is a caller error and throws RangeError, while 0 yields no workloads.`,
+    statement: `For malformed JSON, default options, markdown separator/header/empty rows, Windows path separators in excludePaths, and non-object JSON arrays, harvestBenchmarks stays safe, deterministic, and accurate; a maxWorkloads that is not a non-negative integer (or +Infinity) is a caller error and throws RangeError, while 0 yields no workloads; an excludePaths entry that names no directory (empty, ./, /) throws RangeError.`,
     authority: `${AUTHORITY}: L-B1/L-B3 edge hygiene`,
     limits: `Covers bounded edge shapes.`,
   },
@@ -561,6 +563,7 @@ oracleProperty({
       `windows-exclude`,
       `json-non-object`,
       `invalid-budget`,
+      `empty-exclude`,
     ],
     constructed: (
       [
@@ -570,6 +573,7 @@ oracleProperty({
         `windows-exclude`,
         `json-non-object`,
         `invalid-budget`,
+        `empty-exclude`,
       ] as const
     ).map((k) => ({
       name: k,
@@ -648,6 +652,24 @@ oracleProperty({
           { excludePaths: [`oracles/`] },
         )
         observe(`result`, { crashed: false, ok: r.workloads.length === 0 })
+        return
+      }
+      if (kind === `empty-exclude`) {
+        // An exclude that names no directory (``, `./`, `/`) is ambiguous
+        // (nothing, or the whole repository) and is a caller error; the error
+        // quotes the entry so the caller can find it.
+        const rejects = [``, `./`, `/`].every((dir) => {
+          try {
+            harvestBenchmarks({}, [], { excludePaths: [`oracles/`, dir] })
+            return false
+          } catch (error) {
+            return (
+              error instanceof RangeError &&
+              error.message.includes(JSON.stringify(dir))
+            )
+          }
+        })
+        observe(`result`, { crashed: false, ok: rejects })
         return
       }
       if (kind === `invalid-budget`) {

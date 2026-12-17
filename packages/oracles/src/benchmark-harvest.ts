@@ -133,10 +133,20 @@ function isBenchmarkScriptName(name: string): boolean {
     .some((word) => SCRIPT_WORDS.has(word))
 }
 
+/** Normalizes an exclude to a bare directory (`./a/b/` → `a/b`); one naming no directory is a caller error. */
+function toExcludeDir(p: string): string {
+  const dir = normalizePath(p).replace(/\/+$/, ``)
+  if (dir.length === 0) {
+    throw new RangeError(
+      `excludePaths entry ${JSON.stringify(p)} names no directory`,
+    )
+  }
+  return dir
+}
+
 /** Whether `path` is `dir` itself or lies inside it (whole path segments). */
 function isWithin(path: string, dir: string): boolean {
-  const base = dir.replace(/\/+$/, ``)
-  return base.length > 0 && (path === base || path.startsWith(`${base}/`))
+  return path === dir || path.startsWith(`${dir}/`)
 }
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
@@ -282,7 +292,7 @@ export function harvestBenchmarks(
   files: ReadonlyArray<BenchmarkSourceFile>,
   options?: BenchmarkHarvestOptions,
 ): BenchmarkHarvestResult {
-  const excludePaths = (options?.excludePaths ?? []).map(normalizePath)
+  const excludeDirs = (options?.excludePaths ?? []).map(toExcludeDir)
   const maxWorkloads = options?.maxWorkloads ?? Number.POSITIVE_INFINITY
   if (
     !(Number.isInteger(maxWorkloads) && maxWorkloads >= 0) &&
@@ -314,7 +324,7 @@ export function harvestBenchmarks(
 
   for (const file of sortedFiles) {
     const { normPath } = file
-    if (excludePaths.some((dir) => isWithin(normPath, dir))) continue
+    if (excludeDirs.some((dir) => isWithin(normPath, dir))) continue
     scannedFiles.push(normPath)
     if (file.kind === `result-json`) {
       harvestResultJson(normPath, file.text, workloadMap, metrics, modes)
