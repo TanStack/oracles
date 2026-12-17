@@ -24,7 +24,7 @@
  * by the perf-run oracle).
  */
 import fc from 'fast-check'
-import { attestApiCoverage } from '../src/api-coverage'
+import { attestApiCoverage, describeApiSurface } from '../src/api-coverage'
 import { differs, oracleProperty, pass } from '../src/oracle-property'
 import type { ApiSurfaceEntry } from '../src/api-coverage'
 import type { Observation } from '../src/oracle-property'
@@ -295,6 +295,227 @@ oracleProperty({
           ok: true,
           swept: [...cur.swept, ...cur.silentlyDropped].sort(),
           silentlyDropped: [],
+        })
+      },
+    },
+  ],
+})
+
+// ============================================================================
+// Law 2: what each export is, from its runtime value
+// ============================================================================
+
+/**
+ * The scan imports each package entry and describes every export by its
+ * runtime value: a function is a `function` API that runs under its own name
+ * (an anonymous one under its export name) and, when it is a class, also
+ * under its prototype methods' names; an object with function members is an
+ * `object` API that runs under those members' names; anything else (a
+ * symbol such as `Suspense`, a string, a number, an object without
+ * functions, null) is a `value`. The result is sorted by name.
+ */
+type ExportShape =
+  | `named-fn`
+  | `anonymous-fn`
+  | `class`
+  | `object-with-fns`
+  | `object-without-fns`
+  | `symbol`
+  | `string`
+  | `null`
+
+const exportShapesArb = fc.array(
+  fc.constantFrom<ExportShape>(
+    `named-fn`,
+    `anonymous-fn`,
+    `class`,
+    `object-with-fns`,
+    `object-without-fns`,
+    `symbol`,
+    `string`,
+    `null`,
+  ),
+  { minLength: 1, maxLength: 8 },
+)
+
+/** Export names in descending order, so the result's sort is observable. */
+const exportName = (i: number): string => `e${String.fromCharCode(104 - i)}`
+
+/** A function with the given name ('' for an anonymous one). */
+const fnNamed = (name: string): (() => number) => {
+  const fn = (
+    () => () =>
+      0
+  )()
+  Object.defineProperty(fn, `name`, { value: name })
+  return fn
+}
+
+function exportsOf(
+  shapes: ReadonlyArray<ExportShape>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  shapes.forEach((shape, i) => {
+    const key = exportName(i)
+    switch (shape) {
+      case `named-fn`:
+        out[key] = { [`impl${i}`]: () => i }[`impl${i}`]
+        break
+      case `anonymous-fn`: {
+        const fn = (
+          () => () =>
+            i
+        )()
+        Object.defineProperty(fn, `name`, { value: `` })
+        out[key] = fn
+        break
+      }
+      case `class`:
+        out[key] = class {
+          render() {
+            return i
+          }
+          setState() {
+            return i
+          }
+        }
+        Object.defineProperty(out[key], `name`, { value: `Cls${i}` })
+        break
+      case `object-with-fns`:
+        // Members run under their function names: an aliased member under its
+        // own name, an anonymous one under its key.
+        out[key] = {
+          map: () => i,
+          count: () => i,
+          size: 3,
+          alias: fnNamed(`realName`),
+          anon: fnNamed(``),
+        }
+        break
+      case `object-without-fns`:
+        out[key] = { size: i }
+        break
+      case `symbol`:
+        out[key] = Symbol(`sym${i}`)
+        break
+      case `string`:
+        out[key] = `v${i}`
+        break
+      case `null`:
+        out[key] = null
+        break
+    }
+  })
+  return out
+}
+
+function predictSurface(shapes: ReadonlyArray<ExportShape>) {
+  const entries = shapes.map((shape, i) => {
+    const name = exportName(i)
+    switch (shape) {
+      case `named-fn`:
+        return { name, kind: `function`, runNames: [`impl${i}`] }
+      case `anonymous-fn`:
+        return { name, kind: `function`, runNames: [name] }
+      case `class`:
+        return {
+          name,
+          kind: `function`,
+          runNames: [`Cls${i}`, `render`, `setState`],
+        }
+      case `object-with-fns`:
+        return {
+          name,
+          kind: `object`,
+          runNames: [`anon`, `count`, `map`, `realName`],
+        }
+      default:
+        return { name, kind: `value`, runNames: [] }
+    }
+  })
+  return entries.sort((a, z) => a.name.localeCompare(z.name))
+}
+
+const SHAPE_STATES = [
+  `class-export`,
+  `object-api`,
+  `symbol-export`,
+  `anonymous-export`,
+]
+
+oracleProperty({
+  id: `api-coverage.describe-surface`,
+  owns: [`src/api-coverage.ts#describeApiSurface`],
+  law: {
+    statement: `For every module namespace, describeApiSurface describes each export by its runtime value: a function is a function API running under its own name (its export name when anonymous) plus, for a class, its prototype methods' names (sorted, constructor excluded); an object with function members is an object API running under those members' names (sorted); every other value is a value API with no run names; entries are sorted by name.`,
+    authority: AUTHORITY,
+    limits: `Run names are V8 function names, so two exports sharing a function name attest each other; getters are not run names.`,
+  },
+  histories: {
+    arbitrary: exportShapesArb,
+    runs: 100,
+    fixedSeeds: [20261217],
+    states: SHAPE_STATES,
+    constructed: [
+      {
+        name: `every-shape`,
+        enters: SHAPE_STATES,
+        build: (): ReadonlyArray<ExportShape> => [
+          `named-fn`,
+          `anonymous-fn`,
+          `class`,
+          `object-with-fns`,
+          `object-without-fns`,
+          `symbol`,
+          `string`,
+          `null`,
+        ],
+      },
+    ],
+  },
+  reached: (shapes) => [
+    ...(shapes.includes(`class`) ? [`class-export`] : []),
+    ...(shapes.includes(`object-with-fns`) ? [`object-api`] : []),
+    ...(shapes.includes(`symbol`) ? [`symbol-export`] : []),
+    ...(shapes.includes(`anonymous-fn`) ? [`anonymous-export`] : []),
+  ],
+  model: (shapes) => ({ crashed: false, surface: predictSurface(shapes) }),
+  driver: (shapes, observe) => {
+    try {
+      observe(`result`, {
+        crashed: false,
+        surface: describeApiSurface(exportsOf(shapes)).map((e) => ({
+          name: e.name,
+          kind: e.kind,
+          runNames: [...e.runNames],
+        })),
+      })
+    } catch (error) {
+      observe(`result`, { crashed: true, error: String(error) })
+    }
+  },
+  check: (_shapes, trace, expected) =>
+    differs(`result`, `describe-surface`, readResult(trace), expected) ?? pass,
+  calibrations: [
+    {
+      name: `symbol-counted-callable`,
+      history: { constructed: `every-shape` },
+      law: `describe-surface`,
+      corrupt: (trace) => {
+        const cur = readResult<{
+          surface: Array<{
+            name: string
+            kind: string
+            runNames: Array<string>
+          }>
+        }>(trace)
+        return replaceResult({
+          ...cur,
+          surface: cur.surface.map((e) =>
+            e.kind === `value`
+              ? { ...e, kind: `function`, runNames: [e.name] }
+              : e,
+          ),
         })
       },
     },

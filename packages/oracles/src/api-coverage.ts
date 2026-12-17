@@ -40,3 +40,45 @@ export function attestApiCoverage(
     { swept: measured, deferred: input.deferred },
   )
 }
+
+const byName = (a: string, z: string): number => a.localeCompare(z)
+
+/**
+ * Each export of a module namespace as an API, by its runtime value: a
+ * function runs under its own name (its export name when anonymous) and, for
+ * a class, its prototype methods' names; an object with function members
+ * runs under those members' names; anything else is a value.
+ */
+export function describeApiSurface(
+  exports: Readonly<Record<string, unknown>>,
+): Array<ApiSurfaceEntry> {
+  const entries = Object.entries(exports).map(([name, value]) => {
+    if (typeof value === `function`) {
+      const methods = Object.getOwnPropertyNames(value.prototype ?? {})
+        .filter(
+          (m) =>
+            m !== `constructor` &&
+            // A name from getOwnPropertyNames always has a descriptor.
+            typeof Object.getOwnPropertyDescriptor(value.prototype, m)!
+              .value === `function`,
+        )
+        .sort(byName)
+      return {
+        name,
+        kind: `function` as const,
+        runNames: [value.name || name, ...methods],
+      }
+    }
+    if (typeof value === `object` && value !== null) {
+      const members = Object.entries(value)
+        .filter(([, v]) => typeof v === `function`)
+        .map(([k, v]) => (v as { name?: string }).name || k)
+        .sort(byName)
+      if (members.length > 0) {
+        return { name, kind: `object` as const, runNames: members }
+      }
+    }
+    return { name, kind: `value` as const, runNames: [] }
+  })
+  return entries.sort((a, z) => byName(a.name, z.name))
+}
