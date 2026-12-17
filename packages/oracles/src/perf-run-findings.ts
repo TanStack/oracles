@@ -319,3 +319,29 @@ export function findLowActivity(
     return maxHits < LOW_ACTIVITY_HITS ? [{ id: r.id, maxHits }] : []
   })
 }
+
+/** A node of V8's sampling heap profile (`HeapProfiler.stopSampling`). */
+export interface HeapProfileNode {
+  readonly callFrame: CpuProfileNode[`callFrame`]
+  readonly selfSize: number
+  readonly children?: ReadonlyArray<HeapProfileNode>
+}
+
+/**
+ * The heap tree as profile nodes, depth first, weighted by bytes: the input
+ * summarizeCpuProfile attributes. Iterative, so a deep allocation stack
+ * cannot overflow the analysis.
+ */
+export function flattenHeapProfile(
+  head: HeapProfileNode,
+): Array<CpuProfileNode> {
+  const out: Array<CpuProfileNode> = []
+  const stack: Array<HeapProfileNode> = [head]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    out.push({ callFrame: node.callFrame, hitCount: node.selfSize })
+    const children = node.children ?? []
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!)
+  }
+  return out
+}

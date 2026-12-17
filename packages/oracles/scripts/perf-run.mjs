@@ -13,7 +13,14 @@
  *   node scripts/perf-run.mjs <spec.mjs> --out <outDir>
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire, registerHooks } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { Session } from 'node:inspector/promises'
@@ -121,6 +128,14 @@ if (mode === `pass0`) {
     callCount: true,
     detailed: true,
   })
+  // The raw heap profile of one run at each workload's largest size, for
+  // allocation attribution. Recorded here because --jitless inlines nothing:
+  // under the JIT the sampler charges an inlined allocator's bytes to its
+  // outermost caller. (Byte totals come from the Node pass.)
+  const heapDir = join(outDir, `heap`)
+  rmSync(heapDir, { recursive: true, force: true })
+  mkdirSync(heapDir, { recursive: true })
+  await session.post(`HeapProfiler.enable`)
   for (const wl of workloads) {
     const sizes = wl.pass0Sizes ?? wl.sizes.slice(0, 4)
     const rawSnapshots = []
@@ -136,6 +151,20 @@ if (mode === `pass0`) {
         )
         rawSnapshots.push(filtered)
       }
+      const largest = sizes.at(-1)
+      const heapCtx = wl.setup ? await wl.setup(largest) : largest
+      await session.post(`HeapProfiler.startSampling`, {
+        samplingInterval: 1024,
+        includeObjectsCollectedByMajorGC: true,
+        includeObjectsCollectedByMinorGC: true,
+      })
+      await wl.run(heapCtx, largest)
+      const { profile: heap } = await session.post(`HeapProfiler.stopSampling`)
+      if (wl.cleanup) await wl.cleanup(heapCtx)
+      writeFileSync(
+        join(heapDir, `${encodeURIComponent(wl.id)}.json`),
+        JSON.stringify(heap),
+      )
     } catch (err) {
       recordError(
         (spec.pass0Workloads ?? []).includes(wl)
@@ -269,6 +298,7 @@ const {
   findSlopeViolations,
   findSuspectUnflushedAsync,
   flaggedWorkloadIds,
+  flattenHeapProfile,
   summarizeCpuProfile,
 } = await import(`../src/perf-run-findings.ts`)
 const { buildPerfDigest } = await import(`../src/perf-run-digest.ts`)
@@ -483,6 +513,7 @@ if (mode === `node`) {
   const eld = monitorEventLoopDelay({ resolution: 10 })
   eld.enable()
 
+  /** GC-inclusive bytes per run. */
   async function measureAllocBytes(source, reps = 3) {
     const batch = await source.batch(Math.min(reps, source.chunk))
     await session.post(`HeapProfiler.startSampling`, {
@@ -1711,6 +1742,35 @@ if (flaggedIds.size > 0 && onlyStage === `all`) {
   }
 }
 
+// Allocation attribution: analysis of the heap profiles the Node pass
+// recorded, with the Pass D frame resolver and harness filter.
+const allocAttribution = {}
+const heapDir = join(outDir, `heap`)
+if (existsSync(heapDir)) {
+  for (const file of readdirSync(heapDir)
+    .filter((f) => f.endsWith(`.json`))
+    .sort()) {
+    const id = decodeURIComponent(file.slice(0, -5)).replace(
+      /@@twin$/,
+      ` (twin)`,
+    )
+    const profile = JSON.parse(readFileSync(join(heapDir, file), `utf8`))
+    const { totalHits, topFunctions } = summarizeCpuProfile(
+      flattenHeapProfile(profile.head),
+      resolveCpuFrame,
+      isHarnessUrl,
+    )
+    allocAttribution[id] = {
+      sampledKB: Number((totalHits / 1024).toFixed(1)),
+      topAllocators: topFunctions.map(({ fnName, loc, selfPct }) => ({
+        fnName,
+        loc,
+        pct: selfPct,
+      })),
+    }
+  }
+}
+
 // Optional open metamorphic law suite evaluated over all measured artifacts
 const metamorphicSuite =
   typeof spec.metamorphicLaws === `function`
@@ -1754,6 +1814,7 @@ const report = {
     ...(node1.sectionErrors ?? []),
   ],
   passDCpuAttribution,
+  allocAttribution,
   metamorphicSuite,
 }
 

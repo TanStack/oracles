@@ -387,6 +387,21 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
       },
       flags: w.diverges ? [`WORK_WALL_DIV` as const] : [],
     })),
+    // Allocation attribution for every workload; the digest keeps it only
+    // for anomalies (flagged divergences), top three allocators.
+    allocAttribution: Object.fromEntries(
+      workloads.map((_, i) => [
+        `w${i}`,
+        {
+          sampledKB: 10 + i,
+          topAllocators: [0, 1, 2, 3].map((k) => ({
+            fnName: `w${i}-alloc${k}`,
+            loc: `src/w${i}.ts:${k + 1}:1`,
+            pct: 40 - k * 10,
+          })),
+        },
+      ]),
+    ),
     warmupCollapses: [marker(`warmupCollapse`)],
     lowActivity: [marker(`lowActivity`)],
     sectionErrors: [marker(`sectionError`)],
@@ -458,6 +473,21 @@ function expectedDigest(report: PerfReportForDigest): Record<string, unknown> {
   for (const [key, path] of PASS_THROUGH) out[key] = at(report, path)
   // A divergence report without a flag is a clean workload, not an anomaly.
   out.divergences = report.divergences.filter((d) => d.flags.length > 0)
+  // Where an anomaly's bytes were allocated: its top three allocators.
+  out.allocHotspots = (out.divergences as typeof report.divergences).flatMap(
+    (d) => {
+      const a = report.allocAttribution[d.id]
+      return a
+        ? [
+            {
+              id: d.id,
+              sampledKB: a.sampledKB,
+              top: a.topAllocators.slice(0, 3),
+            },
+          ]
+        : []
+    },
+  )
   out.uncaughtEscapes = report.pass0.uncaughtEscapes ?? []
   out.errorPathEscapes = report.pass0.errorPathEscapes ?? []
   const counters = report.node1.counters
@@ -627,7 +657,7 @@ oracleProperty({
   id: `perf-run-digest.anomalies-and-concision`,
   owns: [`src/perf-run-digest.ts`],
   law: {
-    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent), keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, keeps every cross-instrument divergence report that carries a flag (verbatim, in report order) and no other, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
+    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent), keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, keeps every cross-instrument divergence report that carries a flag (verbatim, in report order) and no other, with each flagged workload's sampled allocation total and top three allocators, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
     authority: AUTHORITY,
     limits: `Browser data, active search and Phase 2 pass through unchanged; the budget counts them as the runner produced them.`,
   },

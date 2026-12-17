@@ -106,6 +106,9 @@ const TARGET_SOURCE = [
   // Public API the harness never calls (deferred by the main spec) and a
   // value export it can only reference.
   `export function unusedApi() { return 1 }`,
+  // Its bytes are allocated in a named helper: allocation attribution names it.
+  `export function makeRows(n) { const rows = []; for (let i = 0; i < n; i++) rows.push({ i, s: 'r' + i }); return rows }`,
+  `export function allocHeavy(n) { return makeRows(n).length }`,
   `export const MARKER = Symbol('marker')`,
   `export function drain(n) {`,
   `  const a = []`,
@@ -339,6 +342,10 @@ oracleProperty({
     },
     // The measure functions a spec's hypercube receives run what they time.
     specMeasuresMeasure: true,
+    // Pass 0 records each workload's raw heap profile (under --jitless, so
+    // nothing is inlined); analysis names the function that allocated the
+    // bytes (makeRows, not allocHeavy or the spec's run).
+    allocAttribution: { recorded: true, topAllocator: `makeRows` },
     // Fresh contexts are built in bounded chunks (at most 64 alive at once,
     // in any process), so a large fixture cannot exhaust the heap. Pass D
     // profiles a cold workload chunk by chunk, until its budget or 32 chunks.
@@ -367,7 +374,7 @@ oracleProperty({
       writeFileSync(
         specPath,
         [
-          `import { linearWork, subLinearWork, quadWork, recurse, drain, MARKER } from './target.mjs'`,
+          `import { linearWork, subLinearWork, quadWork, recurse, drain, allocHeavy, MARKER } from './target.mjs'`,
           `void MARKER`,
           `import { writeFileSync } from 'node:fs'`,
           // Fresh contexts alive at once, per process (pass 0, node, Pass D).
@@ -386,6 +393,7 @@ oracleProperty({
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           `    { id: 'linear@double', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) + linearWork(n) },`,
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
+          `    { id: 'allocHeavy', sizes: [1000, 2000, 4000], run: (_ctx, n) => allocHeavy(n) },`,
           // Declared flat, so a slope violation sends it to Pass D.
           `    { id: 'drain', sizes: [100, 200, 400], expectedMaxSlope: 0.25, run: (_ctx, n) => { envs.add(process.env.NODE_ENV ?? 'unset'); return drain(n) } },`,
           `    { id: 'coldOnce', freshCtxPerRun: true, expectedMaxSlope: 0.25, sizes: ${JSON.stringify(sizes)}, setup: () => { live.now++; live.max = Math.max(live.max, live.now); return { used: false } }, cleanup: () => { live.now-- }, run: (ctx, n) => { if (ctx.used) throw new Error('context reused'); ctx.used = true; return linearWork(n) } },`,
@@ -478,6 +486,7 @@ oracleProperty({
           packageDir: dir,
           apiSurface: [
             { name: `MARKER`, kind: `value`, runNames: [] },
+            { name: `allocHeavy`, kind: `function`, runNames: [`allocHeavy`] },
             { name: `drain`, kind: `function`, runNames: [`drain`] },
             { name: `linearWork`, kind: `function`, runNames: [`linearWork`] },
             ...(c.kind === `quadratic-and-linear`
@@ -708,6 +717,8 @@ oracleProperty({
         (r: { id: string }) => r.id === `quad`,
       )
       const digestRaw = readFileSync(join(outDir, `perf-digest.json`), `utf8`)
+      // Read before the clean-spec rerun below replaces the run's artifacts.
+      const heapRecorded = existsSync(join(outDir, `heap`, `allocHeavy.json`))
       const digest = JSON.parse(digestRaw)
       // 4. Re-running a clean spec (0 flagged workloads) into the SAME outDir MUST clear stale Pass D (R3-2)!
       const cleanSpecPath = join(dir, `clean-spec.mjs`)
@@ -963,8 +974,17 @@ oracleProperty({
           typeof rep.node1.nodeLadders.linear?.warmupRegime === `string` &&
           Array.isArray(lin?.blockClusters) &&
           lin.blockClusters.length >= 1,
+        // The digest's size law (A-5): 8 KB + 400 B per workload + 4 KB per
+        // anomaly + 512 B per free-form value.
         hasCompactDigest:
-          digestRaw.length < 16384 &&
+          digestRaw.length <=
+            8192 +
+              400 * rep.pass0.pass0Results.length +
+              4096 *
+                (digest.superLinearClusters.length +
+                  digest.logLinearClusters.length +
+                  digest.divergences.length) +
+              512 * (Object.keys(rep.node1.counters ?? {}).length + 2) &&
           digest.name === `synthetic-target` &&
           Array.isArray(digest.superLinearClusters),
         onlyPhase2Resumed: rep.stageMode === `phase2`,
@@ -1147,6 +1167,12 @@ oracleProperty({
           )
             .map((e) => [e.section, e.error])
             .sort(),
+        },
+        allocAttribution: {
+          recorded: heapRecorded,
+          topAllocator:
+            rep.allocAttribution?.allocHeavy?.topAllocators?.[0]?.fnName ??
+            null,
         },
         specMeasuresMeasure: (() => {
           const m = rep.node1.nodeHypercube?.measured

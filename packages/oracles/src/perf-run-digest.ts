@@ -66,6 +66,16 @@ export interface PerfReportForDigest {
   readonly slopeViolations: unknown
   readonly pairedArmDiffs: unknown
   readonly divergences: ReadonlyArray<DivergenceReport>
+  /** Each workload's top allocators, from its recorded heap profile. */
+  readonly allocAttribution: Readonly<
+    Record<
+      string,
+      {
+        readonly sampledKB: number
+        readonly topAllocators: ReadonlyArray<unknown>
+      }
+    >
+  >
   readonly warmupCollapses: unknown
   readonly lowActivity: unknown
   /** Sections that threw: the run is incomplete. */
@@ -125,6 +135,8 @@ export function buildPerfDigest(
   report: PerfReportForDigest,
 ): Record<string, unknown> {
   const { pass0, node1, autoSnippets, atlasPhase2 } = report
+  // A divergence report without a flag is a clean workload, not an anomaly.
+  const flagged = report.divergences.filter((d) => d.flags.length > 0)
   const results = pass0.pass0Results
   return {
     name: report.name,
@@ -144,8 +156,20 @@ export function buildPerfDigest(
     probeCalibrationWarnings: report.probeCalibrationWarnings,
     slopeViolations: report.slopeViolations,
     pairedArmDiffs: report.pairedArmDiffs,
-    // A divergence report without a flag is a clean workload, not an anomaly.
-    divergences: report.divergences.filter((d) => d.flags.length > 0),
+    divergences: flagged,
+    // Where each anomaly's bytes were allocated: its top three allocators.
+    allocHotspots: flagged.flatMap((d) => {
+      const a = report.allocAttribution[d.id]
+      return a
+        ? [
+            {
+              id: d.id,
+              sampledKB: a.sampledKB,
+              top: a.topAllocators.slice(0, 3),
+            },
+          ]
+        : []
+    }),
     warmupCollapses: report.warmupCollapses,
     lowActivity: report.lowActivity,
     sectionErrors: report.sectionErrors,

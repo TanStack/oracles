@@ -39,6 +39,7 @@ import {
   findSuspectUnflushedAsync,
   findWarmupCollapses,
   flaggedWorkloadIds,
+  flattenHeapProfile,
   summarizeCpuProfile,
 } from '../src/perf-run-findings'
 import type { Observation } from '../src/oracle-property'
@@ -1059,6 +1060,134 @@ oracleProperty({
           collapses: [],
           lowActivity: [],
         }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law: a sampled heap profile as profile nodes
+// ============================================================================
+
+/**
+ * V8's sampling heap profiler records a call tree whose nodes carry the
+ * bytes allocated in that frame (selfSize). Allocation attribution reads it
+ * with the CPU profile summary, so the tree becomes profile nodes: one per
+ * tree node, depth first, with the node's call frame and its selfSize as its
+ * weight (hitCount). The runner only records the tree; this is analysis.
+ */
+interface HeapTreePlan {
+  readonly fn: `a` | `b` | ``
+  readonly selfSize: 0 | 1024 | 4096
+  readonly children: ReadonlyArray<HeapTreePlan>
+}
+
+/** Trees at most 4 levels deep: real allocation stacks, small enough to read. */
+const heapLevel = (depth: number): fc.Arbitrary<HeapTreePlan> =>
+  fc.record({
+    fn: fc.constantFrom<HeapTreePlan[`fn`]>(`a`, `b`, ``),
+    selfSize: fc.constantFrom<HeapTreePlan[`selfSize`]>(0, 1024, 4096),
+    children:
+      depth >= 3
+        ? fc.constant([])
+        : fc.array(heapLevel(depth + 1), { maxLength: 3 }),
+  })
+const heapTreeArb = heapLevel(0)
+
+let heapIds = 0
+function heapTreeOf(p: HeapTreePlan, depth = 0): unknown {
+  heapIds++
+  return {
+    id: heapIds,
+    selfSize: p.selfSize,
+    callFrame: {
+      functionName: p.fn,
+      url: `x.mjs`,
+      lineNumber: depth,
+      columnNumber: 0,
+    },
+    children: p.children.map((c) => heapTreeOf(c, depth + 1)),
+  }
+}
+
+function predictFlat(p: HeapTreePlan, depth = 0): Array<unknown> {
+  return [
+    [p.fn, depth, p.selfSize],
+    ...p.children.flatMap((c) => predictFlat(c, depth + 1)),
+  ]
+}
+
+const countNodes = (p: HeapTreePlan): number =>
+  1 + p.children.reduce((a, c) => a + countNodes(c), 0)
+
+oracleProperty({
+  id: `perf-run-findings.heap-profile-nodes`,
+  owns: [`src/perf-run-findings.ts#flattenHeapProfile`],
+  law: {
+    statement: `For every sampled heap profile tree, flattenHeapProfile returns one profile node per tree node, depth first (a node before its children, children in order), each with the node's call frame and its selfSize as hitCount, so summarizeCpuProfile attributes bytes the way it attributes samples.`,
+    authority: `${AUTHORITY}; Kyle Mathews 2026-12-17: "the runner should never process any data — just record" (the heap tree is recorded raw; attribution is analysis)`,
+    limits: `Heap samples name a function, not a line: allocation attribution has no hot lines.`,
+  },
+  histories: {
+    arbitrary: heapTreeArb,
+    runs: 100,
+    fixedSeeds: [20261217],
+    states: [`nested-tree`, `zero-byte-nodes`],
+    constructed: [
+      {
+        name: `nested-tree`,
+        enters: [`nested-tree`, `zero-byte-nodes`],
+        build: (): HeapTreePlan => ({
+          fn: ``,
+          selfSize: 0,
+          children: [
+            {
+              fn: `a`,
+              selfSize: 4096,
+              children: [{ fn: `b`, selfSize: 1024, children: [] }],
+            },
+            { fn: `b`, selfSize: 1024, children: [] },
+          ],
+        }),
+      },
+    ],
+  },
+  reached: (p) => [
+    ...(p.children.some((c) => c.children.length > 0) ? [`nested-tree`] : []),
+    ...(JSON.stringify(p).includes(`"selfSize":0`) ? [`zero-byte-nodes`] : []),
+  ],
+  model: (p) => ({
+    crashed: false,
+    nodes: predictFlat(p),
+    count: countNodes(p),
+  }),
+  driver: (p, observe) => {
+    try {
+      const nodes = flattenHeapProfile(heapTreeOf(p) as never)
+      observe(`result`, {
+        crashed: false,
+        nodes: nodes.map((n) => [
+          n.callFrame.functionName,
+          n.callFrame.lineNumber,
+          n.hitCount,
+        ]),
+        count: nodes.length,
+      })
+    } catch (error) {
+      observe(`result`, { crashed: true, error: String(error) })
+    }
+  },
+  check: (_p, trace, expected) =>
+    differs(`result`, `heap-profile-nodes`, readResult(trace), expected) ??
+    pass,
+  calibrations: [
+    {
+      name: `children-dropped`,
+      history: { constructed: `nested-tree` },
+      law: `heap-profile-nodes`,
+      corrupt: (trace) => {
+        const cur = readResult<{ nodes: Array<unknown> }>(trace)
+        return replaceResult({ ...cur, nodes: cur.nodes.slice(0, 1), count: 1 })
+      },
     },
   ],
 })
