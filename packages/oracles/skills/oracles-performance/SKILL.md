@@ -181,7 +181,7 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
      - `process.on('warning')`; (2) GC-inclusive `HeapProfiler.startSampling`
        (`samplingInterval: 1024`, minor + major GC included); (3) sync-builder
        `WeakRef` + clearable box + macrotask `setTimeout(r, 15)` + 2× `gc()` over
-       3-step histories (`d1→d2→d3`, `destroy()`); (4) zero-monkeypatch input
+       3-step histories (`control` → `released` → `afterUnmount`, `unmount()`); (4) zero-monkeypatch input
        probes paired with `workCount` on every ladder point.
   5. **Probe Calibration Rules:** Never trust an input probe (`CountingMap`,
      `CountingSet`, `Proxy`) until you observe it go **RED** on the unfixed
@@ -190,8 +190,10 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
      `edgeRecordPairs()` directly as top-level props/records (never wrapped in
      `{ rec }`), (b) drive `MutationObserver` on the target library's own
      synchronous updates and drain with `mo.takeRecords()` before
-     `mo.disconnect()`, (c) null out `d1`/`d2` outside the retained closure in
-     `WeakRef` `retentionChecks` so `d1Freed === true` (enforced by
+     `mo.disconnect()`, (c) return `{ control, released, afterUnmount,
+unmount() }` WeakRefs from a `retentionChecks` box and drop the
+     `control` and `released` objects outside any retained closure, so
+     `controlFreed === true` (enforced by
      `perf-run.mjs`'s `probeCalibrationWarnings`), and (d) include
      `null`/`boolean`/`undefined` slots when testing collection/children APIs.
   6. **Fast Iteration (`--validate` + `--only`):** Always run

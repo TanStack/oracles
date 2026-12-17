@@ -110,7 +110,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, passes WeakRef retention, auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
     authority: AUTHORITY,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -197,6 +197,9 @@ oracleProperty({
     pairedArmDiffed: true,
     // The runner runs the measurement checks (decision A-4, 2026-12-17):
     // agents do not wire them. `coldOnce` throws if a context is reused.
+    // Retention slots are named for their role (decision A-9, 2026-12-17);
+    // a box without them fails, naming the check and the slots.
+    retentionSlotsNamed: true,
     measurementChecks: {
       divergencePerLadder: true,
       allocSlopeRecorded: true,
@@ -275,9 +278,9 @@ oracleProperty({
           `    id: 'box',`,
           `    build() {`,
           `      let a = { buf: new Uint8Array(1024) }, b = { buf: new Uint8Array(1024) }, d = { buf: new Uint8Array(1024) }`,
-          `      const w1 = new WeakRef(a), w2 = new WeakRef(b), w3 = new WeakRef(d)`,
+          `      const control = new WeakRef(a), released = new WeakRef(b), afterUnmount = new WeakRef(d)`,
           `      a = null; b = null`,
-          `      return { w1, w2, w3, unmount() { d = null } }`,
+          `      return { control, released, afterUnmount, unmount() { d = null } }`,
           `    },`,
           `  }],`,
           `  runCounters: () => ({ observedMutations: 0 }),`,
@@ -364,6 +367,28 @@ oracleProperty({
         )
       } catch {
         verifyRejected = true
+      }
+      // 1d. A retention box without the named slots fails, naming them.
+      const oldBoxSpecPath = join(dir, `old-box-spec.mjs`)
+      writeFileSync(
+        oldBoxSpecPath,
+        `export default { name: 'old-box', retentionChecks: [{ id: 'legacy', build: () => ({ w1: new WeakRef({}), unmount() {} }) }] }\n`,
+      )
+      let retentionSlotsNamed = false
+      try {
+        execFileSync(
+          process.execPath,
+          [RUNNER, oldBoxSpecPath, `--out`, join(dir, `old-box-out`)],
+          { stdio: `pipe` },
+        )
+      } catch (error) {
+        const stderr = String((error as { stderr?: unknown }).stderr ?? ``)
+        retentionSlotsNamed = [
+          `legacy`,
+          `control`,
+          `released`,
+          `afterUnmount`,
+        ].every((word) => stderr.includes(word))
       }
       // 2. Full run
       execFileSync(
@@ -522,9 +547,9 @@ oracleProperty({
           rep.pass0.stackCeilings.rec > 50 &&
           rep.pass0.stackCeilings.rec < 20000,
         retentionFreed: Boolean(
-          rep.node1.retention.box?.d1Freed &&
-          rep.node1.retention.box?.d2Freed &&
-          rep.node1.retention.box?.d3FreedAfterUnmount,
+          rep.node1.retention.box?.controlFreed &&
+          rep.node1.retention.box?.releasedFreed &&
+          rep.node1.retention.box?.freedAfterUnmount,
         ),
         snippetSliced: Boolean(
           rep.autoSnippets.linear?.code?.includes(`linearWork`),
@@ -666,6 +691,7 @@ oracleProperty({
               (p.twin == null || (p.twin.sampleMs ?? 0) >= 0.05),
           ),
         measurementChecks,
+        retentionSlotsNamed,
         passDTargetOnly: {
           fullBudget:
             passD.length > 0 && passD.every((e) => (e.profiledMs ?? 0) >= 40),

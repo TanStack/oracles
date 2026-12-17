@@ -502,16 +502,25 @@ if (mode === `node`) {
 
   // 4. Sync-builder WeakRef retention checks
   const retention = {}
+  // A box holds three WeakRefs: `control` (the probe drops it itself, so it
+  // must be freed, else the probe is miscalibrated), `released` (the target
+  // should have let it go) and `afterUnmount` (freed once `unmount()` runs).
+  const RETENTION_SLOTS = [`control`, `released`, `afterUnmount`]
   for (const rc of spec.retentionChecks ?? []) {
     const box = rc.build()
+    if (!RETENTION_SLOTS.every((slot) => box?.[slot] instanceof WeakRef)) {
+      throw new TypeError(
+        `retentionChecks.${rc.id}.build() must return WeakRefs ${RETENTION_SLOTS.join(`, `)} and unmount()`,
+      )
+    }
     await new Promise((r) => setTimeout(r, 20))
     if (global.gc) {
       global.gc()
       global.gc()
     }
     const mid = {
-      d1Freed: box.w1.deref() === undefined,
-      d2Freed: box.w2.deref() === undefined,
+      controlFreed: box.control.deref() === undefined,
+      releasedFreed: box.released.deref() === undefined,
     }
     box.unmount()
     await new Promise((r) => setTimeout(r, 20))
@@ -521,7 +530,7 @@ if (mode === `node`) {
     }
     retention[rc.id] = {
       ...mid,
-      d3FreedAfterUnmount: box.w3.deref() === undefined,
+      freedAfterUnmount: box.afterUnmount.deref() === undefined,
     }
   }
 

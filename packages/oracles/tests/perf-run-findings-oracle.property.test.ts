@@ -225,7 +225,7 @@ function inputsOf(plan: FindingsPlan) {
     retention: Object.fromEntries(
       plan.retention.map((r, i) => [
         `ret${i}`,
-        r === `null` ? null : { d1Freed: r === `freed` },
+        r === `null` ? null : { controlFreed: r === `freed` },
       ]),
     ),
     counters:
@@ -418,7 +418,7 @@ oracleProperty({
   id: `perf-run-findings.derived-findings`,
   owns: [`src/perf-run-findings.ts`],
   law: {
-    statement: `For every measurement campaign: a ladder whose largest point has N ≥ 100 and a median under 0.0005 ms is a suspect unflushed async workload; a retention check whose control (d1) was not freed and a counter whose name mentions mutation and reads 0 each give one probe-calibration warning; a workload whose steepest valid fit (maxObserved, else its first listed block) exceeds its declared expectedMaxSlope is a slope violation carrying that fit (slope, fnName, location, counts) and the workload's snippet, and a fit equal to the declared slope is not; Pass D profiles every super-linear workload and every slope violation; a CPU profile summary resolves each frame's line and column with the injected resolver, groups self samples by function name (empty: (anon)) and resolved location, so two functions on one minified line stay apart, and reports the five largest groups outside the harness (frames whose script the injected harness predicate names; their samples still count in the total) with their script (empty: (native)), 1-based line and location as a percentage of all samples, 1 decimal, ties in first-seen order.`,
+    statement: `For every measurement campaign: a ladder whose largest point has N ≥ 100 and a median under 0.0005 ms is a suspect unflushed async workload; a retention check whose control slot was not freed (controlFreed false) and a counter whose name mentions mutation and reads 0 each give one probe-calibration warning; a workload whose steepest valid fit (maxObserved, else its first listed block) exceeds its declared expectedMaxSlope is a slope violation carrying that fit (slope, fnName, location, counts) and the workload's snippet, and a fit equal to the declared slope is not; Pass D profiles every super-linear workload and every slope violation; a CPU profile summary resolves each frame's line and column with the injected resolver, groups self samples by function name (empty: (anon)) and resolved location, so two functions on one minified line stay apart, and reports the five largest groups outside the harness (frames whose script the injected harness predicate names; their samples still count in the total) with their script (empty: (native)), 1-based line and location as a percentage of all samples, 1 decimal, ties in first-seen order.`,
     authority: AUTHORITY,
     limits: `Browser ladders are the runner's summary; CPU profile nodes are flat.`,
   },

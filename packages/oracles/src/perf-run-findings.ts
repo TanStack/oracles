@@ -50,14 +50,16 @@ export function findSuspectUnflushedAsync(
 
 /** Warnings that a probe, not the target, is miscalibrated. */
 export function findProbeCalibrationWarnings(
-  retention: Readonly<Record<string, { readonly d1Freed?: boolean } | null>>,
+  retention: Readonly<
+    Record<string, { readonly controlFreed?: boolean } | null>
+  >,
   counters: Readonly<Record<string, unknown>> | null | undefined,
 ): Array<string> {
   const out: Array<string> = []
   for (const [id, r] of Object.entries(retention)) {
-    if (r && r.d1Freed === false) {
+    if (r && r.controlFreed === false) {
       out.push(
-        `retentionChecks.${id}: d1Freed is false (probe closure likely retained a strong ref to d1)`,
+        `retentionChecks.${id}: controlFreed is false (the probe closure likely holds a strong reference to the control)`,
       )
     }
   }
