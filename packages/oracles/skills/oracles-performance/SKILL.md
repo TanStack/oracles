@@ -131,6 +131,16 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
   fell below a tenth of its first) and `lowActivity` (a Pass 0 workload with
   fewer than 10 block hits at every size: it barely ran the target). Read
   them in the digest; do not compute them by hand.
+- **Depth checks** (`depthChecks`): `run(d)` builds a structure `d` deep;
+  the runner bisects the largest `d` that neither throws nor fails
+  `postCheck` (`stackCeilings`). An optional `errorPathRun(d)` builds the
+  same structure near that ceiling and throws a deliberate user error from
+  inside it; declare that error with `expectError: (err) => boolean`. The
+  runner records an `errorPathEscapes` entry when another error arrives
+  instead (the library's catch, cleanup or error boundary overflowed and
+  replaced yours), when nothing arrives (`swallowed: true`), or when an
+  error escapes as `uncaughtException`. Without `expectError`, every throw
+  is recorded.
 
 ### Phase 1 Sweeps — Experimental Design Split & Hygiene
 

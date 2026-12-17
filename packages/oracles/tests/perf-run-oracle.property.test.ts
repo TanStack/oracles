@@ -110,7 +110,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
     authority: AUTHORITY,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -159,6 +159,15 @@ oracleProperty({
     verifyRejectsUnactivated: true,
     evaluatedMetamorphicLaws: true,
     caughtErrorPathEscape: true,
+    // A depth check's expectError names the error its errorPathRun throws on
+    // purpose (decision A-8): that error passing through is not an escape; a
+    // replacement (rec's stack overflow) is, and so is the expected error
+    // never arriving (the library swallowed it).
+    errorPathJudged: {
+      expectedPassedThrough: true,
+      replacementRecorded: true,
+      swallowRecorded: true,
+    },
     nodeOnlyAtlasPhase2Built: true,
     passDCpuAttributed: true,
     sub075SlopeViolationCaught: true,
@@ -268,7 +277,20 @@ oracleProperty({
           `    id: 'rec',`,
           `    maxTry: 20000,`,
           `    run: (d) => recurse(d),`,
-          `    errorPathRun: (d) => { recurse(d + 50) },`,
+          `    errorPathRun: (d) => { recurse(d + 50); throw new Error('user boom') },`,
+          `    expectError: (e) => e.message === 'user boom',`,
+          `  }, {`,
+          `    id: 'passesUserError',`,
+          `    maxTry: 200,`,
+          `    run: (d) => recurse(d),`,
+          `    errorPathRun: (d) => { recurse(Math.min(d, 10)); throw new Error('user boom') },`,
+          `    expectError: (e) => e.message === 'user boom',`,
+          `  }, {`,
+          `    id: 'swallows',`,
+          `    maxTry: 200,`,
+          `    run: (d) => recurse(d),`,
+          `    errorPathRun: (d) => { try { recurse(d); throw new Error('user boom') } catch {} },`,
+          `    expectError: (e) => e.message === 'user boom',`,
           `  }, {`,
           `    id: 'alwaysFail',`,
           `    maxTry: 10,`,
@@ -523,6 +545,11 @@ oracleProperty({
             (l) => l.id === `unflushedNoop`,
           ) === true,
       }
+      const escapes = (digest.errorPathEscapes ?? []) as Array<{
+        id: string
+        errorName?: string
+        swallowed?: boolean
+      }>
       const passD = (rep.passDCpuAttribution ?? []) as Array<{
         profiledMs?: number
         topFunctions: Array<{ loc: string }>
@@ -692,6 +719,17 @@ oracleProperty({
           ),
         measurementChecks,
         retentionSlotsNamed,
+        errorPathJudged: {
+          expectedPassedThrough: escapes.every(
+            (e) => e.id !== `passesUserError`,
+          ),
+          replacementRecorded: escapes.some(
+            (e) => e.id === `rec` && e.errorName === `RangeError`,
+          ),
+          swallowRecorded: escapes.some(
+            (e) => e.id === `swallows` && e.swallowed === true,
+          ),
+        },
         passDTargetOnly: {
           fullBudget:
             passD.length > 0 && passD.every((e) => (e.profiledMs ?? 0) >= 40),

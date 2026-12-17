@@ -158,15 +158,27 @@ if (mode === `pass0`) {
     if (typeof dc.errorPathRun === `function`) {
       const testDepth = Math.max(1, lo - (dc.nearCeilingOffset ?? 5))
       const beforeEsc = uncaughtEscapes.length
+      // `expectError(err)` names the error errorPathRun throws on purpose: it
+      // passing through is correct; another error replaced it, and none at
+      // all means the target swallowed it. Without expectError, every throw
+      // is recorded.
+      const expects = typeof dc.expectError === `function`
+      let threw = false
       try {
         dc.errorPathRun(testDepth)
       } catch (err) {
-        errorPathEscapes.push({
-          id: dc.id,
-          depth: testDepth,
-          errorName: err?.name ?? `Error`,
-          message: String(err?.message ?? err).slice(0, 140),
-        })
+        threw = true
+        if (!expects || !dc.expectError(err)) {
+          errorPathEscapes.push({
+            id: dc.id,
+            depth: testDepth,
+            errorName: err?.name ?? `Error`,
+            message: String(err?.message ?? err).slice(0, 140),
+          })
+        }
+      }
+      if (expects && !threw) {
+        errorPathEscapes.push({ id: dc.id, depth: testDepth, swallowed: true })
       }
       if (uncaughtEscapes.length > beforeEsc) {
         const last = uncaughtEscapes.at(-1)
