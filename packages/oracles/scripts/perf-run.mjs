@@ -333,6 +333,9 @@ function coverageLedgerFor(scanArg, claim = { swept: [], deferred: [] }) {
   return reconcileBenchmarkCoverage(expectedModes, claim)
 }
 
+/** The most fresh contexts alive at once. */
+const FRESH_CHUNK = 64
+
 async function contextSource(fresh, n, { run, setup, cleanup }) {
   const build = async () => (setup ? await setup(n) : n)
   const release = async (ctxs) => {
@@ -341,11 +344,15 @@ async function contextSource(fresh, n, { run, setup, cleanup }) {
   if (!fresh) {
     const shared = await build()
     return {
+      chunk: Number.POSITIVE_INFINITY,
       batch: async () => ({ run: () => run(shared, n), done: async () => {} }),
       close: () => release([shared]),
     }
   }
   return {
+    // Fresh contexts are built at most FRESH_CHUNK at a time, so a large
+    // fixture times thousands of runs without holding thousands of copies.
+    chunk: FRESH_CHUNK,
     batch: async (count) => {
       const ctxs = []
       for (let i = 0; i < count; i++) ctxs.push(await build())
@@ -379,25 +386,34 @@ if (mode === `node`) {
   eld.enable()
 
   async function measureAllocBytes(source, reps = 3) {
-    const batch = await source.batch(reps)
+    const batch = await source.batch(Math.min(reps, source.chunk))
     await session.post(`HeapProfiler.startSampling`, {
       samplingInterval: 1024,
       includeObjectsCollectedByMajorGC: true,
       includeObjectsCollectedByMinorGC: true,
     })
-    await runBatch(batch, 0, reps)
+    await runBatch(batch, 0, Math.min(reps, source.chunk))
     const { profile } = await session.post(`HeapProfiler.stopSampling`)
     await batch.done()
     return Math.round(sumHeapProfileBytes(profile.head) / reps)
   }
 
-  /** Wall time of `count` runs from one batch of `source`, and whether any was awaited. */
+  /**
+   * Wall time of `count` runs of `source`, built and released in chunks of
+   * `source.chunk` off the clock, and whether any run was awaited.
+   */
   async function timeBatch(source, count) {
-    const batch = await source.batch(count)
-    const t0 = process.hrtime.bigint()
-    const awaited = await runBatch(batch, 0, count)
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6
-    await batch.done()
+    let ms = 0
+    let awaited = false
+    for (let done = 0; done < count;) {
+      const size = Math.min(source.chunk, count - done)
+      const batch = await source.batch(size)
+      const t0 = process.hrtime.bigint()
+      awaited = (await runBatch(batch, 0, size)) || awaited
+      ms += Number(process.hrtime.bigint() - t0) / 1e6
+      await batch.done()
+      done += size
+    }
     return { ms, awaited }
   }
 
@@ -1408,7 +1424,8 @@ const resolveCpuFrame = (url, line0, col0) => {
 /** Pass D profiles each flagged workload for this long. */
 const PASS_D_BUDGET_MS = 40
 const PASS_D_MAX_ITERS = 1 << 22
-const PASS_D_MAX_COLD_CONTEXTS = 1 << 16
+/** Profiler restarts cost milliseconds: a cold workload gets at most this many chunks. */
+const PASS_D_MAX_COLD_CHUNKS = 32
 /** The instrument's own frames: this runner and Node's internals. */
 const isHarnessUrl = (url) => url === import.meta.url || url.startsWith(`node:`)
 if (flaggedIds.size > 0 && onlyStage === `all`) {
@@ -1423,40 +1440,45 @@ if (flaggedIds.size > 0 && onlyStage === `all`) {
     const n = wl.sizes.at(-1)
     const cold = wl.freshCtxPerRun === true
     const source = await contextSource(cold, n, wl)
-    // Runs enough for the whole budget. A cold workload prebuilds one fresh
-    // context per run, sized from an unprofiled probe batch.
-    let maxIters = PASS_D_MAX_ITERS
-    if (cold) {
-      const t = performance.now()
-      const probe = await source.batch(16)
-      await runBatch(probe, 0, 16)
-      await probe.done()
-      const perRunMs = Math.max((performance.now() - t) / 16, 1e-4)
-      maxIters = Math.min(
-        PASS_D_MAX_COLD_CONTEXTS,
-        Math.ceil((2 * PASS_D_BUDGET_MS) / perRunMs),
-      )
-    }
-    const batch = await source.batch(maxIters)
-    await profSession.post(`Profiler.start`)
-    const t0 = performance.now()
-    // Doubling chunks between clock reads keep the clock off the profile.
+    // A shared context runs every iteration from one batch under one
+    // profile. Fresh contexts come in bounded chunks: each chunk is built off
+    // the profile, then profiled, and the chunks' samples merge; a cold
+    // workload stops at its budget or after PASS_D_MAX_COLD_CHUNKS chunks.
+    // Doubling steps between clock reads keep the clock off the profile.
+    const nodes = []
     let iters = 0
-    for (
-      let chunk = 1;
-      iters < maxIters && performance.now() - t0 < PASS_D_BUDGET_MS;
-      chunk *= 2
+    let chunks = 0
+    let elapsedMs = 0
+    while (
+      iters < PASS_D_MAX_ITERS &&
+      elapsedMs < PASS_D_BUDGET_MS &&
+      (!cold || chunks < PASS_D_MAX_COLD_CHUNKS)
     ) {
-      const end = Math.min(maxIters, iters + chunk)
-      await runBatch(batch, iters, end)
-      iters = end
+      chunks++
+      const size = Math.min(source.chunk, PASS_D_MAX_ITERS - iters)
+      const batch = await source.batch(size)
+      await profSession.post(`Profiler.start`)
+      const t0 = performance.now()
+      let ran = 0
+      for (
+        let step = 1;
+        ran < size && elapsedMs + performance.now() - t0 < PASS_D_BUDGET_MS;
+        step *= 2
+      ) {
+        const end = Math.min(size, ran + step)
+        await runBatch(batch, ran, end)
+        ran = end
+      }
+      elapsedMs += performance.now() - t0
+      const { profile } = await profSession.post(`Profiler.stop`)
+      for (const node of profile?.nodes ?? []) nodes.push(node)
+      await batch.done()
+      iters += ran
     }
-    const profiledMs = Number((performance.now() - t0).toFixed(1))
-    const { profile } = await profSession.post(`Profiler.stop`)
-    await batch.done()
+    const profiledMs = Number(elapsedMs.toFixed(1))
     await source.close()
     const { totalHits, topFunctions } = summarizeCpuProfile(
-      profile?.nodes ?? [],
+      nodes,
       resolveCpuFrame,
       isHarnessUrl,
     )
@@ -1464,6 +1486,8 @@ if (flaggedIds.size > 0 && onlyStage === `all`) {
       id,
       n,
       iters,
+      cold,
+      chunks,
       profiledMs,
       totalHits,
       topFunctions,

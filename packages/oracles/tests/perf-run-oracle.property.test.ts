@@ -23,6 +23,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -165,7 +166,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (whose --validate runs the smallest point of every spec section, lists every failing section and exits non-zero on any, and whose run with a coverage ledger that is not ok writes its report and exits non-zero) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (whose --validate runs the smallest point of every spec section, lists every failing section and exits non-zero on any, and whose run with a coverage ledger that is not ok writes its report and exits non-zero) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
     authority: `Kyle Mathews, 2026-12-16T23:53Z ("Oracle first?") and 2026-12-17T03:47Z ("Yup fix oracle first. Remember only goal is a clean fast excellent run in redact"); runner owns everything an agent would otherwise wire ("agents aren't supposed to have to connect anything", 2026-12-17T14:51Z; "make this as decision-free as possible for agents", 00:31Z); harness hygiene per oracles-performance SKILL.md (each timed Node sample above 50–200 µs; --jitless V8 Precise Coverage Pass 0) and ATLAS.md §2–3 (PRIM boxes, crash cells)`,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -301,6 +302,10 @@ oracleProperty({
     // Retention slots are named for their role (decision A-9, 2026-12-17);
     // a box without them fails, naming the check and the slots.
     retentionSlotsNamed: true,
+    // Fresh contexts are built in bounded chunks (at most 64 alive at once,
+    // in any process), so a large fixture cannot exhaust the heap. Pass D
+    // profiles a cold workload chunk by chunk, until its budget or 32 chunks.
+    freshContextsBounded: true,
     measurementChecks: {
       divergencePerLadder: true,
       allocSlopeRecorded: true,
@@ -323,6 +328,10 @@ oracleProperty({
         specPath,
         [
           `import { linearWork, subLinearWork, quadWork, recurse, drain } from './target.mjs'`,
+          `import { writeFileSync } from 'node:fs'`,
+          // Fresh contexts alive at once, per process (pass 0, node, Pass D).
+          `const live = { now: 0, max: 0 }`,
+          `process.on('exit', () => writeFileSync(${JSON.stringify(dir)} + '/live-' + process.pid + '.json', JSON.stringify(live.max)))`,
           `import { mappedQuad } from './dist/target.mjs'`,
           `export default {`,
           `  name: 'synthetic-target',`,
@@ -336,7 +345,7 @@ oracleProperty({
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
           // Declared flat, so a slope violation sends it to Pass D.
           `    { id: 'drain', sizes: [100, 200, 400], expectedMaxSlope: 0.25, run: (_ctx, n) => drain(n) },`,
-          `    { id: 'coldOnce', freshCtxPerRun: true, sizes: ${JSON.stringify(sizes)}, setup: () => ({ used: false }), run: (ctx, n) => { if (ctx.used) throw new Error('context reused'); ctx.used = true; return linearWork(n) } },`,
+          `    { id: 'coldOnce', freshCtxPerRun: true, expectedMaxSlope: 0.25, sizes: ${JSON.stringify(sizes)}, setup: () => { live.now++; live.max = Math.max(live.max, live.now); return { used: false } }, cleanup: () => { live.now-- }, run: (ctx, n) => { if (ctx.used) throw new Error('context reused'); ctx.used = true; return linearWork(n) } },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
             : ``,
@@ -700,6 +709,8 @@ oracleProperty({
       }>
       const passD = (rep.passDCpuAttribution ?? []) as Array<{
         id?: string
+        cold?: boolean
+        chunks?: number
         profiledMs?: number
         topFunctions: Array<{
           fnName?: string
@@ -955,6 +966,16 @@ oracleProperty({
           digest: sameJson(buildPerfDigest(rep), digest),
         },
         retentionSlotsNamed,
+        freshContextsBounded: (() => {
+          const peaks = readdirSync(dir)
+            .filter((f) => f.startsWith(`live-`))
+            .map((f) => Number(readFileSync(join(dir, f), `utf8`)))
+          return (
+            peaks.some((p) => p > 0) &&
+            peaks.every((p) => p <= 64) &&
+            passD.some((e) => e.id === `coldOnce` && e.cold === true)
+          )
+        })(),
         errorPathJudged: {
           expectedPassedThrough: escapes.every(
             (e) => e.id !== `passesUserError`,
@@ -973,7 +994,12 @@ oracleProperty({
             ?.hotLines?.[0]?.loc.replace(/^.*\//, ``) ?? null,
         passDTargetOnly: {
           fullBudget:
-            passD.length > 0 && passD.every((e) => (e.profiledMs ?? 0) >= 40),
+            passD.length > 0 &&
+            passD.every(
+              (e) =>
+                (e.profiledMs ?? 0) >= 40 ||
+                (e.cold === true && e.chunks === 32),
+            ),
           noHarnessFrames: passD.every((e) =>
             e.topFunctions.every(
               (f) =>
