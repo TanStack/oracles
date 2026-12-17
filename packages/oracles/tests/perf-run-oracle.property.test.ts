@@ -308,6 +308,9 @@ oracleProperty({
     // in any process), so a large fixture cannot exhaust the heap. Pass D
     // profiles a cold workload chunk by chunk, until its budget or 32 chunks.
     freshContextsBounded: true,
+    // Every pass (Pass 0, Node, Pass D, validate) runs the production build
+    // (SKILL.md Phase 0: one production bundle across passes).
+    productionEverywhere: true,
     measurementChecks: {
       divergencePerLadder: true,
       allocSlopeRecorded: true,
@@ -333,7 +336,9 @@ oracleProperty({
           `import { writeFileSync } from 'node:fs'`,
           // Fresh contexts alive at once, per process (pass 0, node, Pass D).
           `const live = { now: 0, max: 0 }`,
-          `process.on('exit', () => writeFileSync(${JSON.stringify(dir)} + '/live-' + process.pid + '.json', JSON.stringify(live.max)))`,
+          // The NODE_ENV each process's runs saw (Pass 0, Node, Pass D, validate).
+          `const envs = new Set()`,
+          `process.on('exit', () => writeFileSync(${JSON.stringify(dir)} + '/live-' + process.pid + '.json', JSON.stringify({ max: live.max, envs: [...envs] })))`,
           `import { mappedQuad } from './dist/target.mjs'`,
           `export default {`,
           `  name: 'synthetic-target',`,
@@ -346,7 +351,7 @@ oracleProperty({
           `    { id: 'linear@double', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) + linearWork(n) },`,
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
           // Declared flat, so a slope violation sends it to Pass D.
-          `    { id: 'drain', sizes: [100, 200, 400], expectedMaxSlope: 0.25, run: (_ctx, n) => drain(n) },`,
+          `    { id: 'drain', sizes: [100, 200, 400], expectedMaxSlope: 0.25, run: (_ctx, n) => { envs.add(process.env.NODE_ENV ?? 'unset'); return drain(n) } },`,
           `    { id: 'coldOnce', freshCtxPerRun: true, expectedMaxSlope: 0.25, sizes: ${JSON.stringify(sizes)}, setup: () => { live.now++; live.max = Math.max(live.max, live.now); return { used: false } }, cleanup: () => { live.now-- }, run: (ctx, n) => { if (ctx.used) throw new Error('context reused'); ctx.used = true; return linearWork(n) } },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
@@ -707,6 +712,15 @@ oracleProperty({
         string,
         { low: number; high: number } | undefined
       >
+      const liveFiles = readdirSync(dir)
+        .filter((f) => f.startsWith(`live-`))
+        .map(
+          (f) =>
+            JSON.parse(readFileSync(join(dir, f), `utf8`)) as {
+              max: number
+              envs: Array<string>
+            },
+        )
       const escapes = (digest.errorPathEscapes ?? []) as Array<{
         id: string
         errorName?: string
@@ -980,10 +994,13 @@ oracleProperty({
             m.allocB > 0
           )
         })(),
+        productionEverywhere:
+          liveFiles.some((f) => f.envs.length > 0) &&
+          liveFiles.every((f) =>
+            f.envs.every((e: string) => e === `production`),
+          ),
         freshContextsBounded: (() => {
-          const peaks = readdirSync(dir)
-            .filter((f) => f.startsWith(`live-`))
-            .map((f) => Number(readFileSync(join(dir, f), `utf8`)))
+          const peaks = liveFiles.map((f) => f.max)
           return (
             peaks.some((p) => p > 0) &&
             peaks.every((p) => p <= 64) &&

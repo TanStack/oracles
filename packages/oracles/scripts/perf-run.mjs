@@ -685,6 +685,10 @@ if (mode === `node`) {
 // ORCHESTRATOR: spawns Pass 0 (--jitless) + Node (--expose-gc) + Chromium (prod & dev) + Phase 2!
 // ============================================================================
 const tStart = performance.now()
+// Every pass runs the production build (SKILL.md Phase 0: one production
+// bundle across passes): the workers force it, and so does the orchestrator,
+// which runs --validate and Pass D and imports the target through the spec.
+process.env.NODE_ENV = `production`
 const spec = (await import(pathToFileURL(specPath).href)).default
 const validateOnly = args.includes(`--validate`)
 const onlyStage = flag(`--only`, `all`)
