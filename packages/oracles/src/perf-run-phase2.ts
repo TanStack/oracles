@@ -71,22 +71,37 @@ export interface AtlasPhase2 {
   readonly regimeGrid: ReadonlyArray<unknown>
 }
 
-interface PrimCell extends FactorialCell {
+export interface PrimCell extends FactorialCell {
   readonly crashed: boolean
 }
 
-const DOLAN_MORE_TAUS = [1.0, 1.1, 1.25, 1.5, 2.0, 3.0, 5.0, 10.0]
+/** The paired hypercube: the matrix and the cells each Phase 2 analysis reads. */
+export interface HypercubePairing {
+  readonly subjectKey: string
+  readonly twinKey: string
+  readonly flagNames: ReadonlyArray<string>
+  readonly factorNames: ReadonlyArray<string>
+  readonly hypercubeMatrix: ReadonlyArray<{
+    readonly op: string
+    readonly cols: ReadonlyArray<HypercubeMatrixCol>
+  }>
+  /** log2 wall ratio of every cell where the subject ran and a ratio exists. */
+  readonly fanovaCells: ReadonlyArray<FactorialCell>
+  readonly primCells: ReadonlyArray<PrimCell>
+  readonly dmWallCells: ReadonlyArray<DolanMoreCell>
+  readonly dmAllocCells: ReadonlyArray<DolanMoreCell>
+}
 
-/**
- * Pairs every subject cell with its twin under the same op and flags, and
- * runs the Phase 2 analyses: fANOVA on the log wall ratio, PRIM boxes
- * (crash cells; slow and win among the cells that ran), and Dolan–Moré
- * profiles for wall time and allocation.
- */
-export function buildAtlasPhase2(
+/** Performance-ratio thresholds of the Dolan–Moré profiles. */
+export const DOLAN_MORE_TAUS: ReadonlyArray<number> = [
+  1.0, 1.1, 1.25, 1.5, 2.0, 3.0, 5.0, 10.0,
+]
+
+/** Pairs every subject cell with its twin under the same op and flags. */
+export function pairHypercube(
   source: HypercubeSource,
   allocCells: ReadonlyArray<AllocCellInput>,
-): AtlasPhase2 {
+): HypercubePairing {
   const { hypercubeFlags, ops, hypercubeCells } = source
   const flagNames = Object.keys(hypercubeFlags[0] ?? {})
   const factorNames = [`op`, ...flagNames]
@@ -188,12 +203,45 @@ export function buildAtlasPhase2(
     hypercubeMatrix.push(row)
   }
 
+  return {
+    subjectKey,
+    twinKey,
+    flagNames,
+    factorNames,
+    hypercubeMatrix,
+    fanovaCells,
+    primCells,
+    dmWallCells,
+    dmAllocCells,
+  }
+}
+
+/**
+ * The Phase 2 analyses over the paired hypercube: fANOVA on the log wall
+ * ratio, PRIM boxes (crash cells; slow and win among the cells that ran),
+ * and Dolan–Moré profiles for wall time and allocation.
+ */
+export function buildAtlasPhase2(
+  source: HypercubeSource,
+  allocCells: ReadonlyArray<AllocCellInput>,
+): AtlasPhase2 {
+  const {
+    subjectKey,
+    twinKey,
+    flagNames,
+    factorNames,
+    hypercubeMatrix,
+    fanovaCells,
+    primCells,
+    dmWallCells,
+    dmAllocCells,
+  } = pairHypercube(source, allocCells)
   const ran = primCells.filter((c) => !c.crashed)
   return {
     subjectKey,
     twinKey,
     flagNames,
-    hypercubeFlags,
+    hypercubeFlags: source.hypercubeFlags,
     hypercubeMatrix,
     fanovaWall: fanovaPairwise(fanovaCells, factorNames),
     prim: {
