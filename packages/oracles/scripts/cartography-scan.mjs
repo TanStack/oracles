@@ -51,6 +51,7 @@ registerHooks({
   },
 })
 const { describeApiSurface } = await import(`../src/api-coverage.ts`)
+const { findRepoRoot } = await import(`../src/repo-root.ts`)
 import { harvestAuthority } from '../src/authority-harvest.ts'
 import { harvestBenchmarks } from '../src/benchmark-harvest.ts'
 
@@ -71,20 +72,15 @@ function walkFiles(dir, skipDirs, acc = []) {
   return acc
 }
 
-function findRepoRoot(startDir) {
-  let cur = startDir
-  for (let up = 0; up < 5; up++) {
-    if (existsSync(join(cur, `.git`))) return cur
-    const parent = resolve(cur, `..`)
-    if (parent === cur) break
-    cur = parent
-  }
-  return startDir
+/** A file's text, '' for a directory, null when absent: findRepoRoot's reader. */
+const readTextOrNull = (path) => {
+  if (!existsSync(path)) return null
+  return statSync(path).isDirectory() ? `` : readFileSync(path, `utf8`)
 }
 
 const args = process.argv.slice(2)
 const pkgDir = resolve(args[0] ?? `.`)
-const repoRoot = findRepoRoot(pkgDir)
+const repoRoot = findRepoRoot(pkgDir, readTextOrNull)
 const flag = (k, def) => {
   const idx = args.indexOf(k)
   return idx >= 0 ? args[idx + 1] : def
@@ -374,7 +370,8 @@ if (existsSync(join(repoRoot, `.git`))) {
         `-i`,
         `--format=%h\t%s`,
       ],
-      { encoding: `utf8` },
+      // A repository with no commits makes git print to stderr: keep it quiet.
+      { encoding: `utf8`, stdio: [`ignore`, `pipe`, `ignore`] },
     )
     commits = log
       .split(`\n`)
