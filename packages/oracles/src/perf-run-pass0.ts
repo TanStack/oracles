@@ -172,6 +172,9 @@ export function analyzePass0Workload(
   findings.sort(
     (a, b) => b.b - a.b || (b.counts.at(-1) ?? 0) - (a.counts.at(-1) ?? 0),
   )
+  // Slope bands are our calibration: N log N fits b ≈ 1.1–1.3 over a
+  // 10–1000 ladder, so 1.12 and 1.35 separate linear, log-linear and
+  // super-linear; 0.75 drops sub-linear blocks from the lists.
   return {
     id: workload.id,
     desc: workload.desc,

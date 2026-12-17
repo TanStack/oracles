@@ -206,6 +206,9 @@ export function fitInfluenceModel(
   samples: ReadonlyArray<InfluenceSample>,
   options: InfluenceFitOptions,
 ): InfluenceModel {
+  // Ridge penalty (Hoerl & Kennard 1970). Their λ is chosen from the data
+  // (ridge trace); this fixed 1e-4 on unscaled 0/1 features only keeps the
+  // normal equations invertible, and is our calibration.
   const lambda = options.lambda ?? 1e-4
   const includeInteractions = options.includeInteractions ?? true
   const includeSquares = options.includeSquares ?? false
@@ -507,6 +510,7 @@ function fitLogLogCurve(
 
 export function clusterScalingCurves(
   curves: ReadonlyArray<ScalingCurveInput>,
+  // Our calibration: the same slope-noise margin as classifyDivergences.
   maxSlopeDistance = 0.35,
 ): Array<ScalingCurveCluster> {
   if (curves.length === 0) {

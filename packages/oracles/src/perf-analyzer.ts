@@ -124,6 +124,10 @@ export function edivisive1dExact(series: ReadonlyArray<number>): {
   }
   const n = series.length
   if (n < 4) return { stat: 0, tau: 0 }
+  // Minimum segment length. The E-divisive reference (Matteson & James 2014;
+  // R package ecp) defaults to min.size = 30; our ladders hold tens of
+  // points, so a quarter of the series, clamped to [2, 10], is our own
+  // calibration, not a published value.
   const minSeg = Math.min(Math.max(2, Math.floor(n / 4)), 10)
   let best = 0
   let bestTau = minSeg
@@ -247,6 +251,9 @@ export function theilSenSlope(
 export function classifyDivergences(
   input: DivergenceInput,
 ): Array<DivergenceFlag> {
+  // The 0.45 and 0.35 slope gaps are our calibration (SKILL.md, from the
+  // Immer and Redact runs), not published thresholds: a log-log slope is
+  // noisy to about ±0.2 over a 3–4 point ladder.
   const flags: Array<DivergenceFlag> = []
   if (input.bWork !== null && input.bWall !== null) {
     if (input.bWork === 0 && input.bWall > 0.45) {

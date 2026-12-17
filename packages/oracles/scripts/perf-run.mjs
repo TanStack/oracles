@@ -402,6 +402,8 @@ if (mode === `node`) {
   }
 
   const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
+  /** Harness hygiene (SKILL.md): a timed sample lasts at least 50 µs. */
+  const SAMPLE_FLOOR_MS = 0.05
 
   async function timeNodeOp(source, warmup = 4, reps = 11) {
     let { awaited } = await timeBatch(source, warmup)
@@ -410,11 +412,20 @@ if (mode === `node`) {
     while (inner < 1 << 22 && (await timeBatch(source, inner)).ms < 0.5) {
       inner *= 4
     }
-    const samples = []
-    for (let i = 0; i < reps; i++) {
-      const sample = await timeBatch(source, inner)
-      awaited ||= sample.awaited
-      samples.push(sample.ms / inner)
+    // A load spike during calibration can leave `inner` too small; resample
+    // with more repeats until the median sample meets the 50 µs floor.
+    let samples = []
+    for (;;) {
+      samples = []
+      for (let i = 0; i < reps; i++) {
+        const sample = await timeBatch(source, inner)
+        awaited ||= sample.awaited
+        samples.push(sample.ms / inner)
+      }
+      if (pct(samples, 0.5) * inner >= SAMPLE_FLOOR_MS || inner >= 1 << 22) {
+        break
+      }
+      inner *= 4
     }
     return {
       medianMs: Number(pct(samples, 0.5).toFixed(5)),
