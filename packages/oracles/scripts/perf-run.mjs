@@ -219,9 +219,8 @@ const {
   testStationaryTwinDiff,
   theilSenSlope,
 } = await import(`../src/perf-analyzer.ts`)
-const { analyzePass0Workload, formatCoverageLocation } = await import(
-  `../src/perf-run-pass0.ts`
-)
+const { analyzePass0Workload, formatCoverageLocation, formatMappedPosition } =
+  await import(`../src/perf-run-pass0.ts`)
 const { buildAtlasPhase2 } = await import(`../src/perf-run-phase2.ts`)
 const {
   findProbeCalibrationWarnings,
@@ -1062,6 +1061,27 @@ const slopeViolations = findSlopeViolations(pass0.pass0Results, autoSnippets)
 // Pass D (Auto-escalated CPU self-time attribution ONLY on flagged super-linear / slope-violation workloads!)
 const flaggedIds = flaggedWorkloadIds(pass0.pass0Results, slopeViolations)
 const passDCpuAttribution = []
+// Pass D frames resolve through the same source maps as Pass 0 locations.
+const passDSourceMaps = new Map()
+const resolveCpuFrame = (url, line0, col0) => {
+  if (!url) return `(native)`
+  const filePath = url.startsWith(`file://`) ? fileURLToPath(url) : url
+  if (!passDSourceMaps.has(filePath)) {
+    const mapPath = `${filePath}.map`
+    passDSourceMaps.set(
+      filePath,
+      existsSync(mapPath)
+        ? decodeSourceMapV3(JSON.parse(readFileSync(mapPath, `utf8`)))
+        : null,
+    )
+  }
+  return formatMappedPosition(
+    filePath,
+    line0 + 1,
+    col0 + 1,
+    passDSourceMaps.get(filePath),
+  )
+}
 if (flaggedIds.size > 0 && onlyStage === `all`) {
   const allWls = [...(spec.pass0Workloads ?? []), ...(spec.nodeWorkloads ?? [])]
   const profSession = new Session()
@@ -1084,6 +1104,7 @@ if (flaggedIds.size > 0 && onlyStage === `all`) {
     if (wl.cleanup) await wl.cleanup(ctx)
     const { totalHits, topFunctions } = summarizeCpuProfile(
       profile?.nodes ?? [],
+      resolveCpuFrame,
     )
     passDCpuAttribution.push({ id, n, iters, totalHits, topFunctions })
   }

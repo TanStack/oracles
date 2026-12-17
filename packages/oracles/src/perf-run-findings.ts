@@ -118,50 +118,72 @@ export function flaggedWorkloadIds(
   ])
 }
 
-/** A node of a V8 CPU profile (`Profiler.stop`). */
+/** A node of a V8 CPU profile (`Profiler.stop`); CDP positions are 0-based. */
 export interface CpuProfileNode {
   readonly hitCount?: number
   readonly callFrame: {
     readonly functionName: string
     readonly url: string
     readonly lineNumber?: number
+    readonly columnNumber?: number
   }
 }
+
+/** Maps a frame's script and 0-based position to `path:line:col` (source-mapped when possible). */
+export type ResolveFrame = (url: string, line0: number, col0: number) => string
 
 export interface CpuTopFunction {
   readonly fnName: string
   readonly url: string
+  /** 1-based line in the emitted script. */
   readonly line: number
+  /** Where the frame is: the original source position when a source map covers it. */
+  readonly loc: string
   readonly selfPct: number
 }
 
-/** The five frames with the most self samples, as a share of all samples. */
-export function summarizeCpuProfile(nodes: ReadonlyArray<CpuProfileNode>): {
+/**
+ * The five functions-at-a-location with the most self samples, as a share of
+ * all samples. Frames are told apart by resolved location, so two functions
+ * on one minified line stay separate.
+ */
+export function summarizeCpuProfile(
+  nodes: ReadonlyArray<CpuProfileNode>,
+  resolveFrame: ResolveFrame,
+): {
   readonly totalHits: number
   readonly topFunctions: Array<CpuTopFunction>
 } {
-  const byFn = new Map<string, number>()
+  const groups = new Map<
+    string,
+    { top: Omit<CpuTopFunction, `selfPct`>; hits: number }
+  >()
   let totalHits = 0
   for (const node of nodes) {
     const hits = node.hitCount ?? 0
     if (hits <= 0) continue
     totalHits += hits
     const cf = node.callFrame
-    const key = `${cf.functionName || `(anon)`}|${cf.url || `(native)`}|${(cf.lineNumber ?? 0) + 1}`
-    byFn.set(key, (byFn.get(key) ?? 0) + hits)
+    const line0 = cf.lineNumber ?? 0
+    const fnName = cf.functionName || `(anon)`
+    const loc = resolveFrame(cf.url, line0, cf.columnNumber ?? 0)
+    const key = `${fnName}|${loc}`
+    const group = groups.get(key)
+    if (group) group.hits += hits
+    else {
+      groups.set(key, {
+        top: { fnName, url: cf.url || `(native)`, line: line0 + 1, loc },
+        hits,
+      })
+    }
   }
-  const topFunctions = [...byFn.entries()]
-    .sort((a, b) => b[1] - a[1])
+  const topFunctions = [...groups.values()]
+    .sort((a, b) => b.hits - a.hits)
     .slice(0, 5)
-    .map(([k, hits]) => {
-      const [fnName, url, line] = k.split(`|`)
-      return {
-        fnName: fnName!,
-        url: url!,
-        line: Number(line),
-        selfPct:
-          totalHits > 0 ? Number(((hits / totalHits) * 100).toFixed(1)) : 0,
-      }
-    })
+    .map(({ top, hits }) => ({
+      ...top,
+      selfPct:
+        totalHits > 0 ? Number(((hits / totalHits) * 100).toFixed(1)) : 0,
+    }))
   return { totalHits, topFunctions }
 }

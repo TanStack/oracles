@@ -75,6 +75,20 @@ export function formatCoverageLocation(
   map: DecodedSourceMap | null,
 ): string {
   const { line, col } = locateOffset(text, offset)
+  return formatMappedPosition(filePath, line, col, map)
+}
+
+/**
+ * `path:line:col` of a 1-based position in an emitted script: the original
+ * source position when a source map covers it, otherwise the emitted one.
+ * Pass 0 (coverage offsets) and Pass D (CPU profile frames) share it.
+ */
+export function formatMappedPosition(
+  filePath: string,
+  line: number,
+  col: number,
+  map: DecodedSourceMap | null,
+): string {
   const mapped = map ? resolveMappedLocation(map, line, col) : null
   if (mapped) {
     return `${mapped.source.replace(/^(?:\.\.\/)+/, ``)}:${mapped.line}:${mapped.col}`

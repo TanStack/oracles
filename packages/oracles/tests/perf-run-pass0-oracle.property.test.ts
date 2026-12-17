@@ -172,6 +172,7 @@ function logLogFit(ys: ReadonlyArray<number>): { slope: number; r2: number } {
 
 interface ModelFinding {
   readonly index: number
+  readonly span: number
   readonly loc: string
   readonly b: number
   readonly bHi: number
@@ -182,37 +183,6 @@ interface ModelFinding {
 }
 
 const locOf = (i: number): string => `file:///w.mjs@${i * 100}`
-
-interface TieKeyed {
-  readonly loc: string
-  readonly b: number
-  readonly counts: ReadonlyArray<number>
-}
-
-/**
- * The law fixes order only up to slope and final count, so blocks equal in
- * both may come in any order (an allowed set). Both sides put each run of
- * fully tied blocks in location order before comparing.
- */
-function canonicalTies<T extends TieKeyed>(list: ReadonlyArray<T>): Array<T> {
-  const out = [...list]
-  let start = 0
-  while (start < out.length) {
-    let end = start + 1
-    const head = out[start]!
-    while (
-      end < out.length &&
-      out[end]!.b === head.b &&
-      out[end]!.counts.at(-1) === head.counts.at(-1)
-    ) {
-      end++
-    }
-    const run = out.slice(start, end).sort((a, z) => a.loc.localeCompare(z.loc))
-    out.splice(start, run.length, ...run)
-    start = end
-  }
-  return out
-}
 
 function findingRecord(f: ModelFinding) {
   return {
@@ -236,6 +206,7 @@ function predictPass0(plan: Pass0Plan) {
       const fit = logLogFit(counts)
       valid.push({
         index: i,
+        span: block.span,
         loc: locOf(i),
         b: Number(fit.slope.toFixed(3)),
         // The slope over the last two sizes.
@@ -251,18 +222,21 @@ function predictPass0(plan: Pass0Plan) {
       })
     }
   }
+  // Full ties keep V8's report order: shorter range first, then coverage order.
+  const reportOrder = (a: ModelFinding, z: ModelFinding): number =>
+    a.span - z.span || a.index - z.index
   const bySlope = (a: ModelFinding, z: ModelFinding): number =>
-    z.b - a.b || z.counts.at(-1)! - a.counts.at(-1)!
+    z.b - a.b || z.counts.at(-1)! - a.counts.at(-1)! || reportOrder(a, z)
   const listed = valid.filter((f) => f.b >= 0.75).sort(bySlope)
   const steepest = [...valid].sort(bySlope)[0]
   // Linear blocks all scale alike, so the one doing the most work per
   // element is the one to read first; a tie goes to the steeper block, then
-  // to coverage order.
+  // to report order.
   const linear = listed
     .filter((f) => f.b < 1.12)
     .sort(
       (a, z) =>
-        z.counts.at(-1)! - a.counts.at(-1)! || z.b - a.b || a.index - z.index,
+        z.counts.at(-1)! - a.counts.at(-1)! || z.b - a.b || reportOrder(a, z),
     )
   return {
     crashed: false,
@@ -272,29 +246,16 @@ function predictPass0(plan: Pass0Plan) {
       sizes: plan.snapshots === `per-size` ? [...SIZES] : [],
       expectedMaxSlope: plan.expectedMaxSlope,
     },
-    // Any block tied with the steepest (same slope and final count) is allowed.
-    maxObserved: steepest
-      ? valid
-          .filter(
-            (f) =>
-              f.b === steepest.b && f.counts.at(-1) === steepest.counts.at(-1),
-          )
-          .map(findingRecord)
-          .sort((a, z) => a.loc.localeCompare(z.loc))
-      : null,
-    topSuperLinear: canonicalTies(
-      listed
-        .filter((f) => f.b >= 1.35)
-        .slice(0, 5)
-        .map(findingRecord),
-    ),
-    topLogLinear: canonicalTies(
-      listed
-        .filter((f) => f.b >= 1.12 && f.b < 1.35)
-        .slice(0, 5)
-        .map(findingRecord),
-    ),
-    topLinear: canonicalTies(linear.slice(0, 5).map(findingRecord)),
+    maxObserved: steepest ? findingRecord(steepest) : null,
+    topSuperLinear: listed
+      .filter((f) => f.b >= 1.35)
+      .slice(0, 5)
+      .map(findingRecord),
+    topLogLinear: listed
+      .filter((f) => f.b >= 1.12 && f.b < 1.35)
+      .slice(0, 5)
+      .map(findingRecord),
+    topLinear: linear.slice(0, 5).map(findingRecord),
     // totalHits sums every reported range, so a repeated script entry counts
     // twice while the block's own count takes the larger report (the
     // perf-scanner-core law for duplicate keys; open question whether a
@@ -409,7 +370,7 @@ oracleProperty({
   id: `perf-run-pass0.classification`,
   owns: [`src/perf-run-pass0.ts#analyzePass0Workload`],
   law: {
-    statement: `For every Pass 0 workload, analyzePass0Workload reports each block that ran at the largest size with b (its log-log least-squares slope, 3 decimals), bHi (the slope over the last two sizes), r2 (4 decimals), its counts, fnName, location and callsPerElem (count at the largest size ÷ that size, 2 decimals); it lists blocks with b ≥ 0.75 under super-linear (b ≥ 1.35), log-linear (1.12 ≤ b < 1.35) or linear (b < 1.12), at most five each; the super-linear and log-linear lists put the steepest first with ties to the larger final count, the linear list puts the most calls per element first (a tie goes to the steeper block); blocks equal in both slope and final count may come in any order (an allowed set); maxObserved is the steepest valid block of any slope (ties to the larger final count, then any of the tied blocks); a script reported twice lists each block once with the larger count; totalHits sums every reported range per size; every listed block is a co-scaling cluster member with its location, fnName, b and final count; the result echoes id, desc, sizes and expectedMaxSlope (null when absent).`,
+    statement: `For every Pass 0 workload, analyzePass0Workload reports each block that ran at the largest size with b (its log-log least-squares slope, 3 decimals), bHi (the slope over the last two sizes), r2 (4 decimals), its counts, fnName, location and callsPerElem (count at the largest size ÷ that size, 2 decimals); it lists blocks with b ≥ 0.75 under super-linear (b ≥ 1.35), log-linear (1.12 ≤ b < 1.35) or linear (b < 1.12), at most five each; the super-linear and log-linear lists put the steepest first with ties to the larger final count, the linear list puts the most calls per element first (a tie goes to the steeper block); blocks equal in both slope and final count keep V8's report order (shorter range first, then coverage order); maxObserved is the steepest valid block of any slope (ties to the larger final count, then report order); a script reported twice lists each block once with the larger count; totalHits sums every reported range per size; every listed block is a co-scaling cluster member with its location, fnName, b and final count; the result echoes id, desc, sizes and expectedMaxSlope (null when absent).`,
     authority: AUTHORITY,
     limits: `Disjoint function-level ranges only; nested-range inheritance belongs to the perf-scanner-core oracle.`,
   },
@@ -541,9 +502,9 @@ oracleProperty({
           expectedMaxSlope: r.expectedMaxSlope,
         },
         maxObserved: r.maxObserved ? record(r.maxObserved) : null,
-        topSuperLinear: canonicalTies(r.topSuperLinear.map(record)),
-        topLogLinear: canonicalTies(r.topLogLinear.map(record)),
-        topLinear: canonicalTies(r.topLinear.map(record)),
+        topSuperLinear: r.topSuperLinear.map(record),
+        topLogLinear: r.topLogLinear.map(record),
+        topLinear: r.topLinear.map(record),
         totalHits: [...r.totalHits],
         clusterMembers: r.blockClusters
           .flatMap((c) =>
@@ -555,27 +516,9 @@ oracleProperty({
       observe(`result`, { crashed: true, error: String(error) })
     }
   },
-  check: (_plan, trace, expected) => {
-    const observed = readResult<Record<string, unknown>>(trace)
-    const allowed = (expected as { maxObserved: Array<unknown> | null })
-      .maxObserved
-    const chosen =
-      allowed?.find(
-        (candidate) =>
-          differs(
-            `result`,
-            `pass0-classification`,
-            observed.maxObserved,
-            candidate,
-          ) === undefined,
-      ) ?? (allowed ? allowed[0] : null)
-    return (
-      differs(`result`, `pass0-classification`, observed, {
-        ...(expected as Record<string, unknown>),
-        maxObserved: chosen,
-      }) ?? pass
-    )
-  },
+  check: (_plan, trace, expected) =>
+    differs(`result`, `pass0-classification`, readResult(trace), expected) ??
+    pass,
   calibrations: [
     {
       name: `tie-broken-by-insertion-order`,

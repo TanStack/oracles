@@ -66,7 +66,48 @@ export interface PerfReportForDigest {
   readonly metamorphicSuite: unknown
 }
 
-/** The digest agents read instead of the raw report: anomalies, snippets and every verdict. */
+/** A spec-defined value larger than this is reported by its size; the report keeps it whole. */
+const FREE_FORM_MAX_BYTES = 512
+/** Compat divergences beyond this many are counted, not listed. */
+const MAX_DIVERGENCES = 30
+
+/** A free-form value verbatim when small, otherwise `{ omittedBytes }`. */
+function keepFreeForm(value: unknown): unknown {
+  // JSON.stringify returns undefined for undefined, though its type says string.
+  const bytes = (JSON.stringify(value) as string | undefined)?.length ?? 0
+  return bytes <= FREE_FORM_MAX_BYTES ? value : { omittedBytes: bytes }
+}
+
+function compactRecord(value: unknown): unknown {
+  if (value === null || typeof value !== `object` || Array.isArray(value)) {
+    return keepFreeForm(value)
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [k, keepFreeForm(v)]),
+  )
+}
+
+/** Compat probes: their divergences are anomalies (first 30, with the count); other fields are free-form. */
+function compactCompatProbes(value: unknown): unknown {
+  if (value === null || typeof value !== `object` || Array.isArray(value)) {
+    return keepFreeForm(value)
+  }
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value)) {
+    if (k === `divergences` && Array.isArray(v)) {
+      out.divergenceCount = v.length
+      out.divergences = v.slice(0, MAX_DIVERGENCES).map(keepFreeForm)
+    } else {
+      out[k] = keepFreeForm(v)
+    }
+  }
+  return out
+}
+
+/**
+ * The digest agents read instead of the raw report: every anomaly with its
+ * evidence, one line per clean workload, and free-form spec data cut to size.
+ */
 export function buildPerfDigest(
   report: PerfReportForDigest,
 ): Record<string, unknown> {
@@ -90,8 +131,8 @@ export function buildPerfDigest(
     slopeViolations: report.slopeViolations,
     passDCpuAttribution: report.passDCpuAttribution,
     metamorphicSuite: report.metamorphicSuite,
-    counters: node1.counters,
-    compatProbes: node1.compatProbes,
+    counters: compactRecord(node1.counters),
+    compatProbes: compactCompatProbes(node1.compatProbes),
     browserProbes: report.browserProbes,
     trustedClick: report.trustedClick,
     retainedHeap: report.retainedHeap,
@@ -110,16 +151,22 @@ export function buildPerfDigest(
         top: r.topLogLinear[0] ?? null,
         snippet: autoSnippets[r.id] ?? null,
       })),
-    topLinearClusters: results
-      .filter(
-        (r) => r.topSuperLinear.length === 0 && r.blockClusters.length > 0,
-      )
-      .map((r) => ({
-        id: r.id,
-        totalHits: r.totalHits,
-        topCluster: r.blockClusters[0] ?? null,
-        snippet: autoSnippets[r.id] ?? null,
-      })),
+    // A clean linear workload is one line: its block with the most calls per element.
+    linearHotspots: results.flatMap((r) => {
+      const top = r.topLinear[0]
+      if (r.topSuperLinear.length > 0 || r.topLogLinear.length > 0 || !top) {
+        return []
+      }
+      return [
+        {
+          id: r.id,
+          fnName: top.fnName,
+          loc: top.loc,
+          b: top.b,
+          callsPerElem: top.callsPerElem,
+        },
+      ]
+    }),
     nodeLadderVerdicts: Object.fromEntries(
       Object.entries(node1.nodeLadders).map(([k, v]) => {
         const last = v.points.at(-1)

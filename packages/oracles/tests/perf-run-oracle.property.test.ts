@@ -185,6 +185,9 @@ oracleProperty({
     primBoxes: { crashBad: 1, slowTotalBad: 1 },
     // Harness hygiene (SKILL.md): every timed Node sample is at least 50 µs.
     samplesAtLeast50us: true,
+    // Pass D resolves profile frames through the same source maps as Pass 0,
+    // so the source-mapped workload's hot frames name target-src.ts.
+    passDMapped: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -563,6 +566,16 @@ oracleProperty({
               ? Math.round(prim.slowBox.badMatchedCount / prim.slowBox.coverage)
               : 0,
         },
+        passDMapped: (
+          digest.passDCpuAttribution as Array<{
+            id: string
+            topFunctions: Array<{ loc: string }>
+          }>
+        ).some(
+          (e) =>
+            e.id === `mappedQuad` &&
+            e.topFunctions.some((f) => f.loc.startsWith(`target-src.ts:`)),
+        ),
         samplesAtLeast50us:
           ladderPoints.length > 0 &&
           ladderPoints.every(
