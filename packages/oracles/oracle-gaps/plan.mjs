@@ -257,13 +257,19 @@ const GENERATED = /(?:^| > )(?:fixed seed \d+|random seed): generated$/
 /** Whether a test key names a generated unit, not a named history (L16). */
 export const isGenerated = (key) => GENERATED.test(key)
 
+// A property's calibration, which judges its oracle and kills no mutant, and
+// its determinism unit, which runs a history twice (oracle-property.ts).
+const CALIBRATION = /(?:^| > )calibration: /
+const DETERMINISM = /(?:^| > )determinism: /
+
 // The time of a mutant's first chunk of tests, in ms (L3, 2026-12-17).
 export const FIRST_CHUNK_MS = 1_000
 
 /**
  * The tests of one owner file that a mutant's copies run, as a sequence of
  * chunks, one copy each (L3 and the order, decisions by Kyle Mathews,
- * 2026-12-17). `tests` are the file's tests in file order, each with its
+ * 2026-12-17): named histories, then generated units, then determinism
+ * units, each fastest first; calibrations never run. `tests` are the file's tests in file order, each with its
  * key and its unmutated time (`ms`); `reaching` the keys of the tests that
  * reached the mutant's site; `background` whether the file's own load did.
  * Null runs the whole file.
@@ -278,10 +284,20 @@ export function judgeSequence({ tests, reaching, background }) {
   const chunks = []
   // The time of every chunk so far: a later chunk runs at least as long.
   let before = 0
-  for (const group of [
-    indexed.filter((test) => !isGenerated(test.key)),
-    indexed.filter((test) => isGenerated(test.key)),
-  ]) {
+  // A calibration never judges; a determinism unit judges last (decision by
+  // Kyle Mathews, 2026-12-17, after the evidence run). A key is of one kind,
+  // the first that its name matches.
+  const kindOf = (key) =>
+    CALIBRATION.test(key)
+      ? `calibration`
+      : DETERMINISM.test(key)
+        ? `determinism`
+        : isGenerated(key)
+          ? `generated`
+          : `named`
+  for (const group of [`named`, `generated`, `determinism`].map((kind) =>
+    indexed.filter((test) => kindOf(test.key) === kind),
+  )) {
     let chunk = []
     let time = 0
     for (const test of group.sort(byTime)) {

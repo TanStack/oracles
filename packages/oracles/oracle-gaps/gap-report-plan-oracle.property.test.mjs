@@ -833,7 +833,14 @@ const SEQUENCE = `judge sequence`
 const FILE = `tests/a.test.ts`
 const TIMES = [0, 1, 300, 999, 1000, 2500, 82_000]
 const testArbitrary = fc.record({
-  kind: fc.constantFrom(`named`, `named`, `generated`, `decoy`),
+  kind: fc.constantFrom(
+    `named`,
+    `named`,
+    `generated`,
+    `decoy`,
+    `calibration`,
+    `determinism`,
+  ),
   ms: fc.constantFrom(...TIMES),
   reaching: fc.constantFrom(true, true, false),
 })
@@ -843,15 +850,23 @@ const sequenceArbitrary = fc.record({
   background: fc.constantFrom(false, false, false, true),
 })
 // Each test's key: a generated unit of fixed seed i or of the random seed, a
-// named history, or a decoy whose name holds `generated` but is a named
-// history (a calibration's or a nested describe's).
+// named history, a calibration, a determinism unit, or a decoy whose name
+// holds `generated` or `calibration` but is a named history.
 const keyOf = (test, i) =>
   `${FILE} > p > ${
     {
-      named: [
-        `fixed seed 1: h${i}`,
-        `random seed: h${i}`,
+      named: [`fixed seed 1: h${i}`, `random seed: h${i}`][i % 2],
+      // A calibration or determinism unit whose name also ends as a
+      // generated unit's is still a calibration or determinism unit.
+      calibration: [
         `calibration: c${i}`,
+        `inner > calibration: c${i}`,
+        `calibration: c${i} > random seed: generated`,
+      ][i % 3],
+      determinism: [
+        `determinism: constructed history: h${i}`,
+        `determinism: generated ${i}`,
+        `determinism: d${i} > fixed seed ${i}: generated`,
       ][i % 3],
       generated:
         i % 2 === 0
@@ -876,17 +891,21 @@ const testsOf = (h) => {
     return { ...test, kind, key: keyOf({ kind }, i), i }
   })
 }
-// The model: the reaching tests, named ones (decoys included) before
-// generated ones, each group by unmutated time with ties in file order; a
-// chunk closes once its time reaches 1 s (the first) or the time of all
-// chunks before it, or at its group's end; each chunk runs in file order.
+// The model: the reaching tests but calibrations, named histories (decoys
+// included) before generated units and those before determinism units, each
+// group by unmutated time with ties in file order; a chunk closes once its
+// time reaches 1 s (the first) or the time of all chunks before it, or at its
+// group's end; each chunk runs in file order.
 const sequenceModel = (h) => {
   if (h.background) return { chunks: null }
   const reached = testsOf(h).filter((t) => t.reaching)
   const byTime = (x, y) => x.ms - y.ms || x.i - y.i
   const groups = [
-    reached.filter((t) => t.kind !== `generated`).sort(byTime),
+    reached
+      .filter((t) => t.kind === `named` || t.kind === `decoy`)
+      .sort(byTime),
     reached.filter((t) => t.kind === `generated`).sort(byTime),
+    reached.filter((t) => t.kind === `determinism`).sort(byTime),
   ]
   const chunks = []
   let before = 0
@@ -929,6 +948,13 @@ const sequenceReach = (h) => {
   )
     states.push(`named and generated tests`)
   if (reached.some((t) => t.kind === `decoy`)) states.push(`a decoy name`)
+  if (reached.some((t) => t.kind === `calibration`))
+    states.push(`a calibration that reached the site`)
+  if (
+    reached.some((t) => t.kind === `determinism`) &&
+    reached.some((t) => t.kind !== `determinism` && t.kind !== `calibration`)
+  )
+    states.push(`a determinism unit beside a history`)
   const model = sequenceModel(h).chunks
   if (model.length >= 3) states.push(`three chunks or more`)
   if (
@@ -949,8 +975,8 @@ oracleProperty({
     `oracle-gaps/plan.mjs#isGenerated`,
   ],
   law: {
-    statement: `For every owner file's tests, in file order with their unmutated times, and every mutant's reaching tests, the file's copies run exactly the reaching tests, each once, in a sequence of chunks: named tests before generated units (\`fixed seed N: generated\`, \`random seed: generated\`), each group by unmutated time with ties in file order; the first chunk is the shortest start of that order whose time reaches 1 s, each later chunk the shortest next stretch whose time reaches the time of all chunks before it, and a group's last chunk ends with the group; each chunk runs its tests in file order. When the file's own load reached the mutant's site, the file runs whole.`,
-    authority: `Decisions by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: L3 (a mutant's judges are the owner tests that reached its site in the first unmutated run), the order (L16, named histories first, 2026-12-15, and then the fastest first), and laws A to D of the L3 + order + L15 design.`,
+    statement: `For every owner file's tests, in file order with their unmutated times, and every mutant's reaching tests, the file's copies run exactly the reaching tests but calibrations (\`calibration: ...\`), each once, in a sequence of chunks: named histories before generated units (\`fixed seed N: generated\`, \`random seed: generated\`) and those before determinism units (\`determinism: ...\`), each group by unmutated time with ties in file order; the first chunk is the shortest start of that order whose time reaches 1 s, each later chunk the shortest next stretch whose time reaches the time of all chunks before it, and a group's last chunk ends with the group; each chunk runs its tests in file order. When the file's own load reached the mutant's site, the file runs whole.`,
+    authority: `Decisions by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: L3 (a mutant's judges are the owner tests that reached its site in the first unmutated run), the order (L16, named histories first, 2026-12-15, and then the fastest first), and laws A to D of the L3 + order + L15 design; and, after the evidence run (2026-12-17), determinism units last and no calibration, since a calibration judges the oracle and kills no mutant.`,
     limits: `One file of up to nine tests; times from a fixed set around the 1 s first chunk. Which tests reached the site is an input (the capture's law). Whether a chunk run with no mutant reproduces the full run is the check's (check.mjs).`,
   },
   histories: {
@@ -963,6 +989,8 @@ oracleProperty({
       `a test that did not reach the site`,
       `named and generated tests`,
       `a decoy name`,
+      `a calibration that reached the site`,
+      `a determinism unit beside a history`,
       `three chunks or more`,
       `a chunk whose file order is not its time order`,
     ],
@@ -1002,6 +1030,26 @@ oracleProperty({
             { ...reachingTest(`named`, 1), reaching: false },
             reachingTest(`named`, 1),
             reachingTest(`named`, 300),
+          ],
+          background: false,
+        }),
+      },
+      {
+        // A calibration and a determinism unit, each faster than the
+        // history and the generated unit: the calibration never runs, and
+        // the determinism unit runs last.
+        name: `calibration and determinism units`,
+        enters: [
+          `a calibration that reached the site`,
+          `a determinism unit beside a history`,
+          `named and generated tests`,
+        ],
+        build: () => ({
+          tests: [
+            reachingTest(`determinism`, 1),
+            reachingTest(`calibration`, 1),
+            reachingTest(`named`, 300),
+            reachingTest(`generated`, 300),
           ],
           background: false,
         }),
@@ -1085,6 +1133,19 @@ oracleProperty({
                   [testsOf(h)[2].key],
                 ],
               }
+            : row,
+        ),
+    },
+    {
+      // A calibration judges, and the determinism unit runs first: the
+      // order by time alone.
+      name: `calibrations judge, by time alone`,
+      history: { constructed: `calibration and determinism units` },
+      law: SEQUENCE,
+      corrupt: (trace, h) =>
+        trace.map((row) =>
+          row.checkpoint === `chunks`
+            ? { ...row, value: [testsOf(h).map((t) => t.key)] }
             : row,
         ),
     },
