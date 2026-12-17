@@ -73,14 +73,12 @@ into the code they own and reports each mutant no oracle catches, a gap.
 Without --source it runs every oracle file and injects mutants into every
 file an owns entry names; --source <files> runs only the oracle files that
 own those files and injects mutants only there. --no-mutants runs the oracles
-once and does not test their coverage; it takes no --only, --gaps-of,
---sample, --diff-base or --mutants. Ordinary test files run only with
---ordinary.
+once and does not test their coverage, so --only, --gaps-of, --sample,
+--diff-base and --mutants select nothing. Ordinary test files run only with --ordinary.
 --only names mutants by a comma list of ids (x.ts:M3, authored:<id>) or by
 one key (the report's Key); a repeated --only adds its values. --gaps-of <dir> runs
 the gaps of the completed check whose output directory is <dir>, by their
-keys, with any --only, and with no --source it judges the files that check
-judged; each is a partial run, like --sample and --diff-base.
+keys, with any --only; each is a partial run, like --sample and --diff-base.
 --audit-reuse <fraction> judges that fraction of the mutants whose runs came
 from the evidence store again, from fresh runs, and reports any whose outcome
 differs (1 judges every such mutant); the report gives the fresh outcome.
@@ -194,14 +192,7 @@ function gapsIn(dir, named, pkg) {
       `--gaps-of ${named} is a check of ${report.options.pkg}, not of ${pkg}`,
       `Pass --gaps-of the output directory of a check of this --package.`,
     )
-  return {
-    dir,
-    keys: gapsOf(report.results).map((result) => result.key),
-    // The files that check judged, as the package named them.
-    sources: Array.isArray(report.options?.sources)
-      ? report.options.sources.filter((source) => typeof source === `string`)
-      : undefined,
-  }
+  return { dir, keys: gapsOf(report.results).map((result) => result.key) }
 }
 
 /**
@@ -241,16 +232,6 @@ function optionsOf(args, cwd) {
     throw new Refusal(
       `--package ${args.package} has no package.json`,
       `Pass --package the directory of a package, which has a package.json.`,
-    )
-  // --no-mutants judges no mutant, so an option that selects mutants has
-  // nothing to select (decision by Kyle Mathews, 2026-12-16: refuse it).
-  const selecting = [`only`, `gaps-of`, `sample`, `diff-base`, `mutants`].find(
-    (name) => args[name] !== undefined,
-  )
-  if (args[`no-mutants`] === true && selecting !== undefined)
-    throw new Refusal(
-      `--no-mutants judges no mutant, so it takes no --${selecting}`,
-      `Pass --no-mutants alone to run the oracles once, or leave it out to judge the mutants that --${selecting} selects.`,
     )
   // The prefix of the framework's environment variables (`${envPrefix}_SEED`
   // and the rest), as the project passes it to configureOracles. The CLI sets
@@ -332,50 +313,25 @@ function optionsOf(args, cwd) {
     args[`diff-base`] === undefined
       ? undefined
       : commitOf(pkg, `diff-base`, args[`diff-base`])
-  // The gaps of an earlier check (`--gaps-of`), by their keys, which do not
-  // move when a mutant before them is added or removed, as ids do.
-  const gaps =
-    args[`gaps-of`] === undefined
-      ? undefined
-      : gapsIn(resolve(cwd, args[`gaps-of`]), args[`gaps-of`], pkg)
-  // Whether a package path names a file (a path that cannot be inspected
-  // does not).
-  const isFile = (named) => {
-    try {
-      return (
-        statSync(join(pkg, named), { throwIfNoEntry: false })?.isFile() === true
-      )
-    } catch {
-      return false
-    }
-  }
   // Each source as the package names it (packagePath), a file of the
-  // package. With no --source, a --gaps-of run judges the files its check
-  // judged that are still files of the package, so each of its gaps can be
-  // judged again (decision by Kyle Mathews, 2026-12-16); any other run, and
-  // a check that recorded none, takes every file an owns entry names
-  // (plan.mjs `judgedSources`).
-  const given = args.source?.split(`,`).map((source) => {
+  // package. With no --source the run takes every file an owns entry names
+  // (plan.mjs `judgedSources`), with --gaps-of too: that option only selects
+  // the earlier check's gaps (decision by Kyle Mathews, 2026-12-17).
+  const sources = args.source?.split(`,`).map((source) => {
     const named = packagePath(pkg, source)
-    if (!isFile(named))
+    if (!statSync(join(pkg, named), { throwIfNoEntry: false })?.isFile())
       throw new Refusal(
         `--source ${source} is not a file of the package`,
         `Pass --source files that exist under --package, relative to it.`,
       )
     return named
   })
-  // Each replayed path as the package names it, as --source is read; one
-  // that now resolves outside the package, or is no file, is left out.
-  const replayed = gaps?.sources?.flatMap((source) => {
-    let named
-    try {
-      named = packagePath(pkg, source)
-    } catch {
-      return []
-    }
-    return isFile(named) ? [named] : []
-  })
-  const sources = given ?? (replayed?.length ? replayed : undefined)
+  // The gaps of an earlier check (`--gaps-of`), by their keys, which do not
+  // move when a mutant before them is added or removed, as ids do.
+  const gaps =
+    args[`gaps-of`] === undefined
+      ? undefined
+      : gapsIn(resolve(cwd, args[`gaps-of`]), args[`gaps-of`], pkg)
   return {
     pkg,
     envPrefix,

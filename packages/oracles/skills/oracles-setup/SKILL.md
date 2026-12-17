@@ -549,7 +549,8 @@ is not Vite's default name. The baseline prints which config it used.
   Code that only a call tree reaches, in a file no `owns` entry names, gets
   no mutants then; name that file with `--source`. With `--source`, only the oracle files that own those files run,
   and only those files get mutants. Pass `--no-mutants` to run the oracles
-  once without testing their coverage.
+  once without testing their coverage; an option that selects mutants then
+  selects nothing.
 - `--source` selects files. `owns` can list a single function in a file. Its
   call tree still earns kills, but survivors outside listed functions appear
   as uncovered warnings rather than gaps.

@@ -2978,18 +2978,26 @@ export default async (env) => {
         if (changed.has(at)) return true
       return false
     }
+    // With --no-mutants the oracles run once and no mutant is judged: an
+    // option that selects mutants changes nothing, the baseline included
+    // (decision by Kyle Mathews, 2026-12-17).
+    if (options.noMutants) {
+      queue = []
+      chosen = []
+    }
+    const selecting = !options.noMutants
     // A selection says what it selected: `--gaps-of` the earlier check's
     // gaps, and any name that is no mutant of this run (a mistyped key, or a
     // gap whose code the fix removed), so a run that judges fewer than were
     // named says so.
-    if (options.gapsOf)
+    if (selecting && options.gapsOf)
       log(
         streamLine(
           `note`,
           `--gaps-of ${escapeControls(options.gapsOf.dir)}: that check reported ${options.gapsOf.count} gaps, and this run selects them by their keys`,
         ),
       )
-    if (options.only) {
+    if (selecting && options.only) {
       const known = new Set([
         ...mutants.flatMap((mutant) => [mutant.id, mutant.key]),
         ...authored.flatMap((mutant) => [
@@ -3018,7 +3026,7 @@ export default async (env) => {
     const owners = firstPassOwners({
       oracleFiles,
       sourced: options.sources !== undefined,
-      only: options.only !== undefined,
+      only: selecting && options.only !== undefined,
       sourceOwners: sourceOwnersOf(snapshot, sources),
       mutantOwners: new Set([
         ...queue.flatMap((mutant) => [...ownersOf(mutant)]),
@@ -3028,7 +3036,7 @@ export default async (env) => {
       ]),
     })
     let judgedOnly
-    if (options.diffBase) {
+    if (selecting && options.diffBase) {
       for (const mutant of queue)
         mutant.inDiff = inDiff(mutant.source, mutant.line, mutant.endLine)
       const all = queue.length + chosen.length
@@ -3055,12 +3063,9 @@ export default async (env) => {
       owners,
       ordinary: Boolean(options.ordinary),
     })
-    // With --no-mutants the oracles run once and no mutant is judged.
-    // The note leads the summary too (`judgedOnly`), so a report with no
-    // gaps does not read as a full check.
+    // The note of --no-mutants leads the summary too (`judgedOnly`), so a
+    // report with no gaps does not read as a full check.
     if (options.noMutants) {
-      queue = []
-      chosen = []
       judgedOnly = `--no-mutants: the oracles run once, and no mutant tests their coverage`
       log(streamLine(`note`, judgedOnly))
     }

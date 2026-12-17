@@ -1671,7 +1671,9 @@ const drawn = fc.record({
   // --source (`unsourced`), which judges every file an owns entry names
   // (`ownedFilesOf`), or with --no-mutants (`noMutants`), which runs the
   // oracles once and judges no mutant (decisions by Kyle Mathews,
-  // 2026-12-15). Each value but `none` has its own constructed history. A
+  // 2026-12-15), or with --no-mutants and --only (`noMutantsSelected`),
+  // which --only does not change (decision by Kyle Mathews, 2026-12-17).
+  // Each value but `none` has its own constructed history. A
   // constant, appended after every drawn field.
   scopeRun: fc.constant(`none`),
 })

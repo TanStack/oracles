@@ -20,8 +20,8 @@
 //    hide gaps.
 // 3. Runs the oracle files that own the judged code with no mutant active,
 //    twice, or once with --no-mutants, which judges no mutant: every oracle
-//    file with no --source, and with --only the owners of the selected
-//    mutants (plan.mjs `firstPassOwners`, `firstPassFiles`); ordinary test
+//    file with no --source, and with --only (not with --no-mutants) the
+//    owners of the selected mutants (plan.mjs `firstPassOwners`, `firstPassFiles`); ordinary test
 //    files run only with --ordinary. Each test reports the
 //    mutation sites it reached, the outcomes each `if` took, the values it
 //    asserted on and observed, its registered route, and its law verdicts

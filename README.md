@@ -50,8 +50,8 @@ For npm releases, see [the release instructions](RELEASING.md).
   with `--source`. `--source <src/x.ts,...>`
   runs only the oracle files that own those files, and injects mutants only
   there. `--no-mutants` runs the oracles once and does not test their
-  coverage; it refuses an option that selects mutants (`--only`,
-  `--gaps-of`, `--sample`, `--diff-base` or `--mutants`), and `--gaps-of`
+  coverage, so an option that selects mutants (`--only`, `--gaps-of`,
+  `--sample`, `--diff-base` or `--mutants`) selects nothing; `--gaps-of`
   refuses the report of a check that ran with it. `--config <file>`, relative to `--package`, selects the
   Vitest config; without it, the run loads the config that Vitest discovers,
   in the package's directory or else the nearest parent directory that has
@@ -119,7 +119,7 @@ For npm releases, see [the release instructions](RELEASING.md).
   `--only` takes a comma list of ids or one mutant's key, and each
   `--only` adds its values; `--gaps-of <dir>` selects the gaps of the check whose output
   directory is `<dir>`, by their keys, so a rerun after closing gaps judges
-  only those; with no `--source`, it judges the files that check judged. A `crashed` gap is not a kill: production threw where no law
+  only those; it selects gaps and does not set the files the run judges. A `crashed` gap is not a kill: production threw where no law
   judged it, and the error is on the gap's Detail line in `summary.md` and
   in its `detail` in `results.json`. Record the error in the driver, and
   state the law that decides that input's outcome.

@@ -11,7 +11,7 @@ Command and output reference for the current JavaScript/TypeScript gap-check CLI
 pnpm exec oracle-gaps --package <package-dir> --source <src/file.ts> --seed <n>
 ```
 
-- With no `--source`, the run runs every oracle file and tests their coverage of every file an `owns` entry names. `--no-mutants` runs the oracles once and tests no coverage.
+- With no `--source`, the run runs every oracle file and tests their coverage of every file an `owns` entry names. `--no-mutants` runs the oracles once and tests no coverage; an option that selects mutants then selects nothing.
 - Source paths and `--config` are relative to the selected package.
 - Include configuration discovery, environment prefix, daemon use and report location.
 - Document the main flags with defaults and links to less common controls.
