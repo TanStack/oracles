@@ -54,6 +54,7 @@ import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
   copyLimitMs,
+  stepOf as productionStep,
   firstPassFiles,
   firstPassOwners,
   judgeSequence,
@@ -831,7 +832,11 @@ oracleProperty({
 // an unmutated time; and it reached the mutant's site or did not.
 const SEQUENCE = `judge sequence`
 const FILE = `tests/a.test.ts`
-const TIMES = [0, 1, 300, 999, 1000, 2500, 82_000]
+// Times on both sides of the coarse steps' edges (under 100 ms, then
+// doubling from 100 ms).
+const TIMES = [
+  0, 1, 99, 100, 199, 200, 205, 300, 400, 800, 999, 1000, 2500, 82_000,
+]
 const testArbitrary = fc.record({
   kind: fc.constantFrom(
     `named`,
@@ -891,15 +896,27 @@ const testsOf = (h) => {
     return { ...test, kind, key: keyOf({ kind }, i), i }
   })
 }
+// A time's coarse step: under 100 ms is 0, then 100 ms doubling (100, 200,
+// 400, ...), so noise in a fast test's time orders nothing.
+const stepOf = (ms) => {
+  if (ms < 100) return 0
+  let step = 100
+  while (step * 2 <= ms) step *= 2
+  return step
+}
 // The model: the reaching tests but calibrations, named histories (decoys
 // included) before generated units and those before determinism units, each
-// group by unmutated time with ties in file order; a chunk closes once its
-// time reaches 1 s (the first) or the time of all chunks before it, or at its
-// group's end; each chunk runs in file order.
-const sequenceModel = (h) => {
+// group by its tests' steps with ties in file order; a chunk closes once its
+// steps reach the larger of 1 s and the steps of all chunks before it, or at
+// its group's end; each chunk runs in file order.
+const sequenceModel = (h) => ({
+  steps: testsOf(h).map((t) => stepOf(t.ms)),
+  ...chunksModel(h),
+})
+const chunksModel = (h) => {
   if (h.background) return { chunks: null }
   const reached = testsOf(h).filter((t) => t.reaching)
-  const byTime = (x, y) => x.ms - y.ms || x.i - y.i
+  const byTime = (x, y) => stepOf(x.ms) - stepOf(y.ms) || x.i - y.i
   const groups = [
     reached
       .filter((t) => t.kind === `named` || t.kind === `decoy`)
@@ -914,9 +931,8 @@ const sequenceModel = (h) => {
     let time = 0
     for (const test of group) {
       open.push(test)
-      time += test.ms
-      const target = chunks.length === 0 ? 1000 : before
-      if (time >= target) {
+      time += stepOf(test.ms)
+      if (time >= Math.max(1000, before)) {
         chunks.push(open)
         before += time
         open = []
@@ -955,12 +971,29 @@ const sequenceReach = (h) => {
     reached.some((t) => t.kind !== `determinism` && t.kind !== `calibration`)
   )
     states.push(`a determinism unit beside a history`)
-  const model = sequenceModel(h).chunks
+  const model = chunksModel(h).chunks
   if (model.length >= 3) states.push(`three chunks or more`)
+  // Two reaching tests of one group whose times differ inside one step.
+  if (
+    reached.some((x) =>
+      reached.some(
+        (y) =>
+          x.i < y.i &&
+          x.ms > y.ms &&
+          stepOf(x.ms) === stepOf(y.ms) &&
+          (x.kind === `generated`) === (y.kind === `generated`),
+      ),
+    )
+  )
+    states.push(`times that differ inside one step`)
+  if (tests.some((t) => t.ms >= 100 && stepOf(t.ms) === t.ms))
+    states.push(`a time on a step's edge`)
   if (
     model.some((chunk) => {
       const order = chunk.map((key) => reached.find((t) => t.key === key))
-      return order.some((t, k) => k > 0 && t.ms < order[k - 1].ms)
+      return order.some(
+        (t, k) => k > 0 && stepOf(t.ms) < stepOf(order[k - 1].ms),
+      )
     })
   )
     states.push(`a chunk whose file order is not its time order`)
@@ -973,10 +1006,11 @@ oracleProperty({
   owns: [
     `oracle-gaps/plan.mjs#judgeSequence`,
     `oracle-gaps/plan.mjs#isGenerated`,
+    `oracle-gaps/plan.mjs#stepOf`,
   ],
   law: {
-    statement: `For every owner file's tests, in file order with their unmutated times, and every mutant's reaching tests, the file's copies run exactly the reaching tests but calibrations (\`calibration: ...\`), each once, in a sequence of chunks: named histories before generated units (\`fixed seed N: generated\`, \`random seed: generated\`) and those before determinism units (\`determinism: ...\`), each group by unmutated time with ties in file order; the first chunk is the shortest start of that order whose time reaches 1 s, each later chunk the shortest next stretch whose time reaches the time of all chunks before it, and a group's last chunk ends with the group; each chunk runs its tests in file order. When the file's own load reached the mutant's site, the file runs whole.`,
-    authority: `Decisions by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: L3 (a mutant's judges are the owner tests that reached its site in the first unmutated run), the order (L16, named histories first, 2026-12-15, and then the fastest first), and laws A to D of the L3 + order + L15 design; and, after the evidence run (2026-12-17), determinism units last and no calibration, since a calibration judges the oracle and kills no mutant.`,
+    statement: `For every owner file's tests, in file order with their unmutated times, and every mutant's reaching tests, the file's copies run exactly the reaching tests but calibrations (\`calibration: ...\`), each once, in a sequence of chunks: named histories before generated units (\`fixed seed N: generated\`, \`random seed: generated\`) and those before determinism units (\`determinism: ...\`), each group by its tests' coarse steps (a time under 100 ms is 0, a longer one the largest of 100 ms, 200 ms, 400 ms and so on that it reaches) with ties in file order; each chunk is the shortest next stretch of that order whose steps reach the larger of 1 s and the steps of all chunks before it, and a group's last chunk ends with the group; each chunk runs its tests in file order. When the file's own load reached the mutant's site, the file runs whole.`,
+    authority: `Decisions by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: L3 (a mutant's judges are the owner tests that reached its site in the first unmutated run), the order (L16, named histories first, 2026-12-15, and then the fastest first), and laws A to D of the L3 + order + L15 design; and, after the evidence run (2026-12-17), determinism units last and no calibration, since a calibration judges the oracle and kills no mutant, and times compared in coarse steps, so noise in a fast test's time changes no order ("the idea is to try to hit the mutants first with fast tests").`,
     limits: `One file of up to nine tests; times from a fixed set around the 1 s first chunk. Which tests reached the site is an input (the capture's law). Whether a chunk run with no mutant reproduces the full run is the check's (check.mjs).`,
   },
   histories: {
@@ -993,6 +1027,8 @@ oracleProperty({
       `a determinism unit beside a history`,
       `three chunks or more`,
       `a chunk whose file order is not its time order`,
+      `times that differ inside one step`,
+      `a time on a step's edge`,
     ],
     measured: [],
     constructed: [
@@ -1055,6 +1091,30 @@ oracleProperty({
         }),
       },
       {
+        name: `a time on a step's edge`,
+        enters: [`a time on a step's edge`],
+        build: () => ({
+          tests: [reachingTest(`named`, 200), reachingTest(`named`, 800)],
+          background: false,
+        }),
+      },
+      {
+        // 99 ms and 1 ms are one step (0): file order, not time, orders
+        // them, and the steps of the two 1 s tests (800 ms each) close the
+        // one chunk only with the second.
+        name: `times that differ inside one step`,
+        enters: [`times that differ inside one step`],
+        build: () => ({
+          tests: [
+            reachingTest(`named`, 99),
+            reachingTest(`named`, 1),
+            reachingTest(`named`, 1000),
+            reachingTest(`named`, 1000),
+          ],
+          background: false,
+        }),
+      },
+      {
         name: `a decoy name`,
         enters: [`a decoy name`],
         build: () => ({
@@ -1079,13 +1139,30 @@ oracleProperty({
         background: h.background,
       }),
     )
+    observe(
+      `steps`,
+      tests.map((t) => productionStep(t.ms)),
+    )
     for (const state of sequenceReach(h)) observe(`reach`, state)
   }),
   check: (_h, trace, expected) =>
     threw(SEQUENCE, trace) ??
     differs(`chunks`, SEQUENCE, seenOf(trace)(`chunks`), expected.chunks) ??
+    differs(`steps`, SEQUENCE, seenOf(trace)(`steps`), expected.steps) ??
     pass,
   calibrations: [
+    {
+      // A time on a step's edge read as the step below it.
+      name: `a step's edge rounds down`,
+      history: { constructed: `a time on a step's edge` },
+      law: SEQUENCE,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `steps`
+            ? { ...row, value: row.value.map((step) => step / 2) }
+            : row,
+        ),
+    },
     {
       // Today's rule: every test from the first reaching one, in one copy.
       name: `every test from the first reaching one`,

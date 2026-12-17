@@ -266,10 +266,23 @@ const DETERMINISM = /(?:^| > )determinism: /
 export const FIRST_CHUNK_MS = 1_000
 
 /**
+ * A test time's coarse step, in ms: under 100 ms it is 0, and a longer time
+ * is the largest of 100, 200, 400, ... that it reaches, so noise in a fast
+ * test's time orders nothing (decision by Kyle Mathews, 2026-12-17).
+ */
+export const stepOf = (ms) => {
+  if (!(ms >= 100)) return 0
+  let step = 100
+  while (step * 2 <= ms) step *= 2
+  return step
+}
+
+/**
  * The tests of one owner file that a mutant's copies run, as a sequence of
  * chunks, one copy each (L3 and the order, decisions by Kyle Mathews,
  * 2026-12-17): named histories, then generated units, then determinism
- * units, each fastest first; calibrations never run. `tests` are the file's tests in file order, each with its
+ * units, each fastest first by its time's coarse step (`stepOf`), ties in
+ * file order; calibrations never run. `tests` are the file's tests in file order, each with its
  * key and its unmutated time (`ms`); `reaching` the keys of the tests that
  * reached the mutant's site; `background` whether the file's own load did.
  * Null runs the whole file.
@@ -278,7 +291,7 @@ export function judgeSequence({ tests, reaching, background }) {
   if (background) return null
   const reached = new Set(reaching)
   const indexed = tests
-    .map((test, index) => ({ key: test.key, ms: test.ms ?? 0, index }))
+    .map((test, index) => ({ key: test.key, ms: stepOf(test.ms), index }))
     .filter((test) => reached.has(test.key))
   const byTime = (x, y) => x.ms - y.ms || x.index - y.index
   const chunks = []
@@ -303,7 +316,7 @@ export function judgeSequence({ tests, reaching, background }) {
     for (const test of group.sort(byTime)) {
       chunk.push(test)
       time += test.ms
-      if (time >= (chunks.length === 0 ? FIRST_CHUNK_MS : before)) {
+      if (time >= Math.max(FIRST_CHUNK_MS, before)) {
         chunks.push(chunk)
         before += time
         chunk = []
