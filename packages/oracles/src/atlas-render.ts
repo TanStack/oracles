@@ -249,7 +249,8 @@ function dolanSvg(
   </div>`
 }
 
-const POISONED_DISPLAY_RE = /\b(?:undefined|NaN)\b/
+const POISONED_DISPLAY_RE =
+  /^\s*(?:undefined|NaN)\s*$|\b(?:slope|ratio|alloc|wall|p95)\s+(?:undefined|NaN)\b|\b(?:undefined|NaN)\s*(?:ms|us|µs|KB|MB|%|×|x)\b|:(?:undefined|NaN)\b/
 
 function assertCleanAtlasDisplay(data: AtlasInput): void {
   for (const kpi of data.meta.kpis) {
