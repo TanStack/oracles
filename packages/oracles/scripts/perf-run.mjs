@@ -422,6 +422,8 @@ if (mode === `node`) {
   /** Harness hygiene (SKILL.md): a timed sample lasts at least 50 µs. */
   const SAMPLE_FLOOR_MS = 0.05
 
+  // Timings keep 6 significant digits: a fixed 5 decimals rounded a
+  // nanosecond-scale median to 0.
   async function timeNodeOp(source, warmup = 4, reps = 11) {
     let { awaited } = await timeBatch(source, warmup)
     // Repeat each sample until it lasts at least 0.5 ms (the 50 µs floor, with margin).
@@ -445,18 +447,18 @@ if (mode === `node`) {
       inner *= 4
     }
     return {
-      medianMs: Number(pct(samples, 0.5).toFixed(5)),
-      p95Ms: Number(pct(samples, 0.95).toFixed(5)),
+      medianMs: Number(pct(samples, 0.5).toPrecision(6)),
+      p95Ms: Number(pct(samples, 0.95).toPrecision(6)),
       warmupRegime: classifyWarmupRegime(samples).regime,
       innerRepeats: inner,
       // Whether the workload returned promises (each run then costs a microtask).
       awaited,
-      sampleMs: Number((pct(samples, 0.5) * inner).toFixed(5)),
+      sampleMs: Number((pct(samples, 0.5) * inner).toPrecision(6)),
       // The first and last three samples: a tail far below the head means the
       // JIT optimized the work away while sampling (a warmup collapse).
       warmup: {
-        headMs: Number(mean(samples.slice(0, 3)).toFixed(5)),
-        tailMs: Number(mean(samples.slice(-3)).toFixed(5)),
+        headMs: Number(mean(samples.slice(0, 3)).toPrecision(6)),
+        tailMs: Number(mean(samples.slice(-3)).toPrecision(6)),
       },
     }
   }
