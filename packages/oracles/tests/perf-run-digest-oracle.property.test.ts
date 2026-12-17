@@ -389,6 +389,7 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
     })),
     warmupCollapses: [marker(`warmupCollapse`)],
     lowActivity: [marker(`lowActivity`)],
+    sectionErrors: [marker(`sectionError`)],
     passDCpuAttribution: [marker(`passD`)],
     metamorphicSuite: marker(`metamorphic`),
   }
@@ -417,6 +418,7 @@ const PASS_THROUGH: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   [`pairedArmDiffs`, [`pairedArmDiffs`]],
   [`warmupCollapses`, [`warmupCollapses`]],
   [`lowActivity`, [`lowActivity`]],
+  [`sectionErrors`, [`sectionErrors`]],
   [`passDCpuAttribution`, [`passDCpuAttribution`]],
   [`metamorphicSuite`, [`metamorphicSuite`]],
   [`browserProbes`, [`browserProbes`]],

@@ -302,6 +302,16 @@ oracleProperty({
     // Retention slots are named for their role (decision A-9, 2026-12-17);
     // a box without them fails, naming the check and the slots.
     retentionSlotsNamed: true,
+    // One throwing section is recorded; the other sections are kept and the
+    // incomplete run writes its report, then exits non-zero (Redact r2 T3).
+    sectionIsolated: {
+      exitedNonZero: true,
+      ladderKept: true,
+      errors: [
+        [`pass0Workloads`, `RangeError: pass0 boom`],
+        [`runCounters`, `TypeError: counter boom`],
+      ],
+    },
     // The measure functions a spec's hypercube receives run what they time.
     specMeasuresMeasure: true,
     // Fresh contexts are built in bounded chunks (at most 64 alive at once,
@@ -563,6 +573,40 @@ oracleProperty({
           `afterUnmount`,
         ].every((word) => stderr.includes(word))
       }
+      // 1e. A throwing section is recorded; the rest of the stage is kept, and
+      // the incomplete run writes its report, then exits non-zero.
+      const sectionSpecPath = join(dir, `section-spec.mjs`)
+      writeFileSync(
+        sectionSpecPath,
+        [
+          `import { linearWork } from './target.mjs'`,
+          `export default {`,
+          `  name: 'sections',`,
+          `  nodeWorkloads: [{ id: 'kept', sizes: [10, 20, 40], run: (_c, n) => linearWork(n) }],`,
+          `  pass0Workloads: [{ id: 'boom', sizes: [10, 20, 40], run: () => { throw new RangeError('pass0 boom') } }],`,
+          `  runCounters: () => { throw new TypeError('counter boom') },`,
+          `}`,
+        ].join(`\n`),
+      )
+      let sectionRunFailed = false
+      try {
+        execFileSync(
+          process.execPath,
+          [RUNNER, sectionSpecPath, `--out`, join(dir, `section-out`)],
+          { stdio: `pipe` },
+        )
+      } catch {
+        sectionRunFailed = true
+      }
+      const sectionReport = (() => {
+        try {
+          return JSON.parse(
+            readFileSync(join(dir, `section-out`, `perf-report.json`), `utf8`),
+          )
+        } catch {
+          return null
+        }
+      })()
       // 2. Full run
       execFileSync(
         process.execPath,
@@ -985,6 +1029,18 @@ oracleProperty({
           digest: sameJson(buildPerfDigest(rep), digest),
         },
         retentionSlotsNamed,
+        sectionIsolated: {
+          exitedNonZero: sectionRunFailed,
+          ladderKept: Boolean(sectionReport?.node1?.nodeLadders?.kept),
+          errors: (
+            (sectionReport?.sectionErrors ?? []) as Array<{
+              section: string
+              error: string
+            }>
+          )
+            .map((e) => [e.section, e.error])
+            .sort(),
+        },
         specMeasuresMeasure: (() => {
           const m = rep.node1.nodeHypercube?.measured
           return (

@@ -96,6 +96,14 @@ if (mode === `pass0`) {
     ...(spec.nodeWorkloads ?? []),
   ]
   const rawWorkloads = []
+  // A throwing workload or depth check is recorded and the pass goes on.
+  const sectionErrors = []
+  const recordError = (section, id, err) =>
+    sectionErrors.push({
+      section,
+      id,
+      error: `${err?.name ?? `Error`}: ${String(err?.message ?? err).slice(0, 200)}`,
+    })
 
   await session.post(`Profiler.startPreciseCoverage`, {
     callCount: true,
@@ -104,16 +112,27 @@ if (mode === `pass0`) {
   for (const wl of workloads) {
     const sizes = wl.pass0Sizes ?? wl.sizes.slice(0, 4)
     const rawSnapshots = []
-    for (const n of sizes) {
-      const ctx = wl.setup ? await wl.setup(n) : n
-      await session.post(`Profiler.takePreciseCoverage`) // reset counters before timed step
-      await wl.run(ctx, n)
-      const { result } = await session.post(`Profiler.takePreciseCoverage`)
-      if (wl.cleanup) await wl.cleanup(ctx)
-      const filtered = result.filter(
-        (s) => s.url && (!filterSubstr || s.url.includes(filterSubstr)),
+    try {
+      for (const n of sizes) {
+        const ctx = wl.setup ? await wl.setup(n) : n
+        await session.post(`Profiler.takePreciseCoverage`) // reset counters before timed step
+        await wl.run(ctx, n)
+        const { result } = await session.post(`Profiler.takePreciseCoverage`)
+        if (wl.cleanup) await wl.cleanup(ctx)
+        const filtered = result.filter(
+          (s) => s.url && (!filterSubstr || s.url.includes(filterSubstr)),
+        )
+        rawSnapshots.push(filtered)
+      }
+    } catch (err) {
+      recordError(
+        (spec.pass0Workloads ?? []).includes(wl)
+          ? `pass0Workloads`
+          : `nodeWorkloads`,
+        wl.id,
+        err,
       )
-      rawSnapshots.push(filtered)
+      continue
     }
     rawWorkloads.push({
       id: wl.id,
@@ -188,6 +207,7 @@ if (mode === `pass0`) {
       stackCeilings,
       uncaughtEscapes,
       errorPathEscapes,
+      sectionErrors,
     }),
   )
   process.exit(0)
@@ -463,173 +483,179 @@ if (mode === `node`) {
     }
   }
 
-  // 1. A/A Null Gate
-  let nullGate = null
-  if (spec.nullGate) {
-    const ng = await spec.nullGate.setup()
-    for (let w = 0; w < 20; w++) {
-      await ng.stepA()
-      await ng.stepB()
-    }
-    if (global.gc) global.gc()
-    const wallA = []
-    const wallB = []
-    const diffs = []
-    for (let i = 0; i < 60; i++) {
-      const t0 = process.hrtime.bigint()
-      for (let r = 0; r < 5; r++) await ng.stepA()
-      const a = Number(process.hrtime.bigint() - t0) / 1e6 / 5
-      const t1 = process.hrtime.bigint()
-      for (let r = 0; r < 5; r++) await ng.stepB()
-      const b = Number(process.hrtime.bigint() - t1) / 1e6 / 5
-      wallA.push(a)
-      wallB.push(b)
-      diffs.push(i % 2 === 0 ? a - b : b - a)
-    }
-    if (ng.cleanup) await ng.cleanup()
-    const stat = testStationaryTwinDiff(diffs, {
-      blockSize: 8,
-      perms: 300,
-      seed: 42,
-    })
-    nullGate = {
-      aaRatio: Number((pct(wallB, 0.5) / pct(wallA, 0.5)).toFixed(3)),
-      stationary: stat,
-      pass: stat.pEdivisive >= 0.01 && stat.pCusum >= 0.01,
+  // A throwing section is recorded and the stage goes on: what was measured
+  // is kept, and the run reports itself incomplete at the end.
+  const sectionErrors = []
+  const section = async (name, id, fn) => {
+    try {
+      return await fn()
+    } catch (err) {
+      sectionErrors.push({
+        section: name,
+        ...(id === undefined ? {} : { id }),
+        error: `${err?.name ?? `Error`}: ${String(err?.message ?? err).slice(0, 200)}`,
+      })
+      return null
     }
   }
 
+  // 1. A/A Null Gate
+  const nullGate = !spec.nullGate
+    ? null
+    : await section(`nullGate`, undefined, async () => {
+        const ng = await spec.nullGate.setup()
+        for (let w = 0; w < 20; w++) {
+          await ng.stepA()
+          await ng.stepB()
+        }
+        if (global.gc) global.gc()
+        const wallA = []
+        const wallB = []
+        const diffs = []
+        for (let i = 0; i < 60; i++) {
+          const t0 = process.hrtime.bigint()
+          for (let r = 0; r < 5; r++) await ng.stepA()
+          const a = Number(process.hrtime.bigint() - t0) / 1e6 / 5
+          const t1 = process.hrtime.bigint()
+          for (let r = 0; r < 5; r++) await ng.stepB()
+          const b = Number(process.hrtime.bigint() - t1) / 1e6 / 5
+          wallA.push(a)
+          wallB.push(b)
+          diffs.push(i % 2 === 0 ? a - b : b - a)
+        }
+        if (ng.cleanup) await ng.cleanup()
+        const stat = testStationaryTwinDiff(diffs, {
+          blockSize: 8,
+          perms: 300,
+          seed: 42,
+        })
+        return {
+          aaRatio: Number((pct(wallB, 0.5) / pct(wallA, 0.5)).toFixed(3)),
+          stationary: stat,
+          pass: stat.pEdivisive >= 0.01 && stat.pCusum >= 0.01,
+        }
+      })
+
   // 2. Chained-History Drift
-  let chainedDrift = null
-  if (spec.chainedDrift) {
-    const cd = await spec.chainedDrift.setup()
-    for (let w = 0; w < 15; w++) {
-      await cd.stepChained(w)
-      await cd.stepFixed(w)
-    }
-    const diffs = []
-    for (let k = 0; k < 60; k++) {
-      const t0 = process.hrtime.bigint()
-      await cd.stepChained(k)
-      const dc = Number(process.hrtime.bigint() - t0) / 1e6
-      const t1 = process.hrtime.bigint()
-      await cd.stepFixed(k)
-      const df = Number(process.hrtime.bigint() - t1) / 1e6
-      diffs.push(dc - df)
-    }
-    if (cd.cleanup) await cd.cleanup()
-    chainedDrift = testStationaryTwinDiff(diffs, {
-      blockSize: 8,
-      perms: 300,
-      seed: 42,
-    })
-  }
+  const chainedDrift = !spec.chainedDrift
+    ? null
+    : await section(`chainedDrift`, undefined, async () => {
+        const cd = await spec.chainedDrift.setup()
+        for (let w = 0; w < 15; w++) {
+          await cd.stepChained(w)
+          await cd.stepFixed(w)
+        }
+        const diffs = []
+        for (let k = 0; k < 60; k++) {
+          const t0 = process.hrtime.bigint()
+          await cd.stepChained(k)
+          const dc = Number(process.hrtime.bigint() - t0) / 1e6
+          const t1 = process.hrtime.bigint()
+          await cd.stepFixed(k)
+          const df = Number(process.hrtime.bigint() - t1) / 1e6
+          diffs.push(dc - df)
+        }
+        if (cd.cleanup) await cd.cleanup()
+        return testStationaryTwinDiff(diffs, {
+          blockSize: 8,
+          perms: 300,
+          seed: 42,
+        })
+      })
 
   // 3. Node workloads (wall median + p95 + GC-inclusive allocs + optional reference twin)
   const nodeLadders = {}
   for (const wl of spec.nodeWorkloads ?? []) {
-    const points = []
-    const cold = wl.freshCtxPerRun === true
-    for (const n of wl.sizes) {
-      const allocReps = n <= 400 ? 5 : 2
-      const subject = await contextSource(cold, n, wl)
-      const wall = await timeNodeOp(subject)
-      const allocB = await measureAllocBytes(subject, allocReps)
-      await subject.close()
-      let twin = null
-      if (wl.twinRun) {
-        const twinSource = await contextSource(cold, n, {
-          run: wl.twinRun,
-          setup: wl.twinSetup,
-          cleanup: wl.twinCleanup,
+    const ladder = await section(`nodeWorkloads`, wl.id, async () => {
+      const points = []
+      const cold = wl.freshCtxPerRun === true
+      for (const n of wl.sizes) {
+        const allocReps = n <= 400 ? 5 : 2
+        const subject = await contextSource(cold, n, wl)
+        const wall = await timeNodeOp(subject)
+        const allocB = await measureAllocBytes(subject, allocReps)
+        await subject.close()
+        let twin = null
+        if (wl.twinRun) {
+          const twinSource = await contextSource(cold, n, {
+            run: wl.twinRun,
+            setup: wl.twinSetup,
+            cleanup: wl.twinCleanup,
+          })
+          const tWall = await timeNodeOp(twinSource)
+          const tAllocB = await measureAllocBytes(twinSource, allocReps)
+          await twinSource.close()
+          twin = { ...tWall, allocKB: Number((tAllocB / 1024).toFixed(1)) }
+        }
+        points.push({
+          n,
+          ...wall,
+          allocKB: Number((allocB / 1024).toFixed(1)),
+          twin,
         })
-        const tWall = await timeNodeOp(twinSource)
-        const tAllocB = await measureAllocBytes(twinSource, allocReps)
-        await twinSource.close()
-        twin = { ...tWall, allocKB: Number((tAllocB / 1024).toFixed(1)) }
       }
-      points.push({
-        n,
-        ...wall,
-        allocKB: Number((allocB / 1024).toFixed(1)),
-        twin,
-      })
-    }
-    const xs = points.map((p) => Math.log(p.n))
-    const bWall = Number(
-      theilSenSlope(
-        xs,
-        points.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
-      ).toFixed(2),
-    )
-    // Heap sampling resolves 1 KB (its 1024-byte interval): smaller is unmeasured.
-    const bAlloc = Number(
-      theilSenSlope(
-        xs,
-        points.map((p) => Math.log(Math.max(p.allocKB, 1))),
-      ).toFixed(2),
-    )
-    const bTwin = points[0]?.twin
-      ? Number(
-          theilSenSlope(
-            xs,
-            points.map((p) => Math.log(Math.max(p.twin.medianMs, 1e-6))),
-          ).toFixed(2),
-        )
-      : null
-    nodeLadders[wl.id] = {
-      desc: wl.desc ?? wl.id,
-      bWall,
-      bAlloc,
-      bTwin,
-      cold,
-      warmupRegime: points.at(-1)?.warmupRegime ?? `flat`,
-      points,
-    }
+      const xs = points.map((p) => Math.log(p.n))
+      const bWall = Number(
+        theilSenSlope(
+          xs,
+          points.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
+        ).toFixed(2),
+      )
+      // Heap sampling resolves 1 KB (its 1024-byte interval): smaller is unmeasured.
+      const bAlloc = Number(
+        theilSenSlope(
+          xs,
+          points.map((p) => Math.log(Math.max(p.allocKB, 1))),
+        ).toFixed(2),
+      )
+      const bTwin = points[0]?.twin
+        ? Number(
+            theilSenSlope(
+              xs,
+              points.map((p) => Math.log(Math.max(p.twin.medianMs, 1e-6))),
+            ).toFixed(2),
+          )
+        : null
+      return {
+        desc: wl.desc ?? wl.id,
+        bWall,
+        bAlloc,
+        bTwin,
+        cold,
+        warmupRegime: points.at(-1)?.warmupRegime ?? `flat`,
+        points,
+      }
+    })
+    if (ladder) nodeLadders[wl.id] = ladder
   }
 
   // 4. Sync-builder WeakRef retention checks
   const retention = {}
   for (const rc of spec.retentionChecks ?? []) {
-    const box = buildRetentionBox(rc)
-    await new Promise((r) => setTimeout(r, 20))
-    if (global.gc) {
-      global.gc()
-      global.gc()
-    }
-    const mid = {
-      controlFreed: box.control.deref() === undefined,
-      releasedFreed: box.released.deref() === undefined,
-    }
-    box.unmount()
-    await new Promise((r) => setTimeout(r, 20))
-    if (global.gc) {
-      global.gc()
-      global.gc()
-    }
-    retention[rc.id] = {
-      ...mid,
-      freedAfterUnmount: box.afterUnmount.deref() === undefined,
-    }
+    const result = await section(`retentionChecks`, rc.id, async () => {
+      const box = buildRetentionBox(rc)
+      await new Promise((r) => setTimeout(r, 20))
+      if (global.gc) {
+        global.gc()
+        global.gc()
+      }
+      const mid = {
+        controlFreed: box.control.deref() === undefined,
+        releasedFreed: box.released.deref() === undefined,
+      }
+      box.unmount()
+      await new Promise((r) => setTimeout(r, 20))
+      if (global.gc) {
+        global.gc()
+        global.gc()
+      }
+      return {
+        ...mid,
+        freedAfterUnmount: box.afterUnmount.deref() === undefined,
+      }
+    })
+    if (result) retention[rc.id] = result
   }
-
-  // Stack ceilings under the normal JIT: not monotone in depth and moving
-  // between runs (inlining, OSR), so the range of repeated bisections.
-  const JIT_CEILING_RUNS = 5
-  const jitStackCeilings = {}
-  const jitEscapes = []
-  const onJitUncaught = (err) => jitEscapes.push(err)
-  process.on(`uncaughtException`, onJitUncaught)
-  for (const dc of spec.depthChecks ?? []) {
-    const ceilings = Array.from({ length: JIT_CEILING_RUNS }, () =>
-      bisectDepthCeiling(dc, jitEscapes),
-    )
-    jitStackCeilings[dc.id] = {
-      low: Math.min(...ceilings),
-      high: Math.max(...ceilings),
-    }
-  }
-  process.off(`uncaughtException`, onJitUncaught)
 
   // 5. Optional Node hypercube & alloc hypercube (so pure-Node libraries build full Atlas Phase 2 without Chromium!)
   // Specs measure with plain functions, each on the context its closure holds.
@@ -638,18 +664,43 @@ if (mode === `node`) {
     measureAllocBytes: (fn, reps) => measureAllocBytes(fnSource(fn), reps),
   }
   const nodeHypercube = spec.runHypercube
-    ? await spec.runHypercube(specMeasures)
+    ? await section(`runHypercube`, undefined, () =>
+        spec.runHypercube(specMeasures),
+      )
     : null
-  let allocHypercube = null
-  if (spec.runAllocHypercube) {
-    allocHypercube = await spec.runAllocHypercube(specMeasures)
-  }
+  const allocHypercube = spec.runAllocHypercube
+    ? await section(`runAllocHypercube`, undefined, () =>
+        spec.runAllocHypercube(specMeasures),
+      )
+    : null
 
   // 6. Optional deterministic counters & compat probes
-  const counters = spec.runCounters ? await spec.runCounters() : null
-  const compatProbes = spec.runCompatProbes
-    ? await spec.runCompatProbes()
+  const counters = spec.runCounters
+    ? await section(`runCounters`, undefined, () => spec.runCounters())
     : null
+  const compatProbes = spec.runCompatProbes
+    ? await section(`runCompatProbes`, undefined, () => spec.runCompatProbes())
+    : null
+
+  // Stack ceilings under the normal JIT: not monotone in depth and moving
+  // between runs (inlining, OSR), so the range of repeated bisections. They
+  // run last: a target that a stack overflow leaves broken cannot poison
+  // the sections above.
+  const JIT_CEILING_RUNS = 5
+  const jitStackCeilings = {}
+  const jitEscapes = []
+  const onJitUncaught = (err) => jitEscapes.push(err)
+  process.on(`uncaughtException`, onJitUncaught)
+  for (const dc of spec.depthChecks ?? []) {
+    const range = await section(`jitStackCeilings`, dc.id, () => {
+      const ceilings = Array.from({ length: JIT_CEILING_RUNS }, () =>
+        bisectDepthCeiling(dc, jitEscapes),
+      )
+      return { low: Math.min(...ceilings), high: Math.max(...ceilings) }
+    })
+    if (range) jitStackCeilings[dc.id] = range
+  }
+  process.off(`uncaughtException`, onJitUncaught)
 
   gcObs.disconnect()
   eld.disable()
@@ -673,6 +724,7 @@ if (mode === `node`) {
         allocHypercube,
         counters,
         compatProbes,
+        sectionErrors,
       },
       null,
       2,
@@ -947,6 +999,7 @@ if (runStage(`pass0`)) {
           pass0Results,
           stackCeilings: raw.stackCeilings,
           uncaughtEscapes: raw.uncaughtEscapes ?? [],
+          sectionErrors: raw.sectionErrors ?? [],
           errorPathEscapes: raw.errorPathEscapes ?? [],
         },
         null,
@@ -1555,6 +1608,11 @@ const report = {
   divergences,
   warmupCollapses,
   lowActivity,
+  // Sections that threw in any stage: the run is incomplete.
+  sectionErrors: [
+    ...(pass0.sectionErrors ?? []),
+    ...(node1.sectionErrors ?? []),
+  ],
   passDCpuAttribution,
   metamorphicSuite,
 }
@@ -1583,8 +1641,14 @@ console.log(
   }),
 )
 
-// An incomplete run (a scan mode neither swept nor validly deferred) keeps
-// its report for reading, then fails (R3-4).
+// An incomplete run keeps its report for reading, then fails (R3-4): a
+// section threw, or a scan mode is neither swept nor validly deferred.
+if (report.sectionErrors.length > 0) {
+  console.error(
+    `[perf-run] INCOMPLETE: ${report.sectionErrors.length} section(s) threw: ${JSON.stringify(report.sectionErrors)}; the report is written`,
+  )
+  process.exitCode = 1
+}
 if (coverageLedger && !coverageLedger.ok) {
   console.error(
     `[perf-run] INCOMPLETE: coverage ledger not ok (silently dropped ${JSON.stringify(coverageLedger.silentlyDropped)}, invalid deferrals ${JSON.stringify(coverageLedger.invalidDeferred)}); the report is written`,

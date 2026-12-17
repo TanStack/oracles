@@ -68,6 +68,8 @@ export interface PerfReportForDigest {
   readonly divergences: ReadonlyArray<DivergenceReport>
   readonly warmupCollapses: unknown
   readonly lowActivity: unknown
+  /** Sections that threw: the run is incomplete. */
+  readonly sectionErrors: unknown
   readonly passDCpuAttribution: unknown
   readonly metamorphicSuite: unknown
 }
@@ -146,6 +148,7 @@ export function buildPerfDigest(
     divergences: report.divergences.filter((d) => d.flags.length > 0),
     warmupCollapses: report.warmupCollapses,
     lowActivity: report.lowActivity,
+    sectionErrors: report.sectionErrors,
     passDCpuAttribution: report.passDCpuAttribution,
     metamorphicSuite: report.metamorphicSuite,
     counters: compactRecord(node1.counters),
