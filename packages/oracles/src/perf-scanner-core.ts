@@ -232,7 +232,7 @@ function olsR2(xs: ReadonlyArray<number>, ys: ReadonlyArray<number>) {
   }
   const slope = num / denX
   const r2 = ys.every((y) => y === ys[0]) ? 1 : (num * num) / (denX * denY)
-  return { slope, r2 }
+  return { slope, intercept: my - slope * mx, r2 }
 }
 
 export function fitScalingModels(
@@ -256,11 +256,8 @@ export function fitScalingModels(
     const y = ys[i]!
     if (x > 0 && y > 0) pts.push([x, y])
   }
-  if (
-    pts.length < 3 ||
-    new Set(pts.map((p) => p[0])).size < 2 ||
-    pts[pts.length - 1]![0] === pts[pts.length - 2]![0]
-  ) {
+  // Equal last two sizes also covers a ladder of one repeated size.
+  if (pts.length < 3 || pts[pts.length - 1]![0] === pts[pts.length - 2]![0]) {
     return { valid: false, reason: `too-few-positive-points` }
   }
   const lxs = pts.map((p) => Math.log(p[0]))
@@ -273,7 +270,19 @@ export function fitScalingModels(
     lxs,
     pts.map((p) => p[1]),
   )
-  const isLogLike = bHi > 0 && bHi < 0.5 && logFit.r2 > pow.r2
+  // Both models are scored on the raw counts: the R² of y and of ln y are
+  // on different scales and do not compare.
+  let ssePow = 0
+  let sseLog = 0
+  for (const [i, [, y]] of pts.entries()) {
+    const l = lxs[i]!
+    ssePow += (y - Math.exp(pow.intercept + pow.slope * l)) ** 2
+    sseLog += (y - (logFit.intercept + logFit.slope * l)) ** 2
+  }
+  // Two distinct sizes fit both two-parameter models exactly: no evidence.
+  const distinctSizes = new Set(pts.map((p) => p[0])).size
+  const isLogLike =
+    distinctSizes >= 3 && bHi > 0 && bHi < 0.5 && sseLog < ssePow
   let expR: number | null = null
   let expR2: number | null = null
   if (pow.slope > 2) {

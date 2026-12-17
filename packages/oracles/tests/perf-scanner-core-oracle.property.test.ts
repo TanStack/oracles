@@ -877,8 +877,63 @@ type ScalingCurveHistory =
       readonly coeff: number
     }
   | { readonly shape: `boundary-exp-threshold` }
-  | { readonly shape: `log`; readonly coeff: number }
+  /** Three points is the fewest distinct sizes that can show a log curve. */
+  | { readonly shape: `log`; readonly coeff: number; readonly points: 3 | 4 }
   | { readonly shape: `exp`; readonly base: number }
+  /** Integer block counts over RAGGED_SIZES, as coverage reports them. */
+  | { readonly shape: `ragged`; readonly counts: ReadonlyArray<number> }
+  /**
+   * Two distinct sizes (one repeated): both two-parameter models fit them
+   * exactly, so the data cannot tell log from power.
+   */
+  | {
+      readonly shape: `two-distinct-sizes`
+      readonly first: number
+      readonly last: number
+    }
+
+const RAGGED_SIZES = [10, 20, 40, 80, 160, 320]
+
+/**
+ * The log-like rule, by the model's own least squares: the last-segment
+ * slope bHi is in (0, 0.5) and c + d·ln N predicts the raw counts with a
+ * smaller squared error than a·N^b does. Both models are scored on the
+ * same (raw) scale; R² of y and of ln y are not comparable.
+ */
+function sameScaleLogLike(
+  xs: ReadonlyArray<number>,
+  ys: ReadonlyArray<number>,
+): boolean {
+  const line = (u: ReadonlyArray<number>, v: ReadonlyArray<number>) => {
+    const mu = u.reduce((a, b) => a + b, 0) / u.length
+    const mv = v.reduce((a, b) => a + b, 0) / v.length
+    let suv = 0
+    let suu = 0
+    u.forEach((x, i) => {
+      suv += (x - mu) * (v[i]! - mv)
+      suu += (x - mu) ** 2
+    })
+    const slope = suv / suu
+    return { slope, intercept: mv - slope * mu }
+  }
+  const lx = xs.map(Math.log)
+  const pow = line(
+    lx,
+    ys.map((y) => Math.log(y)),
+  )
+  const log = line(lx, ys)
+  let ssePow = 0
+  let sseLog = 0
+  lx.forEach((l, i) => {
+    ssePow += (ys[i]! - Math.exp(pow.intercept + pow.slope * l)) ** 2
+    sseLog += (ys[i]! - (log.intercept + log.slope * l)) ** 2
+  })
+  const n = xs.length
+  const bHi =
+    Math.log(ys[n - 1]! / ys[n - 2]!) / Math.log(xs[n - 1]! / xs[n - 2]!)
+  const distinctSizes = new Set(xs).size
+  return distinctSizes >= 3 && bHi > 0 && bHi < 0.5 && sseLog < ssePow
+}
 
 const scalingCurveArb: fc.Arbitrary<ScalingCurveHistory> = fc.oneof(
   fc.record({
@@ -911,10 +966,35 @@ const scalingCurveArb: fc.Arbitrary<ScalingCurveHistory> = fc.oneof(
   fc.record({
     shape: fc.constant(`log` as const),
     coeff: fc.integer({ min: 5, max: 30 }),
+    points: fc.constantFrom<3 | 4>(3, 4),
   }),
   fc.record({
     shape: fc.constant(`exp` as const),
     base: fc.constantFrom(2, 3),
+  }),
+  fc.record({
+    shape: fc.constant(`ragged` as const),
+    counts: fc
+      .array(fc.integer({ min: 1, max: 60 }), {
+        minLength: RAGGED_SIZES.length,
+        maxLength: RAGGED_SIZES.length,
+      })
+      .map(
+        (c) => [...c].sort((a, b) => a - b),
+        // A sorted ladder is its own source: generate it back unchanged.
+        (v) => {
+          if (!Array.isArray(v) || v.some((x, i) => i > 0 && x < v[i - 1])) {
+            throw new Error(`not a sorted count ladder`)
+          }
+          return v
+        },
+      ),
+  }),
+  fc.record({
+    shape: fc.constant(`two-distinct-sizes` as const),
+    // At most 4x over one doubling keeps b <= 2, so no exp fit.
+    first: fc.integer({ min: 10, max: 20 }),
+    last: fc.integer({ min: 21, max: 40 }),
   }),
 )
 
@@ -926,9 +1006,9 @@ oracleProperty({
   ],
   work: { ratio: 1.05 },
   law: {
-    statement: `For every scale ladder, fitScalingModels rejects interior zero-dropouts, trailing zeros, and fewer than 3 positive points; classifies pure log(N) curves as isLogLike; recovers exact power-law slope b, bHi, and r2; and fits expR iff b > 2.`,
+    statement: `For every scale ladder, fitScalingModels rejects interior zero-dropouts, trailing zeros, and fewer than 3 positive points; classifies a curve as isLogLike exactly when it has at least three distinct sizes, its last-segment slope is in (0, 0.5) and c + d·ln N predicts the raw counts with a smaller squared error than a·N^b (both scored on the raw scale), so pure log(N) curves are log-like; recovers exact power-law slope b, bHi, and r2; and fits expR iff b > 2.`,
     authority: `Kyle Mathews' brief (pasted 2026-12-17T00:07Z): "Expected scaling exponents. Per operation, fit cost ≈ a·nᵇ on log-log … Flag b drifting up"; method lineage: per-basic-block empirical complexity fits, Goldsmith, Aiken & Wilkerson, trend-prof, FSE 2007; JIT interior-zero-dropout rejection per oracles-performance SKILL.md module list`,
-    limits: `Checks analytic curves with zero noise.`,
+    limits: `Checks analytic curves and integer count ladders; isLogLike's raw-scale comparison is judged on ragged integer ladders of six sizes.`,
   },
   model: (h) => {
     switch (h.shape) {
@@ -1023,6 +1103,26 @@ oracleProperty({
           isLogLike: false,
           expR: h.base,
         }
+      // Counts of at most 60 over a 32x ladder keep b below 2: no exp fit.
+      // Two distinct sizes: the fit is valid, and never log-like.
+      case `two-distinct-sizes`:
+        return {
+          kind: `valid` as const,
+          b: null,
+          bHi: null,
+          minR2: 0.9999,
+          isLogLike: false,
+          expR: null,
+        }
+      case `ragged`:
+        return {
+          kind: `valid` as const,
+          b: null,
+          bHi: null,
+          minR2: 0,
+          isLogLike: sameScaleLogLike(RAGGED_SIZES, h.counts),
+          expR: null,
+        }
     }
   },
   histories: {
@@ -1046,8 +1146,42 @@ oracleProperty({
       `boundary-exp-threshold`,
       `log-curve`,
       `exp-curve`,
+      `ragged-curve`,
+      `ragged-log-like`,
+      `two-distinct-sizes`,
+      `three-point-log`,
     ],
     constructed: [
+      // R² on two scales calls this log-like; on raw counts the power law
+      // fits better.
+      // Rounding made [10, 10, 20] → [5, 5, 6] log-like and [2, 2, 8] →
+      // [4, 4, 5] not; two sizes carry no evidence either way.
+      {
+        name: `two-distinct-sizes`,
+        enters: [`two-distinct-sizes`],
+        build: (): ScalingCurveHistory => ({
+          shape: `two-distinct-sizes`,
+          first: 10,
+          last: 24,
+        }),
+      },
+      {
+        name: `ragged-power-wins`,
+        enters: [`ragged-curve`],
+        build: (): ScalingCurveHistory => ({
+          shape: `ragged`,
+          counts: [15, 15, 23, 32, 36, 44],
+        }),
+      },
+      // And the reverse: on raw counts the log model fits better.
+      {
+        name: `ragged-log-wins`,
+        enters: [`ragged-curve`, `ragged-log-like`],
+        build: (): ScalingCurveHistory => ({
+          shape: `ragged`,
+          counts: [28, 33, 33, 54, 59, 60],
+        }),
+      },
       {
         name: `interior-zero`,
         enters: [`interior-zero`],
@@ -1131,7 +1265,20 @@ oracleProperty({
       {
         name: `log-curve`,
         enters: [`log-curve`],
-        build: (): ScalingCurveHistory => ({ shape: `log`, coeff: 10 }),
+        build: (): ScalingCurveHistory => ({
+          shape: `log`,
+          coeff: 10,
+          points: 4,
+        }),
+      },
+      {
+        name: `three-point-log-curve`,
+        enters: [`log-curve`, `three-point-log`],
+        build: (): ScalingCurveHistory => ({
+          shape: `log`,
+          coeff: 10,
+          points: 3,
+        }),
       },
       {
         name: `exp-curve`,
@@ -1171,9 +1318,18 @@ oracleProperty({
       case `boundary-exp-threshold`:
         return [`boundary-exp-threshold`]
       case `log`:
-        return [`log-curve`]
+        return [`log-curve`, ...(h.points === 3 ? [`three-point-log`] : [])]
       case `exp`:
         return [`exp-curve`]
+      case `two-distinct-sizes`:
+        return [`two-distinct-sizes`]
+      case `ragged`:
+        return [
+          `ragged-curve`,
+          ...(sameScaleLogLike(RAGGED_SIZES, h.counts)
+            ? [`ragged-log-like`]
+            : []),
+        ]
     }
   },
   driver: (h, observe) => {
@@ -1237,12 +1393,20 @@ oracleProperty({
         ys = [1, 4, 16, 64]
         break
       case `log`:
-        xs = [8, 64, 512, 4096]
+        xs = [8, 64, 512, 4096].slice(0, h.points)
         ys = xs.map((x) => h.coeff * Math.log(x))
         break
       case `exp`:
         xs = [4, 6, 8, 10]
         ys = xs.map((x) => h.base ** x)
+        break
+      case `ragged`:
+        xs = RAGGED_SIZES
+        ys = [...h.counts]
+        break
+      case `two-distinct-sizes`:
+        xs = [10, 10, 20]
+        ys = [h.first, h.first, h.last]
         break
     }
     try {
