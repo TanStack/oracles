@@ -22,7 +22,8 @@
  * minActionRatio`; **state-reach** requires every declared state to be entered
  * by a constructed history whose `reached` predicate confirms it; **exclusion**
  * requires grammar exclusions to fail `canShrinkWithoutContext` and runtime
- * exclusions to throw or return `accepted: false`; **surface-coverage** and
+ * exclusions to return `accepted: false` or throw the error they declare
+ * (`expectedError`), so an unrelated crash is not taken for a rejection; **surface-coverage** and
  * **metamorphic-coverage** require every declared API, mode flag, and
  * metamorphic family to be covered by at least one generator; and
  * **probe-calibration** requires every probe's positive control to fire (`> 0`).
@@ -81,7 +82,13 @@ type FaultFlags = {
   readonly emptyExclusions: boolean
   readonly grammarExclusionAccepted: boolean
   readonly runtimeExclusionAccepted: boolean
-  readonly runtimeExclusionThrows: boolean
+  /**
+   * How the probe rejects a runtime exclusion: by returning accepted: false
+   * (`none`), by throwing the error the exclusion declares (`declared`), by
+   * throwing some other error (`other`, a bug, not a rejection), or by
+   * throwing when the exclusion declares no error (`undeclared`).
+   */
+  readonly runtimeExclusionThrow: `none` | `declared` | `other` | `undeclared`
   readonly missingExclusionGenerator: boolean
   readonly uncoveredApi: boolean
   readonly uncoveredModeFlag: boolean
@@ -107,7 +114,12 @@ const faultHistoryArb: fc.Arbitrary<FaultFlags> = fc.record({
   emptyExclusions: fc.boolean(),
   grammarExclusionAccepted: fc.boolean(),
   runtimeExclusionAccepted: fc.boolean(),
-  runtimeExclusionThrows: fc.boolean(),
+  runtimeExclusionThrow: fc.constantFrom(
+    `none` as const,
+    `declared` as const,
+    `other` as const,
+    `undeclared` as const,
+  ),
   missingExclusionGenerator: fc.boolean(),
   uncoveredApi: fc.boolean(),
   uncoveredModeFlag: fc.boolean(),
@@ -145,7 +157,7 @@ const ALL_CLEAN: FaultFlags = {
   emptyExclusions: false,
   grammarExclusionAccepted: false,
   runtimeExclusionAccepted: false,
-  runtimeExclusionThrows: false,
+  runtimeExclusionThrow: `none`,
   missingExclusionGenerator: false,
   uncoveredApi: false,
   uncoveredModeFlag: false,
@@ -279,7 +291,15 @@ function buildSyntheticPackage(f: FaultFlags): CartographyPackage {
         arbitrary: arb,
         probe: (value: number) => {
           if (value < 1) {
-            if (f.runtimeExclusionThrows) throw new Error(`rejected`)
+            if (
+              f.runtimeExclusionThrow === `declared` ||
+              f.runtimeExclusionThrow === `undeclared`
+            ) {
+              throw new RangeError(`rejected`)
+            }
+            if (f.runtimeExclusionThrow === `other`) {
+              throw new TypeError(`x is not a function`)
+            }
             return {
               attemptedActions: 1,
               executedActions: 0,
@@ -295,7 +315,15 @@ function buildSyntheticPackage(f: FaultFlags): CartographyPackage {
         arbitrary: arb,
         probe: (value: number) => {
           if (value < 1) {
-            if (f.runtimeExclusionThrows) throw new Error(`rejected`)
+            if (
+              f.runtimeExclusionThrow === `declared` ||
+              f.runtimeExclusionThrow === `undeclared`
+            ) {
+              throw new RangeError(`rejected`)
+            }
+            if (f.runtimeExclusionThrow === `other`) {
+              throw new TypeError(`x is not a function`)
+            }
             return {
               attemptedActions: 1,
               executedActions: 0,
@@ -367,6 +395,9 @@ function buildSyntheticPackage(f: FaultFlags): CartographyPackage {
             generatorName: `gen-main`,
             kind: `runtime`,
             value: 0,
+            ...(f.runtimeExclusionThrow === `undeclared`
+              ? {}
+              : { expectedError: `RangeError` }),
           },
         ],
     probes: [
@@ -477,7 +508,12 @@ function predictFaults(f: FaultFlags) {
     if (f.missingExclusionGenerator || f.grammarExclusionAccepted) {
       keys.push(`exclusion:ex-grammar`)
     }
-    if (!f.runtimeExclusionThrows && f.runtimeExclusionAccepted) {
+    // A throw rejects only as the declared error; anything else is a bug.
+    if (
+      f.runtimeExclusionThrow === `other` ||
+      f.runtimeExclusionThrow === `undeclared` ||
+      (f.runtimeExclusionThrow === `none` && f.runtimeExclusionAccepted)
+    ) {
       keys.push(`exclusion:ex-runtime`)
     }
   }
@@ -540,8 +576,21 @@ oracleProperty({
       `omit-optional-gen-fields`,
       `single-metamorphic-gap`,
       `single-probe-bypass`,
+      `exclusion-throws-declared-error`,
+      `exclusion-throws-other-error`,
+      `exclusion-throws-undeclared`,
     ],
     constructed: [
+      ...([`declared`, `other`, `undeclared`] as const).map((mode) => ({
+        name: `exclusion-throws-${mode === `declared` ? `declared-error` : mode === `other` ? `other-error` : `undeclared`}`,
+        enters: [
+          `exclusion-throws-${mode === `declared` ? `declared-error` : mode === `other` ? `other-error` : `undeclared`}`,
+        ],
+        build: (): FaultFlags => ({
+          ...ALL_CLEAN,
+          runtimeExclusionThrow: mode,
+        }),
+      })),
       {
         name: `all-gates-pass-custom`,
         enters: [`all-gates-pass-custom`],
@@ -635,6 +684,16 @@ oracleProperty({
   reached: (f) => {
     const predicted = predictFaults(f)
     const states: Array<string> = []
+    if (!f.emptyExclusions) {
+      if (f.runtimeExclusionThrow === `declared`) {
+        states.push(`exclusion-throws-declared-error`)
+      }
+      if (f.runtimeExclusionThrow === `other`)
+        states.push(`exclusion-throws-other-error`)
+      if (f.runtimeExclusionThrow === `undeclared`) {
+        states.push(`exclusion-throws-undeclared`)
+      }
+    }
     if (predicted.threwRangeError) states.push(`invalid-options`)
     if (f.omitOptionalGenFields) states.push(`omit-optional-gen-fields`)
     if (!predicted.threwRangeError && predicted.ok) {

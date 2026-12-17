@@ -47,6 +47,11 @@ export interface CartographyExclusion {
   readonly generatorName: string
   readonly kind: `grammar` | `runtime`
   readonly value: unknown
+  /**
+   * For a runtime exclusion the probe rejects by throwing: the error name it
+   * throws (`RangeError`). Any other throw is a crash, not a rejection.
+   */
+  readonly expectedError?: string
 }
 
 export interface CartographyProbeCalibration {
@@ -247,19 +252,19 @@ export function validateCartographyPackage(
         })
       }
     } else {
-      let rejected: boolean
+      let failure: string | null = null
       try {
-        const out = gen.probe(ex.value)
-        rejected = out.accepted === false
-      } catch {
-        rejected = true
+        if (gen.probe(ex.value).accepted !== false) {
+          failure = `runtime exclusion was accepted by probe`
+        }
+      } catch (error) {
+        const name = error instanceof Error ? error.name : typeof error
+        if (name !== ex.expectedError) {
+          failure = `runtime exclusion threw ${name}, expected ${ex.expectedError ?? `a declared expectedError`}`
+        }
       }
-      if (!rejected) {
-        failures.push({
-          gate: `exclusion`,
-          target: ex.name,
-          detail: `runtime exclusion was accepted by probe`,
-        })
+      if (failure !== null) {
+        failures.push({ gate: `exclusion`, target: ex.name, detail: failure })
       }
     }
   }

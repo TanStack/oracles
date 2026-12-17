@@ -85,7 +85,9 @@ cartography/
      cutoffs (`undefined`, `-0`, `NaN`, invalid `Date`, `Set`/`Map` equality,
      `shallow` vs `compareShallow`), (6) batching (`B × M` bilinear, nested,
      net-zero canceling batch), (7) `>= 1` real exclusion (never put valid edge
-     cases like `set(undefined)` in exclusions!), (8) every `declaredState`,
+     cases like `set(undefined)` in exclusions!; a runtime exclusion the
+     target rejects by throwing names the error in `expectedError`, such as
+     `RangeError`, because any other throw counts as a crash), (8) every `declaredState`,
      `applicableFamily`, and `crossBoundaryEdge` mapped.
 4. **Round 2 (Validator 6 — Fill Scaffold & HARD STOP at `ok: true`):**
    - Start from `generators.scaffold.mjs` → write `generators.mjs` (keep
