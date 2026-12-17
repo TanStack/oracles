@@ -117,6 +117,11 @@ export function edivisive1dExact(series: ReadonlyArray<number>): {
   readonly stat: number
   readonly tau: number
 } {
+  for (const v of series) {
+    if (!Number.isFinite(v)) {
+      throw new RangeError(`edivisive1dExact requires finite series values`)
+    }
+  }
   const n = series.length
   if (n < 4) return { stat: 0, tau: 0 }
   const minSeg = Math.min(Math.max(2, Math.floor(n / 4)), 10)
@@ -156,10 +161,20 @@ export function testStationaryTwinDiff(
   diffs: ReadonlyArray<number>,
   options?: StationaryDriftOptions,
 ): StationaryDriftResult {
+  const n = diffs.length
+  if (n === 0) {
+    throw new RangeError(`testStationaryTwinDiff requires a non-empty series`)
+  }
+  for (const v of diffs) {
+    if (!Number.isFinite(v)) {
+      throw new RangeError(
+        `testStationaryTwinDiff requires finite series values`,
+      )
+    }
+  }
   const blockSize = options?.blockSize ?? 10
   const perms = options?.perms ?? 100
   const seed = options?.seed ?? 42
-  const n = diffs.length
   const bs = Math.min(Math.max(1, blockSize), n)
   const numBlocks = Math.ceil(n / bs)
   const permStarts = fc.sample(
@@ -320,7 +335,7 @@ export function fanovaPairwise(
       for (const cell of cells) {
         const a = cell.factors[fA]!
         const b = cell.factors[fB]!
-        const key = `${String(a)}\0${String(b)}`
+        const key = `${typeof a}:${String(a)}\0${typeof b}:${String(b)}`
         const entry = pairGroups.get(key) ?? { a, b, sum: 0, count: 0 }
         entry.sum += cell.value
         entry.count++
@@ -532,6 +547,11 @@ export function classifyWarmupRegime(
   if (samples.length < 4) {
     throw new RangeError(`classifyWarmupRegime requires at least 4 samples`)
   }
+  for (const v of samples) {
+    if (!Number.isFinite(v)) {
+      throw new RangeError(`classifyWarmupRegime requires finite samples`)
+    }
+  }
   const mid = Math.floor(samples.length / 2)
   const head = samples.slice(0, mid)
   const tail = samples.slice(mid)
@@ -547,7 +567,10 @@ export function classifyWarmupRegime(
     regime = `no-steady-state`
   } else if (headMean > 0 && (headMean - tailMean) / headMean > 0.15) {
     regime = `warmup`
-  } else if (headMean > 0 && (tailMean - headMean) / headMean > 0.15) {
+  } else if (
+    (headMean === 0 && tailMean > 0) ||
+    (headMean > 0 && (tailMean - headMean) / headMean > 0.15)
+  ) {
     regime = `slowdown`
   }
   return { regime, headMean, tailMean, tailCv }
@@ -589,7 +612,7 @@ export function updatePerfFuzzFrontier<T>(
 ): Array<string> {
   const updated: Array<string> = []
   for (const [rangeId, count] of Object.entries(rangeCounts)) {
-    if (count <= 0) continue
+    if (!Number.isFinite(count) || count <= 0) continue
     const prev = frontier.get(rangeId)
     if (!prev || count > prev.maxCount) {
       frontier.set(rangeId, { maxCount: count, input })
@@ -599,13 +622,82 @@ export function updatePerfFuzzFrontier<T>(
   return updated.sort((a, b) => a.localeCompare(b))
 }
 
+function deepEqualValues(
+  a: unknown,
+  b: unknown,
+  seen = new WeakMap<object, WeakSet<object>>(),
+): boolean {
+  if (Object.is(a, b)) return true
+  if (
+    typeof a !== `object` ||
+    typeof b !== `object` ||
+    a === null ||
+    b === null
+  ) {
+    return false
+  }
+  let seenForA = seen.get(a)
+  if (seenForA?.has(b)) return true
+  if (!seenForA) {
+    seenForA = new WeakSet<object>()
+    seen.set(a, seenForA)
+  }
+  seenForA.add(b)
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false
+    }
+    return a.every((v, idx) => deepEqualValues(v, b[idx], seen))
+  }
+  if (a instanceof Date && b instanceof Date) {
+    return Object.is(a.getTime(), b.getTime())
+  }
+  if (a instanceof RegExp && b instanceof RegExp) {
+    return a.source === b.source && a.flags === b.flags
+  }
+  if (a instanceof Map && b instanceof Map) {
+    if (a.size !== b.size) return false
+    for (const [k, v] of a.entries()) {
+      if (!b.has(k) || !deepEqualValues(v, b.get(k), seen)) return false
+    }
+    return true
+  }
+  if (a instanceof Set && b instanceof Set) {
+    if (a.size !== b.size) return false
+    for (const v of a.values()) {
+      if (!b.has(v)) return false
+    }
+    return true
+  }
+  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false
+    if (
+      !deepEqualValues(
+        (a as Record<string, unknown>)[k],
+        (b as Record<string, unknown>)[k],
+        seen,
+      )
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export function evaluateMetamorphicLaw(
   law: MetamorphicLawSpec,
 ): MetamorphicVerdict {
   switch (law.kind) {
     case `order`: {
       const tol = law.tolerance ?? 1
-      const ok = law.lhs <= law.rhs * tol
+      const ok =
+        Number.isFinite(law.lhs) &&
+        Number.isFinite(law.rhs) &&
+        law.lhs <= law.rhs * tol
       return {
         id: law.id,
         status: ok ? `pass` : `violated`,
@@ -614,9 +706,21 @@ export function evaluateMetamorphicLaw(
     }
     case `symmetry`: {
       const tol = law.tolerance ?? 1.25
+      if (!Number.isFinite(law.left) || !Number.isFinite(law.right)) {
+        return { id: law.id, status: `violated`, detail: `non-finite operands` }
+      }
+      if (law.left < 0 || law.right < 0) {
+        const ok = law.left === law.right
+        return {
+          id: law.id,
+          status: ok ? `pass` : `violated`,
+          detail: `negative symmetry operands (${law.left}, ${law.right})`,
+        }
+      }
       const hi = Math.max(law.left, law.right)
       const lo = Math.min(law.left, law.right)
-      const ratio = lo <= 0 ? (hi <= 0 ? 1 : Number.POSITIVE_INFINITY) : hi / lo
+      const ratio =
+        lo === 0 ? (hi === 0 ? 1 : Number.POSITIVE_INFINITY) : hi / lo
       const ok = ratio <= tol
       return {
         id: law.id,
@@ -627,7 +731,7 @@ export function evaluateMetamorphicLaw(
     case `invariance`: {
       const tol = law.absTolerance ?? 0
       const diff = Math.abs(law.perturbed - law.baseline)
-      const ok = diff <= tol
+      const ok = Number.isFinite(diff) && diff <= tol
       return {
         id: law.id,
         status: ok ? `pass` : `violated`,
@@ -635,8 +739,18 @@ export function evaluateMetamorphicLaw(
       }
     }
     case `scaling`: {
+      if (
+        law.sizes.length < 2 ||
+        law.sizes.length !== law.costs.length ||
+        law.sizes.some((s) => !Number.isFinite(s) || s <= 0) ||
+        law.costs.some((c) => !Number.isFinite(c) || c <= 0)
+      ) {
+        throw new RangeError(
+          `scaling metamorphic law requires >= 2 paired finite positive sizes and costs`,
+        )
+      }
       const xs = law.sizes.map((s) => Math.log(s))
-      const ys = law.costs.map((c) => Math.log(Math.max(c, 1e-9)))
+      const ys = law.costs.map((c) => Math.log(c))
       const slope = theilSenSlope(xs, ys)
       const ok = slope <= law.maxExponent
       return {
@@ -646,7 +760,7 @@ export function evaluateMetamorphicLaw(
       }
     }
     case `exact`: {
-      const ok = JSON.stringify(law.left) === JSON.stringify(law.right)
+      const ok = deepEqualValues(law.left, law.right)
       return {
         id: law.id,
         status: ok ? `pass` : `violated`,
@@ -722,11 +836,16 @@ export function compareTwinOutcomes(
   const divergences: Array<TwinDivergence> = []
   for (const c of cases) {
     let kind: TwinDivergenceKind | null = null
-    if (Boolean(c.subject.threw) !== Boolean(c.twin.threw)) {
-      kind = `throw-mismatch`
-    } else if (
-      JSON.stringify(c.subject.value) !== JSON.stringify(c.twin.value)
+    if (
+      Boolean(c.subject.threw) !== Boolean(c.twin.threw) ||
+      (c.subject.threw &&
+        c.twin.threw &&
+        c.subject.errorName !== undefined &&
+        c.twin.errorName !== undefined &&
+        c.subject.errorName !== c.twin.errorName)
     ) {
+      kind = `throw-mismatch`
+    } else if (!deepEqualValues(c.subject.value, c.twin.value)) {
       kind = `value-mismatch`
     } else if (c.subject.text !== c.twin.text) {
       kind = `dom-mismatch`

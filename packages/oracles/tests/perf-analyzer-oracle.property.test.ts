@@ -389,6 +389,22 @@ oracleProperty({
       const ed3 = edivisive1dExact([1, 2, 3])
       const ed4 = edivisive1dExact([1, 1, 9, 9])
       const edRightEdge = edivisive1dExact([1, 1, 1, 1, 9, 9])
+      const rejectsEmptyDrift = (() => {
+        try {
+          testStationaryTwinDiff([])
+          return false
+        } catch (err) {
+          return err instanceof RangeError
+        }
+      })()
+      const rejectsNanEdivisive = (() => {
+        try {
+          edivisive1dExact([1, Number.NaN, 3, 4])
+          return false
+        } catch (err) {
+          return err instanceof RangeError
+        }
+      })()
       // Peak occurs mid-series then drops back to 0: exact cusumPlusStat = (10 / 1e-9) - 0.5 ... use sigma = 1:
       // prefix = [-1, 1, -1, 1] -> mu = 0, mad = 1.4826, std = 1 -> sigma = 1.4826
       const spike = [-1, 1, -1, 1, 4 * 1.4826, -10, -10]
@@ -402,6 +418,8 @@ oracleProperty({
           ed4.tau === 2 &&
           edRightEdge.stat > 0 &&
           edRightEdge.tau === 4 &&
+          rejectsEmptyDrift &&
+          rejectsNanEdivisive &&
           Math.abs(cuSpike - (4 - 0.5 + (1 / 1.4826 - 0.5))) < 1e-6,
       })
     } catch {
@@ -941,11 +959,22 @@ oracleProperty({
           }
         }
         const res = fanovaPairwise(cells, [`a`, `b`, `c`])
+        // Mixed-type levels (numeric 1 vs string "1") must never collide in pairGroups!
+        const typedCells: Array<FactorialCell> = [
+          { factors: { x: 1, y: 1 }, value: 0 },
+          { factors: { x: 1, y: `1` }, value: 10 },
+          { factors: { x: `1`, y: 1 }, value: 10 },
+          { factors: { x: `1`, y: `1` }, value: 0 },
+        ]
+        const typedRes = fanovaPairwise(typedCells, [`x`, `y`])
+        const typedInteractionExact =
+          Math.abs((typedRes.pairwiseInteractions[`x*y`] ?? 0) - 1) < 1e-9
         const denom = h.wA * h.wA + h.wB * h.wB + h.wAB * h.wAB
         const expA = denom > 0 ? (h.wA * h.wA) / denom : 0
         const expB = denom > 0 ? (h.wB * h.wB) / denom : 0
         const expAB = denom > 0 ? (h.wAB * h.wAB) / denom : 0
         const ok =
+          typedInteractionExact &&
           Math.abs((res.mainEffects.a ?? -1) - expA) < 1e-9 &&
           Math.abs((res.mainEffects.b ?? -1) - expB) < 1e-9 &&
           Math.abs((res.mainEffects.c ?? -1) - 0) < 1e-9 &&
@@ -1280,13 +1309,19 @@ oracleProperty({
   driver: (kind, observe) => {
     try {
       if (kind === `warmup-too-short`) {
-        let threw = false
-        try {
-          classifyWarmupRegime([1, 2, 3])
-        } catch (err) {
-          threw = err instanceof RangeError
+        const rejects = (fn: () => unknown) => {
+          try {
+            fn()
+            return false
+          } catch (err) {
+            return err instanceof RangeError
+          }
         }
-        observe(`result`, { ok: threw })
+        observe(`result`, {
+          ok:
+            rejects(() => classifyWarmupRegime([1, 2, 3])) &&
+            rejects(() => classifyWarmupRegime([1, Number.NaN, 1, 1])),
+        })
         return
       }
       if (kind === `warmup-flat`) {
@@ -1309,8 +1344,12 @@ oracleProperty({
       }
       if (kind === `warmup-slowdown`) {
         const r = classifyWarmupRegime([10, 10.1, 9.9, 10, 30, 30.2, 29.8, 30])
+        const zeroToPos = classifyWarmupRegime([0, 0, 0, 0, 5, 5, 5, 5])
         observe(`result`, {
-          ok: r.regime === `slowdown` && r.tailMean > r.headMean,
+          ok:
+            r.regime === `slowdown` &&
+            r.tailMean > r.headMean &&
+            zeroToPos.regime === `slowdown`,
         })
         return
       }
@@ -1343,7 +1382,13 @@ oracleProperty({
         const frontier = new Map<string, { maxCount: number; input: string }>()
         const u1 = updatePerfFuzzFrontier(
           frontier,
-          { r1: 5, r2: 1, r0: 0 },
+          {
+            r1: 5,
+            r2: 1,
+            r0: 0,
+            rNan: Number.NaN,
+            rInf: Number.POSITIVE_INFINITY,
+          },
           `seedA`,
         )
         const u2 = updatePerfFuzzFrontier(frontier, { r1: 3, r2: 10 }, `seedB`)
@@ -1355,7 +1400,9 @@ oracleProperty({
             u3.length === 0 &&
             frontier.get(`r1`)?.input === `seedA` &&
             frontier.get(`r2`)?.input === `seedB` &&
-            !frontier.has(`r0`),
+            !frontier.has(`r0`) &&
+            !frontier.has(`rNan`) &&
+            !frontier.has(`rInf`),
         })
         return
       }
@@ -1370,6 +1417,13 @@ oracleProperty({
           left: 1,
           right: 199,
           tolerance: 1.5,
+        },
+        {
+          id: `sym-neg-bad`,
+          kind: `symmetry`,
+          left: -1,
+          right: -100,
+          tolerance: 1.25,
         },
         { id: `inv-ok`, kind: `invariance`, baseline: 10, perturbed: 10 },
         {
@@ -1396,9 +1450,16 @@ oracleProperty({
         {
           id: `exact-ok`,
           kind: `exact`,
-          left: { a: [1, 2] },
-          right: { a: [1, 2] },
+          left: { a: [1, 2], b: new Map([[`k`, 1]]), c: 2n },
+          right: { c: 2n, b: new Map([[`k`, 1]]), a: [1, 2] },
         },
+        {
+          id: `exact-map-bad`,
+          kind: `exact`,
+          left: new Map([[`a`, 1]]),
+          right: new Map([[`b`, 2]]),
+        },
+        { id: `exact-nan-bad`, kind: `exact`, left: Number.NaN, right: null },
         { id: `exact-bad`, kind: `exact`, left: { a: 1 }, right: { b: 1 } },
         {
           id: `cust-ok`,
@@ -1411,6 +1472,20 @@ oracleProperty({
           evaluate: () => ({ ok: false, detail: `custom failed` }),
         },
       ])
+      const scalingRejectsNonPositive = (() => {
+        try {
+          evaluateMetamorphicLaw({
+            id: `bad-scale`,
+            kind: `scaling`,
+            sizes: [10, 20, 40],
+            costs: [0, 1, 2],
+            maxExponent: 1,
+          })
+          return false
+        } catch (err) {
+          return err instanceof RangeError
+        }
+      })()
       const single = evaluateMetamorphicLaw({
         id: `s1`,
         kind: `order`,
@@ -1420,14 +1495,20 @@ oracleProperty({
       const twin = compareTwinOutcomes([
         {
           id: `eq`,
-          subject: { value: { k: `1` }, text: `a`, html: `<p>a</p>` },
-          twin: { value: { k: `1` }, text: `a`, html: `<p>a</p>` },
+          subject: { value: { k: 1n }, text: `a`, html: `<p>a</p>` },
+          twin: { value: { k: 1n }, text: `a`, html: `<p>a</p>` },
         },
         {
           id: `threw`,
           category: `form`,
           subject: { threw: true, errorName: `TypeError` },
           twin: { threw: false, text: `ok` },
+        },
+        {
+          id: `err-name-diff`,
+          category: `form`,
+          subject: { threw: true, errorName: `TypeError` },
+          twin: { threw: true, errorName: `RangeError` },
         },
         {
           id: `key-diff`,
@@ -1448,19 +1529,25 @@ oracleProperty({
           twin: { text: `"`, html: `<p>&quot;</p>` },
         },
       ])
+      const divPairs = twin.divergences
+        .map((d) => `${d.id}:${d.kind}`)
+        .join(`,`)
       observe(`result`, {
         ok:
           !suite.ok &&
           suite.passedCount === 7 &&
           suite.violated.map((v) => v.id).join(`,`) ===
-            `ord-bad,sym-bad,inv-bad,scale-bad,exact-bad,cust-bad` &&
+            `ord-bad,sym-bad,sym-neg-bad,inv-bad,scale-bad,exact-map-bad,exact-nan-bad,exact-bad,cust-bad` &&
+          scalingRejectsNonPositive &&
           single.status === `pass` &&
           evaluateMetamorphicSuite([
             { id: `only`, kind: `exact`, left: 1, right: 1 },
           ]).ok &&
-          twin.total === 5 &&
+          twin.total === 6 &&
           twin.matched === 1 &&
-          twin.byKind[`throw-mismatch`] === 1 &&
+          divPairs ===
+            `threw:throw-mismatch,err-name-diff:throw-mismatch,key-diff:value-mismatch,stale-dom:dom-mismatch,quote-html:html-only-diff` &&
+          twin.byKind[`throw-mismatch`] === 2 &&
           twin.byKind[`value-mismatch`] === 1 &&
           twin.byKind[`dom-mismatch`] === 1 &&
           twin.byKind[`html-only-diff`] === 1,

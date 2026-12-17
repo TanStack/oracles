@@ -67,9 +67,12 @@ const fitHistoryArb: fc.Arbitrary<FitHistory> = fc.record({
 
 oracleProperty({
   id: `influence-model.fit-and-residuals`,
-  owns: [`src/influence-model.ts#fitInfluenceModel`],
+  owns: [
+    `src/influence-model.ts#fitInfluenceModel`,
+    `src/influence-model.ts#invertMatrix`,
+  ],
   law: {
-    statement: `For every smooth polynomial ground truth over main, pairwise interaction, and optional quadratic terms, fitInfluenceModel recovers every weight accurately (r2 > 0.9999), exposes exact predict(x), surfaces any injected non-smooth cliff as worstResiduals[0], and throws RangeError on invalid inputs.`,
+    statement: `For every smooth polynomial ground truth over main, pairwise interaction, and optional quadratic terms, fitInfluenceModel recovers every weight accurately (r2 > 0.9999), exposes exact predict(x), sets underdetermined iff samples.length <= termNames.length, surfaces any injected non-smooth cliff as worstResiduals[0], and throws RangeError on invalid/non-finite inputs.`,
     authority: `${AUTHORITY}: L-I1 ridge influence fit & residual cliff surfacing`,
     limits: `Tests 2-feature dense grids with lambda=1e-8.`,
   },
@@ -182,6 +185,42 @@ oracleProperty({
           return err instanceof RangeError
         }
       })()
+      const invalidNonFiniteTarget = (() => {
+        try {
+          fitInfluenceModel(
+            [{ features: { a: 1, b: true }, target: Number.NaN }],
+            {
+              featureNames: [`a`, `b`],
+            },
+          )
+          return false
+        } catch (err) {
+          return err instanceof RangeError
+        }
+      })()
+      const invalidNonFiniteFeature = (() => {
+        try {
+          fitInfluenceModel(
+            [
+              {
+                features: { a: Number.POSITIVE_INFINITY, b: false },
+                target: 1,
+              },
+            ],
+            { featureNames: [`a`, `b`] },
+          )
+          return false
+        } catch (err) {
+          return err instanceof RangeError
+        }
+      })()
+      const underdeterminedFit = fitInfluenceModel(samples.slice(0, 2), {
+        featureNames: [`a`, `b`],
+        includeInteractions: true,
+      })
+      const underdeterminedOk =
+        underdeterminedFit.underdetermined === true &&
+        model.underdetermined === false
       const pred = model.predict({ a: 2, b: true })
       const smoothOk = h.injectCliff
         ? model.worstResiduals[0]?.index === cliffIdx &&
@@ -210,6 +249,9 @@ oracleProperty({
           invalidEmpty &&
           invalidFeatures &&
           invalidLambda &&
+          invalidNonFiniteTarget &&
+          invalidNonFiniteFeature &&
+          underdeterminedOk &&
           model.featureNames.join(`,`) === `a,b`,
       })
     } catch {
@@ -333,12 +375,18 @@ oracleProperty({
         return
       }
       if (kind === `acq-combined`) {
-        const picks = selectNextCandidates(model, pool, { count: 2 })
+        const extendedPool: Array<FeatureVector> = [
+          ...pool,
+          { x: 10, y: 20 }, // both highest violation AND highest uncertainty!
+        ]
+        const picks = selectNextCandidates(model, extendedPool, { count: 3 })
         observe(`result`, {
           ok:
-            picks.length === 2 &&
-            picks[0]!.score >= picks[1]!.score &&
-            picks[0]!.index !== 0,
+            picks.length === 3 &&
+            picks[0]!.index === 3 &&
+            picks[0]!.score > picks[1]!.score &&
+            picks[1]!.score >= picks[2]!.score &&
+            !picks.map((p) => p.index).includes(0),
         })
         return
       }
@@ -516,9 +564,20 @@ oracleProperty({
           tolerance: 0.05,
           zCritical: 2.5,
         })
+        // Independent OLS SE check: for 16 samples, 7 terms (p=7, dof=9), residual variance = ssRes / 9,
+        // and for 0/1-coded 2^3 full factorial with 2 replicates (1+a+b+c+ab+ac+bc), Var(w_{a*b}) = sigma^2 * 1.0
+        const ssResA = mA.worstResiduals.reduce(
+          (s, r) => s + r.residual * r.residual,
+          0,
+        )
+        const expectedSeAB = Math.sqrt((ssResA / (16 - 7)) * 1.0)
+        const seAccurate =
+          Math.abs(mA.standardErrors[`a*b`]! - expectedSeAB) / expectedSeAB <
+          0.02
         observe(`result`, {
           ok:
             mA.standardErrors[`a*b`]! > 0 &&
+            seAccurate &&
             diff.regressed.map((t) => t.term).join(`,`) === `a*b` &&
             diff.improved.length === 0 &&
             diff.regressed[0]!.zScore > 5 &&
@@ -555,19 +614,40 @@ oracleProperty({
         return
       }
       if (kind === `curve-clustering-invalid`) {
-        let e1 = false
-        let e2 = false
-        try {
-          clusterScalingCurves([])
-        } catch (err) {
-          e1 = err instanceof RangeError
+        const rejects = (fn: () => unknown) => {
+          try {
+            fn()
+            return false
+          } catch (err) {
+            return err instanceof RangeError
+          }
         }
-        try {
-          clusterScalingCurves([{ id: `short`, sizes: [10], costs: [5] }])
-        } catch (err) {
-          e2 = err instanceof RangeError
-        }
-        observe(`result`, { ok: e1 && e2 })
+        const ok =
+          rejects(() => clusterScalingCurves([])) &&
+          rejects(() =>
+            clusterScalingCurves([{ id: `short`, sizes: [10], costs: [5] }]),
+          ) &&
+          rejects(() =>
+            clusterScalingCurves([
+              { id: `zero-size`, sizes: [0, 10], costs: [1, 2] },
+            ]),
+          ) &&
+          rejects(() =>
+            clusterScalingCurves([
+              { id: `neg-cost`, sizes: [10, 20], costs: [-1, 2] },
+            ]),
+          ) &&
+          rejects(() =>
+            clusterScalingCurves([
+              { id: `degen-x`, sizes: [10, 10], costs: [1, 2] },
+            ]),
+          ) &&
+          rejects(() =>
+            clusterScalingCurves([
+              { id: `nan-y`, sizes: [10, 20], costs: [Number.NaN, 2] },
+            ]),
+          )
+        observe(`result`, { ok })
         return
       }
       if (kind === `cart-multi-branch-rules`) {
@@ -614,10 +694,21 @@ oracleProperty({
           (s) => tree.predict(s.features) === s.label,
         )
         const allPure = tree.rules.every((r) => r.purity === 1)
+        const totalSupport = tree.rules.reduce((s, r) => s + r.support, 0)
+        const labels = tree.rules
+          .map((r) => r.label)
+          .sort()
+          .join(`,`)
+        const allRulesNonEmpty = tree.rules.every(
+          (r) => r.conditions.length >= 1,
+        )
         observe(`result`, {
           ok:
             allCorrect &&
             allPure &&
+            totalSupport === samples.length &&
+            labels === `cliff,fast,linear` &&
+            allRulesNonEmpty &&
             tree.rules.length === 3 &&
             tree.predict({ keyed: true, forward: true, depth: 99 }) ===
               `cliff` &&

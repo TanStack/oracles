@@ -37,6 +37,7 @@ export interface InfluenceModel {
   readonly termNames: ReadonlyArray<string>
   readonly weights: Readonly<Record<string, number>>
   readonly standardErrors: Readonly<Record<string, number>>
+  readonly underdetermined: boolean
   readonly topTerms: ReadonlyArray<InfluenceTerm>
   readonly r2: number
   readonly rmse: number
@@ -183,6 +184,11 @@ function invertMatrix(
       aug[pivot] = tmp
     }
     const diag = aug[col]![col]!
+    if (!Number.isFinite(diag) || Math.abs(diag) <= 1e-15) {
+      throw new RangeError(
+        `Matrix is singular or ill-conditioned at pivot ${col}`,
+      )
+    }
     for (let c = 0; c < 2 * d; c++) aug[col]![c] = aug[col]![c]! / diag
     for (let r = 0; r < d; r++) {
       if (r === col) continue
@@ -215,6 +221,19 @@ export function fitInfluenceModel(
     throw new RangeError(
       `fitInfluenceModel requires non-empty samples, non-empty featureNames, and lambda > 0`,
     )
+  }
+  for (const s of samples) {
+    if (!Number.isFinite(s.target)) {
+      throw new RangeError(`fitInfluenceModel requires finite sample targets`)
+    }
+    for (const name of featureNames) {
+      const raw = s.features[name]
+      if (typeof raw === `number` && !Number.isFinite(raw)) {
+        throw new RangeError(
+          `fitInfluenceModel requires finite numeric feature values`,
+        )
+      }
+    }
   }
 
   // Only add quadratic terms for non-binary numeric features (for 0/1 flags, x^2 === x is collinear!)
@@ -335,6 +354,7 @@ export function fitInfluenceModel(
     termNames,
     weights,
     standardErrors,
+    underdetermined: samples.length <= p,
     topTerms,
     r2,
     rmse,
@@ -454,8 +474,19 @@ function fitLogLogCurve(
       `clusterScalingCurves requires >= 2 paired positive (size, cost) points per curve`,
     )
   }
-  const xs = sizes.map((s) => Math.log(Math.max(s, 1e-9)))
-  const ys = costs.map((c) => Math.log(Math.max(c, 1e-9)))
+  const xs: Array<number> = []
+  const ys: Array<number> = []
+  for (let i = 0; i < sizes.length; i++) {
+    const s = sizes[i]!
+    const c = costs[i]!
+    if (!Number.isFinite(s) || s <= 0 || !Number.isFinite(c) || c <= 0) {
+      throw new RangeError(
+        `clusterScalingCurves requires finite positive sizes and costs`,
+      )
+    }
+    xs.push(Math.log(s))
+    ys.push(Math.log(c))
+  }
   const mx = xs.reduce((a, b) => a + b, 0) / xs.length
   const my = ys.reduce((a, b) => a + b, 0) / ys.length
   let num = 0
@@ -465,7 +496,12 @@ function fitLogLogCurve(
     num += dx * (ys[i]! - my)
     den += dx * dx
   }
-  const slope = den > 0 ? num / den : 0
+  if (den <= 0) {
+    throw new RangeError(
+      `clusterScalingCurves requires at least 2 distinct sizes per curve`,
+    )
+  }
+  const slope = num / den
   return { slope, intercept: my - slope * mx }
 }
 
