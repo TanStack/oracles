@@ -54,8 +54,6 @@ import type {
   CartographyValidationResult,
 } from '../src/cartography.js'
 
-const AUTHORITY = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16`
-
 type OptionsMode =
   | `defaults`
   | `custom-valid`
@@ -557,7 +555,7 @@ oracleProperty({
   owns: [`src/cartography.ts#validateCartographyPackage`],
   law: {
     statement: `For every candidate cartography package and options, validateCartographyPackage returns ok: true with exact receipts iff all eight gates pass, reports the exact (gate, target) and non-empty detail for every violation, and throws RangeError on invalid options.`,
-    authority: `${AUTHORITY}: Mechanical Cartography Swarm handoff gate`,
+    authority: `Kyle Mathews, 2026-12-16T15:23Z (cartography swarm with an agent "testing fast-check configurations to ensure they work and don't hit internal validation"), 16:05Z ("yeah let's do similar validation as sort of a temporary port") and 19:29Z approval of the minimum-exclusion gate (L7, "You're suggestions look great"); gates listed in oracles-cartography SKILL.md (8-gate validateCartographyPackage); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Synchronous probe callbacks; async probes must be wrapped by the caller.`,
   },
   model: (f) => predictFaults(f),

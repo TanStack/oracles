@@ -90,8 +90,6 @@ import type {
   FactorialCell,
 } from '../src/perf-analyzer.js'
 
-const AUTHORITY = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16`
-
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
   const obs = trace.find((entry) => entry.checkpoint === `result`)
   return obs?.value as T
@@ -180,7 +178,7 @@ oracleProperty({
   work: { ratio: 1.05 },
   law: {
     statement: `energyDistance1d matches naive O(n^2) 2E|X-Y|-E|X-X'|-E|Y-Y'| for every pair of arrays, edivisive1dExact detects equal-mean variance shifts, and testStationaryTwinDiff flags sustained upward shifts while passing stationary controls deterministically for a fixed seed.`,
-    authority: `${AUTHORITY}: Exact 1D energy-distance E-Divisive and circular-block perm CUSUM+`,
+    authority: `Frozen design grammar v2 P5/FP10 (Changepoint(E-Divisive + CUSUM) over raw per-sample series; user-approved 2026-12-14); methods: E-Divisive changepoint detection on CI performance data (Daly et al., ICPE 2020) and CUSUM (Page, 1954), both from Kyle Mathews' lineage list 2026-12-14T23:07Z; exact energy-distance definition from skill-retrospective Gap 5; A/A + stationary twin-difference control per oracles-performance SKILL.md core invariant 5`,
     limits: `Permutation tests use seeded finite draws (default 60 in tests for speed).`,
   },
   model: (h) => ({ kind: h.kind }),
@@ -506,7 +504,7 @@ oracleProperty({
   ],
   law: {
     statement: `holmBonferroni matches exact step-down FWER adjustment in [p_i, 1]; theilSenSlope recovers the exact slope of linear data despite an extreme outlier, averages the two middle pairwise slopes on even counts, and throws RangeError on invalid inputs.`,
-    authority: `${AUTHORITY}: Holm-Bonferroni FWER and Theil-Sen median pairwise slope`,
+    authority: `Frozen design grammar v2 P5 (Scaling(OLS + Theil-Sen + bootstrap CI); user-approved 2026-12-14); skill-retrospective Gap 5 (bootstrap Theil-Sen CIs in the shipped analyzer); A/A null gate p_holm >= 0.01 per oracles-performance SKILL.md core invariant 5; built on Kyle Mathews' go-ahead 2026-12-16T17:20Z ("ok excellent, yes continue"); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Checks exact integer slopes and finite p-values in [0, 1].`,
   },
   model: (h) => h,
@@ -702,7 +700,7 @@ oracleProperty({
   owns: [`src/perf-analyzer.ts#classifyDivergences`],
   law: {
     statement: `For every cross-instrument exponent tuple, classifyDivergences emits UNCOUNTED_INTERNAL_SCAN, WORK_WALL_DIV, SUSPECT_COLD_CACHE_HIT, HIDDEN_CLONE, and CPP_BUILTIN_DIV iff their exact relational thresholds hold.`,
-    authority: `${AUTHORITY}: Unified cross-instrument divergence classifier`,
+    authority: `Frozen design grammar v2 FP3/O1 (cross-instrument divergence: work vs time vs alloc slopes on the same cells; user-approved 2026-12-14); thresholds from oracles-performance SKILL.md core invariant 3 and skill-retrospective §1 item 2 and Gap 4; classifier wired into the runner per Kyle Mathews 2026-12-17T14:51Z ("agents aren't supposed to have to connect anything")`,
     limits: `Assumes finite numeric slopes or null when an instrument was omitted.`,
   },
   model: (d) => ({ crashed: false, flags: expectedDivergences(d) }),
@@ -874,7 +872,7 @@ oracleProperty({
   work: { ratio: 1.05 },
   law: {
     statement: `On balanced 2^3 factorial grids with orthogonal main and 2-way effects, fanovaPairwise recovers exact variance shares summing to 1 (or 0 when constant); primBumpHunt returns box rules whose reported matchedCount, badMatchedCount, density, and coverage match naive cell filtering and isolate planted conjunctive failure boxes at density=1, coverage=1.`,
-    authority: `${AUTHORITY}: Algorithmic Atlas pairwise fANOVA and PRIM bump-hunting`,
+    authority: `skill-retrospective §3 "Algorithmic Atlas" view 2 (exact pairwise fANOVA matrix + PRIM bump-hunting failure boxes with exact density and coverage), ideas claimed by Kyle Mathews 2026-12-16T15:26Z ("I came up with some new ideas in the other session so read parts 3/4 of the retrospective"); ATLAS.md §2`,
     limits: `Covers balanced factorial grids.`,
   },
   model: (h) => h,
@@ -1130,7 +1128,7 @@ oracleProperty({
   owns: [`src/perf-analyzer.ts#dolanMoreProfile`],
   law: {
     statement: `For every variant set, cost matrix with optional null crashes, and non-decreasing taus >= 1, dolanMoreProfile computes exact non-decreasing fractions capped at each variant's non-crash rate, reaching 1 at tau = 1 for a strictly dominant non-crashing variant.`,
-    authority: `${AUTHORITY}: Crash-honest Dolan–Moré performance profiles`,
+    authority: `skill-retrospective §3 view 3 (paired performance profiles "honestly capping crashing variants below 100%"), ideas claimed by Kyle Mathews 2026-12-16T15:26Z; ATLAS.md §3 (cap at nonCrashCount / totalCells); crash honesty in the preservation list approved by Kyle Mathews 2026-12-17T00:24Z ("ok looks right")`,
     limits: `Assumes positive finite costs for non-crashing cells and non-empty cells.`,
   },
   model: (h) => {
@@ -1270,7 +1268,7 @@ oracleProperty({
   ],
   law: {
     statement: `classifyWarmupRegime separates flat, warmup, slowdown, and no-steady-state series (throwing RangeError for < 4 samples); clusterCoScalingBlocks groups co-scaling V8 blocks by rounded slope band sorted by descending slope and count; updatePerfFuzzFrontier retains per-range maxima across multi-dimensional inputs; evaluateMetamorphicLaw/Suite evaluates arbitrary open lists of order, symmetry, invariance, scaling, exact, and custom relational laws.`,
-    authority: `${AUTHORITY}: Barrett warmup, trend-prof clustering, PerfFuzz frontier, and open metamorphic law algebra`,
+    authority: `Prior art in Kyle Mathews' brief (pasted 2026-12-17T00:07Z): Barrett et al., "Virtual Machine Warmup Blows Hot and Cold", OOPSLA 2017; Goldsmith, Aiken & Wilkerson, trend-prof, FSE 2007; Lemieux et al., PerfFuzz, ISSTA 2018; preservation list incl. Barrett's 4-way warmup regime approved 2026-12-17T00:24Z ("ok looks right"); open, unbounded metamorphic law list per Kyle Mathews 2026-12-17T00:40Z ("9? There's arbitrarily large numbers of these"); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Covers bounded synthetic series and open relational operators.`,
   },
   model: () => ({ ok: true }),

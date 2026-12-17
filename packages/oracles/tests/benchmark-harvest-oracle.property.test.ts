@@ -31,8 +31,6 @@ import type {
   BenchmarkSourceFile,
 } from '../src/benchmark-harvest'
 
-const AUTHORITY = `Maintainer decision (2026-12-16) — L-B1..L-B4`
-
 const BACKING_RANK: Record<BenchmarkBacking, number> = {
   code: 0,
   'npm-script': 1,
@@ -354,7 +352,7 @@ oracleProperty({
   owns: [`src/benchmark-harvest.ts`],
   law: {
     statement: `For every repo benchmark corpus, harvestBenchmarks extracts workloads from npm scripts, code (one per code file directly inside a perf directory, plus literal bench/test/it titles and id/name values), result JSONs, and markdown tables with strongest-backing dedup, excludes excludePaths and build-tool config files, classifies metrics and runtime modes without hallucination, honors maxWorkloads, and stays permutation-invariant.`,
-    authority: `${AUTHORITY}: L-B1..L-B3; decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: harvesting is recall-first (detect every candidate, tune on later libraries) and drops obvious tool noise`,
+    authority: `Kyle Mathews, 2026-12-16T22:17Z ("extracting out every dimension of benchmarks is hugely important as that's what the maintainers clearly care about already") and 22:18Z approval ("approve") of laws L-B1 (source-backed discovery), L-B2 (dimension classification without hallucination) and L-B3 (order invariance, strongest-backing dedup, maxWorkloads); harvesting is recall-first (detect every candidate, tune on later libraries) and drops obvious tool noise, per Kyle Mathews 2026-12-17`,
     limits: `Static text/JSON extraction only; does not execute benchmarks.`,
   },
   histories: {
@@ -579,7 +577,7 @@ oracleProperty({
   owns: [`src/benchmark-harvest.ts`],
   law: {
     statement: `For malformed JSON, default options, markdown separator/header/empty rows, Windows path separators in excludePaths, and non-object JSON arrays, harvestBenchmarks stays safe, deterministic, and accurate; a maxWorkloads that is not a non-negative integer (or +Infinity) is a caller error and throws RangeError, while 0 yields no workloads; an excludePaths entry that names no directory (empty, ./, /) throws RangeError.`,
-    authority: `${AUTHORITY}: L-B1/L-B3 edge hygiene`,
+    authority: `Laws L-B1/L-B3 approved by Kyle Mathews 2026-12-16T22:18Z ("approve"); RangeError on invalid maxWorkloads and excludePaths per decision 2026-12-17T14:59Z ("sounds like a specific error type is needed yes")`,
     limits: `Covers bounded edge shapes.`,
   },
   histories: {
@@ -793,7 +791,7 @@ oracleProperty({
   owns: [`src/benchmark-harvest.ts`],
   law: {
     statement: `For every discovered ID set and coverage claim, reconcileBenchmarkCoverage partitions every ID into swept, deferred (with non-empty reason), invalidDeferred, or silentlyDropped; ok is true iff silentlyDropped and invalidDeferred are both empty.`,
-    authority: `${AUTHORITY}: L-B4 fail-closed ledger`,
+    authority: `Law L-B4 (fail-closed coverage ledger: every discovered item swept, deferred with a non-empty reason, or silently dropped; ok iff nothing silently dropped) approved by Kyle Mathews 2026-12-16T22:18Z ("approve"); unknown coverage IDs are removed, not failed, per Kyle Mathews 2026-12-17T14:59Z ("can we just remove them?")`,
     limits: `Pure ID matching; semantic quality of deferral reasons is reviewed by humans.`,
   },
   histories: {

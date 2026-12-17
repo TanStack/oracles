@@ -31,8 +31,6 @@ import {
 import type { Observation } from '../src/oracle-property'
 import type { FeatureVector, InfluenceSample } from '../src/influence-model'
 
-const AUTHORITY = `Maintainer decision (2026-12-16) — Performance-Influence Surrogate`
-
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
   const obs = trace.find((entry) => entry.checkpoint === `result`)
   return obs?.value as T
@@ -73,7 +71,7 @@ oracleProperty({
   ],
   law: {
     statement: `For every smooth polynomial ground truth over main, pairwise interaction, and optional quadratic terms, fitInfluenceModel recovers every weight accurately (r2 > 0.9999), exposes exact predict(x), sets underdetermined iff samples.length <= termNames.length, surfaces any injected non-smooth cliff as worstResiduals[0], and throws RangeError on invalid/non-finite inputs.`,
-    authority: `${AUTHORITY}: L-I1 ridge influence fit & residual cliff surfacing`,
+    authority: `Kyle Mathews, 2026-12-17T00:58Z (train "a little model while benchmarking to guide further benchmarking"; the message mentions performance-influence models and "The worst residual is the next thing to measure") and 01:01Z approval ("yes, this seems really promising"); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Tests 2-feature dense grids with lambda=1e-8.`,
   },
   model: () => ({ ok: true }),
@@ -300,7 +298,7 @@ oracleProperty({
   ],
   law: {
     statement: `selectNextCandidates ranks candidates by predicted violation, epistemic uncertainty (preferring unexplored corners), or normalized combined score (throwing RangeError on empty candidates or count < 1); diffInfluenceModels computes exact per-term before/after deltas separating improved vs regressed terms and rejecting mismatched term schemas.`,
-    authority: `${AUTHORITY}: L-I2..L-I3 active acquisition & latent model diff`,
+    authority: `Kyle Mathews, 2026-12-17T00:58Z ("Sample where the model predicts a relation is closest to breaking…, or where the model is most uncertain or most wrong"; "retrain after each fix and diff the two models") and 01:01Z approval ("yes, this seems really promising"); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Tests synthetic orthogonal exploration corners and controlled term shifts.`,
   },
   model: () => ({ ok: true }),
@@ -495,7 +493,7 @@ oracleProperty({
   ],
   law: {
     statement: `fitInfluenceModel computes positive coefficient standardErrors from invGram on noisy fits so diffInfluenceModels filters noise regressions while flagging true interaction shifts; clusterScalingCurves groups O(1)/O(N)/O(N^2) scaling curves accurately; fitDecisionTree learns 100%-purity Gini CART rules and predicts unseen configs accurately.`,
-    authority: `${AUTHORITY}: Mühlbauer ASE 2020 SE-gated diffs + DPFuzz ISSTA 2020 curve clustering & CART explanation`,
+    authority: `Kyle Mathews, 2026-12-17T01:09Z ("Use your best judgement"), in reply to the offer to add a standard-error significance gate and scaling-curve clustering + CART rules`,
     limits: `Tests synthetic noisy binary grids, 3-regime log-log curves, and separable rule trees.`,
   },
   model: () => ({ ok: true }),

@@ -97,8 +97,6 @@ import {
 import type { Observation } from '../src/index.js'
 import type { MetamorphicTwinPlan, PositionalEdit } from '../src/combinators.js'
 
-const AUTHORITY = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16`
-
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
   const obs = trace.find((entry) => entry.checkpoint === `result`)
   return obs?.value as T
@@ -158,7 +156,7 @@ oracleProperty({
   owns: [`src/combinators.ts#grayCodeHypercube`],
   law: {
     statement: `For every list of 1..12 distinct flag names, grayCodeHypercube returns 2^k unique records starting at all-false with adjacent and wrap-around Hamming distance 1, and throws RangeError on empty, duplicate, or >12 names.`,
-    authority: `${AUTHORITY}: Gray-code 2^k mode-flag hypercube`,
+    authority: `Kyle Mathews, 2026-12-16T16:05Z: approved the generic combinator set including grayCodeHypercube ("this is sick — yes let's do this"); method from skill-retrospective §3 view 1 (Gray-code order flips exactly one flag per adjacent column), claimed by the user 2026-12-16T15:26Z; RangeError on invalid input per decision 2026-12-17T14:59Z ("a specific error type is needed")`,
     limits: `Upper bound is 12 flags (4,096 combinations).`,
   },
   model: (h) => ({
@@ -387,7 +385,7 @@ oracleProperty({
   owns: [`src/combinators.ts#logLadder`, `src/combinators.ts#regimeGrid`],
   law: {
     statement: `For every valid (min, max, count), logLadder emits count strictly increasing log-spaced integers from min to max; for every valid (sizes, deltaFracs), regimeGrid emits sizes.length * deltaFracs.length cells with clamped deltaCount in [1, n]; invalid inputs throw RangeError.`,
-    authority: `${AUTHORITY}: Structured DoE logLadder & 2D regimeGrid`,
+    authority: `Frozen design grammar v2 FP11/R5 (axis-matched experimental design; user-approved 2026-12-14); Kyle Mathews 2026-12-16T16:05Z approved logLadder & regimeGrid ("this is sick — yes let's do this"); skill-retrospective §4 structured DoE (log-spaced N ladders, 2D N × Δ/N grids); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Does not cover sizes above Number.MAX_SAFE_INTEGER.`,
   },
   model: (h) => {
@@ -730,7 +728,7 @@ oracleProperty({
   ],
   law: {
     statement: `Every cliff, value-edge, and positional-edit combinator generates legal values covering both base and boundary domains, passes canShrinkWithoutContext for every legal value, rejects out-of-domain shrink targets, and throws RangeError on invalid arguments.`,
-    authority: `${AUTHORITY}: Round-trippable cliff, value-edge, and positional-edit combinators`,
+    authority: `Kyle Mathews, 2026-12-16T15:58Z/16:05Z: asked for a richer generic combinator set ("richer is good to reduce what the swarm needs to get right") and approved withCliffs/edge*/positionalEdit with canShrinkWithoutContext round-trip ("this is sick — yes let's do this"); cliff attractor table from skill-retrospective §4; RangeError per decision 2026-12-17T14:59Z`,
     limits: `Sampling uses 96 draws per run; lone-surrogate generation checks explicit surrogate edge tokens when loneSurrogates is true.`,
   },
   model: (h) => {
@@ -1206,7 +1204,7 @@ oracleProperty({
   ],
   law: {
     statement: `For every valid length range (2 <= minLength <= maxLength), metamorphicTwinPlan produces round-trippable plans across all five metamorphic families enforcing every sub-constraint, and materializeTwin satisfies each family's exact relational invariant; invalid bounds throw RangeError.`,
-    authority: `${AUTHORITY}: Metamorphic twin plan & materialization`,
+    authority: `Kyle Mathews, 2026-12-16T15:58Z ("I don't see anything in the swarm about looking for metamorphic relationships to test? That's very important.") and 16:05Z approval of metamorphicTwin with its five families (order-permutation, scale-up, batch-vs-separate, round-trip-cancel, irrelevant-padding); method: performance metamorphic testing, Segura et al., ICSE NIER 2017 / IST 2018 (cited in the user's brief); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Tests numeric item payloads; generic over arbitrary T.`,
   },
   model: (h) => ({
@@ -1444,7 +1442,7 @@ oracleProperty({
   owns: [`src/combinators.ts#makeFixturePool`],
   law: {
     statement: `For every integer count >= 1, makeFixturePool exposes size === count, invokes factory count times on creation and on each exhausted prepareBlock(), zero times during next(), yields distinct fresh instances per block, and throws RangeError on count < 1 or next() past exhaustion.`,
-    authority: `${AUTHORITY}: Stateful fixture pool outside timed blocks`,
+    authority: `skill-retrospective Gap 5 fix ("Include a 10-line makeFixturePool(size, factory) + prepareBlock snippet … for destructive/freezing ops"), retrospective shared by Kyle Mathews 2026-12-16T04:58Z; makeFixturePool approved 2026-12-16T16:05Z ("this is sick — yes let's do this"); oracles-performance SKILL.md Phase 1 hygiene (fixtures prepared outside timed blocks); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Does not test factories that throw.`,
   },
   model: (h) => {
@@ -1692,7 +1690,7 @@ oracleProperty({
   ],
   law: {
     statement: `widthDepthGrid returns the sorted Cartesian product of positive integer widths and depths (throwing RangeError on empty or non-positive inputs); teardownOrders(count) returns 4 distinct bijections over 0..count-1 (fifo, lifo, mid-out, interleaved) and throws RangeError for count < 1; edgeRecordPairs() preserves canShrinkWithoutContext and covers all 6 JS record-equivalence classes with exact expectedEqual matching Object.is + hasOwnProperty.`,
-    authority: `${AUTHORITY}: Generic input-space latent axes`,
+    authority: `Kyle Mathews, 2026-12-16T23:26Z ("the goal … is to just flesh out the latent space of the API to drive through the fast-check driven benchmarks") and 23:30Z approval of the proposed generic (N × D), teardown-order and edge-record axes ("yes exactly — the oracle should generate random latent spaces and demonstrate that the script fully maps them"); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Sampling coverage uses 96 draws per run.`,
   },
   model: () => ({ ok: true }),
@@ -1975,7 +1973,7 @@ oracleProperty({
   ],
   law: {
     statement: `coveringArray2 covers 100% of all pairwise factor-value pairs across k>=1 factors (throwing on empty factors/domains) in sub-exponential rows; zipfIndices yields count valid indices in [0,universe) with index 0 most frequent for skew>0; workingSetSizes spans below, at, and above capacity; burstySchedule returns count non-negative gaps with 0 inside bursts and >0 between bursts; restrictionPairs preserves canShrinkWithoutContext and guarantees restricted strictly extends base by >=1 predicate.`,
-    authority: `${AUTHORITY}: Pairwise covering arrays, Gregg workload axes, and CERT restriction monotonicity`,
+    authority: `Kyle Mathews, 2026-12-17T00:35Z ("better to put compute time into running really exhaustive benchmarks on a full set of input combinations (using heuristics to make this tractable)"); frozen design grammar v2 FP11 (2-way Pairwise CIT); methods: pairwise combinatorial interaction testing (Kuhn, Wallace et al., NIST), workload characterization (Gregg, Systems Performance), cardinality restriction monotonicity (Ba & Rigger, CERT, ICSE 2024), all cited in the user's lineage and brief`,
     limits: `Tests finite integer domains and deterministic inverse-CDF Zipf draws.`,
   },
   model: () => ({ ok: true }),

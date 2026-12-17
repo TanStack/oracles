@@ -72,8 +72,6 @@ import type {
   CallGraphUnit,
 } from '../src/surface-scan.js'
 
-const AUTHORITY = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16`
-
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
   const obs = trace.find((entry) => entry.checkpoint === `result`)
   return obs?.value as T
@@ -600,7 +598,7 @@ oracleProperty({
   work: { ratio: 1.0 },
   law: {
     statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), the mode flags a caller sets through the exported call surface (boolean or string-union members of option objects passed to exported functions and constructors, including same-file named and intersected types; the flag of an exported one-argument set<Flag> setter; exported zero-argument enable/disable toggles), throw sites, value re-exports (the public name, the imported binding or * and the module; type-only ones publish nothing), destructured exports (every name a pattern binds), module-level mutable state (a let assigned after its declaration, a Map/Set/WeakMap/WeakSet/array container, or an object literal whose property the module writes or deletes) with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
-    authority: `${AUTHORITY}: Deterministic TS AST signal & conceptual weight extractor; decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: mode flags are what a caller sets through public interfaces, and a let is mutable state only when reassigned`,
+    authority: `Kyle Mathews, 2026-12-16T19:04Z (turn model-driven work into "a deterministic, sharable script that works across any repo"), 19:21Z (weight by "conceptual overhead", not files) and 19:29Z approval of law L4 (static signal & conceptual-weight extraction) ("You're suggestions look great"); record destructured exports, re-exports and WeakMap/{} module state "as long as they're important dimensions to drive" (2026-12-17T14:51Z); mode flags are what a caller sets through public interfaces, and a let is mutable state only when reassigned, per Kyle Mathews 2026-12-17`,
     limits: `Syntactic call and red-flag detection without whole-program type resolution. A member call resolves to \`Class.method\` only through \`this\` inside the class or through a class declared in the same file. A re-export is recorded by name, not resolved: what \`export *\` publishes is the runtime entry's to say. Object-literal state written only through helpers (Object.assign) is not detected.`,
   },
   model: (f) => predictAst(f),
@@ -853,7 +851,7 @@ oracleProperty({
   owns: [`src/surface-scan.ts#reconcileSurface`],
   law: {
     statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, treats a source export re-exported under a public name as public (with runtime exports, the name is public when the entry has it; without, every value re-export name is public), falls back to AST exports when runtimeExports is null, keeps exactly the mode flags whose owning API is public, pins *.production.*/*.prod.* bundles, and lists the devDependencies the caller names as reference twin candidates (none when it names none).`,
-    authority: `${AUTHORITY}: Runtime-vs-AST public surface reconciliation`,
+    authority: `Law L3 (runtime-vs-AST surface reconciliation) approved by Kyle Mathews 2026-12-16T19:29Z ("You're suggestions look great"); production-bundle pinning from skill-retrospective Gap 6 and oracles-performance SKILL.md Phase 0 step 2; reference twins derived from the target's devDependencies, not React-specific defaults, per Kyle Mathews 2026-12-17T14:59Z ("yeah no react-centric stuff")`,
     limits: `Production bundle detection matches *.production.{js,mjs,cjs} and *.prod.* file names, minified (.min.js) or not.`,
   },
   model: (h) => ({
@@ -1126,7 +1124,7 @@ oracleProperty({
   work: { ratio: 1.05 },
   law: {
     statement: `buildApiCouplingGraph computes exact typed coupling weights (shared-state: +4, direct-call: +3, shared-helper: +2) across transitive call cones, which continue through calls into other exported APIs; clusterApiGraph rejects an edge whose endpoint is not a listed API unit with RangeError,  never merges disconnected components, splits weakly bridged dense cliques with positive modularity Q, enforces maxClusterWeight when individual nodes fit, reports exact modularityQ and cluster sharedStates, and lists every inter-cluster edge in crossBoundaryEdges.`,
-    authority: `${AUTHORITY}: API call/state graph and Newman-Girvan Louvain modularity clustering`,
+    authority: `Kyle Mathews, 2026-12-16T19:26Z ("literally construct a api call graph & cluster from that — I'm assuming there's well known algorithms for doing this") and 19:21Z (cluster budget by conceptual overhead, not files); law L5 (typed coupling edges, Louvain modularity clustering, crossBoundaryEdges) approved 19:29Z; RangeError per decision 2026-12-17T14:59Z`,
     limits: `Single-level Louvain Phase 1 over undirected weighted API graphs.`,
   },
   model: (h) => h,
@@ -1668,7 +1666,7 @@ oracleProperty({
   ],
   law: {
     statement: `renderGeneratorsScaffold emits import-safe ESM guarded by pathToFileURL containing zero process.exit( calls, zero fc.pre calls, zero undefined interpolations, and all declared paths and surface lists, with a mode-flag hypercube that covers every flag (a Gray-code hypercube up to 8 flags, a pairwise covering array beyond); renderSurfaceMap emits Markdown containing packageName, entryPath, every public API, mode flag, cluster, conditional cross-boundary and red-flag sections.`,
-    authority: `${AUTHORITY}: Deterministic scaffold and surface-map renderers`,
+    authority: `Law L6 (import-safe scaffold and deterministic surface map) approved by Kyle Mathews 2026-12-16T19:29Z ("You're suggestions look great"); scaffold rules in oracles-cartography SKILL.md (pathToFileURL CLI guard, ZERO process.exit(), ZERO fc.pre)`,
     limits: `Checks structural invariants on emitted text.`,
   },
   model: () => ({ crashed: false, ok: true }),

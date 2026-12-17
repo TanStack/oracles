@@ -33,8 +33,6 @@ import ts from 'typescript-for-tanstack-oracles'
 import { differs, oracleProperty, pass } from '../src/oracle-property'
 import type { Observation } from '../src/oracle-property'
 
-const AUTHORITY = `Maintainer decision (2026-12-16) — oracle-first perf-run.mjs`
-
 /**
  * A source-mapped target: TypeScript source transpiled with a source map, the
  * way a package ships `dist/` beside `src/`. Every function starts at column
@@ -111,7 +109,7 @@ oracleProperty({
   owns: [`scripts/perf-run.mjs`],
   law: {
     statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (whose --validate runs the smallest point of every spec section, lists every failing section and exits non-zero on any, and whose run with a coverage ledger that is not ok writes its report and exits non-zero) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
-    authority: AUTHORITY,
+    authority: `Kyle Mathews, 2026-12-16T23:53Z ("Oracle first?") and 2026-12-17T03:47Z ("Yup fix oracle first. Remember only goal is a clean fast excellent run in redact"); runner owns everything an agent would otherwise wire ("agents aren't supposed to have to connect anything", 2026-12-17T14:51Z; "make this as decision-free as possible for agents", 00:31Z); harness hygiene per oracles-performance SKILL.md (each timed Node sample above 50–200 µs; --jitless V8 Precise Coverage Pass 0) and ATLAS.md §2–3 (PRIM boxes, crash cells)`,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
   histories: {

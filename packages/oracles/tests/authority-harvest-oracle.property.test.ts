@@ -51,8 +51,6 @@ import type {
   AuthoritySourceInput,
 } from '../src/authority-harvest.js'
 
-const AUTHORITY = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16`
-
 const PRIORITY: Readonly<Record<AuthorityHitKind, number>> = {
   decision: 0,
   doc: 1,
@@ -387,7 +385,7 @@ oracleProperty({
   owns: [`src/authority-harvest.ts`],
   law: {
     statement: `For every doc/jsdoc/test corpus, commit list, symbol set, and options, harvestAuthority matches only full identifier tokens, skips excludePaths, ranks decision > doc > jsdoc > commit > test, clamps excerpts to maxExcerptChars, caps hits by maxRefsPerSymbol and maxTotalRefs, and throws RangeError on invalid options.`,
-    authority: `${AUTHORITY}: Deterministic authority cross-reference harvester`,
+    authority: `Kyle Mathews, 2026-12-16T19:09Z ("once we've done the scan for the APIs, we can then extract any relevant references to that in docs, architecture docs, decisions, git histories, etc., to avoid agents having to do multiple turns") and 19:29Z approval of laws L1 (word-boundary precision, excludePaths) and L2 (decision > doc > jsdoc > commit > test ranking with excerpt and count caps) ("You're suggestions look great"); RangeError per decision 2026-12-17T14:59Z`,
     limits: `Static string-literal test titles only.`,
   },
   model: (h) => predictHits(h),

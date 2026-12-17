@@ -62,8 +62,6 @@ import {
 import type { Observation } from '../src/index.js'
 import type { ScriptCoverageInput } from '../src/perf-scanner-core.js'
 
-const AUTHORITY = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16`
-
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
   const obs = trace.find((entry) => entry.checkpoint === `result`)
   return obs?.value as T
@@ -232,7 +230,7 @@ oracleProperty({
   ],
   law: {
     statement: `For every valid Source Map v3 mapping table, decodeSourceMapV3 and resolveMappedLocation recover the exact original source, 1-based line, 1-based column, and snippet for any queried (line, col), and return null on unmapped lines, empty sources, or positions before the first segment.`,
-    authority: `${AUTHORITY}: Source Map v3 VLQ resolution on minified bundles`,
+    authority: `skill-retrospective Gap 8 (resolve Pass 0 (line, col) on minified production bundles through the adjacent source map by decoding VLQ mappings), retrospective shared by Kyle Mathews 2026-12-16T04:58Z; oracles-performance SKILL.md module list (Source Map v3 VLQ decoder); format: Source Map Revision 3`,
     limits: `Sectioned/indexed source maps are not supported.`,
   },
   model: (h) => ({ crashed: false, loc: expectedLookup(h) }),
@@ -549,7 +547,7 @@ oracleProperty({
   ],
   law: {
     statement: `For every nested V8 coverage interval tree (including anonymous functions, duplicate-key max counts, and sibling functions sharing a span), buildCoverageSnapshot and lookupInheritedCount report exact totalHits, exact entry metadata, and exact inherited counts from the innermost enclosing range, returning 0 for unknown scripts or spans outside every range.`,
-    authority: `${AUTHORITY}: V8 Precise Coverage nested range inheritance`,
+    authority: `skill-retrospective Gap 3 (Pass 0 measures with node --jitless V8 Precise Coverage), retrospective shared by Kyle Mathews 2026-12-16T04:58Z; oracles-performance SKILL.md core invariant 2 (Tier 1: V8 Precise Coverage on unmodified production bundles)`,
     limits: `Assumes valid non-crossing V8 nested interval trees.`,
   },
   model: (h) => {
@@ -929,7 +927,7 @@ oracleProperty({
   work: { ratio: 1.05 },
   law: {
     statement: `For every scale ladder, fitScalingModels rejects interior zero-dropouts, trailing zeros, and fewer than 3 positive points; classifies pure log(N) curves as isLogLike; recovers exact power-law slope b, bHi, and r2; and fits expR iff b > 2.`,
-    authority: `${AUTHORITY}: Block-slope scaling classifier & JIT-dropout rejection`,
+    authority: `Kyle Mathews' brief (pasted 2026-12-17T00:07Z): "Expected scaling exponents. Per operation, fit cost ≈ a·nᵇ on log-log … Flag b drifting up"; method lineage: per-basic-block empirical complexity fits, Goldsmith, Aiken & Wilkerson, trend-prof, FSE 2007; JIT interior-zero-dropout rejection per oracles-performance SKILL.md module list`,
     limits: `Checks analytic curves with zero noise.`,
   },
   model: (h) => {
@@ -1385,7 +1383,7 @@ oracleProperty({
   ],
   law: {
     statement: `decodeSourceMapV3 throws RangeError (never hangs) on truncated or invalid VLQ; resolveMappedLocation returns null inside 1-field unmapped ranges; lookupInheritedCount scopes fallback to fnName, merges duplicate script URLs, and picks max on equal-span ties regardless of input order; fitScalingModels rejects duplicate-x series cleanly.`,
-    authority: `${AUTHORITY}: Source Map v3 ECMA-426 & V8 coverage review closure`,
+    authority: `Oracle-review findings requested by Kyle Mathews 2026-12-17T05:14Z ("run a number of subagents using the oracle-review skill to review your oracles"); RangeError on invalid input per decision 2026-12-17T14:59Z ("a specific error type is needed"); VLQ segment rules per Source Map Revision 3`,
     limits: `Covers bounded malformed VLQ strings and 2-script merges.`,
   },
   model: () => ({ ok: true }),
