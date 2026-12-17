@@ -1,0 +1,167 @@
+import type { Pass0Finding, Pass0Result } from './perf-run-pass0'
+
+/** A timed point of a Node ladder (subject or twin). */
+export interface LadderPoint {
+  readonly n: number
+  readonly medianMs: number
+}
+
+export interface NodeLadder {
+  readonly points: ReadonlyArray<LadderPoint>
+}
+
+export interface BrowserLadder {
+  readonly maxN: number
+  readonly aLast?: { readonly medianMs: number } | null
+}
+
+export interface SuspectUnflushed {
+  readonly id: string
+  readonly env: `node` | `browser`
+  readonly n: number
+  readonly medianMs: number
+}
+
+/** Below this median a workload at N ≥ 100 did no measurable work: its async effect was never awaited. */
+const UNFLUSHED_MEDIAN_MS = 0.0005
+
+/** Ladders whose largest point (N ≥ 100) finished implausibly fast. */
+export function findSuspectUnflushedAsync(
+  nodeLadders: Readonly<Record<string, NodeLadder>>,
+  browserLadders: Readonly<Record<string, BrowserLadder>>,
+): Array<SuspectUnflushed> {
+  const out: Array<SuspectUnflushed> = []
+  for (const [id, ladder] of Object.entries(nodeLadders)) {
+    const last = ladder.points.at(-1)
+    if (last && last.n >= 100 && last.medianMs < UNFLUSHED_MEDIAN_MS) {
+      out.push({ id, env: `node`, n: last.n, medianMs: last.medianMs })
+    }
+  }
+  for (const [id, ladder] of Object.entries(browserLadders)) {
+    const last = ladder.aLast
+    if (last && ladder.maxN >= 100 && last.medianMs < UNFLUSHED_MEDIAN_MS) {
+      out.push({ id, env: `browser`, n: ladder.maxN, medianMs: last.medianMs })
+    }
+  }
+  return out
+}
+
+/** Warnings that a probe, not the target, is miscalibrated. */
+export function findProbeCalibrationWarnings(
+  retention: Readonly<Record<string, { readonly d1Freed?: boolean } | null>>,
+  counters: Readonly<Record<string, unknown>> | null | undefined,
+): Array<string> {
+  const out: Array<string> = []
+  for (const [id, r] of Object.entries(retention)) {
+    if (r && r.d1Freed === false) {
+      out.push(
+        `retentionChecks.${id}: d1Freed is false (probe closure likely retained a strong ref to d1)`,
+      )
+    }
+  }
+  for (const [k, v] of Object.entries(counters ?? {})) {
+    if (/mutation/i.test(k) && v === 0) {
+      out.push(
+        `runCounters.${k} === 0 (call mo.takeRecords() synchronously before mo.disconnect())`,
+      )
+    }
+  }
+  return out
+}
+
+export interface SlopeViolation {
+  readonly id: string
+  readonly maxAllowed: number
+  readonly observedSlope: number
+  readonly fnName: string
+  readonly loc: string
+  readonly counts: ReadonlyArray<number>
+  readonly snippet: unknown
+}
+
+/** Workloads whose steepest valid block fit exceeds their declared `expectedMaxSlope`. */
+export function findSlopeViolations(
+  pass0Results: ReadonlyArray<Pass0Result>,
+  snippets: Readonly<Record<string, unknown>>,
+): Array<SlopeViolation> {
+  const out: Array<SlopeViolation> = []
+  for (const r of pass0Results) {
+    if (r.expectedMaxSlope === null) continue
+    const top: Pass0Finding | undefined =
+      r.maxObserved ??
+      r.topSuperLinear[0] ??
+      r.topLogLinear[0] ??
+      r.topLinear[0]
+    if (top && top.b > r.expectedMaxSlope) {
+      out.push({
+        id: r.id,
+        maxAllowed: r.expectedMaxSlope,
+        observedSlope: top.b,
+        fnName: top.fnName,
+        loc: top.loc,
+        counts: top.counts,
+        snippet: snippets[r.id] ?? null,
+      })
+    }
+  }
+  return out
+}
+
+/** Workloads Pass D profiles: every super-linear one and every slope violation. */
+export function flaggedWorkloadIds(
+  pass0Results: ReadonlyArray<Pass0Result>,
+  slopeViolations: ReadonlyArray<SlopeViolation>,
+): Set<string> {
+  return new Set([
+    ...pass0Results.filter((r) => r.topSuperLinear.length > 0).map((r) => r.id),
+    ...slopeViolations.map((v) => v.id),
+  ])
+}
+
+/** A node of a V8 CPU profile (`Profiler.stop`). */
+export interface CpuProfileNode {
+  readonly hitCount?: number
+  readonly callFrame: {
+    readonly functionName: string
+    readonly url: string
+    readonly lineNumber?: number
+  }
+}
+
+export interface CpuTopFunction {
+  readonly fnName: string
+  readonly url: string
+  readonly line: number
+  readonly selfPct: number
+}
+
+/** The five frames with the most self samples, as a share of all samples. */
+export function summarizeCpuProfile(nodes: ReadonlyArray<CpuProfileNode>): {
+  readonly totalHits: number
+  readonly topFunctions: Array<CpuTopFunction>
+} {
+  const byFn = new Map<string, number>()
+  let totalHits = 0
+  for (const node of nodes) {
+    const hits = node.hitCount ?? 0
+    if (hits <= 0) continue
+    totalHits += hits
+    const cf = node.callFrame
+    const key = `${cf.functionName || `(anon)`}|${cf.url || `(native)`}|${(cf.lineNumber ?? 0) + 1}`
+    byFn.set(key, (byFn.get(key) ?? 0) + hits)
+  }
+  const topFunctions = [...byFn.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([k, hits]) => {
+      const [fnName, url, line] = k.split(`|`)
+      return {
+        fnName: fnName!,
+        url: url!,
+        line: Number(line),
+        selfPct:
+          totalHits > 0 ? Number(((hits / totalHits) * 100).toFixed(1)) : 0,
+      }
+    })
+  return { totalHits, topFunctions }
+}

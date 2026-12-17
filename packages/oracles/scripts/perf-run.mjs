@@ -14,7 +14,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { createRequire, registerHooks } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { Session } from 'node:inspector/promises'
 import { monitorEventLoopDelay, PerformanceObserver } from 'node:perf_hooks'
@@ -195,24 +195,42 @@ if (mode === `pass0`) {
   process.exit(0)
 }
 
+// `src/*.ts` modules import each other without an extension (bundler
+// resolution). Node's type stripping needs the file name, so resolve an
+// extensionless relative import from a `.ts` module to its `.ts` file.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      specifier.startsWith(`.`) &&
+      context.parentURL?.endsWith(`.ts`) &&
+      !/\.[cm]?[jt]s$/.test(specifier)
+    ) {
+      return nextResolve(`${specifier}.ts`, context)
+    }
+    return nextResolve(specifier, context)
+  },
+})
+
 // Normal-JIT only: dynamically import our zero-gap TS analysis modules!
-const {
-  buildCoverageSnapshot,
-  decodeSourceMapV3,
-  fitScalingModels,
-  lookupInheritedCount,
-  resolveMappedLocation,
-} = await import(`../src/perf-scanner-core.ts`)
+const { decodeSourceMapV3 } = await import(`../src/perf-scanner-core.ts`)
 const {
   classifyWarmupRegime,
-  clusterCoScalingBlocks,
-  dolanMoreProfile,
   evaluateMetamorphicSuite,
-  fanovaPairwise,
-  primBumpHunt,
   testStationaryTwinDiff,
   theilSenSlope,
 } = await import(`../src/perf-analyzer.ts`)
+const { analyzePass0Workload, formatCoverageLocation } = await import(
+  `../src/perf-run-pass0.ts`
+)
+const { buildAtlasPhase2 } = await import(`../src/perf-run-phase2.ts`)
+const {
+  findProbeCalibrationWarnings,
+  findSlopeViolations,
+  findSuspectUnflushedAsync,
+  flaggedWorkloadIds,
+  summarizeCpuProfile,
+} = await import(`../src/perf-run-findings.ts`)
+const { buildPerfDigest } = await import(`../src/perf-run-digest.ts`)
 const { reconcileBenchmarkCoverage } = await import(
   `../src/benchmark-harvest.ts`
 )
@@ -558,18 +576,6 @@ if (runStage(`pass0`)) {
       if (!scriptSrcCache.has(filePath) && existsSync(filePath)) {
         scriptSrcCache.set(filePath, readFileSync(filePath, `utf8`))
       }
-      const text = scriptSrcCache.get(filePath) ?? ``
-      // 1-based line and column, the convention of resolveMappedLocation and of `path:line:col`.
-      let line1 = 1
-      let col1 = 1
-      for (let i = 0; i < Math.min(offset, text.length); i++) {
-        if (text.charCodeAt(i) === 10) {
-          line1++
-          col1 = 1
-        } else {
-          col1++
-        }
-      }
       const mapPath = `${filePath}.map`
       if (!sourceMapCache.has(filePath)) {
         sourceMapCache.set(
@@ -579,80 +585,16 @@ if (runStage(`pass0`)) {
             : null,
         )
       }
-      const sm = sourceMapCache.get(filePath)
-      if (sm) {
-        const mapped = resolveMappedLocation(sm, line1, col1)
-        if (mapped) {
-          const cleanSrc = mapped.source.replace(/^(?:\.\.\/)+/, ``)
-          return `${cleanSrc}:${mapped.line}:${mapped.col}`
-        }
-      }
-      return `${filePath}:${line1}:${col1}`
+      return formatCoverageLocation(
+        filePath,
+        scriptSrcCache.get(filePath) ?? ``,
+        offset,
+        sourceMapCache.get(filePath),
+      )
     }
-
-    const pass0Results = []
-    for (const wl of raw.rawWorkloads) {
-      const snapshots = wl.rawSnapshots.map((s) => buildCoverageSnapshot(s))
-      const lastSnap = snapshots[snapshots.length - 1]
-      const findings = []
-      let maxValidFinding = null
-      const seen = new Set()
-      for (const [url, ranges] of lastSnap.byScript.entries()) {
-        for (const r of ranges) {
-          const k = `${url}|${r.start}|${r.end}|${r.fnName}`
-          if (seen.has(k)) continue
-          seen.add(k)
-          const counts = snapshots.map((sn) =>
-            lookupInheritedCount(sn, url, r.start, r.end, r.fnName),
-          )
-          const fit = fitScalingModels(wl.sizes, counts)
-          if (fit.valid) {
-            const entry = {
-              b: Number(fit.b.toFixed(3)),
-              bHi: Number(fit.bHi.toFixed(3)),
-              r2: Number(fit.r2.toFixed(4)),
-              counts,
-              fnName: r.fnName,
-              loc: resolveLoc(url, r.start),
-            }
-            if (
-              !maxValidFinding ||
-              entry.b > maxValidFinding.b ||
-              (entry.b === maxValidFinding.b &&
-                (entry.counts.at(-1) ?? 0) >
-                  (maxValidFinding.counts.at(-1) ?? 0))
-            ) {
-              maxValidFinding = entry
-            }
-            if (fit.b >= 0.75) {
-              findings.push(entry)
-            }
-          }
-        }
-      }
-      findings.sort((a, b) => b.b - a.b || b.counts.at(-1) - a.counts.at(-1))
-      pass0Results.push({
-        id: wl.id,
-        desc: wl.desc,
-        sizes: wl.sizes,
-        expectedMaxSlope: wl.expectedMaxSlope ?? null,
-        maxObserved: maxValidFinding,
-        totalHits: snapshots.map((s) => s.totalHits),
-        topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
-        topLogLinear: findings
-          .filter((f) => f.b >= 1.12 && f.b < 1.35)
-          .slice(0, 5),
-        topLinear: findings.filter((f) => f.b < 1.12).slice(0, 5),
-        blockClusters: clusterCoScalingBlocks(
-          findings.map((f) => ({
-            loc: f.loc,
-            fnName: f.fnName,
-            b: f.b,
-            maxCount: f.counts.at(-1) ?? 0,
-          })),
-        ).slice(0, 6),
-      })
-    }
+    const pass0Results = raw.rawWorkloads.map((wl) =>
+      analyzePass0Workload(wl, resolveLoc),
+    )
     writeFileSync(
       join(outDir, `pass0.json`),
       JSON.stringify(
@@ -1033,129 +975,10 @@ const hcSource =
       ? node1.nodeHypercube
       : null
 if (hcSource) {
-  const { hypercubeFlags, ops, hypercubeCells } = hcSource
-  const flagNames = Object.keys(hypercubeFlags[0] ?? {})
-  const factorNames = [`op`, ...flagNames]
-  const runtimeKeys = [...new Set(hypercubeCells.map((c) => c.runtime))]
-  const subjectKey = hcSource.subjectKey ?? runtimeKeys[0] ?? `subject`
-  const twinKey = hcSource.twinKey ?? runtimeKeys[1] ?? `twin`
-  const cellKey = (runtime, op, flags) =>
-    `${runtime}|${op}|${flagNames.map((f) => String(flags[f])).join(`|`)}`
-
-  const byKey = new Map()
-  for (const c of hypercubeCells) {
-    byKey.set(cellKey(c.runtime, c.op, c.flags), c)
-  }
-  const allocByKey = new Map()
-  const allocSource =
-    browserData?.browserAllocCells ?? node1.allocHypercube?.cells ?? []
-  for (const c of allocSource) {
-    allocByKey.set(cellKey(c.runtime, c.op, c.flags), c)
-  }
-
-  const hypercubeMatrix = []
-  const fanovaCells = []
-  const primCells = []
-  const dmWallCells = []
-  const dmAllocCells = []
-
-  for (const op of ops) {
-    const row = { op, cols: [] }
-    for (const flags of hypercubeFlags) {
-      const kA = cellKey(subjectKey, op, flags)
-      const kB = cellKey(twinKey, op, flags)
-      const chA = byKey.get(kA)
-      const chB = byKey.get(kB)
-      const alA = allocByKey.get(kA)
-      const alB = allocByKey.get(kB)
-      const wallRatio =
-        chA?.status === `ok` && chB?.status === `ok`
-          ? Number((chA.medianMs / Math.max(chB.medianMs, 0.001)).toFixed(2))
-          : null
-      const allocRatio =
-        alA?.status === `ok` && alB?.status === `ok`
-          ? Number((alA.allocB / Math.max(alB.allocB, 1)).toFixed(2))
-          : null
-      const factorObj = { op }
-      for (const f of flagNames) factorObj[f] = flags[f]
-      row.cols.push({
-        flags,
-        subjectStatus: chA?.status ?? `missing`,
-        twinStatus: chB?.status ?? `missing`,
-        subjectWallMs: chA?.medianMs ?? null,
-        twinWallMs: chB?.medianMs ?? null,
-        wallRatio,
-        subjectAllocKB:
-          alA?.allocB != null ? Number((alA.allocB / 1024).toFixed(1)) : null,
-        twinAllocKB:
-          alB?.allocB != null ? Number((alB.allocB / 1024).toFixed(1)) : null,
-        allocRatio,
-      })
-      primCells.push({
-        factors: factorObj,
-        crashed: chA?.status === `crash`,
-        value: wallRatio ?? 1,
-      })
-      if (chA?.status === `ok` && wallRatio !== null) {
-        fanovaCells.push({
-          factors: factorObj,
-          value: Math.log2(Math.max(wallRatio, 0.01)),
-        })
-      }
-      dmWallCells.push({
-        costs: {
-          [subjectKey]:
-            chA?.status === `ok` ? Math.max(chA.medianMs, 0.001) : null,
-          [twinKey]:
-            chB?.status === `ok` ? Math.max(chB.medianMs, 0.001) : null,
-        },
-      })
-      if (alA && alB) {
-        dmAllocCells.push({
-          costs: {
-            [subjectKey]:
-              alA.allocB != null ? Math.max(alA.allocB / 1024, 0.1) : null,
-            [twinKey]:
-              alB.allocB != null ? Math.max(alB.allocB / 1024, 0.1) : null,
-          },
-        })
-      }
-    }
-    hypercubeMatrix.push(row)
-  }
-
-  const taus = [1.0, 1.1, 1.25, 1.5, 2.0, 3.0, 5.0, 10.0]
-  atlasPhase2 = {
-    subjectKey,
-    twinKey,
-    flagNames,
-    hypercubeFlags,
-    hypercubeMatrix,
-    fanovaWall: fanovaPairwise(fanovaCells, factorNames),
-    prim: {
-      crashBox: primBumpHunt(primCells, (c) => c.crashed, factorNames),
-      slowBox: primBumpHunt(
-        primCells.filter((c) => !c.crashed),
-        (c) => c.value >= 1.75,
-        factorNames,
-      ),
-      winBox: primBumpHunt(
-        primCells.filter((c) => !c.crashed),
-        (c) => c.value <= 0.5,
-        factorNames,
-      ),
-    },
-    dolanMore: {
-      subjectKey,
-      twinKey,
-      wall: dolanMoreProfile([subjectKey, twinKey], dmWallCells, taus),
-      alloc:
-        dmAllocCells.length > 0
-          ? dolanMoreProfile([subjectKey, twinKey], dmAllocCells, taus)
-          : null,
-    },
-    regimeGrid: hcSource.regimeGrid ?? [],
-  }
+  atlasPhase2 = buildAtlasPhase2(
+    hcSource,
+    browserData?.browserAllocCells ?? node1.allocHypercube?.cells ?? [],
+  )
 }
 
 // Compute Theil-Sen slopes for every browser ladder automatically (supports arbitrary subjectKey/twinKey!)
@@ -1222,78 +1045,22 @@ if (scanArg) {
 }
 
 // Flag physically implausible sub-500ns timings at N>=100 (classic unflushed async setter trap!)
-const suspectUnflushedAsync = []
-for (const [id, ladder] of Object.entries(node1.nodeLadders ?? {})) {
-  const last = ladder.points?.at(-1)
-  if (last && last.n >= 100 && last.medianMs < 0.0005) {
-    suspectUnflushedAsync.push({
-      id,
-      env: `node`,
-      n: last.n,
-      medianMs: last.medianMs,
-    })
-  }
-}
-for (const [id, ladder] of Object.entries(browserLadders)) {
-  const last = ladder.aLast
-  if (last && ladder.maxN >= 100 && last.medianMs < 0.0005) {
-    suspectUnflushedAsync.push({
-      id,
-      env: `browser`,
-      n: ladder.maxN,
-      medianMs: last.medianMs,
-    })
-  }
-}
+const suspectUnflushedAsync = findSuspectUnflushedAsync(
+  node1.nodeLadders ?? {},
+  browserLadders,
+)
 
 // Automatic probe self-calibration warnings (catches closure-retained WeakRefs & undrained MutationObservers!)
-const probeCalibrationWarnings = []
-for (const [id, r] of Object.entries(node1.retention ?? {})) {
-  if (r && r.d1Freed === false) {
-    probeCalibrationWarnings.push(
-      `retentionChecks.${id}: d1Freed is false (probe closure likely retained a strong ref to d1)`,
-    )
-  }
-}
-if (node1.counters && typeof node1.counters === `object`) {
-  for (const [k, v] of Object.entries(node1.counters)) {
-    if (/mutation/i.test(k) && v === 0) {
-      probeCalibrationWarnings.push(
-        `runCounters.${k} === 0 (call mo.takeRecords() synchronously before mo.disconnect())`,
-      )
-    }
-  }
-}
+const probeCalibrationWarnings = findProbeCalibrationWarnings(
+  node1.retention ?? {},
+  node1.counters,
+)
 
 // Flag Pass 0 workloads exceeding their declared expectedMaxSlope (checks all valid fits, including b < 0.75!)
-const slopeViolations = []
-for (const r of pass0.pass0Results) {
-  if (typeof r.expectedMaxSlope !== `number`) continue
-  const top =
-    r.maxObserved ??
-    r.topSuperLinear[0] ??
-    r.topLogLinear?.[0] ??
-    r.topLinear[0]
-  if (top && top.b > r.expectedMaxSlope) {
-    slopeViolations.push({
-      id: r.id,
-      maxAllowed: r.expectedMaxSlope,
-      observedSlope: top.b,
-      fnName: top.fnName,
-      loc: top.loc,
-      counts: top.counts,
-      snippet: autoSnippets[r.id] ?? null,
-    })
-  }
-}
+const slopeViolations = findSlopeViolations(pass0.pass0Results, autoSnippets)
 
 // Pass D (Auto-escalated CPU self-time attribution ONLY on flagged super-linear / slope-violation workloads!)
-const flaggedIds = new Set([
-  ...pass0.pass0Results
-    .filter((r) => r.topSuperLinear.length > 0)
-    .map((r) => r.id),
-  ...slopeViolations.map((v) => v.id),
-])
+const flaggedIds = flaggedWorkloadIds(pass0.pass0Results, slopeViolations)
 const passDCpuAttribution = []
 if (flaggedIds.size > 0 && onlyStage === `all`) {
   const allWls = [...(spec.pass0Workloads ?? []), ...(spec.nodeWorkloads ?? [])]
@@ -1315,29 +1082,9 @@ if (flaggedIds.size > 0 && onlyStage === `all`) {
     }
     const { profile } = await profSession.post(`Profiler.stop`)
     if (wl.cleanup) await wl.cleanup(ctx)
-    const byFn = new Map()
-    let totalHits = 0
-    for (const node of profile?.nodes ?? []) {
-      const hits = node.hitCount ?? 0
-      if (hits <= 0) continue
-      totalHits += hits
-      const cf = node.callFrame
-      const key = `${cf.functionName || `(anon)`}|${cf.url || `(native)`}|${(cf.lineNumber ?? 0) + 1}`
-      byFn.set(key, (byFn.get(key) ?? 0) + hits)
-    }
-    const topFunctions = [...byFn.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([k, hits]) => {
-        const [fnName, url, line] = k.split(`|`)
-        return {
-          fnName,
-          url,
-          line: Number(line),
-          selfPct:
-            totalHits > 0 ? Number(((hits / totalHits) * 100).toFixed(1)) : 0,
-        }
-      })
+    const { totalHits, topFunctions } = summarizeCpuProfile(
+      profile?.nodes ?? [],
+    )
     passDCpuAttribution.push({ id, n, iters, totalHits, topFunctions })
   }
   await profSession.post(`Profiler.disable`)
@@ -1398,93 +1145,7 @@ const report = {
 writeFileSync(join(outDir, `perf-report.json`), JSON.stringify(report, null, 2))
 
 // Emit compact agent digest so cheap models read anomalies + snippets + all verdicts, not raw dumps!
-const digest = {
-  name: report.name,
-  elapsedSec: report.elapsedSec,
-  nullGate: node1.nullGate,
-  chainedDrift: node1.chainedDrift,
-  gcSummary: node1.gcSummary,
-  eventLoopLagP99Ms: node1.eventLoopLagP99Ms,
-  browserFrameMetrics: report.browserFrameMetrics,
-  stackCeilings: pass0.stackCeilings,
-  uncaughtEscapes: pass0.uncaughtEscapes ?? [],
-  errorPathEscapes: pass0.errorPathEscapes ?? [],
-  retention: node1.retention,
-  coverageLedger,
-  suspectUnflushedAsync,
-  probeCalibrationWarnings,
-  slopeViolations,
-  passDCpuAttribution,
-  metamorphicSuite,
-  counters: node1.counters,
-  compatProbes: node1.compatProbes,
-  browserProbes: report.browserProbes,
-  trustedClick: report.trustedClick,
-  retainedHeap: report.retainedHeap,
-  devResults: report.devResults,
-  superLinearClusters: pass0.pass0Results
-    .filter((r) => r.topSuperLinear.length > 0)
-    .map((r) => ({
-      id: r.id,
-      topCluster: r.blockClusters[0] ?? null,
-      snippet: autoSnippets[r.id] ?? null,
-    })),
-  logLinearClusters: pass0.pass0Results
-    .filter(
-      (r) => r.topSuperLinear.length === 0 && (r.topLogLinear?.length ?? 0) > 0,
-    )
-    .map((r) => ({
-      id: r.id,
-      top: r.topLogLinear[0] ?? null,
-      snippet: autoSnippets[r.id] ?? null,
-    })),
-  topLinearClusters: pass0.pass0Results
-    .filter((r) => r.topSuperLinear.length === 0 && r.blockClusters.length > 0)
-    .map((r) => ({
-      id: r.id,
-      totalHits: r.totalHits,
-      topCluster: r.blockClusters[0] ?? null,
-      snippet: autoSnippets[r.id] ?? null,
-    })),
-  nodeLadderVerdicts: Object.fromEntries(
-    Object.entries(node1.nodeLadders).map(([k, v]) => {
-      const last = v.points.at(-1)
-      return [
-        k,
-        {
-          desc: v.desc,
-          bWall: v.bWall,
-          bTwin: v.bTwin,
-          warmupRegime: v.warmupRegime,
-          maxN: last?.n ?? null,
-          lastMs: last?.medianMs ?? null,
-          lastP95Ms: last?.p95Ms ?? null,
-          lastAllocKB: last?.allocKB ?? null,
-          twinMs: last?.twin?.medianMs ?? null,
-          twinAllocKB: last?.twin?.allocKB ?? null,
-        },
-      ]
-    }),
-  ),
-  browserLadderVerdicts: Object.fromEntries(
-    Object.entries(browserLadders).map(([k, v]) => [
-      k,
-      {
-        maxN: v.maxN,
-        bA: v.bA,
-        bB: v.bB,
-        aMs: v.aLast?.medianMs ?? null,
-        aP95Ms: v.aLast?.p95Ms ?? null,
-        bMs: v.bLast?.medianMs ?? null,
-        ratio: v.ratio,
-      },
-    ]),
-  ),
-  primBoxes: atlasPhase2?.prim ?? null,
-  topFanova: atlasPhase2?.fanovaWall ?? null,
-  dolanMore: atlasPhase2?.dolanMore ?? null,
-  activeSearch: activeSearchSummary,
-}
+const digest = buildPerfDigest(report)
 writeFileSync(join(outDir, `perf-digest.json`), JSON.stringify(digest, null, 2))
 console.log(
   `[perf-run] DONE in ${report.elapsedSec}s -> ${join(outDir, `perf-report.json`)}`,

@@ -357,9 +357,9 @@ export function fanovaPairwise(
   return { mainEffects, pairwiseInteractions }
 }
 
-export function primBumpHunt(
-  cells: ReadonlyArray<FactorialCell>,
-  isBad: (cell: FactorialCell) => boolean,
+export function primBumpHunt<TCell extends FactorialCell>(
+  cells: ReadonlyArray<TCell>,
+  isBad: (cell: TCell) => boolean,
   featureNames: ReadonlyArray<string>,
 ): PrimBoxResult {
   const totalBad = cells.filter(isBad).length
@@ -382,7 +382,7 @@ export function primBumpHunt(
     let best: {
       feature: string
       level: string | boolean | number
-      next: Array<FactorialCell>
+      next: Array<TCell>
       bad: number
       density: number
     } | null = null
