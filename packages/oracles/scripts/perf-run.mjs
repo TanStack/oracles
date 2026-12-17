@@ -138,22 +138,7 @@ if (mode === `pass0`) {
   }
   process.on(`uncaughtException`, onUncaught)
   for (const dc of spec.depthChecks ?? []) {
-    let lo = 0
-    let hi = dc.maxTry ?? 2500
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1
-      let ok = true
-      const beforeEsc = uncaughtEscapes.length
-      try {
-        const res = dc.run(mid)
-        if (dc.postCheck && !dc.postCheck(res)) ok = false
-      } catch {
-        ok = false
-      }
-      if (uncaughtEscapes.length > beforeEsc) ok = false
-      if (ok) lo = mid
-      else hi = mid - 1
-    }
+    const lo = bisectDepthCeiling(dc, uncaughtEscapes)
     stackCeilings[dc.id] = lo
     if (typeof dc.errorPathRun === `function`) {
       const testDepth = Math.max(1, lo - (dc.nearCeilingOffset ?? 5))
@@ -285,6 +270,31 @@ async function runBatch(batch, from, to) {
     }
   }
   return awaited
+}
+
+/**
+ * The largest depth in [0, maxTry] at which a depth check's `run` neither
+ * throws, fails `postCheck`, nor adds to `escapes` (uncaught errors),
+ * assuming failure is monotone in depth.
+ */
+function bisectDepthCeiling(dc, escapes) {
+  let lo = 0
+  let hi = dc.maxTry ?? 2500
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    const before = escapes.length
+    let ok = true
+    try {
+      const res = dc.run(mid)
+      if (dc.postCheck && !dc.postCheck(res)) ok = false
+    } catch {
+      ok = false
+    }
+    if (escapes.length > before) ok = false
+    if (ok) lo = mid
+    else hi = mid - 1
+  }
+  return lo
 }
 
 /** A source whose runs all call `fn`: how a spec's own closure measures. */
@@ -573,6 +583,24 @@ if (mode === `node`) {
     }
   }
 
+  // Stack ceilings under the normal JIT: not monotone in depth and moving
+  // between runs (inlining, OSR), so the range of repeated bisections.
+  const JIT_CEILING_RUNS = 5
+  const jitStackCeilings = {}
+  const jitEscapes = []
+  const onJitUncaught = (err) => jitEscapes.push(err)
+  process.on(`uncaughtException`, onJitUncaught)
+  for (const dc of spec.depthChecks ?? []) {
+    const ceilings = Array.from({ length: JIT_CEILING_RUNS }, () =>
+      bisectDepthCeiling(dc, jitEscapes),
+    )
+    jitStackCeilings[dc.id] = {
+      low: Math.min(...ceilings),
+      high: Math.max(...ceilings),
+    }
+  }
+  process.off(`uncaughtException`, onJitUncaught)
+
   // 5. Optional Node hypercube & alloc hypercube (so pure-Node libraries build full Atlas Phase 2 without Chromium!)
   // Specs measure with plain functions, each on the context its closure holds.
   const specMeasures = {
@@ -610,6 +638,7 @@ if (mode === `node`) {
         eventLoopLagP99Ms,
         nodeLadders,
         retention,
+        jitStackCeilings,
         nodeHypercube,
         allocHypercube,
         counters,

@@ -46,6 +46,7 @@ export interface PerfReportForDigest {
     readonly gcSummary?: unknown
     readonly eventLoopLagP99Ms?: unknown
     readonly retention?: unknown
+    readonly jitStackCeilings?: unknown
     readonly counters?: unknown
     readonly compatProbes?: unknown
     readonly nodeLadders: Readonly<Record<string, DigestNodeLadder>>
@@ -132,6 +133,7 @@ export function buildPerfDigest(
     eventLoopLagP99Ms: node1.eventLoopLagP99Ms,
     browserFrameMetrics: report.browserFrameMetrics,
     stackCeilings: pass0.stackCeilings,
+    jitStackCeilings: node1.jitStackCeilings,
     uncaughtEscapes: pass0.uncaughtEscapes ?? [],
     errorPathEscapes: pass0.errorPathEscapes ?? [],
     retention: node1.retention,

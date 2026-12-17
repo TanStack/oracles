@@ -333,6 +333,7 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
       gcSummary: marker(`gcSummary`),
       eventLoopLagP99Ms: 9.5,
       retention: marker(`retention`),
+      jitStackCeilings: marker(`jitStackCeilings`),
       counters: freeFormCounters(plan),
       compatProbes:
         plan.probeShape === `string`
@@ -407,6 +408,7 @@ const PASS_THROUGH: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   [`eventLoopLagP99Ms`, [`node1`, `eventLoopLagP99Ms`]],
   [`browserFrameMetrics`, [`browserFrameMetrics`]],
   [`stackCeilings`, [`pass0`, `stackCeilings`]],
+  [`jitStackCeilings`, [`node1`, `jitStackCeilings`]],
   [`retention`, [`node1`, `retention`]],
   [`coverageLedger`, [`coverageLedger`]],
   [`suspectUnflushedAsync`, [`suspectUnflushedAsync`]],

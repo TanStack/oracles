@@ -140,7 +140,9 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
   instead (the library's catch, cleanup or error boundary overflowed and
   replaced yours), when nothing arrives (`swallowed: true`), or when an
   error escapes as `uncaughtException`. Without `expectError`, every throw
-  is recorded.
+  is recorded. Under the normal JIT a ceiling is not monotone in depth and
+  moves between runs, so the Node pass also reports `jitStackCeilings`
+  (`{ low, high }` over five bisections); quote that range, not one number.
 
 ### Phase 1 Sweeps — Experimental Design Split & Hygiene
 

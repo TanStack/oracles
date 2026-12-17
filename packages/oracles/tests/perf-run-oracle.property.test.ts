@@ -110,7 +110,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (whose --validate runs the smallest point of every spec section, lists every failing section and exits non-zero on any, and whose run with a coverage ledger that is not ok writes its report and exits non-zero) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (whose --validate runs the smallest point of every spec section, lists every failing section and exits non-zero on any, and whose run with a coverage ledger that is not ok writes its report and exits non-zero) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
     authority: AUTHORITY,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -145,6 +145,10 @@ oracleProperty({
     linearDetected: true,
     quadraticDetected: c.kind === `quadratic-and-linear`,
     stackCeilingFinite: true,
+    // Under the normal JIT, failure is not monotone in depth and the ceiling
+    // moves between runs (A-7a): the runner bisects repeatedly and reports
+    // the range, in the report and the digest.
+    jitStackRange: { recRange: true, alwaysFailZero: true, inDigest: true },
     retentionFreed: true,
     snippetSliced: true,
     ledgerDetectedSilentDrop: true,
@@ -637,6 +641,10 @@ oracleProperty({
             (l) => l.id === `unflushedNoop`,
           ) === true,
       }
+      const jitRange = (rep.node1.jitStackCeilings ?? {}) as Record<
+        string,
+        { low: number; high: number } | undefined
+      >
       const escapes = (digest.errorPathEscapes ?? []) as Array<{
         id: string
         errorName?: string
@@ -661,6 +669,18 @@ oracleProperty({
         quadraticDetected: Boolean(
           quad && quad.topSuperLinear.some((f: { b: number }) => f.b >= 1.8),
         ),
+        jitStackRange: {
+          recRange:
+            typeof jitRange.rec?.low === `number` &&
+            jitRange.rec.low > 50 &&
+            jitRange.rec.low <= jitRange.rec.high &&
+            jitRange.rec.high <= 20000,
+          alwaysFailZero:
+            jitRange.alwaysFail?.low === 0 && jitRange.alwaysFail.high === 0,
+          inDigest:
+            JSON.stringify(digest.jitStackCeilings) ===
+            JSON.stringify(jitRange),
+        },
         stackCeilingFinite:
           typeof rep.pass0.stackCeilings.rec === `number` &&
           rep.pass0.stackCeilings.rec > 50 &&
