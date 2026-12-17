@@ -287,6 +287,42 @@ async function runBatch(batch, from, to) {
   return awaited
 }
 
+/** A source whose runs all call `fn`: how a spec's own closure measures. */
+const fnSource = (fn) => ({
+  batch: async () => ({ run: () => fn(), done: async () => {} }),
+})
+
+/**
+ * A retention box holds three WeakRefs: `control` (the probe drops it
+ * itself, so it must be freed, else the probe is miscalibrated), `released`
+ * (the target should have let it go) and `afterUnmount` (freed once
+ * `unmount()` runs).
+ */
+const RETENTION_SLOTS = [`control`, `released`, `afterUnmount`]
+function buildRetentionBox(rc) {
+  const box = rc.build()
+  if (
+    !RETENTION_SLOTS.every((slot) => box?.[slot] instanceof WeakRef) ||
+    typeof box.unmount !== `function`
+  ) {
+    throw new TypeError(
+      `retentionChecks.${rc.id}.build() must return WeakRefs ${RETENTION_SLOTS.join(`, `)} and unmount()`,
+    )
+  }
+  return box
+}
+
+/** The coverage ledger of a spec's claim against a Round 0 scan.json (`--scan`). */
+function coverageLedgerFor(scanArg, claim = { swept: [], deferred: [] }) {
+  const scanResolved = resolve(scanArg)
+  if (!existsSync(scanResolved)) {
+    throw new Error(`--scan file not found: ${scanResolved}`)
+  }
+  const scan = JSON.parse(readFileSync(scanResolved, `utf8`))
+  const expectedModes = scan.coverageChecklist?.modes ?? scan.runtimeModes ?? []
+  return reconcileBenchmarkCoverage(expectedModes, claim)
+}
+
 async function contextSource(fresh, n, { run, setup, cleanup }) {
   const build = async () => (setup ? await setup(n) : n)
   const release = async (ctxs) => {
@@ -514,17 +550,8 @@ if (mode === `node`) {
 
   // 4. Sync-builder WeakRef retention checks
   const retention = {}
-  // A box holds three WeakRefs: `control` (the probe drops it itself, so it
-  // must be freed, else the probe is miscalibrated), `released` (the target
-  // should have let it go) and `afterUnmount` (freed once `unmount()` runs).
-  const RETENTION_SLOTS = [`control`, `released`, `afterUnmount`]
   for (const rc of spec.retentionChecks ?? []) {
-    const box = rc.build()
-    if (!RETENTION_SLOTS.every((slot) => box?.[slot] instanceof WeakRef)) {
-      throw new TypeError(
-        `retentionChecks.${rc.id}.build() must return WeakRefs ${RETENTION_SLOTS.join(`, `)} and unmount()`,
-      )
-    }
+    const box = buildRetentionBox(rc)
     await new Promise((r) => setTimeout(r, 20))
     if (global.gc) {
       global.gc()
@@ -547,12 +574,17 @@ if (mode === `node`) {
   }
 
   // 5. Optional Node hypercube & alloc hypercube (so pure-Node libraries build full Atlas Phase 2 without Chromium!)
+  // Specs measure with plain functions, each on the context its closure holds.
+  const specMeasures = {
+    timeNodeOp: (fn, warmup, reps) => timeNodeOp(fnSource(fn), warmup, reps),
+    measureAllocBytes: (fn, reps) => measureAllocBytes(fnSource(fn), reps),
+  }
   const nodeHypercube = spec.runHypercube
-    ? await spec.runHypercube({ measureAllocBytes, timeNodeOp })
+    ? await spec.runHypercube(specMeasures)
     : null
   let allocHypercube = null
   if (spec.runAllocHypercube) {
-    allocHypercube = await spec.runAllocHypercube({ measureAllocBytes })
+    allocHypercube = await spec.runAllocHypercube(specMeasures)
   }
 
   // 6. Optional deterministic counters & compat probes
@@ -600,54 +632,207 @@ const onlyStage = flag(`--only`, `all`)
 const runStage = (stage) => onlyStage === `all` || onlyStage === stage
 
 // Fast 1-point smoke validation (--validate): catches broken imports/setups/bundles in <2s!
+// --validate: the smallest point of every spec section, each judged on its
+// own, so one run shows every place the harness fails (A-3a). Exits
+// non-zero when any section fails.
 if (validateOnly) {
-  const checked = { pass0: 0, node: 0, browserBundled: false }
-  for (const wl of spec.pass0Workloads ?? []) {
+  const checks = []
+  const check = async (section, id, fn) => {
+    const at = id === undefined ? { section } : { section, id }
+    try {
+      await fn()
+      checks.push({ ...at, ok: true })
+    } catch (err) {
+      checks.push({
+        ...at,
+        ok: false,
+        error: `${err?.name ?? `Error`}: ${String(err?.message ?? err).slice(0, 200)}`,
+      })
+    }
+  }
+  const smokeWorkload = async (wl) => {
     const n = wl.sizes?.[0] ?? 10
     const ctx = wl.setup ? await wl.setup(n) : n
     await wl.run(ctx, n)
     if (wl.verify && !(await wl.verify(ctx, n))) {
-      throw new Error(
-        `--validate failed: pass0Workload "${wl.id}" verify() returned false`,
-      )
+      throw new Error(`verify() returned false at n=${n}`)
     }
     if (wl.cleanup) await wl.cleanup(ctx)
-    checked.pass0++
+    if (wl.twinRun) {
+      const twinCtx = wl.twinSetup ? await wl.twinSetup(n) : n
+      await wl.twinRun(twinCtx, n)
+      if (wl.twinCleanup) await wl.twinCleanup(twinCtx)
+    }
+  }
+  for (const wl of spec.pass0Workloads ?? []) {
+    await check(`pass0Workloads`, wl.id, () => smokeWorkload(wl))
   }
   for (const wl of spec.nodeWorkloads ?? []) {
-    const n = wl.sizes?.[0] ?? 10
-    const ctx = wl.setup ? await wl.setup(n) : n
-    await wl.run(ctx, n)
-    if (wl.verify && !(await wl.verify(ctx, n))) {
-      throw new Error(
-        `--validate failed: nodeWorkload "${wl.id}" verify() returned false`,
-      )
-    }
-    if (wl.cleanup) await wl.cleanup(ctx)
-    checked.node++
+    await check(`nodeWorkloads`, wl.id, () => smokeWorkload(wl))
   }
-  if (spec.browserEntry && existsSync(spec.browserEntry)) {
-    const reqBase = spec.repoRoot
-      ? join(spec.repoRoot, `package.json`)
-      : join(dirname(specPath), `package.json`)
-    const req = createRequire(reqBase)
-    const esbuild = req(`esbuild`)
-    await esbuild.build({
-      entryPoints: [spec.browserEntry],
-      bundle: true,
-      format: `iife`,
-      write: false,
-      nodePaths: [resolve(dirname(SELF), `../node_modules`)],
-      define: { 'process.env.NODE_ENV': `"production"` },
+  for (const dc of spec.depthChecks ?? []) {
+    await check(`depthChecks`, dc.id, () => {
+      for (const key of [`run`, `postCheck`, `errorPathRun`, `expectError`]) {
+        const fn = dc[key]
+        if ((key === `run` || fn !== undefined) && typeof fn !== `function`) {
+          throw new TypeError(`${key} must be a function`)
+        }
+      }
+      // At depth 1 nothing can overflow, so an error expectError rejects is
+      // the harness's own. (A swallowed error is a finding, not judged here.)
+      if (dc.errorPathRun) {
+        try {
+          dc.errorPathRun(1)
+        } catch (err) {
+          if (dc.expectError && !dc.expectError(err)) {
+            throw new Error(
+              `errorPathRun(1) threw ${err?.name ?? `Error`}: ${err?.message ?? err}, which expectError rejects`,
+            )
+          }
+        }
+      }
     })
-    checked.browserBundled = true
+    // A run that fails at depth 1 gives a ceiling of 0: a finding, so a warning.
+    let warning = null
+    try {
+      const res = typeof dc.run === `function` ? dc.run(1) : undefined
+      if (typeof dc.run === `function` && dc.postCheck && !dc.postCheck(res)) {
+        warning = `postCheck rejected run(1): its ceiling will be 0`
+      }
+    } catch (err) {
+      warning = `run(1) threw ${err?.name ?? `Error`}: its ceiling will be 0`
+    }
+    const last = checks.at(-1)
+    if (warning !== null && last.ok) last.warning = warning
   }
+  for (const rc of spec.retentionChecks ?? []) {
+    await check(`retentionChecks`, rc.id, () => buildRetentionBox(rc).unmount())
+  }
+  if (spec.nullGate) {
+    await check(`nullGate`, undefined, async () => {
+      const ng = await spec.nullGate.setup()
+      await ng.stepA()
+      await ng.stepB()
+      if (ng.cleanup) await ng.cleanup()
+    })
+  }
+  if (spec.chainedDrift) {
+    await check(`chainedDrift`, undefined, async () => {
+      const cd = await spec.chainedDrift.setup()
+      await cd.stepChained(0)
+      await cd.stepFixed(0)
+      if (cd.cleanup) await cd.cleanup()
+    })
+  }
+  if (spec.runCounters) {
+    await check(`runCounters`, undefined, () => spec.runCounters())
+  }
+  if (spec.runCompatProbes) {
+    await check(`runCompatProbes`, undefined, () => spec.runCompatProbes())
+  }
+  // Measures run each function once: the shapes matter here, not the numbers.
+  const smokeMeasures = {
+    timeNodeOp: async (fn) => {
+      await fn()
+      return { medianMs: 0, p95Ms: 0, innerRepeats: 1, sampleMs: 0 }
+    },
+    measureAllocBytes: async (fn) => {
+      await fn()
+      return 0
+    },
+  }
+  if (spec.runHypercube) {
+    await check(`runHypercube`, undefined, async () => {
+      const cube = await spec.runHypercube(smokeMeasures)
+      if (
+        !Array.isArray(cube?.hypercubeCells) ||
+        !Array.isArray(cube.hypercubeFlags)
+      ) {
+        throw new TypeError(
+          `runHypercube must return hypercubeCells and hypercubeFlags arrays (Phase 2 skips it otherwise)`,
+        )
+      }
+    })
+  }
+  if (spec.runAllocHypercube) {
+    await check(`runAllocHypercube`, undefined, async () => {
+      const cube = await spec.runAllocHypercube(smokeMeasures)
+      if (!Array.isArray(cube?.cells)) {
+        throw new TypeError(`runAllocHypercube must return a cells array`)
+      }
+    })
+  }
+  if (spec.activeSearch) {
+    await check(`activeSearch`, undefined, async () => {
+      const {
+        featureNames = [],
+        candidatePool = [],
+        measure,
+      } = spec.activeSearch
+      const first = candidatePool[0]
+      if (first === undefined) throw new TypeError(`candidatePool is empty`)
+      const missing = featureNames.filter((f) => !(f in first))
+      if (missing.length > 0) {
+        throw new TypeError(`candidatePool[0] lacks features ${missing}`)
+      }
+      const target = await measure(first)
+      if (!Number.isFinite(target)) {
+        throw new TypeError(`measure() returned ${target}, not a finite number`)
+      }
+    })
+  }
+  if (typeof spec.metamorphicLaws === `function`) {
+    checks.push({
+      section: `metamorphicLaws`,
+      ok: true,
+      skipped: `needs measured artifacts`,
+    })
+  }
+  if (spec.browserEntry) {
+    await check(`browserEntry`, undefined, async () => {
+      if (!existsSync(spec.browserEntry)) {
+        throw new Error(`browserEntry not found: ${spec.browserEntry}`)
+      }
+      const reqBase = spec.repoRoot
+        ? join(spec.repoRoot, `package.json`)
+        : join(dirname(specPath), `package.json`)
+      const esbuild = createRequire(reqBase)(`esbuild`)
+      await esbuild.build({
+        entryPoints: [spec.browserEntry],
+        bundle: true,
+        format: `iife`,
+        write: false,
+        nodePaths: [resolve(dirname(SELF), `../node_modules`)],
+        define: { 'process.env.NODE_ENV': `"production"` },
+      })
+    })
+  }
+  const scanForValidate = flag(`--scan`, null)
+  if (scanForValidate) {
+    await check(`coverageLedger`, undefined, () => {
+      const ledger = coverageLedgerFor(scanForValidate, spec.coverageClaim)
+      if (!ledger.ok) {
+        throw new Error(
+          `silently dropped ${JSON.stringify(ledger.silentlyDropped)}, invalid deferrals ${JSON.stringify(ledger.invalidDeferred)}`,
+        )
+      }
+    })
+  }
+  const ok = checks.every((c) => c.ok)
   writeFileSync(
     join(outDir, `validate.json`),
-    JSON.stringify({ ok: true, checked }, null, 2),
+    JSON.stringify({ ok, checks }, null, 2),
   )
-  console.log(`[perf-run] --validate OK`, JSON.stringify(checked))
-  process.exit(0)
+  if (ok) {
+    console.log(`[perf-run] --validate OK: ${checks.length} sections checked`)
+  } else {
+    for (const c of checks.filter((x) => !x.ok)) {
+      console.error(
+        `[perf-run] --validate FAILED ${c.section}${c.id === undefined ? `` : `.${c.id}`}: ${c.error}`,
+      )
+    }
+  }
+  process.exit(ok ? 0 : 1)
 }
 
 if (runStage(`pass0`)) {
@@ -1129,17 +1314,9 @@ for (const r of pass0.pass0Results) {
 
 // Optional fail-closed coverage ledger against Round 0 scan.json (--scan <path>)
 const scanArg = flag(`--scan`, null)
-let coverageLedger = null
-if (scanArg) {
-  const scanResolved = resolve(scanArg)
-  if (!existsSync(scanResolved)) {
-    throw new Error(`--scan file not found: ${scanResolved}`)
-  }
-  const scan = JSON.parse(readFileSync(scanResolved, `utf8`))
-  const expectedModes = scan.coverageChecklist?.modes ?? scan.runtimeModes ?? []
-  const claim = spec.coverageClaim ?? { swept: [], deferred: [] }
-  coverageLedger = reconcileBenchmarkCoverage(expectedModes, claim)
-}
+const coverageLedger = scanArg
+  ? coverageLedgerFor(scanArg, spec.coverageClaim)
+  : null
 
 // Flag physically implausible sub-500ns timings at N>=100 (classic unflushed async setter trap!)
 const suspectUnflushedAsync = findSuspectUnflushedAsync(
@@ -1334,3 +1511,12 @@ console.log(
     autoSnippetsCount: Object.keys(autoSnippets).length,
   }),
 )
+
+// An incomplete run (a scan mode neither swept nor validly deferred) keeps
+// its report for reading, then fails (R3-4).
+if (coverageLedger && !coverageLedger.ok) {
+  console.error(
+    `[perf-run] INCOMPLETE: coverage ledger not ok (silently dropped ${JSON.stringify(coverageLedger.silentlyDropped)}, invalid deferrals ${JSON.stringify(coverageLedger.invalidDeferred)}); the report is written`,
+  )
+  process.exitCode = 1
+}

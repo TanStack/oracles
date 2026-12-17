@@ -207,10 +207,19 @@ unmount() }` WeakRefs from a `retentionChecks` box and drop the
      `perf-run.mjs`'s `probeCalibrationWarnings`), and (d) include
      `null`/`boolean`/`undefined` slots when testing collection/children APIs.
   6. **Fast Iteration (`--validate` + `--only`):** Always run
-     `perf-run.mjs --validate` (`< 2s`) before the full 4-pass run, and use
-     `--only pass0|node|browser|phase2` when tweaking a single stage. Check
-     `perf-digest.json` for `coverageLedger.ok === true`,
-     `suspectUnflushedAsync.length === 0`, and
+     `perf-run.mjs --validate --scan <scan.json>` (`< 2s`) before the full
+     4-pass run. It runs the smallest point of every spec section (workloads
+     and twins, depth checks, retention boxes, null gate, drift, counters,
+     compat probes, hypercubes, active search, browser bundle, coverage
+     ledger) and writes `validate.json` with one entry per section: `ok`,
+     the `error` when not, a `warning` (a depth check failing at depth 1),
+     or `skipped` (metamorphic laws need measured artifacts). It exits
+     non-zero when any section fails, so fix every listed failure. Use
+     `--only pass0|node|browser|phase2` when tweaking a single stage. A full
+     run whose coverage ledger is not ok writes its report and digest, then
+     exits non-zero: claim every scan mode in `coverageClaim` (swept, or
+     deferred with a reason). Check `perf-digest.json` for
+     `suspectUnflushedAsync.length === 0` and
      `probeCalibrationWarnings.length === 0`.
 
 ---

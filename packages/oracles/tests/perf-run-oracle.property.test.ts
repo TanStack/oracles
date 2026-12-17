@@ -110,7 +110,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (whose --validate runs the smallest point of every spec section, lists every failing section and exits non-zero on any, and whose run with a coverage ledger that is not ok writes its report and exits non-zero) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling, records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget with no harness frame among its top functions, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
     authority: AUTHORITY,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -148,6 +148,22 @@ oracleProperty({
     retentionFreed: true,
     snippetSliced: true,
     ledgerDetectedSilentDrop: true,
+    // A run whose coverage ledger is not ok writes its report, then exits
+    // non-zero; a complete run exits 0 (R3-4).
+    mainLedgerOk: true,
+    incompleteRunFailed: true,
+    // --validate runs the smallest point of every spec section and lists
+    // every failure by section before it exits non-zero (A-3a); the
+    // metamorphic laws need measured artifacts, so it reports them skipped.
+    validateCoversSections: true,
+    validateSkipsMetamorphic: true,
+    // A depth check that throws at depth 1 is a ceiling of 0, a finding, so
+    // validate warns instead of failing (alwaysFail).
+    validateWarnsDepthZero: true,
+    validateListsEveryFailure: {
+      exitedNonZero: true,
+      failures: [`activeSearch`, `depthChecks:deep`, `retentionChecks:legacy`],
+    },
     hasGcAndLagTelemetry: true,
     hasWarmupAndClusters: true,
     hasCompactDigest: true,
@@ -310,7 +326,11 @@ oracleProperty({
           `    { id: 'self-order-pass', kind: 'order', lhs: 1, rhs: 2 },`,
           `    { id: 'self-sym-viol', kind: 'symmetry', left: 1, right: 10, tolerance: 1.5 },`,
           `  ],`,
-          `  runHypercube: () => ({`,
+          `  coverageClaim: { swept: ['hydration', 'streaming'], deferred: [] },`,
+          `  runHypercube: async ({ timeNodeOp, measureAllocBytes }) => {`,
+          `    await timeNodeOp(() => linearWork(8))`,
+          `    await measureAllocBytes(() => linearWork(8), 1)`,
+          `    return {`,
           `    subjectKey: 'incremental',`,
           `    twinKey: 'recompute',`,
           `    hypercubeFlags: [{ indexed: false, batched: false }, { indexed: true, batched: false }, { indexed: true, batched: true }, { indexed: false, batched: true }],`,
@@ -324,7 +344,7 @@ oracleProperty({
           `        })),`,
           `      ),`,
           `    ),`,
-          `  }),`,
+          `  } },`,
           `  activeSearch: {`,
           `    featureNames: ['a', 'b', 'c'],`,
           `    candidatePool: [0,1].flatMap((a) => [0,1].flatMap((b) => [0,1].map((c) => ({ a, b, c })))),`,
@@ -348,12 +368,72 @@ oracleProperty({
       // 1. --validate fast 1-point smoke check (with --out BEFORE positional specPath to test R3-18!)
       execFileSync(
         process.execPath,
-        [RUNNER, `--out`, join(dir, `val-out`), `--validate`, specPath],
+        [
+          RUNNER,
+          `--out`,
+          join(dir, `val-out`),
+          `--validate`,
+          specPath,
+          `--scan`,
+          scanPath,
+        ],
         { stdio: `pipe` },
       )
       const valSummary = JSON.parse(
         readFileSync(join(dir, `val-out`, `validate.json`), `utf8`),
       )
+      const valChecks = (valSummary.checks ?? []) as Array<{
+        section: string
+        id?: string
+        ok: boolean
+        skipped?: string
+        warning?: string
+      }>
+      // 1a. --validate on a spec with three broken sections lists all three.
+      const brokenSpecPath = join(dir, `broken-spec.mjs`)
+      writeFileSync(
+        brokenSpecPath,
+        [
+          `export default {`,
+          `  name: 'broken',`,
+          `  depthChecks: [{ id: 'deep', run: 'not a function' }],`,
+          `  retentionChecks: [{ id: 'legacy', build: () => ({ w1: new WeakRef({}), unmount() {} }) }],`,
+          `  activeSearch: { featureNames: ['a'], candidatePool: [{ a: 0 }], measure: () => { throw new Error('measure broke') } },`,
+          `}`,
+        ].join(`\n`),
+      )
+      let brokenExitedNonZero = false
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            RUNNER,
+            brokenSpecPath,
+            `--validate`,
+            `--out`,
+            join(dir, `broken-out`),
+          ],
+          { stdio: `pipe` },
+        )
+      } catch {
+        brokenExitedNonZero = true
+      }
+      const brokenChecks = (
+        JSON.parse(
+          readFileSync(join(dir, `broken-out`, `validate.json`), `utf8`),
+        ).checks as Array<{ section: string; id?: string; ok: boolean }>
+      )
+        .filter((check) => !check.ok)
+        .map((check) =>
+          check.id === undefined
+            ? check.section
+            : `${check.section}:${check.id}`,
+        )
+        .sort()
+      const brokenValidate = {
+        exitedNonZero: brokenExitedNonZero,
+        failures: brokenChecks,
+      }
       // 1c. Missing --scan path MUST fail closed (R3-4)
       let missingScanRejected = false
       try {
@@ -460,11 +540,23 @@ oracleProperty({
           `}`,
         ].join(`\n`),
       )
-      execFileSync(process.execPath, [RUNNER, cleanSpecPath, `--out`, outDir], {
-        stdio: `pipe`,
-      })
+      // It claims none of the scan's modes: the run is incomplete, so it
+      // writes its report and then exits non-zero (R3-4).
+      let incompleteRunFailed = false
+      try {
+        execFileSync(
+          process.execPath,
+          [RUNNER, cleanSpecPath, `--scan`, scanPath, `--out`, outDir],
+          { stdio: `pipe` },
+        )
+      } catch {
+        incompleteRunFailed = true
+      }
       const cleanDigest = JSON.parse(
         readFileSync(join(outDir, `perf-digest.json`), `utf8`),
+      )
+      const cleanRep = JSON.parse(
+        readFileSync(join(outDir, `perf-report.json`), `utf8`),
       )
       const mappedPass0 = rep.pass0.pass0Results.find(
         (r: { id: string }) => r.id === `mappedQuad`,
@@ -582,9 +674,33 @@ oracleProperty({
           rep.autoSnippets.linear?.code?.includes(`linearWork`),
         ),
         ledgerDetectedSilentDrop:
-          rep.coverageLedger?.ok === false &&
-          Array.isArray(rep.coverageLedger?.silentlyDropped) &&
-          rep.coverageLedger.silentlyDropped.includes(`hydration`),
+          cleanRep.coverageLedger?.ok === false &&
+          Array.isArray(cleanRep.coverageLedger?.silentlyDropped) &&
+          cleanRep.coverageLedger.silentlyDropped.includes(`hydration`),
+        mainLedgerOk: rep.coverageLedger?.ok === true,
+        incompleteRunFailed,
+        validateCoversSections: [
+          `nodeWorkloads`,
+          `depthChecks`,
+          `retentionChecks`,
+          `runCounters`,
+          `runHypercube`,
+          `activeSearch`,
+          `coverageLedger`,
+        ].every((section) =>
+          valChecks.some((check) => check.section === section && check.ok),
+        ),
+        validateSkipsMetamorphic: valChecks.some(
+          (check) =>
+            check.section === `metamorphicLaws` && check.skipped !== undefined,
+        ),
+        validateListsEveryFailure: brokenValidate,
+        validateWarnsDepthZero: valChecks.some(
+          (check) =>
+            check.id === `alwaysFail` &&
+            check.ok &&
+            typeof check.warning === `string`,
+        ),
         hasGcAndLagTelemetry:
           typeof rep.node1.gcSummary?.minorCount === `number` &&
           typeof rep.node1.gcSummary?.majorCount === `number` &&
@@ -741,8 +857,13 @@ oracleProperty({
           ),
         },
       })
-    } catch {
-      observe(`result`, { crashed: true })
+    } catch (error) {
+      // The failing step's message and the runner's stderr, for the diff.
+      const stderr = String((error as { stderr?: unknown }).stderr ?? ``)
+      observe(`result`, {
+        crashed: true,
+        error: `${String(error).slice(0, 300)} ${stderr.slice(-600)}`,
+      })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
