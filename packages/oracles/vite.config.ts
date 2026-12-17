@@ -104,7 +104,13 @@ export default defineConfig(async ({ command }) =>
     ? mergeConfig(
         testConfig,
         (await import(`@tanstack/vite-config`)).tanstackViteConfig({
-          entry: [`./src/index.ts`, `./src/route.ts`, `./src/combinators.ts`],
+          entry: [
+            `./src/index.ts`,
+            `./src/route.ts`,
+            `./src/combinators.ts`,
+            `./src/perf-analyzer.ts`,
+            `./src/influence-model.ts`,
+          ],
           srcDir: `./src`,
         }),
       )

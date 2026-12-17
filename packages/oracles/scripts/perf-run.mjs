@@ -575,6 +575,9 @@ if (runStage(`pass0`)) {
         expectedMaxSlope: wl.expectedMaxSlope ?? null,
         totalHits: snapshots.map((s) => s.totalHits),
         topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
+        topLogLinear: findings
+          .filter((f) => f.b >= 1.12 && f.b < 1.35)
+          .slice(0, 5),
         topLinear: findings.filter((f) => f.b < 1.35).slice(0, 5),
         blockClusters: clusterCoScalingBlocks(
           findings.map((f) => ({
@@ -1272,6 +1275,15 @@ const digest = {
     .map((r) => ({
       id: r.id,
       topCluster: r.blockClusters[0] ?? null,
+      snippet: autoSnippets[r.id] ?? null,
+    })),
+  logLinearClusters: pass0.pass0Results
+    .filter(
+      (r) => r.topSuperLinear.length === 0 && (r.topLogLinear?.length ?? 0) > 0,
+    )
+    .map((r) => ({
+      id: r.id,
+      top: r.topLogLinear[0] ?? null,
       snippet: autoSnippets[r.id] ?? null,
     })),
   topLinearClusters: pass0.pass0Results
