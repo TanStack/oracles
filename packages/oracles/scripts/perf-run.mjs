@@ -115,6 +115,7 @@ if (mode === `pass0`) {
   // Exact --jitless stack-depth bisection (also traps uncaughtException escapes + optional postCheck!)
   const stackCeilings = {}
   const uncaughtEscapes = []
+  const errorPathEscapes = []
   const onUncaught = (err) => {
     uncaughtEscapes.push({
       name: err?.name ?? `Error`,
@@ -140,6 +141,30 @@ if (mode === `pass0`) {
       else hi = mid - 1
     }
     stackCeilings[dc.id] = lo
+    if (typeof dc.errorPathRun === `function`) {
+      const testDepth = Math.max(1, lo - (dc.nearCeilingOffset ?? 5))
+      const beforeEsc = uncaughtEscapes.length
+      try {
+        dc.errorPathRun(testDepth)
+      } catch (err) {
+        errorPathEscapes.push({
+          id: dc.id,
+          depth: testDepth,
+          errorName: err?.name ?? `Error`,
+          message: String(err?.message ?? err).slice(0, 140),
+        })
+      }
+      if (uncaughtEscapes.length > beforeEsc) {
+        const last = uncaughtEscapes.at(-1)
+        errorPathEscapes.push({
+          id: dc.id,
+          depth: testDepth,
+          errorName: last.name,
+          message: last.message,
+          uncaught: true,
+        })
+      }
+    }
   }
   process.off(`uncaughtException`, onUncaught)
 
@@ -147,7 +172,12 @@ if (mode === `pass0`) {
   session.disconnect()
   writeFileSync(
     join(outDir, `pass0-raw.json`),
-    JSON.stringify({ rawWorkloads, stackCeilings, uncaughtEscapes }),
+    JSON.stringify({
+      rawWorkloads,
+      stackCeilings,
+      uncaughtEscapes,
+      errorPathEscapes,
+    }),
   )
   process.exit(0)
 }
@@ -596,6 +626,7 @@ if (runStage(`pass0`)) {
           pass0Results,
           stackCeilings: raw.stackCeilings,
           uncaughtEscapes: raw.uncaughtEscapes ?? [],
+          errorPathEscapes: raw.errorPathEscapes ?? [],
         },
         null,
         2,
@@ -1258,6 +1289,7 @@ const digest = {
   browserFrameMetrics: report.browserFrameMetrics,
   stackCeilings: pass0.stackCeilings,
   uncaughtEscapes: pass0.uncaughtEscapes ?? [],
+  errorPathEscapes: pass0.errorPathEscapes ?? [],
   retention: node1.retention,
   coverageLedger,
   suspectUnflushedAsync,

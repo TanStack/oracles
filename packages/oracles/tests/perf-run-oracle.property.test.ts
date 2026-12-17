@@ -100,6 +100,7 @@ oracleProperty({
     flaggedExpectedMaxSlopeViolation: true,
     verifyRejectsUnactivated: true,
     evaluatedMetamorphicLaws: true,
+    caughtErrorPathEscape: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -144,7 +145,12 @@ oracleProperty({
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
             : ``,
           `  ],`,
-          `  depthChecks: [{ id: 'rec', maxTry: 20000, run: (d) => recurse(d) }],`,
+          `  depthChecks: [{`,
+          `    id: 'rec',`,
+          `    maxTry: 20000,`,
+          `    run: (d) => recurse(d),`,
+          `    errorPathRun: (d) => { recurse(d + 50) },`,
+          `  }],`,
           `  retentionChecks: [{`,
           `    id: 'box',`,
           `    build() {`,
@@ -300,6 +306,12 @@ oracleProperty({
           digest.metamorphicSuite?.violated
             ?.map((v: { id: string }) => v.id)
             .join(`,`) === `self-sym-viol`,
+        caughtErrorPathEscape:
+          Array.isArray(digest.errorPathEscapes) &&
+          digest.errorPathEscapes.some(
+            (e: { id: string; errorName: string }) =>
+              e.id === `rec` && e.errorName === `RangeError`,
+          ),
       })
     } catch {
       observe(`result`, { crashed: true })
