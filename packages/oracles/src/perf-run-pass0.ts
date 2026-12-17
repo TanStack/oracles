@@ -120,7 +120,8 @@ export function analyzePass0Workload(
       ) {
         maxValidFinding = entry
       }
-      if (fit.b >= 0.75) findings.push(entry)
+      // Listed by its reported (rounded) slope, like the bands below.
+      if (entry.b >= 0.75) findings.push(entry)
     }
   }
   findings.sort(

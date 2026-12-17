@@ -67,13 +67,33 @@ function replaceResult(value: unknown): Array<Observation> {
 const SIZES = [16, 64, 256, 1024] as const
 
 type GrowthClass =
-  `sqrt` | `affine` | `linear` | `nlogn` | `n1_5` | `n2` | `const` | `stops`
+  | `sqrt`
+  | `under075`
+  | `at075`
+  | `affine`
+  | `linear`
+  | `at112`
+  | `nlogn`
+  | `at135`
+  | `n1_5`
+  | `n2`
+  | `const`
+  | `stops`
 
+/**
+ * Count laws. `atXXX` sit exactly on a band edge: a large constant keeps the
+ * rounding of c·N^b from moving the fitted slope off the edge.
+ */
 const GROWTH: Record<GrowthClass, (n: number) => number> = {
   sqrt: (n) => Math.sqrt(n),
+  // Reports as b = 0.750 (3 decimals) though its fitted slope is just below.
+  under075: (n) => 1e6 * n ** 0.7497,
+  at075: (n) => 1e6 * n ** 0.75,
   affine: (n) => n + 16,
   linear: (n) => n,
+  at112: (n) => 1e6 * n ** 1.12,
   nlogn: (n) => n * Math.log2(n),
+  at135: (n) => 1e6 * n ** 1.35,
   n1_5: (n) => n ** 1.5,
   n2: (n) => n * n,
   const: () => 1,
@@ -83,147 +103,286 @@ const GROWTH: Record<GrowthClass, (n: number) => number> = {
 interface PlantedBlock {
   readonly growth: GrowthClass
   readonly factor: number
+  /** Also reported under a second entry for the same script (V8 can repeat a script). */
+  readonly repeated: boolean
+  /** Range length in characters; V8 reports ranges shortest first. */
+  readonly span: 50 | 80
+}
+
+interface Pass0Plan {
+  readonly blocks: ReadonlyArray<PlantedBlock>
+  readonly desc: string | null
+  readonly expectedMaxSlope: number | null
+  /** `none`: the worker recorded no snapshot at all. */
+  readonly snapshots: `per-size` | `none`
 }
 
 const blockArb: fc.Arbitrary<PlantedBlock> = fc.record({
   growth: fc.constantFrom<GrowthClass>(
     `sqrt`,
+    `under075`,
+    `at075`,
     `affine`,
     `linear`,
+    `at112`,
     `nlogn`,
+    `at135`,
     `n1_5`,
     `n2`,
     `const`,
     `stops`,
   ),
   factor: fc.integer({ min: 1, max: 9 }),
+  repeated: fc.boolean(),
+  span: fc.constantFrom<50 | 80>(50, 80),
 })
 
-type BlockPlan = ReadonlyArray<PlantedBlock>
-
-const blockPlanArb: fc.Arbitrary<BlockPlan> = fc.array(blockArb, {
-  minLength: 1,
-  maxLength: 14,
+const pass0PlanArb: fc.Arbitrary<Pass0Plan> = fc.record({
+  blocks: fc.array(blockArb, { minLength: 1, maxLength: 14 }),
+  desc: fc.constantFrom<string | null>(null, `planted blocks`),
+  expectedMaxSlope: fc.constantFrom<number | null>(null, 1.25),
+  snapshots: fc.constantFrom<`per-size` | `none`>(
+    `per-size`,
+    `per-size`,
+    `none`,
+  ),
 })
 
 function countsOf(block: PlantedBlock): Array<number> {
   return SIZES.map((n) => Math.round(block.factor * GROWTH[block.growth](n)))
 }
 
-/** Least-squares slope of log(y) on log(x): the model's own computation. */
-function logLogSlope(ys: ReadonlyArray<number>): number {
+/** Least-squares fit of log(y) on log(N): the model's own computation. */
+function logLogFit(ys: ReadonlyArray<number>): { slope: number; r2: number } {
   const xs = SIZES.map((n) => Math.log(n))
   const ls = ys.map((y) => Math.log(y))
   const mx = xs.reduce((a, b) => a + b, 0) / xs.length
   const my = ls.reduce((a, b) => a + b, 0) / ls.length
-  let num = 0
-  let den = 0
+  let sxy = 0
+  let sxx = 0
+  let syy = 0
   for (let i = 0; i < xs.length; i++) {
-    num += (xs[i]! - mx) * (ls[i]! - my)
-    den += (xs[i]! - mx) ** 2
+    sxy += (xs[i]! - mx) * (ls[i]! - my)
+    sxx += (xs[i]! - mx) ** 2
+    syy += (ls[i]! - my) ** 2
   }
-  return num / den
+  const slope = sxy / sxx
+  return { slope, r2: syy === 0 ? 1 : (sxy * sxy) / (sxx * syy) }
 }
 
 interface ModelFinding {
   readonly index: number
   readonly loc: string
   readonly b: number
-  readonly last: number
+  readonly bHi: number
+  readonly r2: number
+  readonly counts: ReadonlyArray<number>
+  readonly fnName: string
+  readonly callsPerElem: number
 }
 
 const locOf = (i: number): string => `file:///w.mjs@${i * 100}`
 
-function predictPass0(plan: BlockPlan) {
-  const valid: Array<ModelFinding> = []
-  for (const [i, block] of plan.entries()) {
-    const counts = countsOf(block)
-    if (counts.at(-1)! <= 0) continue
-    valid.push({
-      index: i,
-      loc: locOf(i),
-      b: Number(logLogSlope(counts).toFixed(3)),
-      last: counts.at(-1)!,
-    })
+interface TieKeyed {
+  readonly loc: string
+  readonly b: number
+  readonly counts: ReadonlyArray<number>
+}
+
+/**
+ * The law fixes order only up to slope and final count, so blocks equal in
+ * both may come in any order (an allowed set). Both sides put each run of
+ * fully tied blocks in location order before comparing.
+ */
+function canonicalTies<T extends TieKeyed>(list: ReadonlyArray<T>): Array<T> {
+  const out = [...list]
+  let start = 0
+  while (start < out.length) {
+    let end = start + 1
+    const head = out[start]!
+    while (
+      end < out.length &&
+      out[end]!.b === head.b &&
+      out[end]!.counts.at(-1) === head.counts.at(-1)
+    ) {
+      end++
+    }
+    const run = out.slice(start, end).sort((a, z) => a.loc.localeCompare(z.loc))
+    out.splice(start, run.length, ...run)
+    start = end
   }
-  const order = (a: ModelFinding, z: ModelFinding): number =>
-    z.b - a.b || z.last - a.last
-  const listed = valid.filter((f) => f.b >= 0.75).sort(order)
-  const steepest = [...valid].sort(order)[0]
+  return out
+}
+
+function findingRecord(f: ModelFinding) {
   return {
-    crashed: false,
-    maxObserved: steepest ? steepest.loc : null,
-    topSuperLinear: listed
-      .filter((f) => f.b >= 1.35)
-      .slice(0, 5)
-      .map((f) => f.loc),
-    topLogLinear: listed
-      .filter((f) => f.b >= 1.12 && f.b < 1.35)
-      .slice(0, 5)
-      .map((f) => f.loc),
-    // Linear blocks all scale alike, so the one doing the most work per
-    // element is the one to read first; a tie goes to the steeper block, then
-    // to coverage order.
-    topLinear: listed
-      .filter((f) => f.b < 1.12)
-      .sort((a, z) => z.last - a.last || z.b - a.b || a.index - z.index)
-      .slice(0, 5)
-      .map((f) => f.loc),
-    callsPerElem: [
-      ...listed.filter((f) => f.b >= 1.35).slice(0, 5),
-      ...listed.filter((f) => f.b >= 1.12 && f.b < 1.35).slice(0, 5),
-      ...listed
-        .filter((f) => f.b < 1.12)
-        .sort((a, z) => z.last - a.last || z.b - a.b || a.index - z.index)
-        .slice(0, 5),
-    ].map((f) => [f.loc, Number((f.last / SIZES.at(-1)!).toFixed(2))]),
-    totalHits: SIZES.map((_, si) =>
-      plan.reduce((s, block) => s + countsOf(block)[si]!, 0),
-    ),
-    findingsInClusters: true,
+    loc: f.loc,
+    b: f.b,
+    bHi: f.bHi,
+    r2: f.r2,
+    counts: f.counts,
+    fnName: f.fnName,
+    callsPerElem: f.callsPerElem,
   }
 }
 
-function snapshotsOf(plan: BlockPlan) {
+function predictPass0(plan: Pass0Plan) {
+  const largest = SIZES.at(-1)!
+  const valid: Array<ModelFinding> = []
+  if (plan.snapshots === `per-size`) {
+    for (const [i, block] of plan.blocks.entries()) {
+      const counts = countsOf(block)
+      if (counts.at(-1)! <= 0) continue
+      const fit = logLogFit(counts)
+      valid.push({
+        index: i,
+        loc: locOf(i),
+        b: Number(fit.slope.toFixed(3)),
+        // The slope over the last two sizes.
+        bHi: Number(
+          (
+            Math.log(counts[3]! / counts[2]!) / Math.log(SIZES[3] / SIZES[2])
+          ).toFixed(3),
+        ),
+        r2: Number(fit.r2.toFixed(4)),
+        counts,
+        fnName: `f${i}`,
+        callsPerElem: Number((counts.at(-1)! / largest).toFixed(2)),
+      })
+    }
+  }
+  const bySlope = (a: ModelFinding, z: ModelFinding): number =>
+    z.b - a.b || z.counts.at(-1)! - a.counts.at(-1)!
+  const listed = valid.filter((f) => f.b >= 0.75).sort(bySlope)
+  const steepest = [...valid].sort(bySlope)[0]
+  // Linear blocks all scale alike, so the one doing the most work per
+  // element is the one to read first; a tie goes to the steeper block, then
+  // to coverage order.
+  const linear = listed
+    .filter((f) => f.b < 1.12)
+    .sort(
+      (a, z) =>
+        z.counts.at(-1)! - a.counts.at(-1)! || z.b - a.b || a.index - z.index,
+    )
+  return {
+    crashed: false,
+    echo: {
+      id: `w`,
+      desc: plan.desc ?? undefined,
+      sizes: plan.snapshots === `per-size` ? [...SIZES] : [],
+      expectedMaxSlope: plan.expectedMaxSlope,
+    },
+    // Any block tied with the steepest (same slope and final count) is allowed.
+    maxObserved: steepest
+      ? valid
+          .filter(
+            (f) =>
+              f.b === steepest.b && f.counts.at(-1) === steepest.counts.at(-1),
+          )
+          .map(findingRecord)
+          .sort((a, z) => a.loc.localeCompare(z.loc))
+      : null,
+    topSuperLinear: canonicalTies(
+      listed
+        .filter((f) => f.b >= 1.35)
+        .slice(0, 5)
+        .map(findingRecord),
+    ),
+    topLogLinear: canonicalTies(
+      listed
+        .filter((f) => f.b >= 1.12 && f.b < 1.35)
+        .slice(0, 5)
+        .map(findingRecord),
+    ),
+    topLinear: canonicalTies(linear.slice(0, 5).map(findingRecord)),
+    // totalHits sums every reported range, so a repeated script entry counts
+    // twice while the block's own count takes the larger report (the
+    // perf-scanner-core law for duplicate keys; open question whether a
+    // repeat should count once).
+    totalHits:
+      plan.snapshots === `per-size`
+        ? SIZES.map((_, si) =>
+            plan.blocks.reduce(
+              (s, block) => s + countsOf(block)[si]! * (block.repeated ? 2 : 1),
+              0,
+            ),
+          )
+        : [],
+    clusterMembers: listed
+      .map((f) => [f.loc, f.fnName, f.b, f.counts.at(-1)!])
+      .sort((a, z) => String(a[0]).localeCompare(String(z[0]))),
+  }
+}
+
+function snapshotsOf(plan: Pass0Plan) {
+  if (plan.snapshots === `none`) return []
+  const fnOf = (block: PlantedBlock, i: number, si: number) => ({
+    functionName: `f${i}`,
+    ranges: [
+      {
+        startOffset: i * 100,
+        endOffset: i * 100 + block.span,
+        count: countsOf(block)[si]!,
+      },
+    ],
+  })
   return SIZES.map((_, si) => [
     {
       url: `file:///w.mjs`,
-      functions: plan.map((block, i) => ({
-        functionName: `f${i}`,
-        ranges: [
-          {
-            startOffset: i * 100,
-            endOffset: i * 100 + 50,
-            count: countsOf(block)[si]!,
-          },
-        ],
-      })),
+      functions: plan.blocks.map((block, i) => fnOf(block, i, si)),
+    },
+    {
+      url: `file:///w.mjs`,
+      functions: plan.blocks
+        .map((block, i) => [block, i] as const)
+        .filter(([block]) => block.repeated)
+        .map(([block, i]) => fnOf(block, i, si)),
     },
   ])
 }
 
-function reachedPass0(plan: BlockPlan): Array<string> {
+function reachedPass0(plan: Pass0Plan): Array<string> {
   const p = predictPass0(plan)
   const st: Array<string> = []
   if (p.topSuperLinear.length > 0) st.push(`super-linear`)
   if (p.topLogLinear.length > 0) st.push(`log-linear`)
   if (p.topLinear.length > 0) st.push(`linear`)
-  if (plan.filter((b) => b.growth === `n2`).length >= 2) st.push(`slope-tie`)
+  const live = plan.snapshots === `per-size` ? plan.blocks : []
+  if (live.filter((b) => b.growth === `n2`).length >= 2) st.push(`slope-tie`)
+  const firstN2 = live.findIndex((b) => b.growth === `n2`)
   if (
-    p.topLinear.length === 5 &&
-    plan.filter((b) => b.growth === `linear`).length > 5
+    firstN2 >= 0 &&
+    // V8 reports the tie smaller-count-first: the larger block has the longer span.
+    live.some(
+      (b) =>
+        b.growth === `n2` &&
+        b.span > live[firstN2]!.span &&
+        b.factor > live[firstN2]!.factor,
+    )
+  ) {
+    st.push(`max-tie-larger-first`)
+  }
+  if (
+    live.filter((b) => b.growth === `linear` || b.growth === `affine`).length >
+    5
   ) {
     st.push(`list-capped`)
   }
-  if (plan.some((b) => b.growth === `stops`)) st.push(`stops-at-largest`)
-  if (plan.every((b) => b.growth === `sqrt` || b.growth === `const`)) {
-    st.push(`nothing-listed`)
+  if (live.some((b) => b.growth === `stops`)) st.push(`stops-at-largest`)
+  if (
+    live.some((b) => b.growth === `at075`) &&
+    live.some((b) => b.growth === `at112`) &&
+    live.some((b) => b.growth === `at135`)
+  ) {
+    st.push(`band-edges`)
   }
-  const affineLast = plan
+  if (live.some((b) => b.repeated)) st.push(`repeated-script-entry`)
+  if (plan.snapshots === `none`) st.push(`no-snapshots`)
+  const affineLast = live
     .filter((b) => b.growth === `affine`)
     .map((b) => countsOf(b).at(-1)!)
   if (
-    plan.some(
+    live.some(
       (b) =>
         b.growth === `linear` &&
         affineLast.some((last) => last > countsOf(b).at(-1)!),
@@ -234,16 +393,28 @@ function reachedPass0(plan: BlockPlan): Array<string> {
   return st
 }
 
+const planOf = (
+  base: Pass0Plan,
+  blocks: ReadonlyArray<PlantedBlock>,
+): Pass0Plan => ({ ...base, snapshots: `per-size`, blocks })
+
+const block = (
+  growth: GrowthClass,
+  factor: number,
+  repeated = false,
+  span: 50 | 80 = 50,
+): PlantedBlock => ({ growth, factor, repeated, span })
+
 oracleProperty({
   id: `perf-run-pass0.classification`,
   owns: [`src/perf-run-pass0.ts#analyzePass0Workload`],
   law: {
-    statement: `For every Pass 0 workload, analyzePass0Workload lists each block that ran at the largest size under the band of its log-log least-squares slope (super-linear b ≥ 1.35, log-linear 1.12 ≤ b < 1.35, linear 0.75 ≤ b < 1.12), at most five per band; the super-linear and log-linear lists put the steepest first with ties to the larger final count, the linear list puts the most calls per element first (a tie goes to the steeper block, then coverage order), and every listed block reports callsPerElem, its count at the largest size divided by that size (2 decimals); maxObserved is the steepest valid block of any slope; totalHits sums every block per size; every listed block belongs to a co-scaling cluster.`,
+    statement: `For every Pass 0 workload, analyzePass0Workload reports each block that ran at the largest size with b (its log-log least-squares slope, 3 decimals), bHi (the slope over the last two sizes), r2 (4 decimals), its counts, fnName, location and callsPerElem (count at the largest size ÷ that size, 2 decimals); it lists blocks with b ≥ 0.75 under super-linear (b ≥ 1.35), log-linear (1.12 ≤ b < 1.35) or linear (b < 1.12), at most five each; the super-linear and log-linear lists put the steepest first with ties to the larger final count, the linear list puts the most calls per element first (a tie goes to the steeper block); blocks equal in both slope and final count may come in any order (an allowed set); maxObserved is the steepest valid block of any slope (ties to the larger final count, then any of the tied blocks); a script reported twice lists each block once with the larger count; totalHits sums every reported range per size; every listed block is a co-scaling cluster member with its location, fnName, b and final count; the result echoes id, desc, sizes and expectedMaxSlope (null when absent).`,
     authority: AUTHORITY,
     limits: `Disjoint function-level ranges only; nested-range inheritance belongs to the perf-scanner-core oracle.`,
   },
   histories: {
-    arbitrary: blockPlanArb,
+    arbitrary: pass0PlanArb,
     runs: 100,
     fixedSeeds: [20261217],
     states: [
@@ -251,57 +422,88 @@ oracleProperty({
       `log-linear`,
       `linear`,
       `slope-tie`,
+      `max-tie-larger-first`,
       `list-capped`,
       `stops-at-largest`,
-      `nothing-listed`,
+      `band-edges`,
+      `repeated-script-entry`,
+      `no-snapshots`,
       `flatter-block-does-more-work`,
     ],
     constructed: [
       {
         name: `every-band`,
         enters: [`super-linear`, `log-linear`, `linear`, `stops-at-largest`],
-        build: (base: BlockPlan): BlockPlan => [
-          ...base.slice(0, 3),
-          { growth: `n1_5`, factor: 2 },
-          { growth: `nlogn`, factor: 3 },
-          { growth: `linear`, factor: 4 },
-          { growth: `stops`, factor: 5 },
-        ],
+        build: (base: Pass0Plan): Pass0Plan =>
+          planOf(base, [
+            ...base.blocks.slice(0, 3),
+            block(`n1_5`, 2),
+            block(`nlogn`, 3),
+            block(`linear`, 4),
+            block(`stops`, 5),
+          ]),
       },
       {
         name: `slope-tie`,
         enters: [`slope-tie`, `super-linear`],
-        build: (base: BlockPlan): BlockPlan => [
-          { growth: `n2`, factor: 2 },
-          ...base.slice(0, 2),
-          { growth: `n2`, factor: 7 },
-        ],
+        build: (base: Pass0Plan): Pass0Plan =>
+          planOf(base, [
+            block(`n2`, 2),
+            ...base.blocks.slice(0, 2),
+            block(`n2`, 7, false, 80),
+          ]),
+      },
+      {
+        name: `max-tie-larger-first`,
+        enters: [`max-tie-larger-first`, `slope-tie`, `super-linear`],
+        build: (base: Pass0Plan): Pass0Plan =>
+          planOf(base, [
+            block(`n2`, 2),
+            block(`linear`, 1),
+            block(`n2`, 7, false, 80),
+          ]),
+      },
+      {
+        name: `band-edges`,
+        enters: [`band-edges`, `super-linear`, `log-linear`, `linear`],
+        build: (base: Pass0Plan): Pass0Plan =>
+          planOf(base, [
+            block(`under075`, 1),
+            block(`at075`, 1),
+            block(`at112`, 1),
+            block(`at135`, 1),
+            ...base.blocks.slice(0, 2),
+          ]),
+      },
+      {
+        name: `repeated-script-entry`,
+        enters: [`repeated-script-entry`, `linear`],
+        build: (base: Pass0Plan): Pass0Plan =>
+          planOf(base, [block(`linear`, 3, true), ...base.blocks.slice(0, 2)]),
       },
       {
         name: `list-capped`,
         enters: [`list-capped`, `linear`],
-        build: (): BlockPlan =>
-          [1, 2, 3, 4, 5, 6, 7].map((factor) => ({
-            growth: `linear` as const,
-            factor,
-          })),
+        build: (base: Pass0Plan): Pass0Plan =>
+          planOf(
+            base,
+            [1, 2, 3, 4, 5, 6, 7].map((factor) => block(`linear`, factor)),
+          ),
       },
       {
         name: `flatter-block-does-more-work`,
         enters: [`flatter-block-does-more-work`, `linear`],
-        build: (base: BlockPlan): BlockPlan => [
-          { growth: `linear`, factor: 1 },
-          ...base.slice(0, 2),
-          { growth: `affine`, factor: 9 },
-        ],
+        build: (base: Pass0Plan): Pass0Plan =>
+          planOf(base, [
+            block(`linear`, 1),
+            ...base.blocks.slice(0, 2),
+            block(`affine`, 9),
+          ]),
       },
       {
-        name: `nothing-listed`,
-        enters: [`nothing-listed`],
-        build: (): BlockPlan => [
-          { growth: `sqrt`, factor: 3 },
-          { growth: `const`, factor: 9 },
-        ],
+        name: `no-snapshots`,
+        enters: [`no-snapshots`],
+        build: (base: Pass0Plan): Pass0Plan => ({ ...base, snapshots: `none` }),
       },
     ],
   },
@@ -310,47 +512,77 @@ oracleProperty({
   driver: (plan, observe) => {
     try {
       const r = analyzePass0Workload(
-        { id: `w`, sizes: SIZES, rawSnapshots: snapshotsOf(plan) },
+        {
+          id: `w`,
+          ...(plan.desc === null ? {} : { desc: plan.desc }),
+          sizes: plan.snapshots === `per-size` ? SIZES : [],
+          ...(plan.expectedMaxSlope === null
+            ? {}
+            : { expectedMaxSlope: plan.expectedMaxSlope }),
+          rawSnapshots: snapshotsOf(plan),
+        },
         (url, offset) => `${url}@${offset}`,
       )
-      const clustered = new Set(
-        r.blockClusters.flatMap((c) => c.members.map((m) => m.loc)),
-      )
+      const record = (f: (typeof r.topLinear)[number]) => ({
+        loc: f.loc,
+        b: f.b,
+        bHi: f.bHi,
+        r2: f.r2,
+        counts: [...f.counts],
+        fnName: f.fnName,
+        callsPerElem: f.callsPerElem,
+      })
       observe(`result`, {
         crashed: false,
-        maxObserved: r.maxObserved?.loc ?? null,
-        topSuperLinear: r.topSuperLinear.map((f) => f.loc),
-        topLogLinear: r.topLogLinear.map((f) => f.loc),
-        topLinear: r.topLinear.map((f) => f.loc),
-        callsPerElem: [
-          ...r.topSuperLinear,
-          ...r.topLogLinear,
-          ...r.topLinear,
-        ].map((f) => [
-          f.loc,
-          (f as { callsPerElem?: number }).callsPerElem ?? null,
-        ]),
+        echo: {
+          id: r.id,
+          desc: r.desc,
+          sizes: [...r.sizes],
+          expectedMaxSlope: r.expectedMaxSlope,
+        },
+        maxObserved: r.maxObserved ? record(r.maxObserved) : null,
+        topSuperLinear: canonicalTies(r.topSuperLinear.map(record)),
+        topLogLinear: canonicalTies(r.topLogLinear.map(record)),
+        topLinear: canonicalTies(r.topLinear.map(record)),
         totalHits: [...r.totalHits],
-        findingsInClusters: [
-          ...r.topSuperLinear,
-          ...r.topLogLinear,
-          ...r.topLinear,
-        ].every((f) => clustered.has(f.loc)),
+        clusterMembers: r.blockClusters
+          .flatMap((c) =>
+            c.members.map((m) => [m.loc, m.fnName, m.b, m.maxCount]),
+          )
+          .sort((a, z) => String(a[0]).localeCompare(String(z[0]))),
       })
     } catch (error) {
       observe(`result`, { crashed: true, error: String(error) })
     }
   },
-  check: (_plan, trace, expected) =>
-    differs(`result`, `pass0-classification`, readResult(trace), expected) ??
-    pass,
+  check: (_plan, trace, expected) => {
+    const observed = readResult<Record<string, unknown>>(trace)
+    const allowed = (expected as { maxObserved: Array<unknown> | null })
+      .maxObserved
+    const chosen =
+      allowed?.find(
+        (candidate) =>
+          differs(
+            `result`,
+            `pass0-classification`,
+            observed.maxObserved,
+            candidate,
+          ) === undefined,
+      ) ?? (allowed ? allowed[0] : null)
+    return (
+      differs(`result`, `pass0-classification`, observed, {
+        ...(expected as Record<string, unknown>),
+        maxObserved: chosen,
+      }) ?? pass
+    )
+  },
   calibrations: [
     {
       name: `tie-broken-by-insertion-order`,
       history: { constructed: `slope-tie` },
       law: `pass0-classification`,
       corrupt: (trace) => {
-        const cur = readResult<{ topSuperLinear: Array<string> }>(trace)
+        const cur = readResult<{ topSuperLinear: Array<unknown> }>(trace)
         return replaceResult({
           ...cur,
           topSuperLinear: [...cur.topSuperLinear].reverse(),
