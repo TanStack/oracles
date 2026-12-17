@@ -139,7 +139,7 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
             chip: `note`,
             tone: `accent`,
             callout: true,
-            bodyHtml: `Mirage refuted`,
+            bodyHtml: s.poisonUndefinedText ? undefined : `Mirage refuted`,
           },
         ]
       : [
@@ -147,7 +147,7 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
             title: `Story 1`,
             chip: `2x`,
             tone: `warn`,
-            userActionHtml: `run op`,
+            userActionHtml: s.poisonUndefinedText ? undefined : `run op`,
             symptomHtml: `slow`,
             rootCauseHtml: `loop`,
             optionsHtml: `fix`,
