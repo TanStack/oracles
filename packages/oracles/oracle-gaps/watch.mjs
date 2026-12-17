@@ -12,17 +12,22 @@
 // which every process the check starts joins, so `stop` ends the whole group
 // with one signal; on Windows, which has no groups, `stop` ends its tree
 // with taskkill. The child's pid is the run's real pid on every platform,
-// the one the caller passes back to `watch --pid` and `stop --pid`.
+// the one the caller passes back to `watch --pid` and `stop --pid`. The log
+// is the child's stderr alone: every line of the run's stream is written
+// there (stream.mjs), once, while stdout repeats the summary and the done
+// line a foreground caller sees on both streams (index.mjs).
 //
 // `watch` never returns for the heartbeats a run writes while it works
 // (`progress`, `busy`): it returns for the lines an author acts on — a
 // failing oracle of the baseline (`baseline fail`), the baseline's decisive
-// line, `blocked`, each `gap`, and `done` — or, when the run it watches has
-// ended without writing `done`, it says so and exits 1. The cursor file
-// beside the log keeps the line the next call starts from, so lines already
-// returned are never returned again and lines written between calls are
-// never skipped. A trailing line the run has not ended stays unread (issue
-// #83): the cursor keeps its place until its newline arrives.
+// failing line, `blocked`, each `gap`, and `done` — or, when the run it
+// watches has ended without writing `done`, it says so and exits 1. The
+// cursor file beside the log keeps the line the next call starts from, so
+// lines already returned are never returned again and lines written between
+// calls are never skipped. A trailing line the run has not ended stays
+// unread (issue #83): the cursor keeps its place until its newline arrives.
+// A subcommand holds no run of its own, so a stop ends it at once, with no
+// ending to write (unlike a check, whose stop protocol is index.mjs's).
 import { spawn, spawnSync } from 'node:child_process'
 import {
   closeSync,
@@ -40,10 +45,11 @@ import { endRun, Refusal } from './ending.mjs'
 import { alive, posix } from './paths.mjs'
 
 // The lines an author acts on, and no heartbeat: a failing oracle's own
-// baseline line or the baseline's decisive line, `blocked`, each `gap`, and
-// `done`.
+// baseline line or the baseline's decisive failing line, `blocked`, each
+// `gap`, and `done`. Each kind ends at a space or the line's end, so a word
+// that starts like a kind (`doneness`) is no kind.
 const actionable =
-  /^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap |done)/
+  /^oracle-gaps: (baseline (fail|\d+ of \d+ oracle files? failed)|blocked|gap|done)( |$)/
 
 /**
  * The actionable lines of `log` at or after 1-based line `fromLine`: every
@@ -51,13 +57,16 @@ const actionable =
  * whether a `done` line is among them, and the line the next call starts
  * from — one past the last complete line, and never past a trailing line
  * the run has not ended. A log that does not exist yet (the run has not
- * begun writing) holds nothing.
+ * begun writing) holds nothing; a log that cannot be read for any other
+ * reason (it is a directory, or the caller may not read it) is an error the
+ * caller can fix, not an empty log.
  */
 export function scanLog(log, fromLine) {
   let text = ``
   try {
     text = readFileSync(log, `utf8`)
-  } catch {
+  } catch (error) {
+    if (error?.code !== `ENOENT`) throw error
     // The run has not created the log yet.
   }
   // A line ends at its newline (issue #83): whatever follows the last
@@ -71,7 +80,8 @@ export function scanLog(log, fromLine) {
     const row = rows[line - 1]
     if (actionable.test(row)) {
       lines.push({ line, text: row })
-      done ||= row.startsWith(`oracle-gaps: done`)
+      done ||=
+        row === `oracle-gaps: done` || row.startsWith(`oracle-gaps: done `)
     }
   }
   return { lines, done, nextLine: Math.max(fromLine, complete + 1) }
@@ -92,8 +102,41 @@ export function decideWatchStep({ found, alive: runAlive, watched }) {
   return { step: `exited` }
 }
 
-/** A positive whole number, as the value of an option that takes one. */
+/** A positive whole number, as the shape of an option's value. */
 const positive = /^[1-9]\d*$/
+
+/** Whether a whole number is one the watch can count: safe to ask of Node. */
+const countable = (value) =>
+  positive.test(value) && Number.isSafeInteger(Number(value))
+
+/**
+ * The options of a subcommand's arguments: `--key`, `--key=value` (the value
+ * is what follows the first `=`, so a path may hold one), or `--key value`.
+ * A missing value, an empty one, or one that names another option refuses,
+ * so a typo cannot quietly turn into a path the caller waits on forever.
+ */
+function parseOptions(argv, keys, name) {
+  const args = {}
+  for (let i = 0; i < argv.length; i += 1) {
+    const option = argv[i].replace(/^--/, ``)
+    const at = option.indexOf(`=`)
+    const key = at === -1 ? option : option.slice(0, at)
+    if (!keys.includes(key))
+      throw new Refusal(
+        `${name} ${argv[i]} is not an option of ${name}`,
+        `Use only ${keys.map((key) => `--${key}`).join(`, `)}, as \`oracle-gaps --help\` shows.`,
+      )
+    const value = at === -1 ? argv[i + 1] : option.slice(at + 1)
+    if (value === undefined || value === `` || value.startsWith(`--`))
+      throw new Refusal(
+        `${name} --${key} has no value`,
+        `Give ${name} --${key} a value, as \`oracle-gaps --help\` shows.`,
+      )
+    if (at === -1) i += 1
+    args[key] = value
+  }
+  return args
+}
 
 /**
  * The options of `watch`: the log to read (`--log`, required, the path
@@ -103,32 +146,17 @@ const positive = /^[1-9]\d*$/
  * so a misspelled one is not silently ignored.
  */
 export function parseWatchArgs(argv, cwd = process.cwd()) {
-  const args = {}
-  for (let i = 0; i < argv.length; i += 1) {
-    const [key, inline] = argv[i].replace(/^--/, ``).split(`=`)
-    if (key !== `log` && key !== `pid` && key !== `from-line`)
-      throw new Refusal(
-        `watch ${argv[i]} is not an option of watch`,
-        `Use only --log, --pid and --from-line, as \`oracle-gaps --help\` shows.`,
-      )
-    const value = inline ?? argv[++i]
-    if (value === undefined)
-      throw new Refusal(
-        `watch --${key} has no value`,
-        `Give watch --${key} a value, as \`oracle-gaps --help\` shows.`,
-      )
-    args[key] = value
-  }
+  const args = parseOptions(argv, [`log`, `pid`, `from-line`], `watch`)
   if (args.log === undefined)
     throw new Refusal(
       `watch --log is required`,
       `Pass watch --log the path of the background run's log, the one oracle-gaps start printed.`,
     )
   for (const key of [`pid`, `from-line`])
-    if (args[key] !== undefined && !positive.test(args[key]))
+    if (args[key] !== undefined && !countable(args[key]))
       throw new Refusal(
-        `watch --${key} must be a positive whole number, not "${args[key]}"`,
-        `Pass watch --${key} a whole number greater than 0, such as --${key} 1.`,
+        `watch --${key} must be a whole number greater than 0 and at most 2^53 - 1, not "${args[key]}"`,
+        `Pass watch --${key} a whole number greater than 0 and at most 2^53 - 1, such as --${key} 1.`,
       )
   return {
     log: resolve(cwd, args.log),
@@ -143,31 +171,16 @@ export function parseWatchArgs(argv, cwd = process.cwd()) {
  * Any other option refuses.
  */
 export function parseStopArgs(argv) {
-  const args = {}
-  for (let i = 0; i < argv.length; i += 1) {
-    const [key, inline] = argv[i].replace(/^--/, ``).split(`=`)
-    if (key !== `pid`)
-      throw new Refusal(
-        `stop ${argv[i]} is not an option of stop`,
-        `Use only --pid, as \`oracle-gaps --help\` shows.`,
-      )
-    const value = inline ?? argv[++i]
-    if (value === undefined)
-      throw new Refusal(
-        `stop --pid has no value`,
-        `Give stop --pid the process id oracle-gaps start printed, such as --pid 1234.`,
-      )
-    args[key] = value
-  }
+  const args = parseOptions(argv, [`pid`], `stop`)
   if (args.pid === undefined)
     throw new Refusal(
       `stop --pid is required`,
       `Pass stop --pid the process id oracle-gaps start printed, such as --pid 1234.`,
     )
-  if (!positive.test(args.pid))
+  if (!countable(args.pid))
     throw new Refusal(
-      `stop --pid must be a positive whole number, not "${args.pid}"`,
-      `Pass stop --pid a whole number greater than 0, such as --pid 1234.`,
+      `stop --pid must be a whole number greater than 0 and at most 2^53 - 1, not "${args.pid}"`,
+      `Pass stop --pid a whole number greater than 0 and at most 2^53 - 1, such as --pid 1234.`,
     )
   return { pid: Number(args.pid) }
 }
@@ -192,15 +205,17 @@ export function parseStartArgs(argv) {
 
 /**
  * The line the next watch starts from: the `--from-line` it was given when
- * that is a positive whole number, else the line the cursor file names,
- * else 1 — a watch that has never reported starts at the log's first line,
- * and a damaged cursor falls back to it rather than skipping lines.
+ * that is a positive whole number Node can count, else the line the cursor
+ * file names, else 1 — a watch that has never reported starts at the log's
+ * first line, and a damaged cursor (no file, an empty file, a number past
+ * what can be counted) falls back to it rather than skipping lines.
  */
 export function resumeLine(fromLine, text) {
   if (Number.isSafeInteger(fromLine) && fromLine >= 1) return fromLine
-  return typeof text === `string` && positive.test(text.trim())
-    ? Number(text.trim())
-    : 1
+  if (typeof text !== `string`) return 1
+  const named = text.trim()
+  if (!countable(named)) return 1
+  return Number(named)
 }
 
 /**
@@ -227,14 +242,16 @@ export function signalTree(pid, signal) {
 }
 
 /**
- * Starts a gap check detached, with its stdout and stderr in a log of its
- * own, and prints its pid and the log's path: the caller hands both back to
- * `watch` and `stop`. The child runs the CLI's own entry with the arguments
- * the caller gave, so it parses and runs exactly as a foreground check
- * does, and its own refusal and error endings land in the log. On POSIX
- * `detached` puts it at the head of a process group of its own, which every
- * process the check starts joins and which `stop` signals as a whole; on
- * Windows, `stop` ends its tree with taskkill.
+ * Starts a gap check detached, with its stderr in a log of its own, and
+ * prints its pid and the log's path once it runs: the caller hands both back
+ * to `watch` and `stop`. The child runs the CLI's own entry with the
+ * arguments the caller gave, so it parses and runs exactly as a foreground
+ * check does, and its own refusal and error endings land in the log. On
+ * POSIX `detached` puts it at the head of a process group of its own, which
+ * every process the check starts joins and which `stop` signals as a whole;
+ * on Windows, `stop` ends its tree with taskkill. A run through the daemon
+ * (`--daemon`) writes its lines only when the daemon replies at the end, so
+ * its watch reports everything at once.
  */
 async function startCommand(argv) {
   const options = parseStartArgs(argv)
@@ -252,32 +269,38 @@ async function startCommand(argv) {
     child = spawn(
       process.execPath,
       [fileURLToPath(new URL(`./index.mjs`, import.meta.url)), ...argv],
-      { detached: true, stdio: [`ignore`, fd, fd] },
+      { detached: true, stdio: [`ignore`, `ignore`, fd] },
     )
   } finally {
     closeSync(fd)
   }
   child.unref()
-  // A spawn that cannot start its child reports it as the CLI's own
-  // internal error does, never with a bare stack trace (ending.mjs).
-  child.on(`error`, (error) => {
+  // The started line names the run only once it runs: a spawn that cannot
+  // start ends with its error ending, never with a pid it never had.
+  try {
+    await new Promise((run, fail) => {
+      child.once(`spawn`, run)
+      child.once(`error`, fail)
+    })
+  } catch (error) {
     const ending = endRun(error)
     process.stderr.write(ending.stderr)
     process.stdout.write(`${ending.done}\n`)
-    process.exitCode = ending.exitCode
-  })
+    return ending.exitCode
+  }
   console.log(`oracle-gaps: started pid=${child.pid} log=${posix(log)}`)
   return 0
 }
 
 /**
  * What ends one wait for the log to change: a change of the log (fs.watch,
- * when the platform gives it for that path), or a tick every 500 ms — the
- * backstop for a log that does not exist yet, for a platform that reports
- * no event, and for the pid, which the step after the wait reads again. The
- * tick is one blocked process reading a file, not an agent woken on a
- * timer: the caller waits on this process, and its own next turn begins
- * when the process ends.
+ * when the platform gives it for that path), a watcher that fails (no
+ * watcher can be held, on a platform that limits them), or a tick every
+ * 500 ms — the backstop for a log that does not exist yet, for a platform
+ * that reports no event, and for the pid, which the step after the wait
+ * reads again. The tick is one blocked process reading a file, not an agent
+ * woken on a timer: the caller waits on this process, and its own next turn
+ * begins when the process ends.
  */
 function nextChange(log) {
   return new Promise((finish) => {
@@ -296,6 +319,7 @@ function nextChange(log) {
     let watcher
     try {
       watcher = watch(log, end)
+      watcher.on(`error`, end)
     } catch {
       // No log yet (or a platform that will not watch it): the tick takes
       // the wait around again, and the next attempt re-arms the watcher.
@@ -305,46 +329,44 @@ function nextChange(log) {
 }
 
 /**
- * Prints the actionable lines the scan found, each with its line number, and
- * keeps the line after them in the log's cursor file: the next call, with
- * no `--from-line`, starts there.
+ * What the watch does with a log it can read and a run it may watch, over
+ * the reads and the liveness it is given (the plan behind `watchCommand`):
+ * report the actionable lines of the first read that finds them; wait and
+ * read again from the line after the last one the previous read completed
+ * while nothing is found and the run, when one is named, is alive; and when
+ * that run has ended with nothing found, read once more — at the same line,
+ * for the log changed after the last read — before reporting the exit, so a
+ * `done` written as the run died is not missed. A watch that names no run
+ * waits for its lines and never reports an exit.
  */
-function returnLines(scan, cursorFile) {
-  for (const { line, text } of scan.lines) console.log(`${line}: ${text}`)
-  writeFileSync(cursorFile, `${scan.nextLine}\n`)
-  return 0
-}
-
-/**
- * Blocks until the log holds an actionable line at or after the line the
- * cursor file names (or `--from-line`), or the run (`--pid`) ends, and
- * prints each line it found with its number. Never returns for `progress`
- * or `busy`: those are heartbeats, not results.
- */
-async function watchCommand(argv) {
-  const { log, pid, fromLine } = parseWatchArgs(argv)
-  const cursorFile = `${log}.cursor`
-  let line = resumeLine(fromLine, readCursor(cursorFile))
-  let scan = scanLog(log, line)
+export async function planWatch({ scan, wait, isAlive, pid, fromLine }) {
+  let line = fromLine
+  let seen = scan(line)
   for (;;) {
     const step = decideWatchStep({
-      found: scan.lines,
-      alive: pid === undefined || alive(pid),
+      found: seen.lines,
+      alive: pid === undefined || isAlive(pid),
       watched: pid,
     })
-    if (step.step === `report`) return returnLines(scan, cursorFile)
+    if (step.step === `report`)
+      return { code: 0, lines: seen.lines, nextLine: seen.nextLine }
     if (step.step === `wait`) {
-      await nextChange(log)
-      scan = scanLog(log, line)
+      // The read found nothing at or after its line, so the next one may
+      // start after the lines it completed.
+      line = seen.nextLine
+      await wait()
+      seen = scan(line)
       continue
     }
-    // The run ended after a scan that saw nothing: one last look before the
-    // exit stands, so a `done` written as the run died is not missed.
-    const last = scanLog(log, line)
-    if (last.lines.length > 0) return returnLines(last, cursorFile)
-    writeFileSync(cursorFile, `${last.nextLine}\n`)
-    process.stderr.write(`oracle-gaps: watch exited without done\n`)
-    return 1
+    const last = scan(line)
+    if (last.lines.length > 0)
+      return { code: 0, lines: last.lines, nextLine: last.nextLine }
+    return {
+      code: 1,
+      lines: [],
+      nextLine: last.nextLine,
+      exitedWithoutDone: true,
+    }
   }
 }
 
@@ -358,32 +380,108 @@ function readCursor(cursorFile) {
 }
 
 /**
- * Ends the background run `pid` started, with its whole tree. A run that
- * already ended is a success: `stop` is the caller's way to give up on a
- * run, and a run that is gone needs no giving up on.
+ * Keeps the next line in the log's cursor file: a cursor that cannot be
+ * written costs its resume (the caller can pass `--from-line`), never the
+ * report itself.
  */
-function stopCommand(argv) {
-  const { pid } = parseStopArgs(argv)
-  signalTree(pid, `SIGTERM`)
-  console.log(`oracle-gaps: stopped pid=${pid}`)
+function keepCursor(cursorFile, nextLine) {
+  try {
+    writeFileSync(cursorFile, `${nextLine}\n`)
+  } catch {
+    // The report stands without it.
+  }
+}
+
+/**
+ * Blocks until the log holds an actionable line at or after the line the
+ * cursor file names (or `--from-line`), or the run (`--pid`) ends, and
+ * prints each line it found with its number. Never returns for `progress`
+ * or `busy`: those are heartbeats, not results. A log that cannot be read,
+ * though the run it names may still write it, refuses.
+ */
+async function watchCommand(argv) {
+  const { log, pid, fromLine } = parseWatchArgs(argv)
+  const cursorFile = `${log}.cursor`
+  const line = resumeLine(fromLine, readCursor(cursorFile))
+  let plan
+  try {
+    plan = await planWatch({
+      scan: (at) => scanLog(log, at),
+      wait: () => nextChange(log),
+      isAlive: alive,
+      pid,
+      fromLine: line,
+    })
+  } catch (error) {
+    if (error?.code === `EISDIR`)
+      throw new Refusal(
+        `watch --log ${posix(log)} is a directory`,
+        `Pass watch --log the path of the background run's log, a file, the one oracle-gaps start printed.`,
+      )
+    if (error?.code === `EACCES`)
+      throw new Refusal(
+        `watch --log ${posix(log)} cannot be read`,
+        `Pass watch --log a readable log, the one oracle-gaps start printed.`,
+      )
+    throw error
+  }
+  for (const found of plan.lines) console.log(`${found.line}: ${found.text}`)
+  keepCursor(cursorFile, plan.nextLine)
+  if (plan.exitedWithoutDone) {
+    process.stderr.write(`oracle-gaps: watch exited without done\n`)
+    return 1
+  }
   return 0
+}
+
+/**
+ * Ends the background run `pid` started, with its whole tree, and waits for
+ * the tree to end: a stop that says `stopped` has stopped. A run that
+ * already ended is a success — `stop` is the caller's way to give up on a
+ * run, and a run that is gone needs no giving up on. A pid that runs but
+ * cannot be signalled (another user's process, or one this run never was)
+ * fails, rather than reporting a stop that did not happen.
+ */
+async function stopCommand(argv) {
+  const { pid } = parseStopArgs(argv)
+  const signalled = signalTree(pid, `SIGTERM`)
+  // The signal is async; the run ends its own tree within its stop grace
+  // (index.mjs), and this wait only sees it done.
+  for (let waited = 0; alive(pid) && waited < 3000; waited += 100)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  if (!alive(pid)) {
+    console.log(`oracle-gaps: stopped pid=${pid}`)
+    return 0
+  }
+  if (signalled)
+    process.stderr.write(`oracle-gaps: stop pid=${pid} still runs after 3 s\n`)
+  else
+    process.stderr.write(
+      `oracle-gaps: stop cannot signal pid=${pid}: it runs, but it is not this run\n`,
+    )
+  return 1
 }
 
 /**
  * Runs one background subcommand of the CLI (index.mjs dispatches here
  * before a check's own path) and exits with its code: 0 for a report, 1 when
- * a watched run ended without `done`, 2 for a refusal (the same
- * `refused:`/`fix:` block a check's arguments print), 3 for a bug in this
- * code — never a bare stack trace (ending.mjs).
+ * a watched run ended without `done` or a stop did not end its run, 2 for a
+ * refusal (the same `refused:`/`fix:` block a check's arguments print), 3
+ * for a bug in this code — never a bare stack trace (ending.mjs). A stop
+ * ends a subcommand at once, with no ending to write: unlike a check, it
+ * holds no run to end first.
  */
 export async function runSubcommand(name, argv) {
+  const stop = (signal) => process.exit(128 + SIGNALS[signal])
+  process.on(`SIGINT`, stop)
+  process.on(`SIGTERM`, stop)
   try {
     const code =
       name === `start`
         ? await startCommand(argv)
         : name === `watch`
           ? await watchCommand(argv)
-          : stopCommand(argv)
+          : await stopCommand(argv)
     process.exitCode = code
   } catch (error) {
     // The same ending a check's own arguments print (ending.mjs): the block
@@ -394,3 +492,6 @@ export async function runSubcommand(name, argv) {
     process.exitCode = ending.exitCode
   }
 }
+
+// The exit code a stop names (the same numbers a check's stop takes).
+const SIGNALS = { SIGINT: 2, SIGTERM: 15 }

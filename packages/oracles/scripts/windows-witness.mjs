@@ -29,14 +29,19 @@
 //     The background subcommands (watch.mjs), which replaced a POSIX-only
 //     launcher whose pid, under Windows Git Bash, named the MSYS2 shell and
 //     not the run. A watch with no --log refuses (exit 2, its refused block
-//     and done line). start runs a check of a fixture package (<dir>, which
-//     the witness writes into the repository) detached, printing its pid and
-//     its log's path; watch blocks until the log's done line, prints it with
-//     its line number and exits 0; stop ends a second run and every process
-//     it started, after which a watch of it returns: with the run's stopped
-//     line (exit 0, a graceful POSIX stop) or saying the run ended without
-//     done (exit 1, a taskkill on Windows, which is forceful). A watch that
-//     does not return fails.
+//     and done line), and a watch whose --log is a directory refuses rather
+//     than waiting forever. start runs a check of a fixture package (<dir>,
+//     which the witness writes into the repository) detached, printing its
+//     pid and its log's path once it runs; watch blocks until the log's done
+//     completed line, prints it with its line number and exits 0; stop ends
+//     a second run and every process it started, and the run must be gone
+//     within its stop grace and a margin, after which a watch of it returns
+//     telling the truth: with the run's done line (exit 0, its own ending,
+//     whether it stopped gracefully or completed first) or saying the run
+//     ended without done (exit 1, a forceful taskkill on Windows, which
+//     writes no ending). A watch that does not return fails. Node runs this
+//     witness on every platform: CI runs it on windows-latest and on the
+//     POSIX shard, so both halves of the launcher's replacement are seen.
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
@@ -395,8 +400,11 @@ if (command === `done`) {
     spawnSync(process.execPath, [cli, subcommand, ...subArgs], {
       encoding: `utf8`,
     })
-  // A watch with no --log refuses, as a check's own arguments do.
+  // A watch with no --log refuses, as a check's own arguments do, and a
+  // log that is a directory is refused, not waited on forever.
   const refused = run(`watch`)
+  mkdirSync(join(dir, `log-as-directory`), { recursive: true })
+  const notALog = run(`watch`, `--log`, join(dir, `log-as-directory`))
   const refusedProblems = [
     refused.status !== 2 ? `watch exited ${refused.status}, want 2` : undefined,
     /^refused: watch --log is required$/m.test(refused.stderr)
@@ -404,7 +412,28 @@ if (command === `done`) {
       : `the refusal does not name --log`,
     checkDone(`stdout`, refused.stdout, refused.status),
     checkDone(`stderr`, refused.stderr, refused.status),
+    notALog.status !== 2
+      ? `watch of a directory exited ${notALog.status}, want 2`
+      : undefined,
+    /is a directory/.test(notALog.stderr)
+      ? undefined
+      : `the directory refusal does not say so: ${notALog.stderr}`,
   ].filter(Boolean)
+  // Whether a pid still runs, and whether it ends within `ms` of a stop (the
+  // witness's own check, so a stop that reports success is seen true).
+  const runsNow = (pid) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (error) {
+      return error.code === `EPERM`
+    }
+  }
+  const endsWithin = async (pid, ms) => {
+    for (let waited = 0; runsNow(pid) && waited < ms; waited += 100)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    return !runsNow(pid)
+  }
   // The fixture package, written into the repository (the oracle's framework
   // and fast-check resolve from its node_modules, as .ci-replay's do).
   mkdirSync(dir, { recursive: true })
@@ -496,9 +525,9 @@ oracleProperty({
       watched?.status !== 0
         ? `watch exited ${watched?.status}, want 0`
         : undefined,
-      /^\d+: oracle-gaps: done /m.test(watched?.stdout ?? ``)
+      /^\d+: oracle-gaps: done completed,/m.test(watched?.stdout ?? ``)
         ? undefined
-        : `watch printed no done line: ${watched?.stdout ?? ``}`,
+        : `watch printed no done completed line: ${watched?.stdout ?? ``}`,
     ].filter(Boolean)
     problems.push(...watchProblems)
     // stop: a second run, ended by its pid with its whole tree.
@@ -523,9 +552,14 @@ oracleProperty({
       const stopped = run(`stop`, `--pid`, pid2)
       if (stopped.status !== 0)
         problems.push(`stop exited ${stopped.status}, want 0`)
-      // The run is gone, and the watch of it returns: with the stopped line
-      // of a graceful stop (POSIX), or saying the run ended without done
-      // (taskkill on Windows is forceful).
+      // A stop that says stopped has stopped: the run ends within its stop
+      // grace and a margin, whatever the watch finds in the log after it.
+      if (!(await endsWithin(Number(pid2), 8000)))
+        problems.push(`the stopped run's tree still runs after 8 s`)
+      // The watch of it returns and tells the truth: with a done line (the
+      // run's own ending, whether it stopped gracefully or completed before
+      // the stop landed) and exit 0, or with the ended-without-done report
+      // and exit 1 (a forceful taskkill writes no ending).
       const after = await bounded(
         spawn(process.execPath, [cli, `watch`, `--log`, log2, `--pid`, pid2], {
           stdio: [`ignore`, `pipe`, `pipe`],
@@ -535,7 +569,7 @@ oracleProperty({
         problems.push(`the watch of the stopped run did not return`)
       else if (!(
         (after.status === 0 &&
-          /^\d+: oracle-gaps: done stopped/m.test(after.stdout)) ||
+          /^\d+: oracle-gaps: done /m.test(after.stdout)) ||
         (after.status === 1 && /exited without done/.test(after.stderr))
       ))
         problems.push(
@@ -546,7 +580,7 @@ oracleProperty({
   if (problems.length > 0) fail(problems.join('; ').slice(0, 1500))
   else
     console.log(
-      `background subcommands ok: a refusal, a watched run to its done line, and a stopped run`,
+      `background subcommands ok: two refusals, a watched run to its done completed line, and a stopped run`,
     )
 } else if (command === `stop`) {
   // The stop is the CLI's test-only hook (ORACLE_GAPS_TEST_STOP): a file that

@@ -532,8 +532,9 @@ oracle-gaps watch --log "$LOG" --pid "$PID"
 `watch` exits 0 and prints each new actionable line as `<line>: <text>`.
 A cursor file beside the log (`<log>.cursor`) keeps the next line between
 calls, so calling `watch` again continues where it left off; `--from-line
-  <n>` overrides the start for one call. When the run dies before writing
-`done`, it exits 1 with `oracle-gaps: watch exited without done` on stderr.
+  <n>` starts that call at n instead (the cursor still moves past what the
+call returns). When the run dies before writing `done`, it exits 1 with
+`oracle-gaps: watch exited without done` on stderr.
 
 - Stop the run — the whole process tree, on every platform — by the pid
   `start` printed. Never stop it by name (`pkill -f oracle-gaps`,

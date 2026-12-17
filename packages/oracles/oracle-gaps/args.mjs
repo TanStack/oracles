@@ -89,16 +89,22 @@ Retired: --first-limit and --mutant-limit are checked and print a note, and
 change nothing. A copy has no first budget, and a mutant's work budget bounds it.
 
 Background runs (start, watch, stop): start runs the same check detached from
-the caller's shell, with its stdout and stderr in a log of its own, and prints
-one line, \`oracle-gaps: started pid=<n> log=<path>\`. stop ends that run and
-every process it started, on every platform, by the pid start printed. watch
-blocks until the log holds a line to act on — a failing oracle of the baseline
-(\`baseline fail\`), the baseline's decisive line, \`blocked\`, a \`gap\`, or
-\`done\` — at or after the line the log's cursor file (\`<log>.cursor\`) names
-or \`--from-line\` gives, prints each with its line number, and keeps the next
-line in the cursor file; it never returns for \`progress\` or \`busy\`
-heartbeats, and when the run (\`--pid\`, the pid start printed) ends without
-writing \`done\`, it says so on stderr and exits 1.
+the caller's shell, with its stderr in a log of its own (every line of the
+run's stream is written there once), and prints one line, \`oracle-gaps:
+started pid=<n> log=<path>\` once the run runs. A run through the daemon
+(\`--daemon\`) writes its lines only when the daemon replies, so its watch
+reports everything at once. stop ends that run and every process it started,
+on every platform, by the pid start printed, and waits for the tree to end; a
+pid that runs but cannot be signalled fails. watch blocks until the log holds
+a line to act on — a failing oracle of the baseline (\`baseline fail\`), the
+baseline's decisive failing line (\`baseline <k> of <n> oracle file(s)
+failed\`), \`blocked\`, a \`gap\`, or \`done\` — at or after the line the
+log's cursor file (\`<log>.cursor\`) names or \`--from-line\` gives (the
+cursor still moves past what the call returns), prints each with its line
+number, and keeps the next line in the cursor file; it never returns for
+\`progress\` or \`busy\` heartbeats, and when the run (\`--pid\`, the pid
+start printed) ends without writing \`done\`, it says so on stderr and
+exits 1.
 
 The paths in --source, --config, and --tsconfig are relative to --package.
 Without --config, the run loads the Vitest config that Vitest discovers for
