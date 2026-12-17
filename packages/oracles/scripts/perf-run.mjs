@@ -416,7 +416,10 @@ if (mode === `node`) {
     }
   }
 
-  // 5. Optional Node alloc hypercube (for Dolan-More alloc curve!)
+  // 5. Optional Node hypercube & alloc hypercube (so pure-Node libraries build full Atlas Phase 2 without Chromium!)
+  const nodeHypercube = spec.runHypercube
+    ? await spec.runHypercube({ measureAllocBytes, timeNodeOp })
+    : null
   let allocHypercube = null
   if (spec.runAllocHypercube) {
     allocHypercube = await spec.runAllocHypercube({ measureAllocBytes })
@@ -445,6 +448,7 @@ if (mode === `node`) {
         eventLoopLagP99Ms,
         nodeLadders,
         retention,
+        nodeHypercube,
         allocHypercube,
         counters,
         compatProbes,
@@ -866,19 +870,12 @@ if (runStage(`browser`) && spec.browserEntry && existsSync(spec.browserEntry)) {
   if (spec.runDevMode !== false) {
     const devPage = await browser.newPage()
     await devPage.setContent(`<!doctype html><html><body></body></html>`)
-    await devPage.evaluate(() => {
-      window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-        supportsFiber: true,
-        renderers: new Map(),
-        inject(r) {
-          const id = this.renderers.size + 1
-          this.renderers.set(id, r)
-          return id
-        },
-        onCommitFiberRoot() {},
-        onCommitFiberUnmount() {},
-      }
-    })
+    if (
+      typeof spec.devInitScript === `string` &&
+      spec.devInitScript.length > 0
+    ) {
+      await devPage.addScriptTag({ content: spec.devInitScript })
+    }
     await devPage.addScriptTag({ content: harnessPrelude })
     await devPage.addScriptTag({ path: devBundle })
     dev = await devPage.evaluate(() =>
@@ -993,27 +990,33 @@ if (spec.activeSearch) {
   }
 }
 
-// Phase 2 Atlas analysis if browserData provides hypercubeCells
+// Phase 2 Atlas analysis (works for BOTH browser hypercubes AND pure-Node hypercubes, arbitrary flagNames & variant keys!)
 let atlasPhase2 = null
-if (browserData?.prod?.hypercubeCells && browserData?.prod?.hypercubeFlags) {
-  const { hypercubeFlags, ops, hypercubeCells } = browserData.prod
-  const subjectKey = browserData.prod.subjectKey ?? `redact`
-  const twinKey = browserData.prod.twinKey ?? `react`
+const hcSource =
+  browserData?.prod?.hypercubeCells && browserData?.prod?.hypercubeFlags
+    ? browserData.prod
+    : node1.nodeHypercube?.hypercubeCells && node1.nodeHypercube?.hypercubeFlags
+      ? node1.nodeHypercube
+      : null
+if (hcSource) {
+  const { hypercubeFlags, ops, hypercubeCells } = hcSource
+  const flagNames = Object.keys(hypercubeFlags[0] ?? {})
+  const factorNames = [`op`, ...flagNames]
+  const runtimeKeys = [...new Set(hypercubeCells.map((c) => c.runtime))]
+  const subjectKey = hcSource.subjectKey ?? runtimeKeys[0] ?? `subject`
+  const twinKey = hcSource.twinKey ?? runtimeKeys[1] ?? `twin`
+  const cellKey = (runtime, op, flags) =>
+    `${runtime}|${op}|${flagNames.map((f) => String(flags[f])).join(`|`)}`
+
   const byKey = new Map()
   for (const c of hypercubeCells) {
-    byKey.set(
-      `${c.runtime}|${c.op}|${c.flags.keyed}|${c.flags.memo}|${c.flags.effects}`,
-      c,
-    )
+    byKey.set(cellKey(c.runtime, c.op, c.flags), c)
   }
   const allocByKey = new Map()
   const allocSource =
-    browserData.browserAllocCells ?? node1.allocHypercube?.cells ?? []
+    browserData?.browserAllocCells ?? node1.allocHypercube?.cells ?? []
   for (const c of allocSource) {
-    allocByKey.set(
-      `${c.runtime}|${c.op}|${c.flags.keyed}|${c.flags.memo}|${c.flags.effects}`,
-      c,
-    )
+    allocByKey.set(cellKey(c.runtime, c.op, c.flags), c)
   }
 
   const hypercubeMatrix = []
@@ -1025,8 +1028,8 @@ if (browserData?.prod?.hypercubeCells && browserData?.prod?.hypercubeFlags) {
   for (const op of ops) {
     const row = { op, cols: [] }
     for (const flags of hypercubeFlags) {
-      const kA = `${subjectKey}|${op}|${flags.keyed}|${flags.memo}|${flags.effects}`
-      const kB = `${twinKey}|${op}|${flags.keyed}|${flags.memo}|${flags.effects}`
+      const kA = cellKey(subjectKey, op, flags)
+      const kB = cellKey(twinKey, op, flags)
       const chA = byKey.get(kA)
       const chB = byKey.get(kB)
       const alA = allocByKey.get(kA)
@@ -1039,51 +1042,46 @@ if (browserData?.prod?.hypercubeCells && browserData?.prod?.hypercubeFlags) {
         alA?.status === `ok` && alB?.status === `ok`
           ? Number((alA.allocB / Math.max(alB.allocB, 1)).toFixed(2))
           : null
+      const factorObj = { op }
+      for (const f of flagNames) factorObj[f] = flags[f]
       row.cols.push({
         flags,
-        redactStatus: chA?.status ?? `ok`,
-        reactStatus: chB?.status ?? `ok`,
-        redactWallMs: chA?.medianMs ?? null,
-        reactWallMs: chB?.medianMs ?? null,
+        subjectStatus: chA?.status ?? `ok`,
+        twinStatus: chB?.status ?? `ok`,
+        subjectWallMs: chA?.medianMs ?? null,
+        twinWallMs: chB?.medianMs ?? null,
         wallRatio,
-        redactAllocKB:
+        subjectAllocKB:
           alA?.allocB != null ? Number((alA.allocB / 1024).toFixed(1)) : null,
-        reactAllocKB:
+        twinAllocKB:
           alB?.allocB != null ? Number((alB.allocB / 1024).toFixed(1)) : null,
         allocRatio,
       })
       primCells.push({
-        factors: {
-          op,
-          keyed: flags.keyed,
-          memo: flags.memo,
-          effects: flags.effects,
-        },
+        factors: factorObj,
         value: chA?.status === `crash` ? 999 : (wallRatio ?? 1),
       })
       if (chA?.status === `ok` && wallRatio !== null) {
         fanovaCells.push({
-          factors: {
-            op,
-            keyed: flags.keyed,
-            memo: flags.memo,
-            effects: flags.effects,
-          },
+          factors: factorObj,
           value: Math.log2(Math.max(wallRatio, 0.01)),
         })
       }
       dmWallCells.push({
         costs: {
-          redact: chA?.status === `ok` ? Math.max(chA.medianMs, 0.001) : null,
-          react: chB?.status === `ok` ? Math.max(chB.medianMs, 0.001) : null,
+          [subjectKey]:
+            chA?.status === `ok` ? Math.max(chA.medianMs, 0.001) : null,
+          [twinKey]:
+            chB?.status === `ok` ? Math.max(chB.medianMs, 0.001) : null,
         },
       })
       if (alA && alB) {
         dmAllocCells.push({
           costs: {
-            redact:
+            [subjectKey]:
               alA.allocB != null ? Math.max(alA.allocB / 1024, 0.1) : null,
-            react: alB.allocB != null ? Math.max(alB.allocB / 1024, 0.1) : null,
+            [twinKey]:
+              alB.allocB != null ? Math.max(alB.allocB / 1024, 0.1) : null,
           },
         })
       }
@@ -1093,58 +1091,64 @@ if (browserData?.prod?.hypercubeCells && browserData?.prod?.hypercubeFlags) {
 
   const taus = [1.0, 1.1, 1.25, 1.5, 2.0, 3.0, 5.0, 10.0]
   atlasPhase2 = {
+    subjectKey,
+    twinKey,
+    flagNames,
     hypercubeFlags,
     hypercubeMatrix,
-    fanovaWall: fanovaPairwise(fanovaCells, [`op`, `keyed`, `memo`, `effects`]),
+    fanovaWall: fanovaPairwise(fanovaCells, factorNames),
     prim: {
-      crashBox: primBumpHunt(primCells, (c) => c.value >= 100, [
-        `op`,
-        `keyed`,
-        `memo`,
-        `effects`,
-      ]),
+      crashBox: primBumpHunt(primCells, (c) => c.value >= 100, factorNames),
       slowBox: primBumpHunt(
         primCells.filter((c) => c.value < 100),
         (c) => c.value >= 1.75,
-        [`op`, `keyed`, `memo`, `effects`],
+        factorNames,
       ),
       winBox: primBumpHunt(
         primCells.filter((c) => c.value < 100),
         (c) => c.value <= 0.5,
-        [`op`, `keyed`, `memo`, `effects`],
+        factorNames,
       ),
     },
     dolanMore: {
-      wall: dolanMoreProfile([`redact`, `react`], dmWallCells, taus),
+      subjectKey,
+      twinKey,
+      wall: dolanMoreProfile([subjectKey, twinKey], dmWallCells, taus),
       alloc:
         dmAllocCells.length > 0
-          ? dolanMoreProfile([`redact`, `react`], dmAllocCells, taus)
+          ? dolanMoreProfile([subjectKey, twinKey], dmAllocCells, taus)
           : null,
     },
-    regimeGrid: browserData.prod.regimeGrid ?? [],
+    regimeGrid: hcSource.regimeGrid ?? [],
   }
 }
 
-// Compute Theil-Sen slopes for every browser ladder automatically
+// Compute Theil-Sen slopes for every browser ladder automatically (supports arbitrary subjectKey/twinKey!)
 const browserLadders = {}
+const bSubj = browserData?.prod?.subjectKey ?? `subject`
+const bTwin = browserData?.prod?.twinKey ?? `twin`
 for (const [kind, pair] of Object.entries(browserData?.prod?.ladders ?? {})) {
-  const xs = pair.redact.map((p) => Math.log(p.n))
+  const keys = Object.keys(pair)
+  const arrA = pair[bSubj] ?? pair[keys[0]]
+  const arrB = pair[bTwin] ?? pair[keys[1]]
+  if (!Array.isArray(arrA) || arrA.length === 0) continue
+  const xs = arrA.map((p) => Math.log(p.n))
   const bA = Number(
     theilSenSlope(
       xs,
-      pair.redact.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
+      arrA.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
     ).toFixed(2),
   )
-  const bB = pair.react
+  const bB = Array.isArray(arrB)
     ? Number(
         theilSenSlope(
           xs,
-          pair.react.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
+          arrB.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
         ).toFixed(2),
       )
     : null
-  const aLast = pair.redact.at(-1)
-  const bLast = pair.react?.at(-1) ?? null
+  const aLast = arrA.at(-1)
+  const bLast = Array.isArray(arrB) ? (arrB.at(-1) ?? null) : null
   browserLadders[kind] = {
     bA,
     bB,

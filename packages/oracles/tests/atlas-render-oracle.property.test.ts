@@ -76,21 +76,21 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
     'alpha*beta': s.topFactor === `alpha*beta` ? s.topShare : 0.08,
   }
   const flags = [
-    { keyed: false, memo: false, effects: false },
-    { keyed: true, memo: false, effects: false },
+    { indexed: false, batched: false },
+    { indexed: true, batched: false },
   ]
   const ops = s.opCount === 1 ? [`op1`] : [`op1`, `op2`]
   const hypercubeMatrix = ops.map((op) => ({
     op,
     cols: flags.map((fl) => ({
       flags: fl,
-      redactStatus: `ok` as const,
-      reactStatus: `ok` as const,
-      redactWallMs: 1.2,
-      reactWallMs: 1.0,
+      subjectStatus: `ok` as const,
+      twinStatus: `ok` as const,
+      subjectWallMs: 1.2,
+      twinWallMs: 1.0,
       wallRatio: 1.2,
-      redactAllocKB: 10,
-      reactAllocKB: 8,
+      subjectAllocKB: 10,
+      twinAllocKB: 8,
       allocRatio: 1.25,
     })),
   }))
@@ -172,19 +172,21 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
       hypercubeMatrix,
       fanovaWall: { mainEffects, pairwiseInteractions },
       dolanMore: {
+        subjectKey: s.subject,
+        twinKey: s.twin,
         wall: {
           taus: [1, 2, 5, 10],
           curves: {
-            redact: [0.5, 0.75, wallLast, wallLast],
-            react: [0.75, 0.9, 1.0, 1.0],
+            [s.subject]: [0.5, 0.75, wallLast, wallLast],
+            [s.twin]: [0.75, 0.9, 1.0, 1.0],
           },
         },
         alloc: s.includeAlloc
           ? {
               taus: [1, 2, 5, 10],
               curves: {
-                redact: [0.25, 0.5, allocLast, allocLast],
-                react: [0.8, 0.95, 1.0, 1.0],
+                [s.subject]: [0.25, 0.5, allocLast, allocLast],
+                [s.twin]: [0.8, 0.95, 1.0, 1.0],
               },
             }
           : null,
@@ -195,15 +197,15 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
               n: 200,
               deltaFrac: 0.5,
               deltaCount: 100,
-              redactMs: 0.2,
-              reactMs: 0.1,
+              subjectMs: 0.2,
+              twinMs: 0.1,
             }
           : {
               n: 200,
               deltaFrac: 0.5,
               deltaCount: 100,
-              redactUs: 20,
-              reactUs: 20,
+              subjectUs: 20,
+              twinUs: 20,
             },
       ],
       primNotes: [
@@ -389,6 +391,7 @@ oracleProperty({
         crashed: false,
         hasDoctype: html.startsWith(`<!doctype html>`),
         noForeignLeak:
+          !/\b(?:redact|react-dom|keyed|memo|effects)\b/i.test(html) &&
           !html.includes(`op × keyed (40.1%)`) &&
           !html.includes(`N = 1,000, deepTree D = 1,200`),
         hasTopFanova: html.includes(expectedTop) ? expectedTop : `missing`,

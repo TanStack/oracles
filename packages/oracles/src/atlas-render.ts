@@ -43,14 +43,21 @@ export interface AtlasStory {
 
 export interface AtlasHypercubeCell {
   readonly flags: Readonly<Record<string, boolean>>
-  readonly redactStatus: `ok` | `crash`
-  readonly reactStatus: `ok` | `crash`
-  readonly redactWallMs: number | null
-  readonly reactWallMs: number | null
+  readonly subjectStatus?: `ok` | `crash`
+  readonly twinStatus?: `ok` | `crash`
+  readonly subjectWallMs?: number | null
+  readonly twinWallMs?: number | null
   readonly wallRatio: number | null
-  readonly redactAllocKB: number | null
-  readonly reactAllocKB: number | null
+  readonly subjectAllocKB?: number | null
+  readonly twinAllocKB?: number | null
   readonly allocRatio: number | null
+  // Legacy optional aliases for older JSON inputs
+  readonly redactStatus?: `ok` | `crash`
+  readonly reactStatus?: `ok` | `crash`
+  readonly redactWallMs?: number | null
+  readonly reactWallMs?: number | null
+  readonly redactAllocKB?: number | null
+  readonly reactAllocKB?: number | null
 }
 
 export interface AtlasHypercubeRow {
@@ -93,6 +100,8 @@ export interface AtlasInput {
       readonly pairwiseInteractions: Readonly<Record<string, number>>
     }
     readonly dolanMore: {
+      readonly subjectKey?: string
+      readonly twinKey?: string
       readonly wall: AtlasDolanProfile
       readonly alloc: AtlasDolanProfile | null
       readonly wallSubtitle?: string
@@ -102,6 +111,10 @@ export interface AtlasInput {
       readonly n: number
       readonly deltaFrac: number
       readonly deltaCount: number
+      readonly subjectUs?: number
+      readonly twinUs?: number
+      readonly subjectMs?: number
+      readonly twinMs?: number
       readonly redactUs?: number
       readonly reactUs?: number
       readonly redactMs?: number
@@ -314,11 +327,19 @@ export function renderAtlasHtml(data: AtlasInput): string {
     (s, r) => s + r.cols.length,
     0,
   )
+  const dmWallKeys = Object.keys(data.atlas.dolanMore.wall.curves)
+  const subjectKey =
+    data.atlas.dolanMore.subjectKey ?? dmWallKeys[0] ?? `subject`
+  const twinKey = data.atlas.dolanMore.twinKey ?? dmWallKeys[1] ?? `twin`
+  const flagNames = Object.keys(data.atlas.hypercubeFlags[0] ?? {})
+  const flagListHtml = flagNames.map((f) => `<code>${esc(f)}</code>`).join(`, `)
   const wallCapPct = Math.round(
-    (data.atlas.dolanMore.wall.curves.redact?.at(-1) ?? 1) * 100,
+    (data.atlas.dolanMore.wall.curves[subjectKey]?.at(-1) ?? 1) * 100,
   )
   const allocCapPct = data.atlas.dolanMore.alloc
-    ? Math.round((data.atlas.dolanMore.alloc.curves.redact?.at(-1) ?? 1) * 100)
+    ? Math.round(
+        (data.atlas.dolanMore.alloc.curves[subjectKey]?.at(-1) ?? 1) * 100,
+      )
     : null
   const fanovaRowsHtml = fanovaFactors
     .map((f1, i) => {
@@ -361,10 +382,18 @@ export function renderAtlasHtml(data: AtlasInput): string {
         .map((f) => {
           const r = regMap.get(`${n}|${f}`)
           const aUs = Number(
-            (r!.redactUs ?? (r!.redactMs ?? 0) * 1000).toFixed(1),
+            (
+              r!.subjectUs ??
+              r!.redactUs ??
+              (r!.subjectMs ?? r!.redactMs ?? 0) * 1000
+            ).toFixed(1),
           )
           const bUs = Number(
-            (r!.reactUs ?? (r!.reactMs ?? 0) * 1000).toFixed(1),
+            (
+              r!.twinUs ??
+              r!.reactUs ??
+              (r!.twinMs ?? r!.reactMs ?? 0) * 1000
+            ).toFixed(1),
           )
           const ratio = Number((aUs / Math.max(bUs, 0.1)).toFixed(2))
           const cls =
@@ -792,11 +821,11 @@ export function renderAtlasHtml(data: AtlasInput): string {
 
     <div class="panel">
       <div class="atlas-guide">
-        <strong>How to read the Mode Map (Gray-Code 2³ Hypercube)</strong>
-        Each column is one combination of feature flags (<code>keyed</code>, <code>memo</code>, <code>effects</code>), ordered so neighbors flip <em>exactly one flag</em>. Think of it as an X-ray grid: whenever a color snaps sharply across a vertical boundary, the single flag that flipped at that boundary is the cause.
+        <strong>How to read the Mode Map (Gray-Code 2^k Hypercube)</strong>
+        Each column is one combination of feature flags (${flagListHtml}), ordered so neighbors flip <em>exactly one flag</em>. Think of it as an X-ray grid: whenever a color snaps sharply across a vertical boundary, the single flag that flipped at that boundary is the cause.
       </div>
       <div class="controls">
-        <button class="pill-btn" data-hc-mode="wall" aria-pressed="true" type="button">Chromium Wall-Time (${esc(data.meta.subjectShort)} / ${esc(data.meta.twinShort)})</button>
+        <button class="pill-btn" data-hc-mode="wall" aria-pressed="true" type="button">Wall-Time (${esc(data.meta.subjectShort)} / ${esc(data.meta.twinShort)})</button>
         <button class="pill-btn" data-hc-mode="alloc" aria-pressed="false" type="button">GC-Inclusive Allocs (${esc(data.meta.subjectShort)} / ${esc(data.meta.twinShort)})</button>
       </div>
       <div class="tbl-wrap" id="hc-mount"></div>
@@ -853,8 +882,8 @@ export function renderAtlasHtml(data: AtlasInput): string {
         subtitle:
           data.atlas.dolanMore.wallSubtitle ??
           `${totalHcCells} hypercube scenarios.`,
-        seriesA: { key: `redact`, label: data.meta.subjectShort },
-        seriesB: { key: `react`, label: data.meta.twinShort },
+        seriesA: { key: subjectKey, label: data.meta.subjectShort },
+        seriesB: { key: twinKey, label: data.meta.twinShort },
         capPct: wallCapPct < 100 ? wallCapPct : null,
         readoutId: `dm-wall-readout`,
       })}
@@ -866,8 +895,8 @@ export function renderAtlasHtml(data: AtlasInput): string {
               subtitle:
                 data.atlas.dolanMore.allocSubtitle ??
                 `Minor + major GC allocations across swept scenarios.`,
-              seriesA: { key: `redact`, label: data.meta.subjectShort },
-              seriesB: { key: `react`, label: data.meta.twinShort },
+              seriesA: { key: subjectKey, label: data.meta.subjectShort },
+              seriesB: { key: twinKey, label: data.meta.twinShort },
               capPct:
                 allocCapPct !== null && allocCapPct < 100 ? allocCapPct : null,
               readoutId: `dm-alloc-readout`,
@@ -997,7 +1026,7 @@ function cellStyle(ratio, crashed) {
 }
 
 function renderHypercube(mode) {
-  const flags = ['keyed', 'memo', 'effects'];
+  const flags = Object.keys(ATLAS_DATA.hypercubeFlags[0] || {});
   let html = '<table><tbody>';
   for (const fn of flags) {
     html += '<tr><th class="row-lbl flag-lbl">' + fn + '</th>';
@@ -1009,13 +1038,18 @@ function renderHypercube(mode) {
   for (const row of ATLAS_DATA.hypercubeMatrix) {
     html += '<tr><th class="row-lbl">' + row.op + '</th>';
     for (const col of row.cols) {
-      const crashed = col.redactStatus === 'crash';
+      const sStatus = col.subjectStatus || col.redactStatus || 'ok';
+      const sWall = col.subjectWallMs !== undefined ? col.subjectWallMs : col.redactWallMs;
+      const tWall = col.twinWallMs !== undefined ? col.twinWallMs : col.reactWallMs;
+      const sAlloc = col.subjectAllocKB !== undefined ? col.subjectAllocKB : col.redactAllocKB;
+      const tAlloc = col.twinAllocKB !== undefined ? col.twinAllocKB : col.reactAllocKB;
+      const crashed = sStatus === 'crash';
       const ratio = mode === 'wall' ? col.wallRatio : col.allocRatio;
       const st = cellStyle(ratio, crashed);
       const fl = flags.map((k) => k + '=' + (col.flags[k] ? 'on' : 'off')).join(', ');
       const msg = crashed
-        ? row.op + ' (' + fl + '): STACK OVERFLOW at D=1,200 on ' + ATLAS_DATA.subjectShort + ' (' + ATLAS_DATA.twinShort + ' completed in ' + col.reactWallMs + ' ms)'
-        : row.op + ' (' + fl + '): Wall ' + col.redactWallMs + ' ms vs ' + col.reactWallMs + ' ms (' + col.wallRatio + '×) · Alloc ' + col.redactAllocKB + ' KB vs ' + col.reactAllocKB + ' KB (' + col.allocRatio + '×)';
+        ? row.op + ' (' + fl + '): CRASH on ' + ATLAS_DATA.subjectShort + ' (' + ATLAS_DATA.twinShort + ' completed in ' + tWall + ' ms)'
+        : row.op + ' (' + fl + '): Wall ' + sWall + ' ms vs ' + tWall + ' ms (' + col.wallRatio + '×) · Alloc ' + sAlloc + ' KB vs ' + tAlloc + ' KB (' + col.allocRatio + '×)';
       html += '<td class="hm-cell" style="background:' + st.bg + ';color:' + st.fg + '" data-readout="hc-readout" data-msg="' + msg.replace(/"/g, '&quot;') + '">' + st.txt + '</td>';
     }
     html += '</tr>';

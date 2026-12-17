@@ -220,7 +220,7 @@ function synthesizeSource(f: AstFeatureFlags): string {
   }
   if (f.withHostWindow) {
     lines.push(
-      `  if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') { const h = __REACT_DEVTOOLS_GLOBAL_HOOK__; const s = 'select'; jsx(s); hydrateRoot(); renderToReadableStream(); out++ }`,
+      `  if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') { const h = __REACT_DEVTOOLS_GLOBAL_HOOK__; const s = 'select'; jsx(s); hydrateRoot(); renderToReadableStream(); new Worker('w'); indexedDB.open('db'); WebAssembly.compile(x); const it = Symbol.asyncIterator; out += Number(Boolean(h || it)) }`,
     )
   }
   lines.push(`  return out`)
@@ -291,12 +291,16 @@ function predictAst(f: AstFeatureFlags) {
     hostGuards: f.withHostWindow ? [`window`] : [],
     runtimeModes: f.withHostWindow
       ? [
+          `async-iterator`,
           `devtools-hook`,
           `form-controls`,
           `hydration`,
           `jsx-runtime`,
           `node-env-dev`,
+          `storage`,
           `streaming-ssr`,
+          `wasm`,
+          `worker`,
         ]
       : [],
     unitIds: expectedUnits,

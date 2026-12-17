@@ -197,12 +197,16 @@ function isMutableContainerInit(init: ts.Expression | undefined): boolean {
 }
 
 const RUNTIME_MODE_RULES: ReadonlyArray<readonly [string, RegExp]> = [
+  [`async-iterator`, /Symbol\.asyncIterator\b/],
   [`devtools-hook`, /__REACT_DEVTOOLS_GLOBAL_HOOK__/],
   [`form-controls`, /['"](?:select|textarea)['"]/],
   [`hydration`, /\bhydrateRoot\b/],
   [`jsx-runtime`, /\b(?:jsx|jsxs)\b/],
   [`node-env-dev`, /process\.env\.NODE_ENV\b/],
+  [`storage`, /\b(?:indexedDB|localStorage|sessionStorage|sqlite)\b/i],
   [`streaming-ssr`, /\b(?:renderToReadableStream|renderToPipeableStream)\b/],
+  [`wasm`, /\bWebAssembly\b/],
+  [`worker`, /\b(?:Worker|SharedWorker|MessageChannel)\b/],
 ]
 
 export function analyzeSourceText(

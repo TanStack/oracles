@@ -101,6 +101,7 @@ oracleProperty({
     verifyRejectsUnactivated: true,
     evaluatedMetamorphicLaws: true,
     caughtErrorPathEscape: true,
+    nodeOnlyAtlasPhase2Built: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -165,6 +166,20 @@ oracleProperty({
           `    { id: 'self-order-pass', kind: 'order', lhs: 1, rhs: 2 },`,
           `    { id: 'self-sym-viol', kind: 'symmetry', left: 1, right: 10, tolerance: 1.5 },`,
           `  ],`,
+          `  runHypercube: () => ({`,
+          `    subjectKey: 'incremental',`,
+          `    twinKey: 'recompute',`,
+          `    hypercubeFlags: [{ indexed: false, batched: false }, { indexed: true, batched: false }, { indexed: true, batched: true }, { indexed: false, batched: true }],`,
+          `    ops: ['insert', 'delete'],`,
+          `    hypercubeCells: ['incremental', 'recompute'].flatMap((runtime) =>`,
+          `      ['insert', 'delete'].flatMap((op) =>`,
+          `        [{ indexed: false, batched: false }, { indexed: true, batched: false }, { indexed: true, batched: true }, { indexed: false, batched: true }].map((flags) => ({`,
+          `          runtime, op, flags, status: 'ok',`,
+          `          medianMs: runtime === 'incremental' ? (flags.indexed ? 1 : 4) : 3,`,
+          `        })),`,
+          `      ),`,
+          `    ),`,
+          `  }),`,
           `  activeSearch: {`,
           `    featureNames: ['a', 'b', 'c'],`,
           `    candidatePool: [0,1].flatMap((a) => [0,1].flatMap((b) => [0,1].map((c) => ({ a, b, c })))),`,
@@ -312,6 +327,12 @@ oracleProperty({
             (e: { id: string; errorName: string }) =>
               e.id === `rec` && e.errorName === `RangeError`,
           ),
+        nodeOnlyAtlasPhase2Built:
+          rep.atlasPhase2?.subjectKey === `incremental` &&
+          rep.atlasPhase2?.twinKey === `recompute` &&
+          rep.atlasPhase2?.flagNames?.join(`,`) === `indexed,batched` &&
+          rep.atlasPhase2?.hypercubeMatrix?.length === 2 &&
+          Boolean(rep.atlasPhase2?.dolanMore?.wall?.curves?.incremental),
       })
     } catch {
       observe(`result`, { crashed: true })
