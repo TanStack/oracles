@@ -988,17 +988,24 @@ const report = {
 
 writeFileSync(join(outDir, `perf-report.json`), JSON.stringify(report, null, 2))
 
-// Emit compact <12 KB agent digest so cheap models read anomalies + snippets, not raw dumps!
+// Emit compact agent digest so cheap models read anomalies + snippets + all verdicts, not raw dumps!
 const digest = {
   name: report.name,
   elapsedSec: report.elapsedSec,
-  nullGatePass: node1.nullGate?.pass ?? null,
+  nullGate: node1.nullGate,
+  chainedDrift: node1.chainedDrift,
   gcSummary: node1.gcSummary,
   eventLoopLagP99Ms: node1.eventLoopLagP99Ms,
   browserFrameMetrics: report.browserFrameMetrics,
   stackCeilings: pass0.stackCeilings,
   retention: node1.retention,
   coverageLedger,
+  counters: node1.counters,
+  compatProbes: node1.compatProbes,
+  browserProbes: report.browserProbes,
+  trustedClick: report.trustedClick,
+  retainedHeap: report.retainedHeap,
+  devResults: report.devResults,
   superLinearClusters: pass0.pass0Results
     .filter((r) => r.topSuperLinear.length > 0)
     .map((r) => ({
@@ -1006,14 +1013,51 @@ const digest = {
       topCluster: r.blockClusters[0] ?? null,
       snippet: autoSnippets[r.id] ?? null,
     })),
+  topLinearClusters: pass0.pass0Results
+    .filter((r) => r.topSuperLinear.length === 0 && r.blockClusters.length > 0)
+    .map((r) => ({
+      id: r.id,
+      totalHits: r.totalHits,
+      topCluster: r.blockClusters[0] ?? null,
+      snippet: autoSnippets[r.id] ?? null,
+    })),
+  nodeLadderVerdicts: Object.fromEntries(
+    Object.entries(node1.nodeLadders).map(([k, v]) => {
+      const last = v.points.at(-1)
+      return [
+        k,
+        {
+          desc: v.desc,
+          bWall: v.bWall,
+          bTwin: v.bTwin,
+          warmupRegime: v.warmupRegime,
+          maxN: last?.n ?? null,
+          lastMs: last?.medianMs ?? null,
+          lastP95Ms: last?.p95Ms ?? null,
+          lastAllocKB: last?.allocKB ?? null,
+          twinMs: last?.twin?.medianMs ?? null,
+          twinAllocKB: last?.twin?.allocKB ?? null,
+        },
+      ]
+    }),
+  ),
   browserLadderVerdicts: Object.fromEntries(
     Object.entries(browserLadders).map(([k, v]) => [
       k,
-      { maxN: v.maxN, bA: v.bA, bB: v.bB, ratio: v.ratio },
+      {
+        maxN: v.maxN,
+        bA: v.bA,
+        bB: v.bB,
+        aMs: v.aLast?.medianMs ?? null,
+        aP95Ms: v.aLast?.p95Ms ?? null,
+        bMs: v.bLast?.medianMs ?? null,
+        ratio: v.ratio,
+      },
     ]),
   ),
   primBoxes: atlasPhase2?.prim ?? null,
   topFanova: atlasPhase2?.fanovaWall ?? null,
+  dolanMore: atlasPhase2?.dolanMore ?? null,
 }
 writeFileSync(join(outDir, `perf-digest.json`), JSON.stringify(digest, null, 2))
 console.log(
