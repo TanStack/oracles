@@ -172,9 +172,26 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(
       `export interface RunOptions { (): void; 'str-key'?: boolean; strict?: boolean; mode?: 'fast' | 'safe' | undefined; count?: number; mixed?: 'a' | 1; onlyUndef?: undefined | undefined }`,
     )
+    // A mode flag is a switch a caller sets through the public call surface:
+    // a boolean or string-union member of an option object passed to an
+    // exported function or constructor, the argument of an exported one-flag
+    // setter, or an exported zero-argument toggle. An exported type that no
+    // exported callable takes (AliasOpts, InternalState) sets nothing.
     lines.push(`export type AliasOpts = { eager?: boolean }`)
     lines.push(`export type InterOpts = RunOptions & { carry?: boolean }`)
     lines.push(`export type SimpleAlias = string`)
+    lines.push(
+      `export interface InternalState { modified_: boolean; finalized_: boolean }`,
+    )
+    lines.push(`export function configure(opts: InterOpts): void {}`)
+    lines.push(
+      `export function createThing(config?: { fast?: boolean; tier?: 'a' | 'b'; size?: number }) {}`,
+    )
+    lines.push(`export function setDebugMode(on: boolean) {}`)
+    lines.push(`export function setPair(a: boolean, b: boolean) {}`)
+    lines.push(`export function enablePlugins() {}`)
+    lines.push(`export function enableWith(x: number) {}`)
+    lines.push(`function setHidden(on: boolean) {}`)
   }
   if (f.withMutableGlobal) {
     lines.push(`const queue = new Map<string, number>()`)
@@ -182,8 +199,13 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`const buf: number[] = []`)
     lines.push(`declare const extNum: number`)
     lines.push(`let { destructured } = { destructured: 1 }`)
+    // A `let` is mutable state only when the module assigns it after its
+    // declaration: `depth++` and `reassignedLater = 1` do, `uninit` and a
+    // function held in `fnLike` never change.
     lines.push(`let uninit`)
     lines.push(`let depth = 0`)
+    lines.push(`let fnLike = () => 1`)
+    lines.push(`let reassignedLater = 0`)
   }
   lines.push(`function helper(x: number) { return x + 1 }`)
   lines.push(`export function run(x: any, items: any[]) {`)
@@ -192,7 +214,9 @@ function synthesizeSource(f: AstFeatureFlags): string {
     `  const outside = new Map(); [1].shift(); if (x === 0 || x !== 1) out += outside.size`,
   )
   if (f.withMutableGlobal) {
-    lines.push(`  depth++; queue.set('a', depth); bag.add('a'); buf.push(1)`)
+    lines.push(
+      `  depth++; reassignedLater = 1; queue.set('a', depth); bag.add('a'); buf.push(1)`,
+    )
   }
   if (f.withThrow) lines.push(`  if (x < 0) throw new RangeError('neg')`)
   if (f.withTryFinally) lines.push(`  try { out += 1 } finally { out += 2 }`)
@@ -233,7 +257,7 @@ function synthesizeSource(f: AstFeatureFlags): string {
     lines.push(`class InternalBox { ping() { return 1 } }`)
     lines.push(`export default class { anon() { return 0 } }`)
     lines.push(
-      `export class Store { #buf: number[] = []; prop = 1; 'str-m'() {} set(v: number) { this.#buf.push(v + this.prop); this.prot(); return run(v, []) } protected prot() {} private hidden() {} }`,
+      `export class Store { #buf: number[] = []; prop = 1; constructor(config?: { autoFreeze?: boolean }) {} 'str-m'() {} set(v: number) { this.#buf.push(v + this.prop); this.prot(); return run(v, []) } setAutoFreeze(value: boolean) {} protected prot() {} private hidden() {} }`,
     )
   }
   if (f.withArrowAndConstExport) {
@@ -279,7 +303,21 @@ function synthesizeSource(f: AstFeatureFlags): string {
 function predictAst(f: AstFeatureFlags) {
   const expectedExports: Array<string> = [`function:run`]
   if (f.withClassMethod) {
-    expectedExports.push(`class:Store`, `method:Store.set`)
+    expectedExports.push(
+      `class:Store`,
+      `method:Store.set`,
+      `method:Store.setAutoFreeze`,
+    )
+  }
+  if (f.withOptionsModeFlags) {
+    expectedExports.push(
+      `function:configure`,
+      `function:createThing`,
+      `function:enablePlugins`,
+      `function:enableWith`,
+      `function:setDebugMode`,
+      `function:setPair`,
+    )
   }
   if (f.withArrowAndConstExport) {
     expectedExports.push(
@@ -306,13 +344,23 @@ function predictAst(f: AstFeatureFlags) {
     )
   }
   expectedExports.sort()
+  // configure(InterOpts) reaches RunOptions through the intersection;
+  // createThing's inline bag adds fast and tier; setDebugMode is a one-flag
+  // setter; enablePlugins a toggle. Store's constructor bag and its setter
+  // name the same switch, autoFreeze, once.
   const expectedFlags = [
     ...(f.withOptionsModeFlags
-      ? [`boolean:carry`, `boolean:eager`, `boolean:strict`, `union:mode`]
+      ? [
+          `boolean:carry`,
+          `boolean:debugMode`,
+          `boolean:fast`,
+          `boolean:strict`,
+          `toggle:enablePlugins`,
+          `union:mode`,
+          `union:tier`,
+        ]
       : []),
-    ...(f.withIndirectExports
-      ? [`boolean:aliasFlag`, `boolean:listedFlag`]
-      : []),
+    ...(f.withClassMethod ? [`boolean:autoFreeze`] : []),
   ].sort()
   const expectedRedFlags: Array<AstRedFlagKind> = []
   if (f.withSpreadInCall) expectedRedFlags.push(`spread-in-call`)
@@ -326,7 +374,21 @@ function predictAst(f: AstFeatureFlags) {
   if (f.withRecursion) expectedRedFlags.push(`recursive-call`)
   expectedRedFlags.sort()
   const expectedUnits = [`helper`, `run`]
-  if (f.withClassMethod) expectedUnits.push(`InternalBox.ping`, `Store.set`)
+  if (f.withClassMethod) {
+    expectedUnits.push(`InternalBox.ping`, `Store.set`, `Store.setAutoFreeze`)
+  }
+  if (f.withOptionsModeFlags) {
+    expectedUnits.push(
+      `configure`,
+      `createThing`,
+      `enablePlugins`,
+      `enableWith`,
+      `setDebugMode`,
+      `setHidden`,
+      `setPair`,
+    )
+  }
+  if (f.withMutableGlobal) expectedUnits.push(`fnLike`)
   if (f.withArrowAndConstExport) {
     expectedUnits.push(`ambient`, `fnExpr`, `quick`)
   }
@@ -357,7 +419,7 @@ function predictAst(f: AstFeatureFlags) {
     modeFlags: expectedFlags,
     throwCount: f.withThrow ? 1 : 0,
     mutableGlobals: f.withMutableGlobal
-      ? [`bag`, `buf`, `depth`, `queue`, `uninit`]
+      ? [`bag`, `buf`, `depth`, `queue`, `reassignedLater`]
       : [],
     hasTryFinally: f.withTryFinally,
     redFlags: expectedRedFlags,
@@ -386,7 +448,7 @@ function predictAst(f: AstFeatureFlags) {
     runCallsHelper: true,
     storeTouchesBuf: f.withClassMethod ? [`Store.#buf`, `Store.prop`] : [],
     runTouchesGlobals: f.withMutableGlobal
-      ? [`bag`, `buf`, `depth`, `queue`]
+      ? [`bag`, `buf`, `depth`, `queue`, `reassignedLater`]
       : [],
     positiveWeight: true,
     allLocationsValid: true,
@@ -412,14 +474,15 @@ oracleProperty({
     `src/surface-scan.ts#lineOf`,
     `src/surface-scan.ts#hasModifier`,
     `src/surface-scan.ts#isStringLiteralUnion`,
-    `src/surface-scan.ts#collectModeFlagsFromMembers`,
+    `src/surface-scan.ts#switchKind`,
+    `src/surface-scan.ts#collectAssignedNames`,
     `src/surface-scan.ts#isMutableContainerInit`,
     `src/surface-scan.ts#analyzeSourceText`,
   ],
   work: { ratio: 1.05 },
   law: {
-    statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), boolean/union option modeFlags, throw sites, module-level mutable state with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
-    authority: `${AUTHORITY}: Deterministic TS AST signal & conceptual weight extractor`,
+    statement: `For every TS/JS source file, analyzeSourceText extracts exported symbols with kinds and locations (excluding private/protected methods), the mode flags a caller sets through the exported call surface (boolean or string-union members of option objects passed to exported functions and constructors, including same-file named and intersected types; the flag of an exported one-argument set<Flag> setter; exported zero-argument enable/disable toggles), throw sites, module-level mutable state (a let assigned after its declaration, or a Map/Set/array container) with hasTryFinallyInFile, all nine static AST red flags, host guards, call-graph units, and a strictly positive conceptualWeight.`,
+    authority: `${AUTHORITY}: Deterministic TS AST signal & conceptual weight extractor; decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: mode flags are what a caller sets through public interfaces, and a let is mutable state only when reassigned`,
     limits: `Syntactic call and red-flag detection without whole-program type resolution. A member call resolves to \`Class.method\` only through \`this\` inside the class or through a class declared in the same file. Destructured exports and re-exports (\`export … from\`, \`export *\`) are not recorded here; the declaring module records them.`,
   },
   model: (f) => predictAst(f),
@@ -659,7 +722,7 @@ oracleProperty({
   id: `surface-scan.reconcile-surface`,
   owns: [`src/surface-scan.ts#reconcileSurface`],
   law: {
-    statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, falls back to AST exports when runtimeExports is null, pins *.production.*/*.prod.* bundles, and lists devDependencies matching reference twin candidates.`,
+    statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, falls back to AST exports when runtimeExports is null, keeps exactly the mode flags whose owning API is public, pins *.production.*/*.prod.* bundles, and lists devDependencies matching reference twin candidates.`,
     authority: `${AUTHORITY}: Runtime-vs-AST public surface reconciliation`,
     limits: `Production bundle detection matches *.production.{js,mjs,cjs} and *.prod.* file names, minified (.min.js) or not.`,
   },
@@ -675,7 +738,12 @@ oracleProperty({
         : [`Store`, `Store.set`, `createAtom`],
     internalOnly:
       h.hasRuntimeExports && h.includeUnexportedSignal ? [`signal`] : [],
-    modeFlags: [`strict`],
+    // A flag belongs to the API that takes it, so `lazy` is public only
+    // while `signal` is.
+    modeFlags:
+      h.includeUnexportedSignal && !h.hasRuntimeExports
+        ? [`lazy`, `strict`]
+        : [`strict`],
     productionBundle: h.hasProdBundle ? `dist/pkg.${h.bundleSpelling}` : null,
     referenceTwins: h.hasReactDomTwin ? [`react-dom`] : [],
   }),
@@ -751,12 +819,15 @@ oracleProperty({
   driver: (h, observe) => {
     const atomScan = analyzeSourceText(
       `src/atom.ts`,
-      `export interface Opts { strict?: boolean }\nexport function createAtom() {}\nexport class Store { set() {} }`,
+      `export interface Opts { strict?: boolean }\nexport function createAtom(opts?: Opts) {}\nexport class Store { set() {} }`,
     )
     const astFiles = [atomScan]
     if (h.includeUnexportedSignal) {
       astFiles.push(
-        analyzeSourceText(`src/signal.ts`, `export function signal() {}`),
+        analyzeSourceText(
+          `src/signal.ts`,
+          `export function signal(opts?: { lazy?: boolean }) {}`,
+        ),
       )
     }
     const runtimeExports = h.hasRuntimeExports

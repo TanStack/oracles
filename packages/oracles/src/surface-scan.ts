@@ -8,8 +8,10 @@ export interface ExportedSymbol {
 
 export interface ModeFlagInfo {
   readonly name: string
-  readonly kind: `boolean` | `union`
+  readonly kind: `boolean` | `union` | `toggle`
   readonly location: string
+  /** The public API a caller sets it through: `fn`, `Class` (constructor), or `Class.method`. */
+  readonly owner: string
 }
 
 export interface ModuleMutableStateInfo {
@@ -168,22 +170,36 @@ function isStringLiteralUnion(typeNode: ts.TypeNode): boolean {
   )
 }
 
-function collectModeFlagsFromMembers(
-  sf: ts.SourceFile,
-  fileName: string,
-  members: ts.NodeArray<ts.TypeElement>,
-  out: Array<ModeFlagInfo>,
-): void {
-  for (const member of members) {
-    if (!ts.isPropertySignature(member) || !member.type) continue
-    if (!ts.isIdentifier(member.name)) continue
-    const loc = `${fileName}:${lineOf(sf, member)}`
-    if (member.type.kind === ts.SyntaxKind.BooleanKeyword) {
-      out.push({ name: member.name.text, kind: `boolean`, location: loc })
-    } else if (isStringLiteralUnion(member.type)) {
-      out.push({ name: member.name.text, kind: `union`, location: loc })
+/** The mode-flag kind a type gives a switch, or null when it is not a switch. */
+function switchKind(type: ts.TypeNode | undefined): `boolean` | `union` | null {
+  if (!type) return null
+  if (type.kind === ts.SyntaxKind.BooleanKeyword) return `boolean`
+  return isStringLiteralUnion(type) ? `union` : null
+}
+
+/** Names every identifier the module assigns after its declaration (`x = …`, `x += …`, `x++`). */
+function collectAssignedNames(sf: ts.SourceFile): Set<string> {
+  const assigned = new Set<string>()
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+      ts.isIdentifier(node.left)
+    ) {
+      assigned.add(node.left.text)
+    } else if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken ||
+        node.operator === ts.SyntaxKind.MinusMinusToken) &&
+      ts.isIdentifier(node.operand)
+    ) {
+      assigned.add(node.operand.text)
     }
+    ts.forEachChild(node, visit)
   }
+  visit(sf)
+  return assigned
 }
 
 function isMutableContainerInit(init: ts.Expression | undefined): boolean {
@@ -226,10 +242,75 @@ export function analyzeSourceText(
   let statementCount = 0
   /** Local value name → names it is published under by `export { a, b as c }`. */
   const listedValues = new Map<string, Array<string>>()
-  /** Local names published by any `export { … }` list, type-only included. */
-  const listedTypes = new Set<string>()
   /** Classes declared here, so `Gauge.reset()` resolves to the unit `Gauge.reset`. */
   const localClasses = new Set<string>()
+  /** Interfaces (members) and type aliases (type) declared here, for option-bag parameter types. */
+  const localTypes = new Map<string, ts.TypeNode | ts.InterfaceDeclaration>()
+  const assignedNames = collectAssignedNames(sf)
+  const flagNames = new Set<string>()
+
+  const addFlag = (
+    name: string,
+    kind: ModeFlagInfo[`kind`],
+    node: ts.Node,
+    owner: string,
+  ): void => {
+    if (flagNames.has(name)) return
+    flagNames.add(name)
+    modeFlags.push({
+      name,
+      kind,
+      location: `${fileName}:${lineOf(sf, node)}`,
+      owner,
+    })
+  }
+  const collectBag = (
+    type: ts.TypeNode | ts.InterfaceDeclaration,
+    owner: string,
+    seen: Set<string>,
+  ): void => {
+    if (ts.isTypeLiteralNode(type) || ts.isInterfaceDeclaration(type)) {
+      for (const member of type.members) {
+        if (!ts.isPropertySignature(member) || !ts.isIdentifier(member.name))
+          continue
+        const kind = switchKind(member.type)
+        if (kind) addFlag(member.name.text, kind, member, owner)
+      }
+    } else if (ts.isIntersectionTypeNode(type) || ts.isUnionTypeNode(type)) {
+      for (const part of type.types) collectBag(part, owner, seen)
+    } else if (ts.isParenthesizedTypeNode(type)) {
+      collectBag(type.type, owner, seen)
+    } else if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)) {
+      const local = localTypes.get(type.typeName.text)
+      if (local && !seen.has(type.typeName.text)) {
+        seen.add(type.typeName.text)
+        collectBag(local, owner, seen)
+      }
+    }
+  }
+  /** Mode flags a caller sets by calling a public callable named `name`. */
+  const collectCallableFlags = (
+    owner: string,
+    name: string,
+    params: ts.NodeArray<ts.ParameterDeclaration>,
+    node: ts.Node,
+  ): void => {
+    if (/^(?:enable|disable)[A-Z]/.test(name) && params.length === 0) {
+      addFlag(name, `toggle`, node, owner)
+    }
+    const setterKind = params.length === 1 ? switchKind(params[0]!.type) : null
+    if (/^set[A-Z]/.test(name) && setterKind) {
+      addFlag(
+        name[3]!.toLowerCase() + name.slice(4),
+        setterKind,
+        params[0]!,
+        owner,
+      )
+    }
+    for (const param of params) {
+      if (param.type) collectBag(param.type, owner, new Set())
+    }
+  }
 
   for (const stmt of sf.statements) {
     if (
@@ -240,7 +321,6 @@ export function analyzeSourceText(
     ) {
       for (const el of stmt.exportClause.elements) {
         const local = (el.propertyName ?? el.name).text
-        listedTypes.add(local)
         if (stmt.isTypeOnly || el.isTypeOnly) continue
         const names = listedValues.get(local) ?? []
         names.push(el.name.text)
@@ -250,11 +330,20 @@ export function analyzeSourceText(
     if (ts.isClassDeclaration(stmt) && stmt.name) {
       localClasses.add(stmt.name.text)
     }
+    if (ts.isInterfaceDeclaration(stmt)) {
+      localTypes.set(stmt.name.text, stmt)
+    }
+    if (ts.isTypeAliasDeclaration(stmt)) {
+      localTypes.set(stmt.name.text, stmt.type)
+    }
     if (!ts.isVariableStatement(stmt)) continue
     const isLet = (stmt.declarationList.flags & ts.NodeFlags.Let) !== 0
     for (const decl of stmt.declarationList.declarations) {
       if (!ts.isIdentifier(decl.name)) continue
-      if (isLet || isMutableContainerInit(decl.initializer)) {
+      if (
+        (isLet && assignedNames.has(decl.name.text)) ||
+        isMutableContainerInit(decl.initializer)
+      ) {
         mutableNames.add(decl.name.text)
         mutableDecls.push({
           name: decl.name.text,
@@ -390,28 +479,6 @@ export function analyzeSourceText(
       ...(hasExportModifier ? [local] : []),
       ...(listedValues.get(local) ?? []),
     ]
-    if (
-      ts.isInterfaceDeclaration(stmt) &&
-      (hasExportModifier || listedTypes.has(stmt.name.text))
-    ) {
-      collectModeFlagsFromMembers(sf, fileName, stmt.members, modeFlags)
-      continue
-    }
-    if (
-      ts.isTypeAliasDeclaration(stmt) &&
-      (hasExportModifier || listedTypes.has(stmt.name.text))
-    ) {
-      if (ts.isTypeLiteralNode(stmt.type)) {
-        collectModeFlagsFromMembers(sf, fileName, stmt.type.members, modeFlags)
-      } else if (ts.isIntersectionTypeNode(stmt.type)) {
-        for (const part of stmt.type.types) {
-          if (ts.isTypeLiteralNode(part)) {
-            collectModeFlagsFromMembers(sf, fileName, part.members, modeFlags)
-          }
-        }
-      }
-      continue
-    }
     if (ts.isFunctionDeclaration(stmt) && stmt.name) {
       const name = stmt.name.text
       const names = publicNames(name)
@@ -421,6 +488,9 @@ export function analyzeSourceText(
           kind: `function`,
           location: `${fileName}:${lineOf(sf, stmt)}`,
         })
+      }
+      if (names.length > 0) {
+        collectCallableFlags(names[0]!, names[0]!, stmt.parameters, stmt)
       }
       recordUnit(name, names.length > 0, [stmt.body])
       continue
@@ -451,6 +521,14 @@ export function analyzeSourceText(
         { line: number; bodies: Array<ts.Node | undefined> }
       >()
       for (const member of stmt.members) {
+        if (ts.isConstructorDeclaration(member) && classNames.length > 0) {
+          collectCallableFlags(
+            classNames[0]!,
+            `constructor`,
+            member.parameters,
+            member,
+          )
+        }
         const body =
           ts.isMethodDeclaration(member) ||
           ts.isGetAccessorDeclaration(member) ||
@@ -470,6 +548,22 @@ export function analyzeSourceText(
           hasModifier(member, ts.SyntaxKind.ProtectedKeyword)
         ) {
           continue
+        }
+        const params = ts.isMethodDeclaration(member)
+          ? member.parameters
+          : ts.isPropertyDeclaration(member) &&
+              member.initializer &&
+              (ts.isArrowFunction(member.initializer) ||
+                ts.isFunctionExpression(member.initializer))
+            ? member.initializer.parameters
+            : null
+        if (params && classNames.length > 0) {
+          collectCallableFlags(
+            `${classNames[0]!}.${member.name.text}`,
+            member.name.text,
+            params,
+            member,
+          )
         }
         const entry = callableMembers.get(member.name.text)
         if (entry) entry.bodies.push(body)
@@ -517,6 +611,14 @@ export function analyzeSourceText(
           (ts.isArrowFunction(decl.initializer) ||
             ts.isFunctionExpression(decl.initializer))
         ) {
+          if (names.length > 0) {
+            collectCallableFlags(
+              names[0]!,
+              names[0]!,
+              decl.initializer.parameters,
+              decl,
+            )
+          }
           recordUnit(name, names.length > 0, [decl.initializer.body])
         }
       }
@@ -558,10 +660,8 @@ export function reconcileSurface(
   input: ReconcileSurfaceInput,
 ): ReconciledSurface {
   const astExports = new Set<string>()
-  const modeFlags = new Set<string>()
   for (const file of input.astFiles) {
     for (const exp of file.exports) astExports.add(exp.name)
-    for (const flag of file.modeFlags) modeFlags.add(flag.name)
   }
 
   const publicApis = new Set<string>()
@@ -575,6 +675,14 @@ export function reconcileSurface(
       const root = name.split(`.`)[0]!
       if (runtimeSet.has(root)) publicApis.add(name)
       else internalOnly.add(name)
+    }
+  }
+
+  // A mode flag is public exactly when the API a caller sets it through is.
+  const modeFlags = new Set<string>()
+  for (const file of input.astFiles) {
+    for (const flag of file.modeFlags) {
+      if (publicApis.has(flag.owner)) modeFlags.add(flag.name)
     }
   }
 
