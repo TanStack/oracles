@@ -1,3 +1,5 @@
+import { classifyDivergences, theilSenSlope } from './perf-analyzer'
+import type { DivergenceFlag, DivergenceInput } from './perf-analyzer'
 import type { Pass0Finding, Pass0Result } from './perf-run-pass0'
 
 /** A timed point of a Node ladder (subject or twin). */
@@ -186,4 +188,101 @@ export function summarizeCpuProfile(
       selfPct: Number(((hits / totalHits) * 100).toFixed(1)),
     }))
   return { totalHits, topFunctions }
+}
+
+/** The cross-instrument slopes of one workload, and the divergences they show. */
+export interface DivergenceReport {
+  readonly id: string
+  readonly input: DivergenceInput
+  readonly flags: ReadonlyArray<DivergenceFlag>
+}
+
+/** Ladder fields the measurement checks read (the runner's Node ladder). */
+export interface MeasuredLadder {
+  readonly bWall: number
+  readonly bAlloc?: number | null
+  readonly cold?: boolean
+  readonly points: ReadonlyArray<{
+    readonly n: number
+    readonly medianMs: number
+    readonly warmupHeadMs?: number
+    readonly warmupTailMs?: number
+  }>
+}
+
+/**
+ * Cross-instrument divergence for every workload with a Node ladder: its wall
+ * and allocation slopes against its Pass 0 work (the steepest block) and all
+ * block hits, classified by classifyDivergences.
+ */
+export function findDivergences(
+  pass0Results: ReadonlyArray<Pass0Result>,
+  nodeLadders: Readonly<Record<string, MeasuredLadder>>,
+): Array<DivergenceReport> {
+  const pass0ById = new Map(pass0Results.map((r) => [r.id, r]))
+  return Object.entries(nodeLadders).map(([id, ladder]) => {
+    const p0 = pass0ById.get(id)
+    const top = p0?.maxObserved ?? null
+    const hits = p0?.totalHits ?? []
+    const bBlocks =
+      p0 && hits.length >= 2 && hits.every((h) => h > 0)
+        ? Number(
+            theilSenSlope(
+              p0.sizes.map((n) => Math.log(n)),
+              hits.map((h) => Math.log(h)),
+            ).toFixed(2),
+          )
+        : null
+    const input: DivergenceInput = {
+      bWall: ladder.bWall,
+      bAlloc: ladder.bAlloc ?? null,
+      bWork: top?.b ?? null,
+      bBlocks,
+      maxWork: top ? (top.counts.at(-1) ?? null) : null,
+      isCold: ladder.cold === true,
+    }
+    return { id, input, flags: classifyDivergences(input) }
+  })
+}
+
+export interface WarmupCollapse {
+  readonly id: string
+  readonly n: number
+  readonly headMs: number
+  readonly tailMs: number
+}
+
+/** A sample tail below this share of its head: the JIT optimized the work away. */
+const COLLAPSE_RATIO = 0.1
+
+/** Ladders whose largest point collapsed during sampling. */
+export function findWarmupCollapses(
+  nodeLadders: Readonly<Record<string, MeasuredLadder>>,
+): Array<WarmupCollapse> {
+  return Object.entries(nodeLadders).flatMap(([id, ladder]) => {
+    const last = ladder.points.at(-1)
+    if (
+      last?.warmupHeadMs === undefined ||
+      last.warmupTailMs === undefined ||
+      !(last.warmupTailMs < COLLAPSE_RATIO * last.warmupHeadMs)
+    ) {
+      return []
+    }
+    return [
+      { id, n: last.n, headMs: last.warmupHeadMs, tailMs: last.warmupTailMs },
+    ]
+  })
+}
+
+/** Below this many block hits at every size, the workload barely ran the library. */
+const LOW_ACTIVITY_HITS = 10
+
+/** Pass 0 workloads that recorded almost no library work at any size. */
+export function findLowActivity(
+  pass0Results: ReadonlyArray<Pass0Result>,
+): Array<{ readonly id: string; readonly maxHits: number }> {
+  return pass0Results.flatMap((r) => {
+    const maxHits = Math.max(0, ...r.totalHits)
+    return maxHits < LOW_ACTIVITY_HITS ? [{ id: r.id, maxHits }] : []
+  })
 }

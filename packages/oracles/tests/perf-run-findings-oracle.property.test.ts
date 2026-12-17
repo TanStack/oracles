@@ -30,10 +30,14 @@
  */
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/oracle-property'
+import { classifyDivergences } from '../src/perf-analyzer'
 import {
+  findDivergences,
+  findLowActivity,
   findProbeCalibrationWarnings,
   findSlopeViolations,
   findSuspectUnflushedAsync,
+  findWarmupCollapses,
   flaggedWorkloadIds,
   summarizeCpuProfile,
 } from '../src/perf-run-findings'
@@ -525,6 +529,304 @@ oracleProperty({
           violations: cur.violations.filter((v) => v[0] !== `w0`),
         })
       },
+    },
+  ],
+})
+
+// ============================================================================
+// Law 2: measurement checks the runner owns (cross-instrument divergence,
+// warmup collapse, low activity)
+// ============================================================================
+
+/**
+ * Three checks an agent was told to run by hand, now part of the runner.
+ * Divergence compares a workload's slopes across instruments: wall time
+ * (its ladder), allocation (its ladder), work (the Pass 0 block with the
+ * steepest fit) and all block hits (Pass 0 total hits), then classifies them
+ * with `classifyDivergences`, whose thresholds the perf-analyzer oracle
+ * judges. A warmup collapse is a largest-size point whose sample tail fell
+ * below a tenth of its head: the JIT optimized the work away, so the number
+ * is not a measurement. Low activity is a Pass 0 workload that recorded
+ * fewer than 10 block hits at every size: the library barely ran.
+ */
+interface MeasuredWorkloadPlan {
+  readonly inLadders: boolean
+  readonly inPass0: boolean
+  readonly bWall: 0 | 1 | 2
+  readonly bAlloc: 1 | 2 | null
+  readonly bWork: 0 | 1 | 2 | null
+  readonly maxWork: 1 | 50
+  readonly hits: `growing` | `tiny` | `zero-at-largest`
+  readonly warmup: `steady` | `collapsed` | `edge` | `absent`
+  readonly cold: boolean
+}
+
+const measuredArb: fc.Arbitrary<ReadonlyArray<MeasuredWorkloadPlan>> = fc.array(
+  fc.record({
+    inLadders: fc.boolean(),
+    inPass0: fc.boolean(),
+    bWall: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
+    bAlloc: fc.constantFrom<1 | 2 | null>(1, 2, null),
+    bWork: fc.constantFrom<0 | 1 | 2 | null>(0, 1, 2, null),
+    maxWork: fc.constantFrom<1 | 50>(1, 50),
+    hits: fc.constantFrom<MeasuredWorkloadPlan[`hits`]>(
+      `growing`,
+      `tiny`,
+      `zero-at-largest`,
+    ),
+    warmup: fc.constantFrom<MeasuredWorkloadPlan[`warmup`]>(
+      `steady`,
+      `collapsed`,
+      `edge`,
+      `absent`,
+    ),
+    cold: fc.boolean(),
+  }),
+  { minLength: 1, maxLength: 6 },
+)
+
+const MEASURED_SIZES = [10, 20, 40, 80]
+
+const HITS: Record<MeasuredWorkloadPlan[`hits`], Array<number>> = {
+  growing: [100, 400, 1600, 6400],
+  tiny: [2, 3, 4, 9],
+  'zero-at-largest': [5, 3, 1, 0],
+}
+
+/** Head and tail sample means: a collapse is a tail below a tenth of the head. */
+const WARMUP: Record<
+  MeasuredWorkloadPlan[`warmup`],
+  { head: number; tail: number } | null
+> = {
+  steady: { head: 1, tail: 0.9 },
+  collapsed: { head: 1, tail: 0.05 },
+  edge: { head: 1, tail: 0.1 },
+  absent: null,
+}
+
+function measuredInputs(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
+  const pass0Results: Array<Pass0Result> = []
+  const ladders: Record<string, unknown> = {}
+  plan.forEach((w, i) => {
+    const id = `m${i}`
+    if (w.inPass0) {
+      const top =
+        w.bWork === null
+          ? null
+          : { ...finding(id, w.bWork), counts: [1, 1, 1, w.maxWork] }
+      pass0Results.push({
+        id,
+        desc: undefined,
+        sizes: MEASURED_SIZES,
+        expectedMaxSlope: null,
+        maxObserved: top,
+        totalHits: HITS[w.hits],
+        topSuperLinear: [],
+        topLogLinear: [],
+        topLinear: [],
+        blockClusters: [],
+        pairsWith: null,
+        blocks: [],
+      })
+    }
+    if (w.inLadders) {
+      const warm = WARMUP[w.warmup]
+      ladders[id] = {
+        bWall: w.bWall,
+        bAlloc: w.bAlloc,
+        cold: w.cold,
+        points: MEASURED_SIZES.map((n) => ({
+          n,
+          medianMs: 1,
+          ...(warm ? { warmupHeadMs: warm.head, warmupTailMs: warm.tail } : {}),
+        })),
+      }
+    }
+  })
+  return { pass0Results, ladders }
+}
+
+/** Theil–Sen slope of log(hits) on log(N): the model's own median of pairwise slopes. */
+function logLogTheilSen(ys: ReadonlyArray<number>): number {
+  const slopes: Array<number> = []
+  for (let a = 0; a < ys.length; a++) {
+    for (let b = a + 1; b < ys.length; b++) {
+      slopes.push(
+        (Math.log(ys[b]!) - Math.log(ys[a]!)) /
+          (Math.log(MEASURED_SIZES[b]!) - Math.log(MEASURED_SIZES[a]!)),
+      )
+    }
+  }
+  slopes.sort((x, z) => x - z)
+  const mid = slopes.length >> 1
+  return slopes.length % 2
+    ? slopes[mid]!
+    : (slopes[mid - 1]! + slopes[mid]!) / 2
+}
+
+function predictMeasured(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
+  const divergenceInputs: Array<unknown> = []
+  const collapses: Array<unknown> = []
+  const lowActivity: Array<unknown> = []
+  plan.forEach((w, i) => {
+    const id = `m${i}`
+    const p0 = w.inPass0
+    const hits = HITS[w.hits]
+    if (w.inLadders) {
+      divergenceInputs.push([
+        id,
+        {
+          bWall: w.bWall,
+          bAlloc: w.bAlloc,
+          bWork: p0 && w.bWork !== null ? w.bWork : null,
+          bBlocks:
+            p0 && hits.every((h) => h > 0)
+              ? Number(logLogTheilSen(hits).toFixed(2))
+              : null,
+          maxWork: p0 && w.bWork !== null ? w.maxWork : null,
+          isCold: w.cold,
+        },
+      ])
+      const warm = WARMUP[w.warmup]
+      if (warm && warm.tail < 0.1 * warm.head) {
+        collapses.push([id, MEASURED_SIZES.at(-1), warm.head, warm.tail])
+      }
+    }
+    if (p0 && Math.max(...hits) < 10) lowActivity.push([id, Math.max(...hits)])
+  })
+  return {
+    crashed: false,
+    divergenceInputs,
+    flagsAreClassified: true,
+    collapses,
+    lowActivity,
+  }
+}
+
+oracleProperty({
+  id: `perf-run-findings.measurement-checks`,
+  owns: [
+    `src/perf-run-findings.ts#findDivergences`,
+    `src/perf-run-findings.ts#findWarmupCollapses`,
+    `src/perf-run-findings.ts#findLowActivity`,
+  ],
+  law: {
+    statement: `For every set of measured workloads: each workload with a Node ladder gets a divergence report whose input is its ladder's wall and allocation slopes, its Pass 0 steepest-block slope and that block's final count (null without a Pass 0 result), the Theil–Sen log-log slope of its Pass 0 total hits (2 decimals; null when any total is 0) and its cold flag, and whose flags are classifyDivergences of that input; a ladder whose largest point's sample tail is below a tenth of its head is a warmup collapse; a Pass 0 workload with fewer than 10 block hits at every size is low activity.`,
+    authority: `skills/oracles-performance/SKILL.md (cross-instrument divergence is mandatory; check WARMUP_COLLAPSE / LOW_OR_ZERO_ACTIVITY); decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17 (A-4): agents must not have to wire anything; the runner does all of these`,
+    limits: `classifyDivergences thresholds are judged by the perf-analyzer oracle; a constant-work workload is not low activity unless it ran fewer than 10 blocks.`,
+  },
+  histories: {
+    arbitrary: measuredArb,
+    runs: 100,
+    fixedSeeds: [20261217],
+    states: [
+      `paired-instruments`,
+      `ladder-without-pass0`,
+      `warmup-collapse`,
+      `collapse-edge`,
+      `low-activity`,
+      `zero-total-hits`,
+    ],
+    constructed: [
+      {
+        name: `every-check`,
+        enters: [
+          `paired-instruments`,
+          `ladder-without-pass0`,
+          `warmup-collapse`,
+          `collapse-edge`,
+          `low-activity`,
+          `zero-total-hits`,
+        ],
+        build: (
+          base: ReadonlyArray<MeasuredWorkloadPlan>,
+        ): ReadonlyArray<MeasuredWorkloadPlan> => [
+          {
+            ...base[0]!,
+            inLadders: true,
+            inPass0: true,
+            bWork: 0,
+            bWall: 2,
+            hits: `growing`,
+            warmup: `collapsed`,
+          },
+          { ...base[0]!, inLadders: true, inPass0: false, warmup: `edge` },
+          { ...base[0]!, inLadders: false, inPass0: true, hits: `tiny` },
+          {
+            ...base[0]!,
+            inLadders: true,
+            inPass0: true,
+            bWork: 1,
+            hits: `zero-at-largest`,
+          },
+          ...base.slice(1, 3),
+        ],
+      },
+    ],
+  },
+  reached: (plan) => {
+    const st: Array<string> = []
+    if (plan.some((w) => w.inLadders && w.inPass0 && w.bWork !== null))
+      st.push(`paired-instruments`)
+    if (plan.some((w) => w.inLadders && !w.inPass0))
+      st.push(`ladder-without-pass0`)
+    if (plan.some((w) => w.inLadders && w.warmup === `collapsed`))
+      st.push(`warmup-collapse`)
+    if (plan.some((w) => w.inLadders && w.warmup === `edge`))
+      st.push(`collapse-edge`)
+    if (plan.some((w) => w.inPass0 && w.hits === `tiny`))
+      st.push(`low-activity`)
+    if (
+      plan.some((w) => w.inLadders && w.inPass0 && w.hits === `zero-at-largest`)
+    ) {
+      st.push(`zero-total-hits`)
+    }
+    return st
+  },
+  model: (plan) => predictMeasured(plan),
+  driver: (plan, observe) => {
+    const { pass0Results, ladders } = measuredInputs(plan)
+    try {
+      const reports = findDivergences(
+        pass0Results,
+        ladders as Parameters<typeof findDivergences>[1],
+      )
+      observe(`result`, {
+        crashed: false,
+        divergenceInputs: reports.map((r) => [r.id, r.input]),
+        flagsAreClassified: reports.every(
+          (r) =>
+            JSON.stringify(r.flags) ===
+            JSON.stringify(classifyDivergences(r.input)),
+        ),
+        collapses: findWarmupCollapses(
+          ladders as Parameters<typeof findWarmupCollapses>[0],
+        ).map((c) => [c.id, c.n, c.headMs, c.tailMs]),
+        lowActivity: findLowActivity(pass0Results).map((l) => [
+          l.id,
+          l.maxHits,
+        ]),
+      })
+    } catch (error) {
+      observe(`result`, { crashed: true, error: String(error) })
+    }
+  },
+  check: (_plan, trace, expected) =>
+    differs(`result`, `measurement-checks`, readResult(trace), expected) ??
+    pass,
+  calibrations: [
+    {
+      name: `checks-not-run`,
+      history: { constructed: `every-check` },
+      law: `measurement-checks`,
+      corrupt: () =>
+        replaceResult({
+          crashed: false,
+          divergenceInputs: [],
+          flagsAreClassified: true,
+          collapses: [],
+          lowActivity: [],
+        }),
     },
   ],
 })
