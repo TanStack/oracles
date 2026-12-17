@@ -449,6 +449,7 @@ if (validateOnly) {
       bundle: true,
       format: `iife`,
       write: false,
+      nodePaths: [resolve(dirname(SELF), `../node_modules`)],
       define: { 'process.env.NODE_ENV': `"production"` },
     })
     checked.browserBundled = true
@@ -599,11 +600,13 @@ if (runStage(`browser`) && spec.browserEntry && existsSync(spec.browserEntry)) {
 
   const prodBundle = join(outDir, `browser-prod.js`)
   const devBundle = join(outDir, `browser-dev.js`)
+  const oraclesNodeModules = resolve(dirname(SELF), `../node_modules`)
   await esbuild.build({
     entryPoints: [spec.browserEntry],
     bundle: true,
     format: `iife`,
     minify: true,
+    nodePaths: [oraclesNodeModules],
     define: { 'process.env.NODE_ENV': `"production"` },
     outfile: prodBundle,
   })
@@ -613,6 +616,7 @@ if (runStage(`browser`) && spec.browserEntry && existsSync(spec.browserEntry)) {
       bundle: true,
       format: `iife`,
       minify: false,
+      nodePaths: [oraclesNodeModules],
       define: { 'process.env.NODE_ENV': `"development"` },
       outfile: devBundle,
     })
@@ -673,6 +677,7 @@ if (runStage(`browser`) && spec.browserEntry && existsSync(spec.browserEntry)) {
   await page.setContent(`<!doctype html><html><body></body></html>`)
   await page.addScriptTag({ content: harnessPrelude })
   await page.addScriptTag({ path: prodBundle })
+  await cdp.send(`HeapProfiler.collectGarbage`)
   const metricsBefore = await getCdpMetrics()
   const prod = await page.evaluate(() => window.__runPerfBrowserProd())
   await page.evaluate(
@@ -681,6 +686,8 @@ if (runStage(`browser`) && spec.browserEntry && existsSync(spec.browserEntry)) {
         requestAnimationFrame(() => requestAnimationFrame(() => r())),
       ),
   )
+  await cdp.send(`HeapProfiler.collectGarbage`)
+  await cdp.send(`HeapProfiler.collectGarbage`)
   const metricsAfter = await getCdpMetrics()
   const browserFrameMetrics = {
     layoutCountDelta: metricsAfter.layoutCount - metricsBefore.layoutCount,

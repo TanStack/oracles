@@ -1,5 +1,7 @@
 import fc from 'fast-check'
 
+export { fc }
+
 export interface CliffAttractors {
   readonly fastPropertyKeys: ReadonlyArray<number>
   readonly recursionDepths: ReadonlyArray<number>
