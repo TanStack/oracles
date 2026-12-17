@@ -68,6 +68,7 @@ import {
   classifyDivergences,
   classifyWarmupRegime,
   clusterCoScalingBlocks,
+  compareTwinOutcomes,
   cusumPlusStat,
   dolanMoreProfile,
   edivisive1dExact,
@@ -1233,6 +1234,7 @@ oracleProperty({
   owns: [
     `src/perf-analyzer.ts#classifyWarmupRegime`,
     `src/perf-analyzer.ts#clusterCoScalingBlocks`,
+    `src/perf-analyzer.ts#compareTwinOutcomes`,
     `src/perf-analyzer.ts#updatePerfFuzzFrontier`,
     `src/perf-analyzer.ts#evaluateMetamorphicLaw`,
     `src/perf-analyzer.ts#evaluateMetamorphicSuite`,
@@ -1415,6 +1417,37 @@ oracleProperty({
         lhs: 1,
         rhs: 2,
       })
+      const twin = compareTwinOutcomes([
+        {
+          id: `eq`,
+          subject: { value: { k: `1` }, text: `a`, html: `<p>a</p>` },
+          twin: { value: { k: `1` }, text: `a`, html: `<p>a</p>` },
+        },
+        {
+          id: `threw`,
+          category: `form`,
+          subject: { threw: true, errorName: `TypeError` },
+          twin: { threw: false, text: `ok` },
+        },
+        {
+          id: `key-diff`,
+          category: `element`,
+          subject: { value: null },
+          twin: { value: `null` },
+        },
+        {
+          id: `stale-dom`,
+          category: `memo`,
+          subject: { text: `a` },
+          twin: { text: `b` },
+        },
+        {
+          id: `quote-html`,
+          category: `ssr`,
+          subject: { text: `"`, html: `<p>"</p>` },
+          twin: { text: `"`, html: `<p>&quot;</p>` },
+        },
+      ])
       observe(`result`, {
         ok:
           !suite.ok &&
@@ -1424,7 +1457,13 @@ oracleProperty({
           single.status === `pass` &&
           evaluateMetamorphicSuite([
             { id: `only`, kind: `exact`, left: 1, right: 1 },
-          ]).ok,
+          ]).ok &&
+          twin.total === 5 &&
+          twin.matched === 1 &&
+          twin.byKind[`throw-mismatch`] === 1 &&
+          twin.byKind[`value-mismatch`] === 1 &&
+          twin.byKind[`dom-mismatch`] === 1 &&
+          twin.byKind[`html-only-diff`] === 1,
       })
     } catch {
       observe(`result`, { ok: false })

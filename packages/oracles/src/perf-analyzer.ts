@@ -676,3 +676,78 @@ export function evaluateMetamorphicSuite(
     all,
   }
 }
+
+export interface TwinOutcomeSnapshot {
+  readonly value?: unknown
+  readonly text?: string
+  readonly html?: string
+  readonly threw?: boolean
+  readonly errorName?: string
+}
+
+export interface TwinOutcomeCase {
+  readonly id: string
+  readonly category?: string
+  readonly subject: TwinOutcomeSnapshot
+  readonly twin: TwinOutcomeSnapshot
+}
+
+export type TwinDivergenceKind =
+  `throw-mismatch` | `value-mismatch` | `dom-mismatch` | `html-only-diff`
+
+export interface TwinDivergence {
+  readonly id: string
+  readonly category: string
+  readonly kind: TwinDivergenceKind
+  readonly subject: TwinOutcomeSnapshot
+  readonly twin: TwinOutcomeSnapshot
+}
+
+export interface TwinComparisonSummary {
+  readonly total: number
+  readonly matched: number
+  readonly divergences: ReadonlyArray<TwinDivergence>
+  readonly byKind: Readonly<Record<TwinDivergenceKind, number>>
+}
+
+export function compareTwinOutcomes(
+  cases: ReadonlyArray<TwinOutcomeCase>,
+): TwinComparisonSummary {
+  const byKind: Record<TwinDivergenceKind, number> = {
+    'throw-mismatch': 0,
+    'value-mismatch': 0,
+    'dom-mismatch': 0,
+    'html-only-diff': 0,
+  }
+  const divergences: Array<TwinDivergence> = []
+  for (const c of cases) {
+    let kind: TwinDivergenceKind | null = null
+    if (Boolean(c.subject.threw) !== Boolean(c.twin.threw)) {
+      kind = `throw-mismatch`
+    } else if (
+      JSON.stringify(c.subject.value) !== JSON.stringify(c.twin.value)
+    ) {
+      kind = `value-mismatch`
+    } else if (c.subject.text !== c.twin.text) {
+      kind = `dom-mismatch`
+    } else if (c.subject.html !== c.twin.html) {
+      kind = `html-only-diff`
+    }
+    if (kind !== null) {
+      byKind[kind]++
+      divergences.push({
+        id: c.id,
+        category: c.category ?? `general`,
+        kind,
+        subject: c.subject,
+        twin: c.twin,
+      })
+    }
+  }
+  return {
+    total: cases.length,
+    matched: cases.length - divergences.length,
+    divergences,
+    byKind,
+  }
+}

@@ -112,30 +112,42 @@ if (mode === `pass0`) {
   }
   await session.post(`Profiler.stopPreciseCoverage`)
 
-  // Exact --jitless stack-depth bisection
+  // Exact --jitless stack-depth bisection (also traps uncaughtException escapes + optional postCheck!)
   const stackCeilings = {}
+  const uncaughtEscapes = []
+  const onUncaught = (err) => {
+    uncaughtEscapes.push({
+      name: err?.name ?? `Error`,
+      message: String(err?.message ?? err).slice(0, 140),
+    })
+  }
+  process.on(`uncaughtException`, onUncaught)
   for (const dc of spec.depthChecks ?? []) {
     let lo = 1
     let hi = dc.maxTry ?? 2500
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1
       let ok = true
+      const beforeEsc = uncaughtEscapes.length
       try {
-        dc.run(mid)
+        const res = dc.run(mid)
+        if (dc.postCheck && !dc.postCheck(res)) ok = false
       } catch {
         ok = false
       }
+      if (uncaughtEscapes.length > beforeEsc) ok = false
       if (ok) lo = mid
       else hi = mid - 1
     }
     stackCeilings[dc.id] = lo
   }
+  process.off(`uncaughtException`, onUncaught)
 
   await session.post(`Profiler.disable`)
   session.disconnect()
   writeFileSync(
     join(outDir, `pass0-raw.json`),
-    JSON.stringify({ rawWorkloads, stackCeilings }),
+    JSON.stringify({ rawWorkloads, stackCeilings, uncaughtEscapes }),
   )
   process.exit(0)
 }
@@ -577,7 +589,11 @@ if (runStage(`pass0`)) {
     writeFileSync(
       join(outDir, `pass0.json`),
       JSON.stringify(
-        { pass0Results, stackCeilings: raw.stackCeilings },
+        {
+          pass0Results,
+          stackCeilings: raw.stackCeilings,
+          uncaughtEscapes: raw.uncaughtEscapes ?? [],
+        },
         null,
         2,
       ),
@@ -1238,6 +1254,7 @@ const digest = {
   eventLoopLagP99Ms: node1.eventLoopLagP99Ms,
   browserFrameMetrics: report.browserFrameMetrics,
   stackCeilings: pass0.stackCeilings,
+  uncaughtEscapes: pass0.uncaughtEscapes ?? [],
   retention: node1.retention,
   coverageLedger,
   suspectUnflushedAsync,
