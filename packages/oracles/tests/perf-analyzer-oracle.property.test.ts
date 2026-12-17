@@ -850,7 +850,7 @@ type AtlasModelHistory =
        * Minimum support (Friedman & Fisher 1999): the share of all cells a
        * box must keep. The planted box holds 4 of 16 cells (0.25).
        */
-      readonly minSupport: 0 | 0.3 | 0.6
+      readonly minSupport: 0 | 0.25 | 0.3 | 0.6
     }
 
 const atlasModelArb: fc.Arbitrary<AtlasModelHistory> = fc.oneof(
@@ -865,7 +865,7 @@ const atlasModelArb: fc.Arbitrary<AtlasModelHistory> = fc.oneof(
     targetA: fc.boolean(),
     targetB: fc.boolean(),
     noBadCells: fc.boolean(),
-    minSupport: fc.constantFrom<0 | 0.3 | 0.6>(0, 0, 0.3, 0.6),
+    minSupport: fc.constantFrom<0 | 0.25 | 0.3 | 0.6>(0, 0, 0.25, 0.3, 0.6),
   }),
 )
 
@@ -893,6 +893,7 @@ oracleProperty({
       `prim-no-bad-cells`,
       `prim-support-limited`,
       `prim-no-peel-allowed`,
+      `prim-support-at-box`,
     ],
     constructed: [
       {
@@ -938,6 +939,17 @@ oracleProperty({
         }),
       },
       {
+        name: `prim-support-at-box`,
+        enters: [`prim-planted-box`, `prim-support-at-box`],
+        build: (): AtlasModelHistory => ({
+          kind: `prim`,
+          targetA: true,
+          targetB: false,
+          noBadCells: false,
+          minSupport: 0.25,
+        }),
+      },
+      {
         name: `prim-no-peel-allowed`,
         enters: [`prim-planted-box`, `prim-no-peel-allowed`],
         build: (): AtlasModelHistory => ({
@@ -976,6 +988,7 @@ oracleProperty({
       `prim-planted-box`,
       ...(h.minSupport === 0.3 ? [`prim-support-limited`] : []),
       ...(h.minSupport === 0.6 ? [`prim-no-peel-allowed`] : []),
+      ...(h.minSupport === 0.25 ? [`prim-support-at-box`] : []),
     ]
   },
   driver: (h, observe) => {
@@ -1049,10 +1062,10 @@ oracleProperty({
         Math.abs(box.density - expectedDensity) < 1e-9 &&
         Math.abs(box.coverage - expectedCoverage) < 1e-9
       // Every peel keeps at least minSupport of all cells: the 4-cell box is
-      // reachable only at support 0.25 or less; at 0.3 one peel (8 cells)
-      // is the limit, and at 0.6 no peel is allowed.
+      // reachable at support 0.25 or less (0.25 exactly is allowed); at 0.3
+      // one peel (8 cells) is the limit, and at 0.6 no peel is allowed.
       const expectedMatched =
-        h.minSupport === 0 ? 4 : h.minSupport === 0.3 ? 8 : 16
+        h.minSupport <= 0.25 ? 4 : h.minSupport === 0.3 ? 8 : 16
       const isolated = h.noBadCells
         ? box.density === 0 && box.coverage === 0 && box.rules.length === 0
         : box.coverage === 1 &&
