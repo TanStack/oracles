@@ -243,8 +243,9 @@ function buildSyntheticCase(spec: HarvestSpec) {
   }
 
   // Negative controls (L-B1 "without hallucination"): script names that only
-  // contain `size`/`perf` inside another word, and a `_`-prefixed helper
-  // directory under `benchmarks/`, are not benchmarks. A camelCase script
+  // contain `size`/`perf` inside another word, a `_`-prefixed helper
+  // directory under `benchmarks/`, interpolated template literals, and names
+  // inside build-tool config files are not benchmarks. A camelCase script
   // (`sizeCheck`) and a sibling directory of the excluded one stay harvested.
   if (spec.withDecoys) {
     scripts[`resize:images`] = `node scripts/resize.mjs`
@@ -262,6 +263,38 @@ function buildSyntheticCase(spec: HarvestSpec) {
       text: `bench('kept-sibling-bench', () => {})`,
     })
     record(`kept-sibling-bench`, `code`)
+    // A template literal with an interpolation is computed at run time, so its
+    // text names no workload; the same literal without `\${` does.
+    files.push({
+      path: `scripts/perf-templates.mjs`,
+      kind: `code`,
+      text: [
+        'for (const i of [1, 2]) bench(`item-${i}`, () => {})',
+        'const cfg = { name: `${prefix}: run`, id: `case-${n}` }',
+        'bench(`plain-backtick`, () => {})',
+      ].join(`\n`),
+    })
+    record(`plain-backtick`, `code`)
+    // Build-tool configuration names plugins and entries, not workloads.
+    files.push({
+      path: `perf-testing/rolldown.config.js`,
+      kind: `code`,
+      text: `export default { input: { id: 'entry' }, plugins: [{ name: "separate-instance" }] }`,
+    })
+    // Recall-first: a code file directly inside a perf directory is one
+    // workload, named by its file stem (`__performance_tests__/add-data.mjs`).
+    files.push({
+      path: `__performance_tests__/add-data.mjs`,
+      kind: `code`,
+      text: `console.log(measure(() => produce(state, addData)))`,
+    })
+    record(`add-data`, `code`)
+    files.push({
+      path: `perf-testing/immutability-benchmarks.mjs`,
+      kind: `code`,
+      text: `run()`,
+    })
+    record(`immutability-benchmarks`, `code`)
   }
 
   const orderedFiles = spec.reverseOrder ? [...files].reverse() : files
@@ -323,8 +356,8 @@ oracleProperty({
   id: `benchmark-harvest.discovery-and-dimensions`,
   owns: [`src/benchmark-harvest.ts`],
   law: {
-    statement: `For every repo benchmark corpus, harvestBenchmarks extracts workloads from npm scripts, code, result JSONs, and markdown tables with strongest-backing dedup, excludes excludePaths, classifies metrics and runtime modes without hallucination, honors maxWorkloads, and stays permutation-invariant.`,
-    authority: `${AUTHORITY}: L-B1..L-B3`,
+    statement: `For every repo benchmark corpus, harvestBenchmarks extracts workloads from npm scripts, code (one per code file directly inside a perf directory, plus literal bench/test/it titles and id/name values), result JSONs, and markdown tables with strongest-backing dedup, excludes excludePaths and build-tool config files, classifies metrics and runtime modes without hallucination, honors maxWorkloads, and stays permutation-invariant.`,
+    authority: `${AUTHORITY}: L-B1..L-B3; decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: harvesting is recall-first (detect every candidate, tune on later libraries) and drops obvious tool noise`,
     limits: `Static text/JSON extraction only; does not execute benchmarks.`,
   },
   histories: {

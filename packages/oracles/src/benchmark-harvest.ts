@@ -109,6 +109,15 @@ const SCRIPT_WORDS = new Set([
   `performance`,
   `size`,
 ])
+/** A literal workload name: `bench('x')`, `test("x")`, `` it(`x`) ``, `id: 'x'`, `name: 'x'`. */
+const NAMED_LITERAL_RES: ReadonlyArray<RegExp> = [
+  /\b(?:bench|test|it)\s*\(\s*(['"`])((?:(?!\1).)+)\1/g,
+  /\b(?:id|name)\s*:\s*(['"`])((?:(?!\1).)+)\1/g,
+]
+/** Build-tool configuration (`rolldown.config.js`, `vite.config.ts`): plugin and entry names, never workloads. */
+const TOOL_CONFIG_RE = /(?:^|\/)[^/]+\.config\.[cm]?[jt]s$/
+/** `__performance_tests__/add-data.mjs`, `perf-testing/x.mjs`: a code file directly in a perf directory is one workload. */
+const PERF_FILE_RE = /(?:^|\/)([^/]+)\/([^/]+)\.[cm]?[jt]sx?$/
 /** One workload per `benchmarks/<name>/` directory; `_`-prefixed dirs hold shared helpers. */
 const BENCH_DIR_RE = /(?:^|\/)benchmarks\/([^/_][^/]*)\/[^/]+$/
 const WORKLOAD_JSON_SECTIONS = new Set([
@@ -124,8 +133,8 @@ function normalizePath(p: string): string {
   return p.replace(/\\/g, `/`).replace(/^(?:\.\/)+/, ``)
 }
 
-/** Splits `perf-ci`, `bench:browser`, and `sizeCheck` into lower-case words. */
-function isBenchmarkScriptName(name: string): boolean {
+/** Whether a script or directory name (`perf-ci`, `bench:browser`, `sizeCheck`, `__performance_tests__`) has a benchmark word. */
+function namesBenchmark(name: string): boolean {
   return name
     .replace(/([a-z0-9])([A-Z])/g, `$1 $2`)
     .toLowerCase()
@@ -181,6 +190,16 @@ function harvestCodeFile(
   text: string,
   map: Map<string, HarvestedWorkload>,
 ): void {
+  if (TOOL_CONFIG_RE.test(normPath)) return
+  const fileMatch = PERF_FILE_RE.exec(normPath)
+  if (fileMatch && namesBenchmark(fileMatch[1]!)) {
+    addWorkload(map, {
+      id: fileMatch[2]!,
+      backing: `code`,
+      location: `${normPath}:1`,
+      sourcePath: normPath,
+    })
+  }
   const dirMatch = BENCH_DIR_RE.exec(normPath)
   if (dirMatch) {
     addWorkload(map, {
@@ -204,23 +223,17 @@ function harvestCodeFile(
         sourcePath: normPath,
       })
     }
-    for (const m of line.matchAll(
-      /\b(?:bench|test|it)\s*\(\s*['"`]([^'"`]+)['"`]/g,
-    )) {
-      addWorkload(map, {
-        id: m[1]!,
-        backing: `code`,
-        location: loc,
-        sourcePath: normPath,
-      })
-    }
-    for (const m of line.matchAll(/\b(?:id|name)\s*:\s*['"`]([^'"`]+)['"`]/g)) {
-      addWorkload(map, {
-        id: m[1]!,
-        backing: `code`,
-        location: loc,
-        sourcePath: normPath,
-      })
+    for (const re of NAMED_LITERAL_RES) {
+      for (const m of line.matchAll(re)) {
+        // An interpolated template literal is computed at run time: no name.
+        if (m[1] === '`' && m[2]!.includes('${')) continue
+        addWorkload(map, {
+          id: m[2]!,
+          backing: `code`,
+          location: loc,
+          sourcePath: normPath,
+        })
+      }
     }
   }
 }
@@ -308,7 +321,7 @@ export function harvestBenchmarks(
   const scannedFiles: Array<string> = []
 
   for (const [name, cmd] of Object.entries(packageScripts)) {
-    if (!isBenchmarkScriptName(name)) continue
+    if (!namesBenchmark(name)) continue
     addWorkload(workloadMap, {
       id: `script:${name}`,
       backing: `npm-script`,
