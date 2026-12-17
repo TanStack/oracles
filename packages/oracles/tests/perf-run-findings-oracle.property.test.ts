@@ -92,6 +92,15 @@ interface ProfilePlan {
     /** Minified bundles put everything on one line; the column tells functions apart. */
     readonly col: 0 | 7 | 30
     readonly hits: number
+    /**
+     * V8's per-line self ticks (positionTicks, 1-based lines). V8 charges a
+     * native builtin (Array.prototype.shift) to its JavaScript caller, so
+     * the caller's hottest line is where the builtin is called.
+     */
+    readonly lineTicks: ReadonlyArray<{
+      readonly line: 1 | 2 | 5 | 9
+      readonly ticks: number
+    }>
   }>
 }
 
@@ -161,6 +170,13 @@ const findingsPlanArb: fc.Arbitrary<FindingsPlan> = fc.record({
         line: fc.constantFrom<0 | 4 | 9>(0, 4, 9),
         col: fc.constantFrom<0 | 7 | 30>(0, 7, 30),
         hits: fc.integer({ min: 0, max: 40 }),
+        lineTicks: fc.array(
+          fc.record({
+            line: fc.constantFrom<1 | 2 | 5 | 9>(1, 2, 5, 9),
+            ticks: fc.integer({ min: 1, max: 20 }),
+          }),
+          { maxLength: 4 },
+        ),
       }),
       { maxLength: 10 },
     ),
@@ -244,6 +260,7 @@ function inputsOf(plan: FindingsPlan) {
         lineNumber: f.line,
         columnNumber: f.col,
       },
+      positionTicks: f.lineTicks,
     })),
   }
 }
@@ -318,7 +335,13 @@ function predictFindings(plan: FindingsPlan) {
   // Self samples grouped by function and resolved position; empty names labelled.
   const groups = new Map<
     string,
-    { key: Array<string | number>; hits: number; order: number }
+    {
+      key: Array<string | number>
+      hits: number
+      order: number
+      lineTicks: Map<number, number>
+      url: string
+    }
   >()
   let total = 0
   for (const f of plan.profile.frames) {
@@ -334,16 +357,39 @@ function predictFindings(plan: FindingsPlan) {
       positionOf(f.url, f.line, f.col),
     ]
     const k = `${key[0]}|${key[3]}`
-    const g = groups.get(k)
-    if (g) g.hits += f.hits
-    else groups.set(k, { key, hits: f.hits, order: groups.size })
+    const g = groups.get(k) ?? {
+      key,
+      hits: 0,
+      order: groups.size,
+      lineTicks: new Map<number, number>(),
+      url: f.url,
+    }
+    g.hits += f.hits
+    for (const t of f.lineTicks) {
+      g.lineTicks.set(t.line, (g.lineTicks.get(t.line) ?? 0) + t.ticks)
+    }
+    groups.set(k, g)
   }
+  // A group's three hottest lines (ticks summed over its frames; ties by
+  // line), each at its line's first column, as a share of all samples.
+  const hotLinesOf = (g: {
+    lineTicks: Map<number, number>
+    url: string
+  }): Array<[string, number]> =>
+    [...g.lineTicks]
+      .sort((a, z) => z[1] - a[1] || a[0] - z[0])
+      .slice(0, 3)
+      .map(([line, ticks]) => [
+        positionOf(g.url, line - 1, 0),
+        Number(((ticks / total) * 100).toFixed(1)),
+      ])
   const top = [...groups.values()]
     .sort((a, z) => z.hits - a.hits || a.order - z.order)
     .slice(0, 5)
     .map((g) => [
       ...g.key,
       total > 0 ? Number(((g.hits / total) * 100).toFixed(1)) : 0,
+      hotLinesOf(g),
     ])
   return {
     crashed: false,
@@ -394,6 +440,19 @@ function reachedFindings(plan: FindingsPlan): Array<string> {
   )
   if (merged.size < targetFrames.length) st.push(`profile-frames-merge`)
   if (merged.size > 5) st.push(`profile-capped`)
+  // Hot lines: a group whose frames tick on the same line, or on more than three lines.
+  const groupLines = new Map<string, Array<number>>()
+  for (const f of targetFrames) {
+    const k = `${f.fn}|${positionOf(f.url, f.line, f.col)}`
+    groupLines.set(k, [
+      ...(groupLines.get(k) ?? []),
+      ...f.lineTicks.map((t) => t.line),
+    ])
+  }
+  for (const lines of groupLines.values()) {
+    if (new Set(lines).size < lines.length) st.push(`hot-lines-merge`)
+    if (new Set(lines).size > 3) st.push(`hot-lines-capped`)
+  }
   const harnessHits = Math.max(
     0,
     ...sampled.filter((f) => isHarnessUrl(f.url)).map((f) => f.hits),
@@ -418,7 +477,7 @@ oracleProperty({
   id: `perf-run-findings.derived-findings`,
   owns: [`src/perf-run-findings.ts`],
   law: {
-    statement: `For every measurement campaign: a ladder whose largest point has N ≥ 100 and a median under 0.0005 ms is a suspect unflushed async workload; a retention check whose control slot was not freed (controlFreed false) and a counter whose name mentions mutation and reads 0 each give one probe-calibration warning; a workload whose steepest valid fit (maxObserved, else its first listed block) exceeds its declared expectedMaxSlope is a slope violation carrying that fit (slope, fnName, location, counts) and the workload's snippet, and a fit equal to the declared slope is not; Pass D profiles every super-linear workload and every slope violation; a CPU profile summary resolves each frame's line and column with the injected resolver, groups self samples by function name (empty: (anon)) and resolved location, so two functions on one minified line stay apart, and reports the five largest groups outside the harness (frames whose script the injected harness predicate names; their samples still count in the total) with their script (empty: (native)), 1-based line and location as a percentage of all samples, 1 decimal, ties in first-seen order.`,
+    statement: `For every measurement campaign: a ladder whose largest point has N ≥ 100 and a median under 0.0005 ms is a suspect unflushed async workload; a retention check whose control slot was not freed (controlFreed false) and a counter whose name mentions mutation and reads 0 each give one probe-calibration warning; a workload whose steepest valid fit (maxObserved, else its first listed block) exceeds its declared expectedMaxSlope is a slope violation carrying that fit (slope, fnName, location, counts) and the workload's snippet, and a fit equal to the declared slope is not; Pass D profiles every super-linear workload and every slope violation; a CPU profile summary resolves each frame's line and column with the injected resolver, groups self samples by function name (empty: (anon)) and resolved location, so two functions on one minified line stay apart, and reports, for each of the five largest groups outside the harness, its three hottest lines (positionTicks summed over the group's frames, ties by line, located at the line's first column, as a percentage of all samples, 1 decimal: where a builtin the function calls spends its time), (frames whose script the injected harness predicate names; their samples still count in the total) with their script (empty: (native)), 1-based line and location as a percentage of all samples, 1 decimal, ties in first-seen order.`,
     authority: AUTHORITY,
     limits: `Browser ladders are the runner's summary; CPU profile nodes are flat.`,
   },
@@ -437,6 +496,8 @@ oracleProperty({
       `profile-capped`,
       `same-line-different-column`,
       `harness-outranks-target`,
+      `hot-lines-merge`,
+      `hot-lines-capped`,
     ],
     constructed: [
       {
@@ -477,21 +538,79 @@ oracleProperty({
           `profile-capped`,
           `same-line-different-column`,
           `harness-outranks-target`,
+          `hot-lines-merge`,
+          `hot-lines-capped`,
         ],
         build: (base: FindingsPlan): FindingsPlan => ({
           ...base,
           profile: {
             frames: [
-              { fn: `a`, url: `x.mjs`, line: 0, col: 7, hits: 9 },
-              { fn: `a`, url: `x.mjs`, line: 0, col: 7, hits: 3 },
-              { fn: `a`, url: `x.mjs`, line: 0, col: 30, hits: 4 },
-              { fn: `b`, url: `x.mjs`, line: 9, col: 0, hits: 5 },
-              { fn: ``, url: ``, line: 0, col: 0, hits: 5 },
-              { fn: `c`, url: `x.mjs`, line: 0, col: 0, hits: 2 },
-              { fn: `b`, url: `x.mjs`, line: 0, col: 0, hits: 1 },
-              { fn: `c`, url: ``, line: 9, col: 7, hits: 1 },
-              { fn: `a`, url: ``, line: 9, col: 0, hits: 0 },
-              { fn: `a`, url: `harness.mjs`, line: 4, col: 0, hits: 20 },
+              {
+                fn: `a`,
+                url: `x.mjs`,
+                line: 0,
+                col: 7,
+                hits: 9,
+                lineTicks: [
+                  { line: 5, ticks: 6 },
+                  { line: 1, ticks: 3 },
+                ],
+              },
+              {
+                fn: `a`,
+                url: `x.mjs`,
+                line: 0,
+                col: 7,
+                hits: 3,
+                lineTicks: [
+                  { line: 5, ticks: 2 },
+                  { line: 2, ticks: 3 },
+                  { line: 9, ticks: 1 },
+                ],
+              },
+              {
+                fn: `a`,
+                url: `x.mjs`,
+                line: 0,
+                col: 30,
+                hits: 4,
+                lineTicks: [],
+              },
+              {
+                fn: `b`,
+                url: `x.mjs`,
+                line: 9,
+                col: 0,
+                hits: 5,
+                lineTicks: [],
+              },
+              { fn: ``, url: ``, line: 0, col: 0, hits: 5, lineTicks: [] },
+              {
+                fn: `c`,
+                url: `x.mjs`,
+                line: 0,
+                col: 0,
+                hits: 2,
+                lineTicks: [],
+              },
+              {
+                fn: `b`,
+                url: `x.mjs`,
+                line: 0,
+                col: 0,
+                hits: 1,
+                lineTicks: [],
+              },
+              { fn: `c`, url: ``, line: 9, col: 7, hits: 1, lineTicks: [] },
+              { fn: `a`, url: ``, line: 9, col: 0, hits: 0, lineTicks: [] },
+              {
+                fn: `a`,
+                url: `harness.mjs`,
+                line: 4,
+                col: 0,
+                hits: 20,
+                lineTicks: [],
+              },
             ],
           },
         }),
@@ -539,6 +658,7 @@ oracleProperty({
             f.line,
             f.loc,
             f.selfPct,
+            f.hotLines.map((h) => [h.loc, h.pct]),
           ]),
         },
       })

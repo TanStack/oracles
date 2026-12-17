@@ -143,6 +143,13 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
   is recorded. Under the normal JIT a ceiling is not monotone in depth and
   moves between runs, so the Node pass also reports `jitStackCeilings`
   (`{ low, high }` over five bisections); quote that range, not one number.
+- **CPU attribution (Pass D, `passDCpuAttribution`)**: the runner profiles
+  every super-linear workload and every slope violation for 40 ms and lists
+  the five target functions with the most self time (the runner's own frames
+  and Node internals excluded), source-mapped. V8 charges a native builtin
+  (`Array.prototype.shift`, `splice`, Map/Set operations) to its JavaScript
+  caller, so read each function's `hotLines`: a large share on one line that
+  calls a builtin is that builtin's time, not the function's own code.
 
 ### Phase 1 Sweeps — Experimental Design Split & Hygiene
 

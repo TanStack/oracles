@@ -57,6 +57,47 @@ const MAPPED_SOURCE = [
   `}`,
 ].join(`\n`)
 
+/**
+ * The unmapped target. `drain` spends its time in a native builtin
+ * (Array.prototype.shift) that V8 charges to it as self time; Pass D's hot
+ * line for it is the line that calls shift (A-1b).
+ */
+const TARGET_SOURCE = [
+  `export function linearWork(n) {`,
+  `  let s = 0`,
+  `  for (let i = 0; i < n; i++) s += i`,
+  `  return s`,
+  `}`,
+  `export function subLinearWork(n) {`,
+  `  const k = Math.max(2, Math.round(Math.sqrt(n)))`,
+  `  let s = 0`,
+  `  for (let i = 0; i < k; i++) s += i`,
+  `  return s`,
+  `}`,
+  `export function quadWork(n) {`,
+  `  let s = 0`,
+  `  for (let i = 0; i < n; i++) {`,
+  `    for (let j = 0; j < n; j++) s += (i ^ j)`,
+  `  }`,
+  `  return s`,
+  `}`,
+  `export function recurse(d) {`,
+  `  if (d <= 0) return 0`,
+  `  return 1 + recurse(d - 1)`,
+  `}`,
+  `export function drain(n) {`,
+  `  const a = []`,
+  `  for (let i = 0; i < n; i++) a.push(i)`,
+  `  let s = 0`,
+  `  while (a.length > 0) s += a.shift()`,
+  `  return s`,
+  `}`,
+].join(`\n`)
+
+/** 1-based line of TARGET_SOURCE on which `text` first appears. */
+const targetLine = (text: string): number =>
+  TARGET_SOURCE.split(`\n`).findIndex((l) => l.includes(text)) + 1
+
 /** 1-based source line on which `text` starts in MAPPED_SOURCE. */
 function mappedLine(text: string): number {
   return MAPPED_SOURCE.split(`\n`).findIndex((l) => l.startsWith(text)) + 1
@@ -219,6 +260,9 @@ oracleProperty({
     // workload for its whole 40 ms budget, and the runner's own frames and
     // Node's internals (the instrument) take no place among its top functions.
     passDTargetOnly: { fullBudget: true, noHarnessFrames: true },
+    // A function's hottest line locates time inside it, including a builtin
+    // V8 charges to its caller (A-1b): drain's is the line calling shift.
+    passDHotLine: `target.mjs:${targetLine(`a.shift()`)}:1`,
     // A variant arm named baseline@variant is diffed against its baseline:
     // running linearWork twice adds its loop body once more per element.
     pairedArmDiffed: true,
@@ -241,40 +285,14 @@ oracleProperty({
     try {
       const targetPath = join(dir, `target.mjs`)
       writeMappedTarget(dir)
-      writeFileSync(
-        targetPath,
-        [
-          `export function linearWork(n) {`,
-          `  let s = 0`,
-          `  for (let i = 0; i < n; i++) s += i`,
-          `  return s`,
-          `}`,
-          `export function subLinearWork(n) {`,
-          `  const k = Math.max(2, Math.round(Math.sqrt(n)))`,
-          `  let s = 0`,
-          `  for (let i = 0; i < k; i++) s += i`,
-          `  return s`,
-          `}`,
-          `export function quadWork(n) {`,
-          `  let s = 0`,
-          `  for (let i = 0; i < n; i++) {`,
-          `    for (let j = 0; j < n; j++) s += (i ^ j)`,
-          `  }`,
-          `  return s`,
-          `}`,
-          `export function recurse(d) {`,
-          `  if (d <= 0) return 0`,
-          `  return 1 + recurse(d - 1)`,
-          `}`,
-        ].join(`\n`),
-      )
+      writeFileSync(targetPath, TARGET_SOURCE)
       const s1 = c.baseSize
       const sizes = [s1, s1 * 2, s1 * 4]
       const specPath = join(dir, `spec.mjs`)
       writeFileSync(
         specPath,
         [
-          `import { linearWork, subLinearWork, quadWork, recurse } from './target.mjs'`,
+          `import { linearWork, subLinearWork, quadWork, recurse, drain } from './target.mjs'`,
           `import { mappedQuad } from './dist/target.mjs'`,
           `export default {`,
           `  name: 'synthetic-target',`,
@@ -286,6 +304,8 @@ oracleProperty({
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           `    { id: 'linear@double', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) + linearWork(n) },`,
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
+          // Declared flat, so a slope violation sends it to Pass D.
+          `    { id: 'drain', sizes: [100, 200, 400], expectedMaxSlope: 0.25, run: (_ctx, n) => drain(n) },`,
           `    { id: 'coldOnce', freshCtxPerRun: true, sizes: ${JSON.stringify(sizes)}, setup: () => ({ used: false }), run: (ctx, n) => { if (ctx.used) throw new Error('context reused'); ctx.used = true; return linearWork(n) } },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
@@ -649,8 +669,13 @@ oracleProperty({
         swallowed?: boolean
       }>
       const passD = (rep.passDCpuAttribution ?? []) as Array<{
+        id?: string
         profiledMs?: number
-        topFunctions: Array<{ loc: string }>
+        topFunctions: Array<{
+          fnName?: string
+          loc: string
+          hotLines?: Array<{ loc: string }>
+        }>
       }>
       const linearLogLinearDisjoint = rep.pass0.pass0Results.every(
         (r: {
@@ -864,6 +889,11 @@ oracleProperty({
             (e) => e.id === `swallows` && e.swallowed === true,
           ),
         },
+        passDHotLine:
+          passD
+            .find((e) => e.id === `drain`)
+            ?.topFunctions.find((f) => f.fnName === `drain`)
+            ?.hotLines?.[0]?.loc.replace(/^.*\//, ``) ?? null,
         passDTargetOnly: {
           fullBudget:
             passD.length > 0 && passD.every((e) => (e.profiledMs ?? 0) >= 40),

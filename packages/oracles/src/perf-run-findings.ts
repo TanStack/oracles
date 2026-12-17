@@ -131,6 +131,11 @@ export interface CpuProfileNode {
     readonly lineNumber?: number
     readonly columnNumber?: number
   }
+  /** Self ticks per 1-based source line of the function. */
+  readonly positionTicks?: ReadonlyArray<{
+    readonly line: number
+    readonly ticks: number
+  }>
 }
 
 /** Maps a frame's script and 0-based position to `path:line:col` (source-mapped when possible). */
@@ -144,6 +149,16 @@ export interface CpuTopFunction {
   /** Where the frame is: the original source position when a source map covers it. */
   readonly loc: string
   readonly selfPct: number
+  /**
+   * The function's three hottest lines, as a share of all samples. V8
+   * charges a native builtin (Array.prototype.shift, splice) to its
+   * JavaScript caller, so a builtin's time shows as the caller's self time
+   * on the line that calls it.
+   */
+  readonly hotLines: ReadonlyArray<{
+    readonly loc: string
+    readonly pct: number
+  }>
 }
 
 /**
@@ -163,7 +178,13 @@ export function summarizeCpuProfile(
 } {
   const groups = new Map<
     string,
-    { top: Omit<CpuTopFunction, `selfPct`>; hits: number }
+    {
+      top: Omit<CpuTopFunction, `selfPct` | `hotLines`>
+      hits: number
+      /** The script as the profile names it (empty for native frames). */
+      script: string
+      lineTicks: Map<number, number>
+    }
   >()
   let totalHits = 0
   for (const node of nodes) {
@@ -176,22 +197,35 @@ export function summarizeCpuProfile(
     const fnName = cf.functionName || `(anon)`
     const loc = resolveFrame(cf.url, line0, cf.columnNumber ?? 0)
     const key = `${fnName}|${loc}`
-    const group = groups.get(key)
-    if (group) group.hits += hits
-    else {
-      groups.set(key, {
-        top: { fnName, url: cf.url || `(native)`, line: line0 + 1, loc },
-        hits,
-      })
+    const group = groups.get(key) ?? {
+      top: { fnName, url: cf.url || `(native)`, line: line0 + 1, loc },
+      hits: 0,
+      script: cf.url,
+      lineTicks: new Map<number, number>(),
     }
+    group.hits += hits
+    for (const t of node.positionTicks ?? []) {
+      group.lineTicks.set(t.line, (group.lineTicks.get(t.line) ?? 0) + t.ticks)
+    }
+    groups.set(key, group)
   }
+  const pctOf = (n: number): number =>
+    Number(((n / totalHits) * 100).toFixed(1))
   const topFunctions = [...groups.values()]
     .sort((a, b) => b.hits - a.hits)
     .slice(0, 5)
-    .map(({ top, hits }) => ({
+    .map(({ top, hits, script, lineTicks }) => ({
       ...top,
       // A group exists only for positive samples, so totalHits > 0 here.
-      selfPct: Number(((hits / totalHits) * 100).toFixed(1)),
+      selfPct: pctOf(hits),
+      // A tick names a line, not a column: located at the line's start.
+      hotLines: [...lineTicks]
+        .sort((a, z) => z[1] - a[1] || a[0] - z[0])
+        .slice(0, 3)
+        .map(([line, ticks]) => ({
+          loc: resolveFrame(script, line - 1, 0),
+          pct: pctOf(ticks),
+        })),
     }))
   return { totalHits, topFunctions }
 }
