@@ -315,6 +315,7 @@ oracleProperty({
  * functions, null) is a `value`. The result is sorted by name.
  */
 type ExportShape =
+  | `bound-fn`
   | `named-fn`
   | `anonymous-fn`
   | `class`
@@ -326,6 +327,7 @@ type ExportShape =
 
 const exportShapesArb = fc.array(
   fc.constantFrom<ExportShape>(
+    `bound-fn`,
     `named-fn`,
     `anonymous-fn`,
     `class`,
@@ -335,7 +337,7 @@ const exportShapesArb = fc.array(
     `string`,
     `null`,
   ),
-  { minLength: 1, maxLength: 8 },
+  { minLength: 1, maxLength: 9 },
 )
 
 /** Export names in descending order, so the result's sort is observable. */
@@ -358,6 +360,10 @@ function exportsOf(
   shapes.forEach((shape, i) => {
     const key = exportName(i)
     switch (shape) {
+      // `immer.applyPatches.bind(immer)`: V8 runs the target, not the binding.
+      case `bound-fn`:
+        out[key] = fnNamed(`target${i}`).bind(null)
+        break
       case `named-fn`:
         out[key] = { [`impl${i}`]: () => i }[`impl${i}`]
         break
@@ -413,6 +419,8 @@ function predictSurface(shapes: ReadonlyArray<ExportShape>) {
   const entries = shapes.map((shape, i) => {
     const name = exportName(i)
     switch (shape) {
+      case `bound-fn`:
+        return { name, kind: `function`, runNames: [`target${i}`] }
       case `named-fn`:
         return { name, kind: `function`, runNames: [`impl${i}`] }
       case `anonymous-fn`:
@@ -441,13 +449,14 @@ const SHAPE_STATES = [
   `object-api`,
   `symbol-export`,
   `anonymous-export`,
+  `bound-export`,
 ]
 
 oracleProperty({
   id: `api-coverage.describe-surface`,
   owns: [`src/api-coverage.ts#describeApiSurface`],
   law: {
-    statement: `For every module namespace, describeApiSurface describes each export by its runtime value: a function is a function API running under its own name (its export name when anonymous) plus, for a class, its prototype methods' names (sorted, constructor excluded); an object with function members is an object API running under those members' names (sorted); every other value is a value API with no run names; entries are sorted by name.`,
+    statement: `For every module namespace, describeApiSurface describes each export by its runtime value: a function is a function API running under its own name (a bound function under its target's name; its export name when anonymous) plus, for a class, its prototype methods' names (sorted, constructor excluded); an object with function members is an object API running under those members' names (sorted); every other value is a value API with no run names; entries are sorted by name.`,
     authority: AUTHORITY,
     limits: `Run names are V8 function names, so two exports sharing a function name attest each other; getters are not run names.`,
   },
@@ -461,6 +470,7 @@ oracleProperty({
         name: `every-shape`,
         enters: SHAPE_STATES,
         build: (): ReadonlyArray<ExportShape> => [
+          `bound-fn`,
           `named-fn`,
           `anonymous-fn`,
           `class`,
@@ -478,6 +488,7 @@ oracleProperty({
     ...(shapes.includes(`object-with-fns`) ? [`object-api`] : []),
     ...(shapes.includes(`symbol`) ? [`symbol-export`] : []),
     ...(shapes.includes(`anonymous-fn`) ? [`anonymous-export`] : []),
+    ...(shapes.includes(`bound-fn`) ? [`bound-export`] : []),
   ],
   model: (shapes) => ({ crashed: false, surface: predictSurface(shapes) }),
   driver: (shapes, observe) => {

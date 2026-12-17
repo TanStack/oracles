@@ -66,7 +66,8 @@ export function describeApiSurface(
       return {
         name,
         kind: `function` as const,
-        runNames: [value.name || name, ...methods],
+        // A bound function (`f.bind(x)`) runs as its target.
+        runNames: [value.name.replace(/^(?:bound )+/, ``) || name, ...methods],
       }
     }
     if (typeof value === `object` && value !== null) {

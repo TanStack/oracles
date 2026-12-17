@@ -103,6 +103,10 @@ const TARGET_SOURCE = [
   `  if (d <= 0) return 0`,
   `  return 1 + recurse(d - 1)`,
   `}`,
+  // Public API the harness never calls (deferred by the main spec) and a
+  // value export it can only reference.
+  `export function unusedApi() { return 1 }`,
+  `export const MARKER = Symbol('marker')`,
   `export function drain(n) {`,
   `  const a = []`,
   `  for (let i = 0; i < n; i++) a.push(i)`,
@@ -233,6 +237,14 @@ oracleProperty({
       wroteValidation: true,
       ranPass0: false,
     },
+    // Public-API coverage is measured at validation, not declared (decision
+    // 2026-12-17): the main spec runs or defers every API and passes; the
+    // clean spec runs only linearWork, so the rest are silently dropped.
+    apiCoverage: {
+      mainOk: true,
+      incompleteDrops: [`api:MARKER`, `api:unusedApi`],
+      incompleteKeepsLinear: true,
+    },
     validateListsEveryFailure: {
       exitedNonZero: true,
       failures: [`activeSearch`, `depthChecks:deep`, `retentionChecks:legacy`],
@@ -355,7 +367,8 @@ oracleProperty({
       writeFileSync(
         specPath,
         [
-          `import { linearWork, subLinearWork, quadWork, recurse, drain } from './target.mjs'`,
+          `import { linearWork, subLinearWork, quadWork, recurse, drain, MARKER } from './target.mjs'`,
+          `void MARKER`,
           `import { writeFileSync } from 'node:fs'`,
           // Fresh contexts alive at once, per process (pass 0, node, Pass D).
           `const live = { now: 0, max: 0 }`,
@@ -422,7 +435,7 @@ oracleProperty({
           `    { id: 'self-order-pass', kind: 'order', lhs: 1, rhs: 2 },`,
           `    { id: 'self-sym-viol', kind: 'symmetry', left: 1, right: 10, tolerance: 1.5 },`,
           `  ],`,
-          `  coverageClaim: { swept: ['hydration', 'streaming'], deferred: [] },`,
+          `  coverageClaim: { swept: ['hydration', 'streaming'], deferred: [{ id: 'api:unusedApi', reason: 'kept for compatibility; no workload calls it' }] },`,
           `  runHypercube: async ({ timeNodeOp, measureAllocBytes }) => {`,
           `    let calls = 0`,
           `    const wall = await timeNodeOp(() => { calls++; return linearWork(8) })`,
@@ -461,6 +474,23 @@ oracleProperty({
           coverageChecklist: {
             modes: [`hydration`, `streaming`],
           },
+          // What the scan records about the public surface (describeApiSurface).
+          packageDir: dir,
+          apiSurface: [
+            { name: `MARKER`, kind: `value`, runNames: [] },
+            { name: `drain`, kind: `function`, runNames: [`drain`] },
+            { name: `linearWork`, kind: `function`, runNames: [`linearWork`] },
+            ...(c.kind === `quadratic-and-linear`
+              ? [{ name: `quadWork`, kind: `function`, runNames: [`quadWork`] }]
+              : []),
+            { name: `recurse`, kind: `function`, runNames: [`recurse`] },
+            {
+              name: `subLinearWork`,
+              kind: `function`,
+              runNames: [`subLinearWork`],
+            },
+            { name: `unusedApi`, kind: `function`, runNames: [`unusedApi`] },
+          ],
         }),
       )
       const outDir = join(dir, `out`)
@@ -897,6 +927,28 @@ oracleProperty({
         ),
         validateListsEveryFailure: brokenValidate,
         validatesFirst,
+        apiCoverage: (() => {
+          const main = valChecks.find(
+            (check) => check.section === `apiCoverage`,
+          )
+          const inc = (
+            JSON.parse(
+              readFileSync(
+                join(dir, `incomplete-out`, `validate.json`),
+                `utf8`,
+              ),
+            ).checks as Array<{ section: string; ok: boolean; error?: string }>
+          ).find((check) => check.section === `apiCoverage`)
+          const text = inc?.error ?? ``
+          return {
+            mainOk: main?.ok === true,
+            incompleteDrops: [`api:MARKER`, `api:unusedApi`].filter((id) =>
+              text.includes(id),
+            ),
+            incompleteKeepsLinear:
+              inc?.ok === false && !text.includes(`api:linearWork`),
+          }
+        })(),
         validateWarnsDepthZero: valChecks.some(
           (check) =>
             check.id === `alwaysFail` &&

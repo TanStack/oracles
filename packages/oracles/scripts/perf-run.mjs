@@ -272,6 +272,7 @@ const {
   summarizeCpuProfile,
 } = await import(`../src/perf-run-findings.ts`)
 const { buildPerfDigest } = await import(`../src/perf-run-digest.ts`)
+const { attestApiCoverage } = await import(`../src/api-coverage.ts`)
 const { reconcileBenchmarkCoverage } = await import(
   `../src/benchmark-harvest.ts`
 )
@@ -369,6 +370,28 @@ function depthCeiling(dc, escapes, nodeFlags, fresh = false) {
   const ceiling = bisectDepthCeiling(maxTry, probe)
   if (!saneBefore || probe(1)) return { ceiling, isolated: false }
   return { ceiling: freshCeiling(), isolated: true }
+}
+
+/**
+ * Every identifier in the spec and the local modules it imports (relative
+ * specifiers, followed transitively, stopping at the target's own scripts,
+ * those whose path contains `targetPart`): the names the harness references.
+ */
+function harnessNames(entry, targetPart) {
+  const names = new Set()
+  const seen = new Set()
+  const visit = (file) => {
+    if (seen.has(file) || !existsSync(file)) return
+    if (targetPart && file !== entry && file.includes(targetPart)) return
+    seen.add(file)
+    const text = readFileSync(file, `utf8`)
+    for (const m of text.matchAll(/[A-Za-z_$][\w$]*/g)) names.add(m[0])
+    for (const m of text.matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      visit(resolve(dirname(file), m[1]))
+    }
+  }
+  visit(entry)
+  return names
 }
 
 /** A source whose runs all call `fn`: how a spec's own closure measures. */
@@ -817,6 +840,20 @@ const runStage = (stage) => onlyStage === `all` || onlyStage === stage
 // stops after it; --only phase2 re-analyzes artifacts and skips it.
 if (validateOnly || onlyStage !== `phase2`) {
   const checks = []
+  // Public-API coverage is measured, not declared: V8 records which target
+  // functions the smoke runs below execute (decision 2026-12-17).
+  const scanForValidate = flag(`--scan`, null)
+  const scanData =
+    scanForValidate && existsSync(resolve(scanForValidate))
+      ? JSON.parse(readFileSync(resolve(scanForValidate), `utf8`))
+      : null
+  const apiSurface = scanData?.apiSurface ?? null
+  const coverage = apiSurface ? new Session() : null
+  if (coverage) {
+    coverage.connect()
+    await coverage.post(`Profiler.enable`)
+    await coverage.post(`Profiler.startPreciseCoverage`, { callCount: true })
+  }
   const check = async (section, id, fn) => {
     const at = id === undefined ? { section } : { section, id }
     try {
@@ -987,7 +1024,43 @@ if (validateOnly || onlyStage !== `phase2`) {
       })
     })
   }
-  const scanForValidate = flag(`--scan`, null)
+  if (coverage) {
+    const { result } = await coverage.post(`Profiler.takePreciseCoverage`)
+    await coverage.post(`Profiler.stopPreciseCoverage`)
+    coverage.disconnect()
+    const urlPart = spec.urlFilterSubstr ?? scanData.packageDir
+    const ranFunctions = new Set()
+    for (const script of result) {
+      if (!script.url || (urlPart && !script.url.includes(urlPart))) continue
+      for (const fn of script.functions) {
+        if ((fn.ranges[0]?.count ?? 0) > 0) ranFunctions.add(fn.functionName)
+      }
+    }
+    const referencedNames = harnessNames(specPath, urlPart)
+    // The raw record, for reading and re-analysis.
+    writeFileSync(
+      join(outDir, `api-coverage-raw.json`),
+      JSON.stringify({
+        ranFunctions: [...ranFunctions].sort(),
+        referencedNames: [...referencedNames].sort(),
+      }),
+    )
+    await check(`apiCoverage`, undefined, () => {
+      const ledger = attestApiCoverage({
+        apis: apiSurface,
+        ranFunctions,
+        referencedNames,
+        deferred: (spec.coverageClaim?.deferred ?? []).filter((d) =>
+          d.id.startsWith(`api:`),
+        ),
+      })
+      if (!ledger.ok) {
+        throw new Error(
+          `silently dropped ${JSON.stringify(ledger.silentlyDropped)}, invalid deferrals ${JSON.stringify(ledger.invalidDeferred)}: run each public API in a workload, or defer it as api:<name> with a reason`,
+        )
+      }
+    })
+  }
   if (scanForValidate) {
     await check(`coverageLedger`, undefined, () => {
       const ledger = coverageLedgerFor(scanForValidate, spec.coverageClaim)

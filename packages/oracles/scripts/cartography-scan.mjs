@@ -34,6 +34,23 @@ import {
   reconcileSurface,
   renderGeneratorsScaffold,
 } from '../src/surface-scan.ts'
+import { registerHooks } from 'node:module'
+
+// `src/*.ts` modules import each other without an extension (bundler
+// resolution); Node's type stripping needs the file name.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      specifier.startsWith(`.`) &&
+      context.parentURL?.endsWith(`.ts`) &&
+      !/\.[cm]?[jt]s$/.test(specifier)
+    ) {
+      return nextResolve(`${specifier}.ts`, context)
+    }
+    return nextResolve(specifier, context)
+  },
+})
+const { describeApiSurface } = await import(`../src/api-coverage.ts`)
 import { harvestAuthority } from '../src/authority-harvest.ts'
 import { harvestBenchmarks } from '../src/benchmark-harvest.ts'
 
@@ -173,6 +190,8 @@ function collectDevDeps(dir) {
 
 let runtimeExports = null
 const exportsByEntry = {}
+/** Each public export by its runtime value (merged across entries by name). */
+const apiSurfaceByName = new Map()
 {
   const names = new Set()
   let importedAny = false
@@ -201,6 +220,20 @@ const exportsByEntry = {}
         }
       }
       exportsByEntry[rel] = [...entryNames].sort()
+      for (const api of describeApiSurface(mod)) {
+        const prev = apiSurfaceByName.get(api.name)
+        apiSurfaceByName.set(
+          api.name,
+          prev
+            ? {
+                ...prev,
+                runNames: [
+                  ...new Set([...prev.runNames, ...api.runNames]),
+                ].sort(),
+              }
+            : api,
+        )
+      }
     } catch {
       // ignore entry that requires a browser/host global
     }
@@ -388,7 +421,12 @@ const scan = {
   packageName: pkgJson.name ?? relative(process.cwd(), pkgDir),
   repoRoot,
   entryPath: absEntry,
+  packageDir: pkgDir,
   exportsByEntry,
+  // What validation attests coverage against (attestApiCoverage).
+  apiSurface: [...apiSurfaceByName.values()].sort((a, z) =>
+    a.name.localeCompare(z.name),
+  ),
   elapsedMs: Number((performance.now() - t0).toFixed(1)),
   surface,
   bundleFootprint,
