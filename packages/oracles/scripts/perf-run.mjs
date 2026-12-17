@@ -1115,6 +1115,31 @@ if (scanArg && existsSync(resolve(scanArg))) {
   coverageLedger = reconcileBenchmarkCoverage(expectedModes, claim)
 }
 
+// Flag physically implausible sub-500ns timings at N>=100 (classic unflushed async setter trap!)
+const suspectUnflushedAsync = []
+for (const [id, ladder] of Object.entries(node1.nodeLadders ?? {})) {
+  const last = ladder.points?.at(-1)
+  if (last && last.n >= 100 && last.medianMs < 0.0005) {
+    suspectUnflushedAsync.push({
+      id,
+      env: `node`,
+      n: last.n,
+      medianMs: last.medianMs,
+    })
+  }
+}
+for (const [id, ladder] of Object.entries(browserLadders)) {
+  const last = ladder.aLast
+  if (last && ladder.maxN >= 100 && last.medianMs < 0.0005) {
+    suspectUnflushedAsync.push({
+      id,
+      env: `browser`,
+      n: ladder.maxN,
+      medianMs: last.medianMs,
+    })
+  }
+}
+
 const report = {
   name: spec.name,
   stageMode: onlyStage,
@@ -1131,6 +1156,7 @@ const report = {
   activeSearch: activeSearchSummary,
   autoSnippets,
   coverageLedger,
+  suspectUnflushedAsync,
 }
 
 writeFileSync(join(outDir, `perf-report.json`), JSON.stringify(report, null, 2))
@@ -1147,6 +1173,7 @@ const digest = {
   stackCeilings: pass0.stackCeilings,
   retention: node1.retention,
   coverageLedger,
+  suspectUnflushedAsync,
   counters: node1.counters,
   compatProbes: node1.compatProbes,
   browserProbes: report.browserProbes,

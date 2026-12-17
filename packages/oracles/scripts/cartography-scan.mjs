@@ -172,6 +172,7 @@ function collectDevDeps(dir) {
 }
 
 let runtimeExports = null
+const exportsByEntry = {}
 {
   const names = new Set()
   let importedAny = false
@@ -181,6 +182,7 @@ let runtimeExports = null
     try {
       const mod = await import(pathToFileURL(full).href)
       importedAny = true
+      const entryNames = new Set()
       for (const key of Object.keys(mod)) {
         const val = mod[key]
         const exportName =
@@ -188,14 +190,17 @@ let runtimeExports = null
             ? val.name
             : key
         names.add(exportName)
+        entryNames.add(exportName)
         if (typeof val === `function` && val.prototype) {
           for (const prop of Object.getOwnPropertyNames(val.prototype)) {
             if (prop !== `constructor` && !prop.startsWith(`_`)) {
               names.add(`${exportName}.${prop}`)
+              entryNames.add(`${exportName}.${prop}`)
             }
           }
         }
       }
+      exportsByEntry[rel] = [...entryNames].sort()
     } catch {
       // ignore entry that requires a browser/host global
     }
@@ -362,6 +367,7 @@ const scan = {
   packageName: pkgJson.name ?? relative(process.cwd(), pkgDir),
   repoRoot,
   entryPath: absEntry,
+  exportsByEntry,
   elapsedMs: Number((performance.now() - t0).toFixed(1)),
   surface,
   bundleFootprint,

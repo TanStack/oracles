@@ -95,6 +95,7 @@ oracleProperty({
     hasCompactDigest: true,
     onlyPhase2Resumed: true,
     guidedFuzzFoundInteraction: true,
+    flaggedUnflushedNoop: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -134,6 +135,7 @@ oracleProperty({
           `  urlFilterSubstr: 'target.mjs',`,
           `  nodeWorkloads: [`,
           `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) },`,
+          `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
             : ``,
@@ -251,6 +253,11 @@ oracleProperty({
           digest.activeSearch?.topTerms?.[0]?.term === `a*b` &&
           digest.activeSearch.topTerms[0].weight > 15 &&
           digest.activeSearch.budgetUsed === 8,
+        flaggedUnflushedNoop:
+          Array.isArray(digest.suspectUnflushedAsync) &&
+          digest.suspectUnflushedAsync.some(
+            (x: { id: string }) => x.id === `unflushedNoop`,
+          ),
       })
     } catch {
       observe(`result`, { crashed: true })
