@@ -31,6 +31,7 @@ import {
   verdictLine,
 } from './stream.mjs'
 import { posix, relativeWithin } from './paths.mjs'
+import { MUTANT_LIMIT_MS } from './plan.mjs'
 
 /** Outcomes that are gaps. Only a law verdict on a reproducible route kills. */
 export const gapOutcomes = new Set([
@@ -152,8 +153,13 @@ const directive = {
     `The framework check \`${first(g.by)}\` failed with \`${errorText(g.detail)}\`, and a calibration judges no behavior: state the oracle law that decides this input's outcome, and let it reject the change.`,
   crashed: (g) =>
     `Production threw \`${errorText(g.detail)}\` in \`${first(g.by)}\`; record the error as an observation in the driver, and state the law that decides this input's outcome.`,
-  timeout: () =>
-    `Bound the run of the owner tests so that they end, and let a law reject a run that does not.`,
+  // A mutant its limit cut (L15, law D, decisions by Kyle Mathews,
+  // 2026-12-15 and 2026-12-17): the oracle needs help to reach the site
+  // sooner.
+  timeout: (g) =>
+    g.detail === `out of time`
+      ? `Its copies ran for ${MUTANT_LIMIT_MS / 1000} s without a kill${g.cut ? `, after ${g.cut.ran} of ${g.cut.of} reaching tests; the next was \`${escapeControls(g.cut.next)}\`` : ``}. Give the property a named history that reaches this code sooner.`
+      : `Bound the run of the owner tests so that they end, and let a law reject a run that does not.`,
   'setup-error': () =>
     `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.`,
   'does-not-apply': () =>

@@ -543,6 +543,9 @@ const effect = fc.record({
     // drawn, under M "Randomness wins" (2026-11-16), appended last.
     `runSpin`,
     `runIdle`,
+    // A copy its mutant's limit cut (L15, decided by Kyle Mathews,
+    // 2026-12-15 and 2026-12-17), appended last.
+    `runCut`,
   ),
   law: fc.constantFrom(`L`, `M`, `reach agreement`),
   // The route active when a verdict fired, when it differs from the test's.
@@ -831,7 +834,7 @@ function boundBelow(before, after) {
 // kills", restoring v21.1 K1 and P3).
 const CUT_LAW = { runSpin: `bounded work`, runIdle: `no progress` }
 // The kinds that end a file's run, so that it ran none of its tests.
-const ENDS_RUN = [`setupError`, `runTimeout`, ...Object.keys(CUT_LAW)]
+const ENDS_RUN = [`setupError`, `runTimeout`, `runCut`, ...Object.keys(CUT_LAW)]
 // What cut file `fi`'s run under the mutant in `slot`: the backstop (a run
 // that timed out, or Vitest's own limit in a file that loaded and that no cut
 // by count or state ended first), the built-in law of its first test cut by
@@ -843,6 +846,7 @@ const ENDS_RUN = [`setupError`, `runTimeout`, ...Object.keys(CUT_LAW)]
 function cutOf(h, fi, slot) {
   const kinds = h.files[fi].tests.map((t) => t.under[slot].kind)
   if (kinds.includes(`runTimeout`)) return { gap: `backstop` }
+  if (kinds.includes(`runCut`)) return { gap: `out of time` }
   const first = h.files[fi].tests.find((t) => CUT_LAW[t.under[slot].kind])
   if (first)
     return judgesNothing(h, {
@@ -1618,6 +1622,11 @@ const directives = {
     /^Add an owner history (where one operand of `[&|]{2}` on line \d+ is falsy and the other is truthy, so `&&` and `\|\|` give different results|where the left operand of `\?\?` on line \d+ is truthy, so `\?\?` and `&&` give different results|that enters the loop on line \d+, so that forcing its condition to false changes an asserted result|where the call on line \d+ returns a value that changes an asserted result when it is `undefined`|that reads the property dropped on line \d+, so that its absence changes an asserted result|where the call on line \d+ changes an asserted result when it does not run|that uses the value returned on line \d+, so that `undefined` in its place changes an asserted result|where the object read with `\?\.` on line \d+ is `undefined`, so that a plain read throws), and assert on the result\.$/,
   timeout:
     /^Bound the run of the owner tests so that they end, and let a law reject a run that does not\.$/,
+  // A mutant its limit cut (L15, law D, decisions by Kyle Mathews,
+  // 2026-12-17): the check names how far its copies got, which this oracle
+  // does not model.
+  'timeout (mutant limit)':
+    /^Its copies ran for 10 s without a kill(, after \d+ of \d+ reaching tests; the next was `[^`]+`)?\. Give the property a named history that reaches this code sooner\.$/,
   'setup-error':
     /^Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant\.$/,
   'does-not-apply':
@@ -1894,6 +1903,13 @@ function unitOf(h, fi, slot) {
       file: fileName(h, fi),
       timedOut: true,
       cause: `backstop`,
+      seconds: 1,
+    }
+  if (f.tests.some((t) => under(t).kind === `runCut`))
+    return {
+      file: fileName(h, fi),
+      timedOut: true,
+      cause: `out of time`,
       seconds: 1,
     }
   // A copy cut by its call count or by no progress: the test that was running
@@ -2357,6 +2373,8 @@ async function classifyRecords(h, observe) {
       units.some((u) => u.timedOut && u.cause === `backstop`)
     )
       states.add(`killed beside a timeout`)
+    if (result.outcome === `timeout` && result.detail === `out of time`)
+      states.add(`a mutant its limit cut`)
     // A kill by a built-in law, from a copy cut by its call count or by no
     // progress, and the same cut on the random campaign.
     for (const law of [`bounded work`, `no progress`])
@@ -2779,12 +2797,17 @@ function check(h, observations, expected) {
         : message.includes(boundaryLine)
           ? undefined
           : message
-    if (core === undefined || !directives[kind]?.test(core))
+    // A timeout its mutant's limit cut has a directive of its own.
+    const form =
+      kind === `timeout` && owed.detail === `out of time`
+        ? `timeout (mutant limit)`
+        : kind
+    if (core === undefined || !directives[form]?.test(core))
       return violation(
         `classified`,
         `gap ${owed.key} (${kind}) has message ${JSON.stringify(message)}, which is not its directive${owed.boundary ? ` with the boundary sentence` : ``}`,
         `messages`,
-        { actual: message, expected: directives[kind] },
+        { actual: message, expected: directives[form] },
       )
     if (exits.test(withoutSpans(message)))
       return violation(
@@ -3813,6 +3836,7 @@ const required = [
   `blocked by a failing law`,
   `a mutant that only a failing law reached was blocked by it`,
   `timeout`,
+  `a mutant its limit cut`,
   `killed`,
   `killed beside a timeout`,
   `killed by bounded work`,
@@ -4088,6 +4112,13 @@ const constructed = [
   single(`a run that timed out`, [`timeout`], {
     effect: { kind: `runTimeout` },
   }),
+  single(
+    `a run its mutant's limit cut`,
+    [`timeout`, `a mutant its limit cut`],
+    {
+      effect: { kind: `runCut` },
+    },
+  ),
   single(`a verdict on a fixed seed`, [`killed`], {
     effect: { kind: `verdict` },
   }),

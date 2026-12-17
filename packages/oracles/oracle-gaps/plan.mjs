@@ -159,12 +159,14 @@ export const changesNothing = (
   ) && oracleKeys.every((key) => !nondeterministic.has(key))
 
 /**
- * A copy cut by a clock: the backstop, or Vitest's own test limit. It is
+ * A copy cut by a clock: the backstop, its mutant's limit (L15), or Vitest's
+ * own test limit. It is
  * never charged, and it ends the mutant's copies (deterministic cuts, the
  * outcome rule, 2026-11-14).
  */
 export const cutByTime = (unit) =>
   unit.cause === `backstop` ||
+  unit.cause === `out of time` ||
   (unit.tests ?? []).some(
     (test) => test.state === `failed` && /Test timed out/.test(test.message),
   )
