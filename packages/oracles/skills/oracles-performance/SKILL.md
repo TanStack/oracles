@@ -107,7 +107,9 @@ Atlas Triage → Mutant-Calibrated Zero-Monkeypatch CI Promotion.**
    event bubbling are artificially **`O(N²)`**. Always pair DOM ladders with a
    raw-DOM jsdom control or Pass 0 JS block scan before investigating wall-time
    exponents, and confirm DOM-heavy cliffs in real Chromium (Playwright) before
-   classifying them as library defects.
+   classifying them as library defects. The reverse holds too: jsdom's own
+   costs can hide a library cliff, so a DOM workload that measures fine in
+   jsdom is unconfirmed until it also measures fine in Chromium.
 
 ---
 
@@ -215,21 +217,34 @@ unmount() }` WeakRefs from a `retentionChecks` box and drop the
      `controlFreed === true` (enforced by
      `perf-run.mjs`'s `probeCalibrationWarnings`), and (d) include
      `null`/`boolean`/`undefined` slots when testing collection/children APIs.
-  6. **Fast Iteration (`--validate` + `--only`):** Always run
-     `perf-run.mjs --validate --scan <scan.json>` (`< 2s`) before the full
-     4-pass run. It runs the smallest point of every spec section (workloads
-     and twins, depth checks, retention boxes, null gate, drift, counters,
-     compat probes, hypercubes, active search, browser bundle, coverage
-     ledger) and writes `validate.json` with one entry per section: `ok`,
-     the `error` when not, a `warning` (a depth check failing at depth 1),
-     or `skipped` (metamorphic laws need measured artifacts). It exits
-     non-zero when any section fails, so fix every listed failure. Use
-     `--only pass0|node|browser|phase2` when tweaking a single stage. A full
-     run whose coverage ledger is not ok writes its report and digest, then
-     exits non-zero: claim every scan mode in `coverageClaim` (swept, or
-     deferred with a reason). Check `perf-digest.json` for
-     `suspectUnflushedAsync.length === 0` and
-     `probeCalibrationWarnings.length === 0`.
+  6. **Validation, every run (`--validate` + `--only`):** Every run
+     validates first and stops before Pass 0 on any failure; `--validate`
+     stops after it (`< 2s`), so run it while building the spec. It runs the
+     smallest point of every spec section (workloads and twins, depth checks,
+     retention boxes, null gate, drift, counters, compat probes, hypercubes,
+     active search, browser bundle) and, with `--scan <scan.json>`, the
+     coverage ledger and **public-API coverage**: V8 records which target
+     functions those runs execute, and every public API in the scan's
+     `apiSurface` must have run (a value export such as a symbol must be
+     referenced by the spec) or be deferred in `coverageClaim.deferred` as
+     `{ id: 'api:<name>', reason }`. Coverage is measured, never declared.
+     `validate.json` lists each section: `ok`, the `error` when not, a
+     `warning` (a depth check failing at depth 1), or `skipped` (metamorphic
+     laws need measured artifacts). Claim every scan mode in `coverageClaim`
+     (swept, or deferred with a reason). Use `--only pass0|node|browser|phase2`
+     when tweaking a single stage.
+  7. **What a run records and reports:** a section that throws during a stage
+     (or a ladder whose `verify` fails at any size: `verify` runs at every
+     ladder point) is listed in `sectionErrors`; the rest of the stage is
+     kept and the run exits 1. A depth check whose failed probe breaks the
+     target (React's renderer after an overflow) is bisected again in fresh
+     processes (`isolatedDepthChecks`). Pass 0 records each workload's raw
+     heap profile (`heap/<id>.json`, under `--jitless` so nothing is
+     inlined); the report's `allocAttribution` and the digest's
+     `allocHotspots` (for flagged divergences) name the functions that
+     allocated the bytes. Check `perf-digest.json` for
+     `suspectUnflushedAsync.length === 0`,
+     `probeCalibrationWarnings.length === 0` and `sectionErrors.length === 0`.
 
 ---
 
