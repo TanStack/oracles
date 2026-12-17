@@ -118,13 +118,6 @@ export interface SurfaceMapRenderInput {
   readonly redFlags: ReadonlyArray<AstRedFlag>
 }
 
-const DEFAULT_TWINS: ReadonlyArray<string> = [
-  `react`,
-  `react-dom`,
-  `immer`,
-  `p-queue`,
-  `lru-cache`,
-]
 const HOST_GLOBALS = new Set([
   `window`,
   `document`,
@@ -215,13 +208,9 @@ function isMutableContainerInit(init: ts.Expression | undefined): boolean {
 
 const RUNTIME_MODE_RULES: ReadonlyArray<readonly [string, RegExp]> = [
   [`async-iterator`, /Symbol\.asyncIterator\b/],
-  [`devtools-hook`, /__REACT_DEVTOOLS_GLOBAL_HOOK__/],
   [`form-controls`, /['"](?:select|textarea)['"]/],
-  [`hydration`, /\bhydrateRoot\b/],
-  [`jsx-runtime`, /\b(?:jsx|jsxs)\b/],
   [`node-env-dev`, /process\.env\.NODE_ENV\b/],
   [`storage`, /\b(?:indexedDB|localStorage|sessionStorage|sqlite)\b/i],
-  [`streaming-ssr`, /\b(?:renderToReadableStream|renderToPipeableStream)\b/],
   [`wasm`, /\bWebAssembly\b/],
   [`worker`, /\b(?:Worker|SharedWorker|MessageChannel)\b/],
 ]
@@ -683,7 +672,9 @@ export function reconcileSurface(
 
   const productionBundle =
     input.distFiles.find((f) => PROD_BUNDLE_RE.test(f)) ?? null
-  const candidates = new Set(input.referenceTwinCandidates ?? DEFAULT_TWINS)
+  // No built-in twin list: the caller names the candidates (the scan derives
+  // them from the devDependencies the target's own docs mention).
+  const candidates = new Set(input.referenceTwinCandidates ?? [])
   const referenceTwins = [
     ...new Set(input.devDependencies.filter((d) => candidates.has(d))),
   ].sort()
@@ -925,6 +916,22 @@ export function clusterApiGraph(
   return { clusters, crossBoundaryEdges, modularityQ }
 }
 
+/** Up to this many flags the scaffold enumerates every combination. */
+const FULL_HYPERCUBE_MAX_FLAGS = 8
+
+/**
+ * A design that covers every mode flag: the full Gray-code hypercube while it
+ * stays small (2^8 = 256 cells), a pairwise covering array beyond.
+ */
+function modeFlagDesign(modeFlags: ReadonlyArray<string>): string {
+  if (modeFlags.length === 0) return `[]`
+  if (modeFlags.length <= FULL_HYPERCUBE_MAX_FLAGS) {
+    return `grayCodeHypercube(${JSON.stringify(modeFlags)})`
+  }
+  const levels = Object.fromEntries(modeFlags.map((f) => [f, [false, true]]))
+  return `coveringArray2(${JSON.stringify(levels)})`
+}
+
 export function renderGeneratorsScaffold(
   input: GeneratorsScaffoldInput,
 ): string {
@@ -932,7 +939,7 @@ export function renderGeneratorsScaffold(
     `import { writeFileSync } from 'node:fs'`,
     `import { fileURLToPath, pathToFileURL } from 'node:url'`,
     `import fc from 'fast-check'`,
-    `import { CLIFF_ATTRACTORS, edgeKeys, edgeNumbers, edgeStrings, grayCodeHypercube, logLadder, makeFixturePool, materializeTwin, metamorphicTwinPlan, positionalEdit, regimeGrid, withCliffs } from ${JSON.stringify(input.combinatorsPath)}`,
+    `import { CLIFF_ATTRACTORS, coveringArray2, edgeKeys, edgeNumbers, edgeStrings, grayCodeHypercube, logLadder, makeFixturePool, materializeTwin, metamorphicTwinPlan, positionalEdit, regimeGrid, withCliffs } from ${JSON.stringify(input.combinatorsPath)}`,
     `import { validateCartographyPackage } from ${JSON.stringify(input.cartographyPath)}`,
     `import * as target from ${JSON.stringify(input.targetEntryPath)}`,
     ``,
@@ -940,7 +947,7 @@ export function renderGeneratorsScaffold(
     `  return {`,
     `    ladder: logLadder(10, 1000, 4),`,
     `    regime: regimeGrid([50, 200], [0.01, 0.25, 1]),`,
-    `    hypercube: ${input.modeFlags.length > 0 ? `grayCodeHypercube(${JSON.stringify(input.modeFlags.slice(0, 8))})` : `[]`},`,
+    `    hypercube: ${modeFlagDesign(input.modeFlags)},`,
     `  }`,
     `}`,
     ``,

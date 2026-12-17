@@ -492,15 +492,13 @@ function predictAst(f: AstFeatureFlags) {
     cloneInLoopCount: f.withCloneInLoop ? 2 : 0,
     hostGuards: f.withHostWindow ? [`window`] : [],
     runtimeModes: f.withHostWindow
-      ? [
+      ? // The source also names React's devtools hook, jsx, hydrateRoot and
+        // renderToReadableStream: framework APIs, not runtime modes.
+        [
           `async-iterator`,
-          `devtools-hook`,
           `form-controls`,
-          `hydration`,
-          `jsx-runtime`,
           `node-env-dev`,
           `storage`,
-          `streaming-ssr`,
           `wasm`,
           `worker`,
         ]
@@ -773,6 +771,8 @@ type ReconcileHistory = {
   readonly includeRuntimeOnlyFn: boolean
   readonly hasProdBundle: boolean
   readonly hasReactDomTwin: boolean
+  /** Whether the caller names twin candidates; there is no built-in list. */
+  readonly twinCandidates: boolean
   readonly bundleSpelling: BundleSpelling
 }
 
@@ -785,6 +785,7 @@ const reconcileArb: fc.Arbitrary<ReconcileHistory> = fc.record({
   includeRuntimeOnlyFn: fc.boolean(),
   hasProdBundle: fc.boolean(),
   hasReactDomTwin: fc.boolean(),
+  twinCandidates: fc.boolean(),
   bundleSpelling: fc.constantFrom<BundleSpelling>(
     `production.mjs`,
     `production.min.js`,
@@ -796,7 +797,7 @@ oracleProperty({
   id: `surface-scan.reconcile-surface`,
   owns: [`src/surface-scan.ts#reconcileSurface`],
   law: {
-    statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, falls back to AST exports when runtimeExports is null, keeps exactly the mode flags whose owning API is public, pins *.production.*/*.prod.* bundles, and lists devDependencies matching reference twin candidates.`,
+    statement: `reconcileSurface classifies exports present in the runtime entry as publicApis, tags src/ exports absent from runtimeExports as internalOnly, falls back to AST exports when runtimeExports is null, keeps exactly the mode flags whose owning API is public, pins *.production.*/*.prod.* bundles, and lists the devDependencies the caller names as reference twin candidates (none when it names none).`,
     authority: `${AUTHORITY}: Runtime-vs-AST public surface reconciliation`,
     limits: `Production bundle detection matches *.production.{js,mjs,cjs} and *.prod.* file names, minified (.min.js) or not.`,
   },
@@ -819,7 +820,8 @@ oracleProperty({
         ? [`lazy`, `strict`]
         : [`strict`],
     productionBundle: h.hasProdBundle ? `dist/pkg.${h.bundleSpelling}` : null,
-    referenceTwins: h.hasReactDomTwin ? [`react-dom`] : [],
+    // A twin is a devDependency the caller names as a candidate; no list is built in.
+    referenceTwins: h.hasReactDomTwin && h.twinCandidates ? [`react-dom`] : [],
   }),
   histories: {
     arbitrary: reconcileArb,
@@ -841,6 +843,7 @@ oracleProperty({
           includeRuntimeOnlyFn: true,
           hasProdBundle: false,
           hasReactDomTwin: false,
+          twinCandidates: false,
           bundleSpelling: `production.mjs`,
         }),
       },
@@ -853,6 +856,7 @@ oracleProperty({
           includeRuntimeOnlyFn: false,
           hasProdBundle: false,
           hasReactDomTwin: false,
+          twinCandidates: false,
           bundleSpelling: `production.mjs`,
         }),
       },
@@ -865,6 +869,7 @@ oracleProperty({
           includeRuntimeOnlyFn: false,
           hasProdBundle: true,
           hasReactDomTwin: true,
+          twinCandidates: true,
           bundleSpelling: base.bundleSpelling,
         }),
       },
@@ -875,6 +880,7 @@ oracleProperty({
           ...base,
           hasProdBundle: true,
           hasReactDomTwin: true,
+          twinCandidates: true,
           bundleSpelling: `production.min.js`,
         }),
       },
@@ -885,7 +891,9 @@ oracleProperty({
       ? [`runtime-verified-with-internal-leak`]
       : []),
     ...(!h.hasRuntimeExports ? [`ast-fallback-no-runtime`] : []),
-    ...(h.hasProdBundle && h.hasReactDomTwin ? [`prod-bundle-and-twin`] : []),
+    ...(h.hasProdBundle && h.hasReactDomTwin && h.twinCandidates
+      ? [`prod-bundle-and-twin`]
+      : []),
     ...(h.hasProdBundle && h.bundleSpelling === `production.min.js`
       ? [`minified-prod-bundle`]
       : []),
@@ -919,6 +927,9 @@ oracleProperty({
         devDependencies: h.hasReactDomTwin
           ? [`vitest`, `react-dom`]
           : [`vitest`],
+        ...(h.twinCandidates
+          ? { referenceTwinCandidates: [`react-dom`, `lru-cache`] }
+          : {}),
       })
       observe(`result`, { crashed: false, ...res })
     } catch {
@@ -1538,7 +1549,8 @@ oracleProperty({
 type RenderHistory = {
   readonly pkgName: string
   readonly apiCount: number
-  readonly hasModeFlags: boolean
+  /** 0, a few, or more than a full hypercube can hold (2^k cells past 8 flags). */
+  readonly flagCount: 0 | 2 | 10
   readonly hasSharedStates: boolean
   readonly includeCrossEdge: boolean
   readonly includeRedFlag: boolean
@@ -1547,7 +1559,7 @@ type RenderHistory = {
 const renderHistoryArb: fc.Arbitrary<RenderHistory> = fc.record({
   pkgName: fc.constantFrom(`@tanstack/store`, `p-queue`, `@tanstack/redact`),
   apiCount: fc.integer({ min: 1, max: 4 }),
-  hasModeFlags: fc.boolean(),
+  flagCount: fc.constantFrom<0 | 2 | 10>(0, 2, 10),
   hasSharedStates: fc.boolean(),
   includeCrossEdge: fc.boolean(),
   includeRedFlag: fc.boolean(),
@@ -1560,7 +1572,7 @@ oracleProperty({
     `src/surface-scan.ts#renderSurfaceMap`,
   ],
   law: {
-    statement: `renderGeneratorsScaffold emits import-safe ESM guarded by pathToFileURL containing zero process.exit( calls, zero fc.pre calls, zero undefined interpolations, and all declared paths and surface lists; renderSurfaceMap emits Markdown containing packageName, entryPath, every public API, mode flag, cluster, conditional cross-boundary and red-flag sections.`,
+    statement: `renderGeneratorsScaffold emits import-safe ESM guarded by pathToFileURL containing zero process.exit( calls, zero fc.pre calls, zero undefined interpolations, and all declared paths and surface lists, with a mode-flag hypercube that covers every flag (a Gray-code hypercube up to 8 flags, a pairwise covering array beyond); renderSurfaceMap emits Markdown containing packageName, entryPath, every public API, mode flag, cluster, conditional cross-boundary and red-flag sections.`,
     authority: `${AUTHORITY}: Deterministic scaffold and surface-map renderers`,
     limits: `Checks structural invariants on emitted text.`,
   },
@@ -1569,7 +1581,7 @@ oracleProperty({
     arbitrary: renderHistoryArb,
     runs: 50,
     fixedSeeds: [20261216],
-    states: [`with-cross-edge-and-flag`, `clean-minimal-render`],
+    states: [`with-cross-edge-and-flag`, `clean-minimal-render`, `many-flags`],
     constructed: [
       {
         name: `with-cross-edge-and-flag`,
@@ -1577,10 +1589,18 @@ oracleProperty({
         build: (): RenderHistory => ({
           pkgName: `@tanstack/store`,
           apiCount: 3,
-          hasModeFlags: true,
+          flagCount: 2,
           hasSharedStates: true,
           includeCrossEdge: true,
           includeRedFlag: true,
+        }),
+      },
+      {
+        name: `many-flags`,
+        enters: [`many-flags`],
+        build: (base: RenderHistory): RenderHistory => ({
+          ...base,
+          flagCount: 10,
         }),
       },
       {
@@ -1589,7 +1609,7 @@ oracleProperty({
         build: (): RenderHistory => ({
           pkgName: `p-queue`,
           apiCount: 1,
-          hasModeFlags: false,
+          flagCount: 0,
           hasSharedStates: false,
           includeCrossEdge: false,
           includeRedFlag: false,
@@ -1598,22 +1618,26 @@ oracleProperty({
     ],
   },
   reached: (h) => [
-    ...(h.hasModeFlags &&
+    ...(h.flagCount > 0 &&
     h.hasSharedStates &&
     h.includeCrossEdge &&
     h.includeRedFlag
       ? [`with-cross-edge-and-flag`]
       : []),
-    ...(!h.hasModeFlags &&
+    ...(h.flagCount === 0 &&
     !h.hasSharedStates &&
     !h.includeCrossEdge &&
     !h.includeRedFlag
       ? [`clean-minimal-render`]
       : []),
+    ...(h.flagCount > 8 ? [`many-flags`] : []),
   ],
   driver: (h, observe) => {
     const apis = Array.from({ length: h.apiCount }, (_, i) => `api_${i}`)
-    const modeFlags = h.hasModeFlags ? [`strict`, `freeze`] : []
+    const modeFlags =
+      h.flagCount === 2
+        ? [`strict`, `freeze`]
+        : Array.from({ length: h.flagCount }, (_, i) => `flag${i}`)
     const sharedStates = h.hasSharedStates ? [`queue`] : []
     try {
       const scaffold = renderGeneratorsScaffold({
@@ -1656,9 +1680,17 @@ oracleProperty({
         scaffold.includes(`export function buildDoeGrids`) &&
         !scaffold.includes(`process.exit(`) &&
         !scaffold.includes(`fc.pre`) &&
-        (h.hasModeFlags
-          ? scaffold.includes(`grayCodeHypercube(["strict","freeze"])`)
-          : scaffold.includes(`hypercube: []`)) &&
+        // Every flag is covered: a full Gray-code hypercube up to 8 flags, a
+        // pairwise covering array beyond (2^10 cells would be 1,024 runs).
+        (h.flagCount === 0
+          ? scaffold.includes(`hypercube: []`)
+          : h.flagCount <= 8
+            ? scaffold.includes(
+                `grayCodeHypercube(${JSON.stringify(modeFlags)})`,
+              )
+            : scaffold.includes(
+                `coveringArray2(${JSON.stringify(Object.fromEntries(modeFlags.map((f) => [f, [false, true]])))})`,
+              ) && /import \{[^}]*\bcoveringArray2\b/.test(scaffold)) &&
         scaffold.includes(`declaredStates: ["state-0"]`) &&
         scaffold.includes(`enters: ["state-0"]`) &&
         scaffold.includes(`metamorphicFamilies: ["round-trip-baseline"]`) &&

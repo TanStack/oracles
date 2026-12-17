@@ -13,16 +13,7 @@ export type BenchmarkMetricFamily =
   | `cpu-profile`
 
 export type BenchmarkRuntimeMode =
-  | `node-env-dev`
-  | `devtools`
-  | `jsx-transform`
-  | `browser-ssr`
-  | `streaming`
-  | `hydration`
-  | `headful`
-  | `cold-browser`
-  | `trusted-input`
-  | `cpu-throttle`
+  `node-env-dev` | `headful` | `cold-browser` | `trusted-input` | `cpu-throttle`
 
 export interface BenchmarkSourceFile {
   readonly path: string
@@ -88,11 +79,6 @@ const METRIC_RULES: ReadonlyArray<readonly [BenchmarkMetricFamily, RegExp]> = [
 
 const MODE_RULES: ReadonlyArray<readonly [BenchmarkRuntimeMode, RegExp]> = [
   [`node-env-dev`, /NODE_ENV\s*[=:]\s*['"]?development/],
-  [`devtools`, /\b(?:react-devtools|__REACT_DEVTOOLS_GLOBAL_HOOK__)\b/],
-  [`jsx-transform`, /\bjsx\s*:\s*['"](?:automatic|classic)['"]/],
-  [`browser-ssr`, /\brenderToString\b/],
-  [`streaming`, /\b(?:renderToReadableStream|renderToPipeableStream)\b/],
-  [`hydration`, /\bhydrateRoot\b/],
   [`headful`, /--headless\s*=\s*false|\bheadless\s*:\s*false\b/],
   [`cold-browser`, /\b(?:freshBrowser|launchChrome|timesToRun)\b/],
   [`trusted-input`, /\b(?:page\.click|\.click\(|trusted click)\b/],

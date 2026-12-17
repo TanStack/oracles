@@ -132,13 +132,10 @@ function buildSyntheticCase(spec: HarvestSpec) {
       lines.push(
         `// NODE_ENV=development react-devtools-inline jsx: 'automatic' renderToString renderToReadableStream hydrateRoot --headless=false freshBrowser page.click() cpuRate`,
       )
+      // react-devtools, jsx: 'automatic', renderToString,
+      // renderToReadableStream and hydrateRoot are React APIs, not modes.
       for (const m of [
         `node-env-dev`,
-        `devtools`,
-        `jsx-transform`,
-        `browser-ssr`,
-        `streaming`,
-        `hydration`,
         `headful`,
         `cold-browser`,
         `trusted-input`,

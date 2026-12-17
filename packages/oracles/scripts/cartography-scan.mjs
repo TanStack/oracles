@@ -211,11 +211,32 @@ const exportsByEntry = {}
 const astFiles = dtsFallbackFiles.map((rel) =>
   analyzeSourceText(rel, readFileSync(join(pkgDir, rel), `utf8`)),
 )
+// Reference twins: devDependencies the target's own README or docs name,
+// such as a library it benchmarks against. No twin list is built in.
+const devDependencies = collectDevDeps(pkgDir)
+const docsText = [pkgDir, repoRoot]
+  .flatMap((dir) =>
+    [
+      `README.md`,
+      `readme.md`,
+      `docs/performance.md`,
+      `website/docs/performance.mdx`,
+    ].map((f) => join(dir, f)),
+  )
+  .filter((f) => existsSync(f))
+  .map((f) => readFileSync(f, `utf8`))
+  .join(`\n`)
+const referenceTwinCandidates = devDependencies.filter((dep) =>
+  new RegExp(
+    `(?<![\\w@/-])${dep.replace(/[.*+?^${}()|[\]\\/]/g, `\\$&`)}(?![\\w-])`,
+  ).test(docsText),
+)
 const surface = reconcileSurface({
   runtimeExports,
   astFiles,
   distFiles,
-  devDependencies: collectDevDeps(pkgDir),
+  devDependencies,
+  referenceTwinCandidates,
 })
 
 const allUnits = astFiles.flatMap((f) => f.units)
