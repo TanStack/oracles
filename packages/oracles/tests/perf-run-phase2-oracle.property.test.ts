@@ -343,6 +343,7 @@ const STATES = [
   `alloc-unmeasured`,
   `no-alloc-at-all`,
   `regime-grid`,
+  `lone-slow-cell`,
 ]
 
 function reachedCube(plan: CubePlan): Array<string> {
@@ -369,10 +370,29 @@ function reachedCube(plan: CubePlan): Array<string> {
   if (used.some((c) => !c.allocMeasured)) st.push(`alloc-unmeasured`)
   if (used.every((c) => !c.allocMeasured)) st.push(`no-alloc-at-all`)
   if (plan.regimeGrid) st.push(`regime-grid`)
+  // One slow cell among at least 21 that ran: isolating it leaves under 5%.
+  const ranCount = (
+    predictPairing(plan).primCells as Array<{ crashed: boolean }>
+  ).filter((c) => !c.crashed).length
+  if (b.slow === 1 && ranCount >= 21) st.push(`lone-slow-cell`)
   return st
 }
 
 const CONSTRUCTED = [
+  {
+    name: `lone-slow-cell`,
+    enters: [`lone-slow-cell`, `slow-edge-cell`],
+    build: (base: CubePlan): CubePlan => ({
+      ...base,
+      flagCount: 3,
+      opCount: 3,
+      cells: base.cells.map((c, i) => ({
+        ...c,
+        subject: i === 0 ? (`ok-175` as const) : (`ok-even` as const),
+        twin: `ok-even` as const,
+      })),
+    }),
+  },
   {
     name: `extreme-slow-and-crash`,
     enters: [`extreme-slow-cell`, `subject-crash`, `slow-edge-cell`],
@@ -508,7 +528,7 @@ oracleProperty({
   id: `perf-run-phase2.hypercube-and-prim`,
   owns: [`src/perf-run-phase2.ts#buildAtlasPhase2`],
   law: {
-    statement: `For every measured hypercube, buildAtlasPhase2 reports the pairing's keys, flags, matrix and the source's regime grid (empty when absent); its fANOVA and Dolan–Moré results are those analyses over the pairing's cells (allocation null when no cell was measured on both sides); and its PRIM boxes' bad cells are exactly the subject crashes (crash box), the cells that ran at least 1.75× slower than the twin (slow box), and the cells that ran at most 0.5× the twin (win box), however extreme the ratio.`,
+    statement: `For every measured hypercube, buildAtlasPhase2 reports the pairing's keys, flags, matrix and the source's regime grid (empty when absent); its fANOVA and Dolan–Moré results are those analyses over the pairing's cells (allocation null when no cell was measured on both sides); and its PRIM boxes' bad cells are exactly the subject crashes (crash box), the cells that ran at least 1.75× slower than the twin (slow box), and the cells that ran at most 0.5× the twin (win box), however extreme the ratio; the slow box keeps at least 5% of the cells that ran (Friedman & Fisher's minimum support), while the crash box peels to crash cells however few.`,
     authority: AUTHORITY,
     limits: `PRIM rule peeling, fANOVA and Dolan–Moré mathematics are judged by the perf-analyzer oracle.`,
   },
@@ -523,6 +543,9 @@ oracleProperty({
   model: (plan) => ({
     crashed: false,
     boxBad: predictBoxes(plan),
+    // Friedman & Fisher's minimum support, for the slow box only (decision
+    // 2026-12-17): it keeps at least 5% of the cells that ran.
+    slowBoxSupported: true,
     echoesPairing: true,
     regimeGrid: plan.regimeGrid ? REGIME_GRID : [],
     hypercubeFlags: flagSettingsOf(plan),
@@ -542,6 +565,9 @@ oracleProperty({
       const keys = [p.subjectKey, p.twinKey]
       observe(`result`, {
         crashed: false,
+        slowBoxSupported:
+          a.prim.slowBox.matchedCount >=
+          0.05 * p.primCells.filter((c) => !c.crashed).length,
         boxBad: {
           crash: boxTotal(a.prim.crashBox),
           slow: boxTotal(a.prim.slowBox),

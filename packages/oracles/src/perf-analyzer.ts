@@ -364,10 +364,17 @@ export function fanovaPairwise(
   return { mainEffects, pairwiseInteractions }
 }
 
+/**
+ * Categorical PRIM: peel the factor level whose removal most raises the bad
+ * density, until the box is all bad. `minSupport` (Friedman & Fisher 1999,
+ * their β₀) is the share of all cells a box must keep; a peel below it is
+ * not taken. 0 peels to density 1, as a crash box needs.
+ */
 export function primBumpHunt<TCell extends FactorialCell>(
   cells: ReadonlyArray<TCell>,
   isBad: (cell: TCell) => boolean,
   featureNames: ReadonlyArray<string>,
+  minSupport = 0,
 ): PrimBoxResult {
   const totalBad = cells.filter(isBad).length
   if (totalBad === 0) {
@@ -398,6 +405,7 @@ export function primBumpHunt<TCell extends FactorialCell>(
       const levels = new Set(current.map((c) => c.factors[feature]!))
       for (const level of levels) {
         const next = current.filter((c) => c.factors[feature] !== level)
+        if (next.length < minSupport * cells.length) continue
         const nextBad = next.filter(isBad).length
         const nextDensity = nextBad / next.length
         if (nextDensity > (best ? best.density : currentDensity)) {

@@ -93,6 +93,9 @@ export interface HypercubePairing {
 }
 
 /** Performance-ratio thresholds of the Dolan–Moré profiles. */
+/** Friedman & Fisher (1999) minimum support β₀ for the slow box. */
+const SLOW_BOX_MIN_SUPPORT = 0.05
+
 export const DOLAN_MORE_TAUS: ReadonlyArray<number> = [
   1.0, 1.1, 1.25, 1.5, 2.0, 3.0, 5.0, 10.0,
 ]
@@ -246,7 +249,14 @@ export function buildAtlasPhase2(
     fanovaWall: fanovaPairwise(fanovaCells, factorNames),
     prim: {
       crashBox: primBumpHunt(primCells, (c) => c.crashed, factorNames),
-      slowBox: primBumpHunt(ran, (c) => c.value >= 1.75, factorNames),
+      // A slow box is a statistical claim: Friedman & Fisher's minimum
+      // support (5%). One crash is evidence enough, so the crash box has none.
+      slowBox: primBumpHunt(
+        ran,
+        (c) => c.value >= 1.75,
+        factorNames,
+        SLOW_BOX_MIN_SUPPORT,
+      ),
       winBox: primBumpHunt(ran, (c) => c.value <= 0.5, factorNames),
     },
     dolanMore: {

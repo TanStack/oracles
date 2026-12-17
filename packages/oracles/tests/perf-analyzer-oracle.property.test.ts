@@ -846,6 +846,11 @@ type AtlasModelHistory =
       readonly targetA: boolean
       readonly targetB: boolean
       readonly noBadCells: boolean
+      /**
+       * Minimum support (Friedman & Fisher 1999): the share of all cells a
+       * box must keep. The planted box holds 4 of 16 cells (0.25).
+       */
+      readonly minSupport: 0 | 0.3 | 0.6
     }
 
 const atlasModelArb: fc.Arbitrary<AtlasModelHistory> = fc.oneof(
@@ -860,6 +865,7 @@ const atlasModelArb: fc.Arbitrary<AtlasModelHistory> = fc.oneof(
     targetA: fc.boolean(),
     targetB: fc.boolean(),
     noBadCells: fc.boolean(),
+    minSupport: fc.constantFrom<0 | 0.3 | 0.6>(0, 0, 0.3, 0.6),
   }),
 )
 
@@ -871,7 +877,7 @@ oracleProperty({
   ],
   work: { ratio: 1.05 },
   law: {
-    statement: `On balanced 2^3 factorial grids with orthogonal main and 2-way effects, fanovaPairwise recovers exact variance shares summing to 1 (or 0 when constant); primBumpHunt returns box rules whose reported matchedCount, badMatchedCount, density, and coverage match naive cell filtering and isolate planted conjunctive failure boxes at density=1, coverage=1.`,
+    statement: `On balanced 2^3 factorial grids with orthogonal main and 2-way effects, fanovaPairwise recovers exact variance shares summing to 1 (or 0 when constant); primBumpHunt returns box rules whose reported matchedCount, badMatchedCount, density, and coverage match naive cell filtering and isolate planted conjunctive failure boxes at density=1, coverage=1 unless a peel would leave fewer than minSupport of all cells (Friedman & Fisher's minimum support; 0 by default), in which case peeling stops with the box that still meets it.`,
     authority: `skill-retrospective §3 "Algorithmic Atlas" view 2 (exact pairwise fANOVA matrix + PRIM bump-hunting failure boxes with exact density and coverage), ideas claimed by Kyle Mathews 2026-12-16T15:26Z ("I came up with some new ideas in the other session so read parts 3/4 of the retrospective"); ATLAS.md §2`,
     limits: `Covers balanced factorial grids.`,
   },
@@ -885,6 +891,8 @@ oracleProperty({
       `fanova-constant-zero`,
       `prim-planted-box`,
       `prim-no-bad-cells`,
+      `prim-support-limited`,
+      `prim-no-peel-allowed`,
     ],
     constructed: [
       {
@@ -915,6 +923,29 @@ oracleProperty({
           targetA: true,
           targetB: false,
           noBadCells: false,
+          minSupport: 0,
+        }),
+      },
+      {
+        name: `prim-support-limited`,
+        enters: [`prim-planted-box`, `prim-support-limited`],
+        build: (): AtlasModelHistory => ({
+          kind: `prim`,
+          targetA: false,
+          targetB: true,
+          noBadCells: false,
+          minSupport: 0.3,
+        }),
+      },
+      {
+        name: `prim-no-peel-allowed`,
+        enters: [`prim-planted-box`, `prim-no-peel-allowed`],
+        build: (): AtlasModelHistory => ({
+          kind: `prim`,
+          targetA: true,
+          targetB: true,
+          noBadCells: false,
+          minSupport: 0.6,
         }),
       },
       {
@@ -925,6 +956,7 @@ oracleProperty({
           targetA: true,
           targetB: false,
           noBadCells: true,
+          minSupport: 0,
         }),
       },
     ],
@@ -939,7 +971,12 @@ oracleProperty({
       }
       return []
     }
-    return h.noBadCells ? [`prim-no-bad-cells`] : [`prim-planted-box`]
+    if (h.noBadCells) return [`prim-no-bad-cells`]
+    return [
+      `prim-planted-box`,
+      ...(h.minSupport === 0.3 ? [`prim-support-limited`] : []),
+      ...(h.minSupport === 0.6 ? [`prim-no-peel-allowed`] : []),
+    ]
   },
   driver: (h, observe) => {
     try {
@@ -995,7 +1032,7 @@ oracleProperty({
         }
       }
       const isBad = (cell: FactorialCell) => cell.value >= 50
-      const box = primBumpHunt(cells, isBad, [`a`, `b`, `c`, `d`])
+      const box = primBumpHunt(cells, isBad, [`a`, `b`, `c`, `d`], h.minSupport)
       const filtered = cells.filter((cell) =>
         box.rules.every(
           (rule) => !rule.excluded.includes(cell.factors[rule.feature]!),
@@ -1011,9 +1048,16 @@ oracleProperty({
         box.badMatchedCount === badFiltered &&
         Math.abs(box.density - expectedDensity) < 1e-9 &&
         Math.abs(box.coverage - expectedCoverage) < 1e-9
+      // Every peel keeps at least minSupport of all cells: the 4-cell box is
+      // reachable only at support 0.25 or less; at 0.3 one peel (8 cells)
+      // is the limit, and at 0.6 no peel is allowed.
+      const expectedMatched =
+        h.minSupport === 0 ? 4 : h.minSupport === 0.3 ? 8 : 16
       const isolated = h.noBadCells
         ? box.density === 0 && box.coverage === 0 && box.rules.length === 0
-        : box.density === 1 && box.coverage === 1 && box.matchedCount === 4
+        : box.coverage === 1 &&
+          box.matchedCount === expectedMatched &&
+          box.density === 4 / expectedMatched
       // Multi-level feature where two levels peel sequentially and an irreducible 50/50 remainder
       // with an irrelevant second feature stops peeling without dropping coverage:
       const multiCells: Array<FactorialCell> = [
