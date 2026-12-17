@@ -969,7 +969,12 @@ oracleProperty({
           `constructor`,
           `2026-12-16`,
           `true`,
+          `<>&"'`,
+          `a\\b\nc\0d`,
         ]
+        const hitMetachars = samples.some(
+          (v) => v === `<>&"'` || v === `a\\b\nc\0d`,
+        )
         const acceptsControlChar = arb.canShrinkWithoutContext(`\x00`)
         const rejectsTooLong = !arb.canShrinkWithoutContext(
           `z`.repeat(effectiveMax + 1),
@@ -979,6 +984,7 @@ oracleProperty({
         )
         const surrogateAccepted = arb.canShrinkWithoutContext(`\ud800`)
         const ok =
+          hitMetachars &&
           samples.every(
             (v) => typeof v === `string` && arb.canShrinkWithoutContext(v),
           ) &&

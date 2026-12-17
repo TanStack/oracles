@@ -96,6 +96,7 @@ oracleProperty({
     onlyPhase2Resumed: true,
     guidedFuzzFoundInteraction: true,
     flaggedUnflushedNoop: true,
+    flaggedZeroMutationCounter: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -150,6 +151,7 @@ oracleProperty({
           `      return { w1, w2, w3, unmount() { d = null } }`,
           `    },`,
           `  }],`,
+          `  runCounters: () => ({ observedMutations: 0 }),`,
           `  activeSearch: {`,
           `    featureNames: ['a', 'b', 'c'],`,
           `    candidatePool: [0,1].flatMap((a) => [0,1].flatMap((b) => [0,1].map((c) => ({ a, b, c })))),`,
@@ -257,6 +259,11 @@ oracleProperty({
           Array.isArray(digest.suspectUnflushedAsync) &&
           digest.suspectUnflushedAsync.some(
             (x: { id: string }) => x.id === `unflushedNoop`,
+          ),
+        flaggedZeroMutationCounter:
+          Array.isArray(digest.probeCalibrationWarnings) &&
+          digest.probeCalibrationWarnings.some((w: string) =>
+            w.includes(`observedMutations`),
           ),
       })
     } catch {

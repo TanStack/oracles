@@ -53,6 +53,8 @@ const EDGE_STRING_VALUES: ReadonlyArray<string> = [
   `valueOf`,
   `ı`,
   `😀`,
+  `<>&"'`,
+  `a\\b\nc\0d`,
 ]
 
 const LONE_SURROGATE_VALUES: ReadonlyArray<string> = [`\ud800`, `\udfff`]

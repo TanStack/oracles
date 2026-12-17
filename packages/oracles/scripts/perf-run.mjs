@@ -1140,6 +1140,25 @@ for (const [id, ladder] of Object.entries(browserLadders)) {
   }
 }
 
+// Automatic probe self-calibration warnings (catches closure-retained WeakRefs & undrained MutationObservers!)
+const probeCalibrationWarnings = []
+for (const [id, r] of Object.entries(node1.retention ?? {})) {
+  if (r && r.d1Freed === false) {
+    probeCalibrationWarnings.push(
+      `retentionChecks.${id}: d1Freed is false (probe closure likely retained a strong ref to d1)`,
+    )
+  }
+}
+if (node1.counters && typeof node1.counters === `object`) {
+  for (const [k, v] of Object.entries(node1.counters)) {
+    if (/mutation/i.test(k) && v === 0) {
+      probeCalibrationWarnings.push(
+        `runCounters.${k} === 0 (call mo.takeRecords() synchronously before mo.disconnect())`,
+      )
+    }
+  }
+}
+
 const report = {
   name: spec.name,
   stageMode: onlyStage,
@@ -1157,6 +1176,7 @@ const report = {
   autoSnippets,
   coverageLedger,
   suspectUnflushedAsync,
+  probeCalibrationWarnings,
 }
 
 writeFileSync(join(outDir, `perf-report.json`), JSON.stringify(report, null, 2))
@@ -1174,6 +1194,7 @@ const digest = {
   retention: node1.retention,
   coverageLedger,
   suspectUnflushedAsync,
+  probeCalibrationWarnings,
   counters: node1.counters,
   compatProbes: node1.compatProbes,
   browserProbes: report.browserProbes,
