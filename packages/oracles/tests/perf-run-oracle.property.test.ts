@@ -97,6 +97,9 @@ oracleProperty({
     guidedFuzzFoundInteraction: true,
     flaggedUnflushedNoop: true,
     flaggedZeroMutationCounter: true,
+    flaggedExpectedMaxSlopeViolation: true,
+    verifyRejectsUnactivated: true,
+    evaluatedMetamorphicLaws: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -135,7 +138,7 @@ oracleProperty({
           `  srcRoot: ${JSON.stringify(dir)},`,
           `  urlFilterSubstr: 'target.mjs',`,
           `  nodeWorkloads: [`,
-          `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) },`,
+          `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, expectedMaxSlope: 0.25, verify: (_ctx, n) => n > 0, run: (_ctx, n) => linearWork(n) },`,
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           c.kind === `quadratic-and-linear`
             ? `    { id: 'quad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => quadWork(n) },`
@@ -152,6 +155,10 @@ oracleProperty({
           `    },`,
           `  }],`,
           `  runCounters: () => ({ observedMutations: 0 }),`,
+          `  metamorphicLaws: () => [`,
+          `    { id: 'self-order-pass', kind: 'order', lhs: 1, rhs: 2 },`,
+          `    { id: 'self-sym-viol', kind: 'symmetry', left: 1, right: 10, tolerance: 1.5 },`,
+          `  ],`,
           `  activeSearch: {`,
           `    featureNames: ['a', 'b', 'c'],`,
           `    candidatePool: [0,1].flatMap((a) => [0,1].flatMap((b) => [0,1].map((c) => ({ a, b, c })))),`,
@@ -181,6 +188,22 @@ oracleProperty({
       const valSummary = JSON.parse(
         readFileSync(join(dir, `val-out`, `validate.json`), `utf8`),
       )
+      // 1b. --validate MUST reject a workload whose verify() activation check returns false
+      const badSpecPath = join(dir, `bad-spec.mjs`)
+      writeFileSync(
+        badSpecPath,
+        `export default { name: 'bad', nodeWorkloads: [{ id: 'dead', sizes: [10], run: () => 0, verify: () => false }] }\n`,
+      )
+      let verifyRejected = false
+      try {
+        execFileSync(
+          process.execPath,
+          [RUNNER, badSpecPath, `--validate`, `--out`, join(dir, `bad-out`)],
+          { stdio: `pipe` },
+        )
+      } catch {
+        verifyRejected = true
+      }
       // 2. Full run
       execFileSync(
         process.execPath,
@@ -265,6 +288,18 @@ oracleProperty({
           digest.probeCalibrationWarnings.some((w: string) =>
             w.includes(`observedMutations`),
           ),
+        flaggedExpectedMaxSlopeViolation:
+          Array.isArray(digest.slopeViolations) &&
+          digest.slopeViolations.some(
+            (v: { id: string; maxAllowed: number }) =>
+              v.id === `linear` && v.maxAllowed === 0.25,
+          ),
+        verifyRejectsUnactivated: verifyRejected,
+        evaluatedMetamorphicLaws:
+          digest.metamorphicSuite?.passedCount === 1 &&
+          digest.metamorphicSuite?.violated
+            ?.map((v: { id: string }) => v.id)
+            .join(`,`) === `self-sym-viol`,
       })
     } catch {
       observe(`result`, { crashed: true })

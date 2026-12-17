@@ -106,6 +106,7 @@ if (mode === `pass0`) {
       id: wl.id,
       desc: wl.desc ?? wl.id,
       sizes,
+      expectedMaxSlope: wl.expectedMaxSlope ?? null,
       rawSnapshots,
     })
   }
@@ -151,6 +152,7 @@ const {
   classifyWarmupRegime,
   clusterCoScalingBlocks,
   dolanMoreProfile,
+  evaluateMetamorphicSuite,
   fanovaPairwise,
   primBumpHunt,
   testStationaryTwinDiff,
@@ -428,6 +430,11 @@ if (validateOnly) {
     const n = wl.sizes?.[0] ?? 10
     const ctx = wl.setup ? await wl.setup(n) : n
     await wl.run(ctx, n)
+    if (wl.verify && !(await wl.verify(ctx, n))) {
+      throw new Error(
+        `--validate failed: pass0Workload "${wl.id}" verify() returned false`,
+      )
+    }
     if (wl.cleanup) await wl.cleanup(ctx)
     checked.pass0++
   }
@@ -435,6 +442,11 @@ if (validateOnly) {
     const n = wl.sizes?.[0] ?? 10
     const ctx = wl.setup ? await wl.setup(n) : n
     await wl.run(ctx, n)
+    if (wl.verify && !(await wl.verify(ctx, n))) {
+      throw new Error(
+        `--validate failed: nodeWorkload "${wl.id}" verify() returned false`,
+      )
+    }
     if (wl.cleanup) await wl.cleanup(ctx)
     checked.node++
   }
@@ -548,6 +560,7 @@ if (runStage(`pass0`)) {
         id: wl.id,
         desc: wl.desc,
         sizes: wl.sizes,
+        expectedMaxSlope: wl.expectedMaxSlope ?? null,
         totalHits: snapshots.map((s) => s.totalHits),
         topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
         topLinear: findings.filter((f) => f.b < 1.35).slice(0, 5),
@@ -1159,6 +1172,38 @@ if (node1.counters && typeof node1.counters === `object`) {
   }
 }
 
+// Flag Pass 0 workloads exceeding their declared expectedMaxSlope (catches O(N) on expected-O(1) ops!)
+const slopeViolations = []
+for (const r of pass0.pass0Results) {
+  if (typeof r.expectedMaxSlope !== `number`) continue
+  const top = r.topSuperLinear[0] ?? r.topLinear[0]
+  if (top && top.b > r.expectedMaxSlope) {
+    slopeViolations.push({
+      id: r.id,
+      maxAllowed: r.expectedMaxSlope,
+      observedSlope: top.b,
+      fnName: top.fnName,
+      loc: top.loc,
+      counts: top.counts,
+      snippet: autoSnippets[r.id] ?? null,
+    })
+  }
+}
+
+// Optional open metamorphic law suite evaluated over all measured artifacts
+const metamorphicSuite =
+  typeof spec.metamorphicLaws === `function`
+    ? evaluateMetamorphicSuite(
+        await spec.metamorphicLaws({
+          pass0,
+          node1,
+          browserLadders,
+          browserProbes: browserData?.prod?.probes ?? null,
+          atlasPhase2,
+        }),
+      )
+    : null
+
 const report = {
   name: spec.name,
   stageMode: onlyStage,
@@ -1177,6 +1222,8 @@ const report = {
   coverageLedger,
   suspectUnflushedAsync,
   probeCalibrationWarnings,
+  slopeViolations,
+  metamorphicSuite,
 }
 
 writeFileSync(join(outDir, `perf-report.json`), JSON.stringify(report, null, 2))
@@ -1195,6 +1242,8 @@ const digest = {
   coverageLedger,
   suspectUnflushedAsync,
   probeCalibrationWarnings,
+  slopeViolations,
+  metamorphicSuite,
   counters: node1.counters,
   compatProbes: node1.compatProbes,
   browserProbes: report.browserProbes,
