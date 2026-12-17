@@ -36,6 +36,7 @@ export interface InfluenceModel {
   readonly featureNames: ReadonlyArray<string>
   readonly termNames: ReadonlyArray<string>
   readonly weights: Readonly<Record<string, number>>
+  readonly standardErrors: Readonly<Record<string, number>>
   readonly topTerms: ReadonlyArray<InfluenceTerm>
   readonly r2: number
   readonly rmse: number
@@ -64,6 +65,47 @@ export interface InfluenceTermDiff {
   readonly after: number
   readonly delta: number
   readonly absDelta: number
+  readonly standardError: number
+  readonly zScore: number
+  readonly significant: boolean
+}
+
+export interface InfluenceDiffOptions {
+  readonly tolerance?: number
+  readonly zCritical?: number
+}
+
+export interface ScalingCurveInput {
+  readonly id: string
+  readonly sizes: ReadonlyArray<number>
+  readonly costs: ReadonlyArray<number>
+}
+
+export interface ScalingCurveCluster {
+  readonly clusterId: number
+  readonly meanSlope: number
+  readonly members: ReadonlyArray<{
+    readonly id: string
+    readonly slope: number
+    readonly intercept: number
+  }>
+}
+
+export interface DecisionTreeSample {
+  readonly features: FeatureVector
+  readonly label: string
+}
+
+export interface DecisionTreeRule {
+  readonly label: string
+  readonly conditions: ReadonlyArray<string>
+  readonly support: number
+  readonly purity: number
+}
+
+export interface DecisionTreeModel {
+  readonly rules: ReadonlyArray<DecisionTreeRule>
+  readonly predict: (features: FeatureVector) => string
 }
 
 export interface InfluenceModelDiff {
@@ -280,10 +322,19 @@ export function fitInfluenceModel(
   const rmse = Math.sqrt(ssRes / samples.length)
   residuals.sort((a, b) => b.absResidual - a.absResidual || a.index - b.index)
 
+  const dof = Math.max(1, samples.length - p)
+  const sigmaHat = Math.sqrt(ssRes / dof)
+  const standardErrors: Record<string, number> = {}
+  for (let a = 0; a < p; a++) {
+    standardErrors[termNames[a]!] =
+      sigmaHat * Math.sqrt(Math.max(0, invGram[a]![a]!))
+  }
+
   return {
     featureNames,
     termNames,
     weights,
+    standardErrors,
     topTerms,
     r2,
     rmse,
@@ -345,8 +396,12 @@ export function selectNextCandidates(
 export function diffInfluenceModels(
   before: InfluenceModel,
   after: InfluenceModel,
-  tolerance = 1e-3,
+  options?: number | InfluenceDiffOptions,
 ): InfluenceModelDiff {
+  const tolerance =
+    typeof options === `number` ? options : (options?.tolerance ?? 1e-3)
+  const zCritical =
+    typeof options === `number` ? 2.0 : (options?.zCritical ?? 2.0)
   if (before.termNames.join(`|`) !== after.termNames.join(`|`)) {
     throw new RangeError(
       `diffInfluenceModels requires models with identical termNames`,
@@ -358,19 +413,248 @@ export function diffInfluenceModels(
       const bVal = before.weights[term]!
       const aVal = after.weights[term]!
       const delta = aVal - bVal
+      const absDelta = Math.abs(delta)
+      const seB = before.standardErrors[term] ?? 0
+      const seA = after.standardErrors[term] ?? 0
+      const standardError = Math.hypot(seB, seA)
+      const zScore =
+        standardError > 0
+          ? absDelta / standardError
+          : absDelta > tolerance
+            ? Number.POSITIVE_INFINITY
+            : 0
+      const threshold = Math.max(tolerance, zCritical * standardError)
+      const significant = absDelta > threshold
       return {
         term,
         before: bVal,
         after: aVal,
         delta,
-        absDelta: Math.abs(delta),
+        absDelta,
+        standardError,
+        zScore,
+        significant,
       }
     })
     .sort((a, b) => b.absDelta - a.absDelta || a.term.localeCompare(b.term))
 
   return {
     terms,
-    improved: terms.filter((t) => t.delta < -tolerance),
-    regressed: terms.filter((t) => t.delta > tolerance),
+    improved: terms.filter((t) => t.significant && t.delta < 0),
+    regressed: terms.filter((t) => t.significant && t.delta > 0),
   }
+}
+
+function fitLogLogCurve(
+  sizes: ReadonlyArray<number>,
+  costs: ReadonlyArray<number>,
+): { slope: number; intercept: number } {
+  if (sizes.length < 2 || sizes.length !== costs.length) {
+    throw new RangeError(
+      `clusterScalingCurves requires >= 2 paired positive (size, cost) points per curve`,
+    )
+  }
+  const xs = sizes.map((s) => Math.log(Math.max(s, 1e-9)))
+  const ys = costs.map((c) => Math.log(Math.max(c, 1e-9)))
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length
+  const my = ys.reduce((a, b) => a + b, 0) / ys.length
+  let num = 0
+  let den = 0
+  for (let i = 0; i < xs.length; i++) {
+    const dx = xs[i]! - mx
+    num += dx * (ys[i]! - my)
+    den += dx * dx
+  }
+  const slope = den > 0 ? num / den : 0
+  return { slope, intercept: my - slope * mx }
+}
+
+export function clusterScalingCurves(
+  curves: ReadonlyArray<ScalingCurveInput>,
+  maxSlopeDistance = 0.35,
+): Array<ScalingCurveCluster> {
+  if (curves.length === 0) {
+    throw new RangeError(`clusterScalingCurves requires at least 1 curve`)
+  }
+  type Member = {
+    readonly id: string
+    readonly slope: number
+    readonly intercept: number
+  }
+  const groups: Array<Array<Member>> = curves.map((c) => [
+    { id: c.id, ...fitLogLogCurve(c.sizes, c.costs) },
+  ])
+  const groupMean = (g: ReadonlyArray<Member>) =>
+    g.reduce((s, m) => s + m.slope, 0) / g.length
+
+  while (groups.length > 1) {
+    let bestI = -1
+    let bestJ = -1
+    let bestDist = Number.POSITIVE_INFINITY
+    for (let i = 0; i < groups.length; i++) {
+      const mi = groupMean(groups[i]!)
+      for (let j = i + 1; j < groups.length; j++) {
+        const dist = Math.abs(mi - groupMean(groups[j]!))
+        if (dist < bestDist) {
+          bestDist = dist
+          bestI = i
+          bestJ = j
+        }
+      }
+    }
+    if (bestDist > maxSlopeDistance || bestI < 0) break
+    groups[bestI] = [...groups[bestI]!, ...groups[bestJ]!]
+    groups.splice(bestJ, 1)
+  }
+
+  return groups
+    .map((members) => ({
+      meanSlope: groupMean(members),
+      members: [...members].sort((a, b) => a.id.localeCompare(b.id)),
+    }))
+    .sort((a, b) => b.meanSlope - a.meanSlope)
+    .map((g, clusterId) => ({ clusterId, ...g }))
+}
+
+interface CartNode {
+  readonly leaf: boolean
+  readonly label: string
+  readonly support: number
+  readonly purity: number
+  readonly feature?: string
+  readonly threshold?: number
+  readonly left?: CartNode
+  readonly right?: CartNode
+}
+
+function giniAndMajority(samples: ReadonlyArray<DecisionTreeSample>): {
+  gini: number
+  label: string
+  purity: number
+} {
+  const counts = new Map<string, number>()
+  for (const s of samples) counts.set(s.label, (counts.get(s.label) ?? 0) + 1)
+  let sumSq = 0
+  let bestLabel = ``
+  let bestCount = -1
+  for (const [label, count] of counts.entries()) {
+    const p = count / samples.length
+    sumSq += p * p
+    if (
+      count > bestCount ||
+      (count === bestCount && label.localeCompare(bestLabel) < 0)
+    ) {
+      bestCount = count
+      bestLabel = label
+    }
+  }
+  return {
+    gini: 1 - sumSq,
+    label: bestLabel,
+    purity: bestCount / samples.length,
+  }
+}
+
+export function fitDecisionTree(
+  samples: ReadonlyArray<DecisionTreeSample>,
+  featureNames: ReadonlyArray<string>,
+  options?: { readonly maxDepth?: number; readonly minLeaf?: number },
+): DecisionTreeModel {
+  if (samples.length === 0 || featureNames.length === 0) {
+    throw new RangeError(
+      `fitDecisionTree requires non-empty samples and featureNames`,
+    )
+  }
+  const maxDepth = options?.maxDepth ?? 4
+  const minLeaf = options?.minLeaf ?? 1
+  const sortedNames = [...new Set(featureNames)].sort((a, b) =>
+    a.localeCompare(b),
+  )
+
+  const build = (
+    subset: ReadonlyArray<DecisionTreeSample>,
+    depth: number,
+  ): CartNode => {
+    const { gini, label, purity } = giniAndMajority(subset)
+    if (gini === 0 || depth >= maxDepth || subset.length < 2 * minLeaf) {
+      return { leaf: true, label, support: subset.length, purity }
+    }
+    let bestGain = 1e-12
+    let bestFeature = ``
+    let bestThreshold = 0
+    let bestLeft: Array<DecisionTreeSample> = []
+    let bestRight: Array<DecisionTreeSample> = []
+
+    for (const feature of sortedNames) {
+      const vals = [
+        ...new Set(subset.map((s) => toNumeric(s.features[feature]))),
+      ].sort((a, b) => a - b)
+      for (let i = 0; i < vals.length - 1; i++) {
+        const threshold = (vals[i]! + vals[i + 1]!) / 2
+        const left: Array<DecisionTreeSample> = []
+        const right: Array<DecisionTreeSample> = []
+        for (const s of subset) {
+          if (toNumeric(s.features[feature]) <= threshold) left.push(s)
+          else right.push(s)
+        }
+        if (left.length < minLeaf || right.length < minLeaf) continue
+        const weighted =
+          (left.length * giniAndMajority(left).gini +
+            right.length * giniAndMajority(right).gini) /
+          subset.length
+        const gain = gini - weighted
+        if (gain > bestGain) {
+          bestGain = gain
+          bestFeature = feature
+          bestThreshold = threshold
+          bestLeft = left
+          bestRight = right
+        }
+      }
+    }
+
+    if (!bestFeature) {
+      return { leaf: true, label, support: subset.length, purity }
+    }
+    return {
+      leaf: false,
+      label,
+      support: subset.length,
+      purity,
+      feature: bestFeature,
+      threshold: bestThreshold,
+      left: build(bestLeft, depth + 1),
+      right: build(bestRight, depth + 1),
+    }
+  }
+
+  const root = build(samples, 0)
+  const rules: Array<DecisionTreeRule> = []
+  const collectRules = (node: CartNode, conds: ReadonlyArray<string>) => {
+    if (node.leaf) {
+      rules.push({
+        label: node.label,
+        conditions: conds,
+        support: node.support,
+        purity: node.purity,
+      })
+      return
+    }
+    collectRules(node.left!, [...conds, `${node.feature} <= ${node.threshold}`])
+    collectRules(node.right!, [...conds, `${node.feature} > ${node.threshold}`])
+  }
+  collectRules(root, [])
+
+  const predict = (features: FeatureVector): string => {
+    let cur = root
+    while (!cur.leaf) {
+      cur =
+        toNumeric(features[cur.feature!]) <= cur.threshold!
+          ? cur.left!
+          : cur.right!
+    }
+    return cur.label
+  }
+
+  return { rules, predict }
 }

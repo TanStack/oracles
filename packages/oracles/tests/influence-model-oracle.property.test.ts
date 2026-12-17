@@ -22,7 +22,9 @@
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/oracle-property'
 import {
+  clusterScalingCurves,
   diffInfluenceModels,
+  fitDecisionTree,
   fitInfluenceModel,
   selectNextCandidates,
 } from '../src/influence-model'
@@ -412,6 +414,237 @@ oracleProperty({
       name: `broken-acquisition-rejected`,
       history: { constructed: `acq-uncertainty` },
       law: `acquisition-and-diff`,
+      corrupt: () => replaceResult({ ok: false }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law 4: SE-Gated Diffs, DPFuzz Curve Clustering & CART Decision-Tree Explanation
+// ============================================================================
+type DpfuzzCase =
+  | `se-gate-blocks-noise`
+  | `curve-clustering-3-regimes`
+  | `curve-clustering-invalid`
+  | `cart-multi-branch-rules`
+  | `cart-invalid`
+
+const dpfuzzCaseArb = fc.constantFrom<DpfuzzCase>(
+  `se-gate-blocks-noise`,
+  `curve-clustering-3-regimes`,
+  `curve-clustering-invalid`,
+  `cart-multi-branch-rules`,
+  `cart-invalid`,
+)
+
+oracleProperty({
+  id: `influence-model.se-diff-and-dpfuzz-explain`,
+  owns: [
+    `src/influence-model.ts#fitInfluenceModel`,
+    `src/influence-model.ts#diffInfluenceModels`,
+    `src/influence-model.ts#clusterScalingCurves`,
+    `src/influence-model.ts#fitDecisionTree`,
+  ],
+  law: {
+    statement: `fitInfluenceModel computes positive coefficient standardErrors from invGram on noisy fits so diffInfluenceModels filters noise regressions while flagging true interaction shifts; clusterScalingCurves groups O(1)/O(N)/O(N^2) scaling curves accurately; fitDecisionTree learns 100%-purity Gini CART rules and predicts unseen configs accurately.`,
+    authority: `${AUTHORITY}: Mühlbauer ASE 2020 SE-gated diffs + DPFuzz ISSTA 2020 curve clustering & CART explanation`,
+    limits: `Tests synthetic noisy binary grids, 3-regime log-log curves, and separable rule trees.`,
+  },
+  model: () => ({ ok: true }),
+  histories: {
+    arbitrary: dpfuzzCaseArb,
+    runs: 25,
+    fixedSeeds: [20261216],
+    states: [
+      `se-gate-blocks-noise`,
+      `curve-clustering-3-regimes`,
+      `curve-clustering-invalid`,
+      `cart-multi-branch-rules`,
+      `cart-invalid`,
+    ],
+    constructed: (
+      [
+        `se-gate-blocks-noise`,
+        `curve-clustering-3-regimes`,
+        `curve-clustering-invalid`,
+        `cart-multi-branch-rules`,
+        `cart-invalid`,
+      ] as const
+    ).map((k) => ({
+      name: k,
+      enters: [k],
+      build: (): DpfuzzCase => k,
+    })),
+  },
+  reached: (k) => [k],
+  driver: (kind, observe) => {
+    try {
+      if (kind === `se-gate-blocks-noise`) {
+        // 16 noisy samples (2 replicates per 2^3 corner): noise +-0.4 on main terms, real +8 on a*b!
+        const noiseA = [0.4, -0.4, -0.35, 0.35, 0.3, -0.3, -0.25, 0.25]
+        const noiseB = [-0.35, 0.35, 0.4, -0.4, -0.25, 0.25, 0.3, -0.3]
+        const beforeSamples: Array<InfluenceSample> = []
+        const afterSamples: Array<InfluenceSample> = []
+        let idx = 0
+        for (const a of [0, 1]) {
+          for (const b of [0, 1]) {
+            for (const c of [0, 1]) {
+              const base = 10 + 3 * a + 2 * b + c
+              const na = noiseA[idx % 8]!
+              const nb = noiseB[idx % 8]!
+              beforeSamples.push(
+                { features: { a, b, c }, target: base + na },
+                { features: { a, b, c }, target: base - na * 0.6 },
+              )
+              afterSamples.push(
+                { features: { a, b, c }, target: base + 8 * a * b + nb },
+                { features: { a, b, c }, target: base + 8 * a * b - nb * 0.6 },
+              )
+              idx++
+            }
+          }
+        }
+        const mA = fitInfluenceModel(beforeSamples, {
+          featureNames: [`a`, `b`, `c`],
+          includeInteractions: true,
+        })
+        const mB = fitInfluenceModel(afterSamples, {
+          featureNames: [`a`, `b`, `c`],
+          includeInteractions: true,
+        })
+        const diff = diffInfluenceModels(mA, mB, {
+          tolerance: 0.05,
+          zCritical: 2.5,
+        })
+        observe(`result`, {
+          ok:
+            mA.standardErrors[`a*b`]! > 0 &&
+            diff.regressed.map((t) => t.term).join(`,`) === `a*b` &&
+            diff.improved.length === 0 &&
+            diff.regressed[0]!.zScore > 5 &&
+            diff.regressed[0]!.significant,
+        })
+        return
+      }
+      if (kind === `curve-clustering-3-regimes`) {
+        const sizes = [10, 20, 40, 80]
+        const clusters = clusterScalingCurves(
+          [
+            { id: `flat1`, sizes, costs: [5, 5, 5, 5] },
+            { id: `flat2`, sizes, costs: [12, 12.2, 12.1, 12.3] },
+            { id: `lin1`, sizes, costs: [10, 20, 40, 80] },
+            { id: `lin2`, sizes, costs: [30, 62, 121, 248] },
+            { id: `quad1`, sizes, costs: [100, 400, 1600, 6400] },
+          ],
+          0.35,
+        )
+        observe(`result`, {
+          ok:
+            clusters.length === 3 &&
+            clusters[0]!.members.map((m) => m.id).join(`,`) === `quad1` &&
+            clusters[0]!.meanSlope > 1.9 &&
+            clusters[1]!.members
+              .map((m) => m.id)
+              .sort()
+              .join(`,`) === `lin1,lin2` &&
+            clusters[2]!.members
+              .map((m) => m.id)
+              .sort()
+              .join(`,`) === `flat1,flat2`,
+        })
+        return
+      }
+      if (kind === `curve-clustering-invalid`) {
+        let e1 = false
+        let e2 = false
+        try {
+          clusterScalingCurves([])
+        } catch (err) {
+          e1 = err instanceof RangeError
+        }
+        try {
+          clusterScalingCurves([{ id: `short`, sizes: [10], costs: [5] }])
+        } catch (err) {
+          e2 = err instanceof RangeError
+        }
+        observe(`result`, { ok: e1 && e2 })
+        return
+      }
+      if (kind === `cart-multi-branch-rules`) {
+        // 3 distinct regimes: keyed=false -> 'linear', keyed=true & forward=true -> 'cliff', keyed=true & forward=false -> 'fast'
+        const samples = [
+          {
+            features: { keyed: false, forward: false, depth: 10 },
+            label: `linear`,
+          },
+          {
+            features: { keyed: false, forward: true, depth: 10 },
+            label: `linear`,
+          },
+          {
+            features: { keyed: false, forward: false, depth: 50 },
+            label: `linear`,
+          },
+          {
+            features: { keyed: false, forward: true, depth: 50 },
+            label: `linear`,
+          },
+          {
+            features: { keyed: true, forward: true, depth: 10 },
+            label: `cliff`,
+          },
+          {
+            features: { keyed: true, forward: true, depth: 50 },
+            label: `cliff`,
+          },
+          {
+            features: { keyed: true, forward: false, depth: 10 },
+            label: `fast`,
+          },
+          {
+            features: { keyed: true, forward: false, depth: 50 },
+            label: `fast`,
+          },
+        ]
+        const tree = fitDecisionTree(samples, [`keyed`, `forward`, `depth`], {
+          maxDepth: 3,
+          minLeaf: 1,
+        })
+        const allCorrect = samples.every(
+          (s) => tree.predict(s.features) === s.label,
+        )
+        const allPure = tree.rules.every((r) => r.purity === 1)
+        observe(`result`, {
+          ok:
+            allCorrect &&
+            allPure &&
+            tree.rules.length === 3 &&
+            tree.predict({ keyed: true, forward: true, depth: 99 }) ===
+              `cliff` &&
+            tree.predict({ keyed: true, forward: false, depth: 99 }) === `fast`,
+        })
+        return
+      }
+      let threw = false
+      try {
+        fitDecisionTree([], [`a`])
+      } catch (err) {
+        threw = err instanceof RangeError
+      }
+      observe(`result`, { ok: threw })
+    } catch {
+      observe(`result`, { ok: false })
+    }
+  },
+  check: (_h, trace, expected) => {
+    const obs = readResult(trace)
+    return differs(`result`, `se-diff-and-dpfuzz`, obs, expected) ?? pass
+  },
+  calibrations: [
+    {
+      name: `broken-dpfuzz-rejected`,
+      history: { constructed: `se-gate-blocks-noise` },
+      law: `se-diff-and-dpfuzz`,
       corrupt: () => replaceResult({ ok: false }),
     },
   ],
