@@ -1244,6 +1244,74 @@ for (const r of pass0.pass0Results) {
   }
 }
 
+// Pass D (Auto-escalated CPU self-time attribution ONLY on flagged super-linear / slope-violation workloads!)
+const flaggedIds = new Set([
+  ...pass0.pass0Results
+    .filter((r) => r.topSuperLinear.length > 0)
+    .map((r) => r.id),
+  ...slopeViolations.map((v) => v.id),
+])
+const passDCpuAttribution = []
+if (flaggedIds.size > 0 && onlyStage === `all`) {
+  const allWls = [...(spec.pass0Workloads ?? []), ...(spec.nodeWorkloads ?? [])]
+  const profSession = new Session()
+  profSession.connect()
+  await profSession.post(`Profiler.enable`)
+  await profSession.post(`Profiler.setSamplingInterval`, { interval: 100 })
+  for (const id of flaggedIds) {
+    const wl = allWls.find((w) => w.id === id)
+    if (!wl) continue
+    const n = wl.sizes.at(-1)
+    const ctx = wl.setup ? await wl.setup(n) : n
+    await profSession.post(`Profiler.start`)
+    const t0 = performance.now()
+    let iters = 0
+    while (performance.now() - t0 < 40 && iters < 2000) {
+      await wl.run(ctx, n)
+      iters++
+    }
+    const { profile } = await profSession.post(`Profiler.stop`)
+    if (wl.cleanup) await wl.cleanup(ctx)
+    const byFn = new Map()
+    let totalHits = 0
+    for (const node of profile?.nodes ?? []) {
+      const hits = node.hitCount ?? 0
+      if (hits <= 0) continue
+      totalHits += hits
+      const cf = node.callFrame
+      const key = `${cf.functionName || `(anon)`}|${cf.url || `(native)`}|${(cf.lineNumber ?? 0) + 1}`
+      byFn.set(key, (byFn.get(key) ?? 0) + hits)
+    }
+    const topFunctions = [...byFn.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([k, hits]) => {
+        const [fnName, url, line] = k.split(`|`)
+        return {
+          fnName,
+          url,
+          line: Number(line),
+          selfPct:
+            totalHits > 0 ? Number(((hits / totalHits) * 100).toFixed(1)) : 0,
+        }
+      })
+    passDCpuAttribution.push({ id, n, iters, totalHits, topFunctions })
+  }
+  await profSession.post(`Profiler.disable`)
+  profSession.disconnect()
+} else if (existsSync(join(outDir, `perf-report.json`))) {
+  try {
+    const prev = JSON.parse(
+      readFileSync(join(outDir, `perf-report.json`), `utf8`),
+    )
+    if (Array.isArray(prev.passDCpuAttribution)) {
+      passDCpuAttribution.push(...prev.passDCpuAttribution)
+    }
+  } catch {
+    // ignore unreadable previous report
+  }
+}
+
 // Optional open metamorphic law suite evaluated over all measured artifacts
 const metamorphicSuite =
   typeof spec.metamorphicLaws === `function`
@@ -1277,6 +1345,7 @@ const report = {
   suspectUnflushedAsync,
   probeCalibrationWarnings,
   slopeViolations,
+  passDCpuAttribution,
   metamorphicSuite,
 }
 
@@ -1299,6 +1368,7 @@ const digest = {
   suspectUnflushedAsync,
   probeCalibrationWarnings,
   slopeViolations,
+  passDCpuAttribution,
   metamorphicSuite,
   counters: node1.counters,
   compatProbes: node1.compatProbes,

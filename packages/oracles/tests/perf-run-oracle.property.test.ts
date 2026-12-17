@@ -102,6 +102,7 @@ oracleProperty({
     evaluatedMetamorphicLaws: true,
     caughtErrorPathEscape: true,
     nodeOnlyAtlasPhase2Built: true,
+    passDCpuAttributed: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -333,6 +334,13 @@ oracleProperty({
           rep.atlasPhase2?.flagNames?.join(`,`) === `indexed,batched` &&
           rep.atlasPhase2?.hypercubeMatrix?.length === 2 &&
           Boolean(rep.atlasPhase2?.dolanMore?.wall?.curves?.incremental),
+        passDCpuAttributed:
+          Array.isArray(digest.passDCpuAttribution) &&
+          digest.passDCpuAttribution.some(
+            (e: { id: string; topFunctions: Array<{ fnName: string }> }) =>
+              (e.id === `linear` || e.id === `quad`) &&
+              e.topFunctions.length >= 1,
+          ),
       })
     } catch {
       observe(`result`, { crashed: true })
