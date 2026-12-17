@@ -302,6 +302,8 @@ oracleProperty({
     // Retention slots are named for their role (decision A-9, 2026-12-17);
     // a box without them fails, naming the check and the slots.
     retentionSlotsNamed: true,
+    // The measure functions a spec's hypercube receives run what they time.
+    specMeasuresMeasure: true,
     // Fresh contexts are built in bounded chunks (at most 64 alive at once,
     // in any process), so a large fixture cannot exhaust the heap. Pass D
     // profiles a cold workload chunk by chunk, until its budget or 32 chunks.
@@ -389,9 +391,12 @@ oracleProperty({
           `  ],`,
           `  coverageClaim: { swept: ['hydration', 'streaming'], deferred: [] },`,
           `  runHypercube: async ({ timeNodeOp, measureAllocBytes }) => {`,
-          `    await timeNodeOp(() => linearWork(8))`,
-          `    await measureAllocBytes(() => linearWork(8), 1)`,
+          `    let calls = 0`,
+          `    const wall = await timeNodeOp(() => { calls++; return linearWork(8) })`,
+          `    const timedCalls = calls`,
+          `    const allocB = await measureAllocBytes(() => { calls++; return new Array(256).fill(calls) }, 2)`,
           `    return {`,
+          `      measured: { timedCalls, allocCalls: calls - timedCalls, medianMs: wall.medianMs, allocB },`,
           `    subjectKey: 'incremental',`,
           `    twinKey: 'recompute',`,
           `    hypercubeFlags: [{ indexed: false, batched: false }, { indexed: true, batched: false }, { indexed: true, batched: true }, { indexed: false, batched: true }],`,
@@ -966,6 +971,15 @@ oracleProperty({
           digest: sameJson(buildPerfDigest(rep), digest),
         },
         retentionSlotsNamed,
+        specMeasuresMeasure: (() => {
+          const m = rep.node1.nodeHypercube?.measured
+          return (
+            m?.timedCalls > 0 &&
+            m.medianMs > 0 &&
+            m.allocCalls === 2 &&
+            m.allocB > 0
+          )
+        })(),
         freshContextsBounded: (() => {
           const peaks = readdirSync(dir)
             .filter((f) => f.startsWith(`live-`))

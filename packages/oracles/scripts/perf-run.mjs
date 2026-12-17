@@ -299,6 +299,7 @@ function bisectDepthCeiling(dc, escapes) {
 
 /** A source whose runs all call `fn`: how a spec's own closure measures. */
 const fnSource = (fn) => ({
+  chunk: Number.POSITIVE_INFINITY,
   batch: async () => ({ run: () => fn(), done: async () => {} }),
 })
 
