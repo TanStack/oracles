@@ -249,7 +249,32 @@ function dolanSvg(
   </div>`
 }
 
+const POISONED_DISPLAY_RE = /\b(?:undefined|NaN)\b/
+
+function assertCleanAtlasDisplay(data: AtlasInput): void {
+  for (const kpi of data.meta.kpis) {
+    for (const field of [kpi.label, kpi.value, kpi.sub]) {
+      if (POISONED_DISPLAY_RE.test(field)) {
+        throw new RangeError(`Atlas KPI contains unformatted value: "${field}"`)
+      }
+    }
+  }
+  for (const row of data.ladders) {
+    if (!Number.isFinite(row.bA) || !Number.isFinite(row.bB)) {
+      throw new RangeError(`Atlas ladder "${row.name}" has non-finite slope`)
+    }
+    for (const field of [row.valA, row.valB, row.verdict]) {
+      if (POISONED_DISPLAY_RE.test(field)) {
+        throw new RangeError(
+          `Atlas ladder "${row.name}" contains unformatted value: "${field}"`,
+        )
+      }
+    }
+  }
+}
+
 export function renderAtlasHtml(data: AtlasInput): string {
+  assertCleanAtlasDisplay(data)
   const fanovaFactors = Object.keys(data.atlas.fanovaWall.mainEffects)
   const fanovaEntries: Array<[string, number]> = [
     ...Object.entries(data.atlas.fanovaWall.mainEffects).map(

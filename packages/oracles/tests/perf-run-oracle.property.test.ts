@@ -88,6 +88,7 @@ oracleProperty({
     stackCeilingFinite: true,
     retentionFreed: true,
     snippetSliced: true,
+    ledgerDetectedSilentDrop: true,
   }),
   driver: (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
@@ -144,10 +145,23 @@ oracleProperty({
           `}`,
         ].join(`\n`),
       )
+      const scanPath = join(dir, `scan.json`)
+      writeFileSync(
+        scanPath,
+        JSON.stringify({
+          coverageChecklist: {
+            modes: [`hydration`, `streaming`],
+          },
+        }),
+      )
       const outDir = join(dir, `out`)
-      execFileSync(process.execPath, [RUNNER, specPath, `--out`, outDir], {
-        stdio: `pipe`,
-      })
+      execFileSync(
+        process.execPath,
+        [RUNNER, specPath, `--scan`, scanPath, `--out`, outDir],
+        {
+          stdio: `pipe`,
+        },
+      )
       const rep = JSON.parse(
         readFileSync(join(outDir, `perf-report.json`), `utf8`),
       )
@@ -175,6 +189,10 @@ oracleProperty({
         snippetSliced: Boolean(
           rep.autoSnippets.linear?.code?.includes(`linearWork`),
         ),
+        ledgerDetectedSilentDrop:
+          rep.coverageLedger?.ok === false &&
+          Array.isArray(rep.coverageLedger?.silentlyDropped) &&
+          rep.coverageLedger.silentlyDropped.includes(`hydration`),
       })
     } catch {
       observe(`result`, { crashed: true })

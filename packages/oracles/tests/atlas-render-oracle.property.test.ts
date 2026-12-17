@@ -44,6 +44,7 @@ interface AtlasGenSpec {
   readonly includeHtmlSpecials: boolean
   readonly useMsRegime: boolean
   readonly opCount: number
+  readonly poisonUndefinedText: boolean
 }
 
 const atlasSpecArb: fc.Arbitrary<AtlasGenSpec> = fc.record({
@@ -58,6 +59,7 @@ const atlasSpecArb: fc.Arbitrary<AtlasGenSpec> = fc.record({
   includeHtmlSpecials: fc.boolean(),
   useMsRegime: fc.boolean(),
   opCount: fc.constantFrom(1, 2),
+  poisonUndefinedText: fc.boolean(),
 })
 
 function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
@@ -100,7 +102,14 @@ function buildAtlasInput(s: AtlasGenSpec): AtlasInput {
       lede: `Lede for ${s.subject}`,
       subjectShort: s.subject,
       twinShort: s.twin,
-      kpis: [{ label: `KPI1`, value: `2.0x`, tone: `good`, sub: `sub` }],
+      kpis: [
+        {
+          label: `KPI1`,
+          value: `2.0x`,
+          tone: `good`,
+          sub: s.poisonUndefinedText ? `slope undefined vs NaN` : `sub`,
+        },
+      ],
     },
     actions: {
       protect: [{ head: `Win`, body: `fast` }],
@@ -260,13 +269,14 @@ const FULL_SPEC: AtlasGenSpec = {
   includeHtmlSpecials: true,
   useMsRegime: true,
   opCount: 2,
+  poisonUndefinedText: false,
 }
 
 oracleProperty({
   id: `atlas-render.data-driven-monograph`,
   owns: [`src/atlas-render.ts`],
   law: {
-    statement: `For every generated AtlasInput, renderAtlasHtml emits valid HTML containing the exact dynamic top fANOVA driver, exact hypercube cell count, exact Dolan-More crash cap (when < 100%), optional alloc SVG only when provided, safely escaped titles/code snippets, and zero leaked foreign dataset strings.`,
+    statement: `For every generated AtlasInput, renderAtlasHtml rejects poisoned "undefined"/"NaN" display strings with RangeError and otherwise emits valid HTML containing the exact dynamic top fANOVA driver, exact hypercube cell count, exact Dolan-More crash cap (when < 100%), optional alloc SVG only when provided, safely escaped titles/code snippets, and zero leaked foreign dataset strings.`,
     authority: AUTHORITY,
     limits: `Checks rendered HTML/SVG semantics rather than visual pixel layout.`,
   },
@@ -278,6 +288,7 @@ oracleProperty({
       `full-with-cap-and-snippets`,
       `no-alloc-no-cap`,
       `callout-story-escaped`,
+      `poisoned-undefined-rejected`,
     ],
     constructed: [
       {
@@ -307,10 +318,22 @@ oracleProperty({
           includeHtmlSpecials: true,
         }),
       },
+      {
+        name: `poisoned-undefined-rejected`,
+        enters: [`poisoned-undefined-rejected`],
+        build: (): AtlasGenSpec => ({
+          ...FULL_SPEC,
+          poisonUndefinedText: true,
+        }),
+      },
     ],
   },
   reached: (s) => {
     const st: Array<string> = []
+    if (s.poisonUndefinedText) {
+      st.push(`poisoned-undefined-rejected`)
+      return st
+    }
     if (
       s.hasCrashCap &&
       s.includeAlloc &&
@@ -326,9 +349,13 @@ oracleProperty({
     return st
   },
   model: (s) => {
+    if (s.poisonUndefinedText) {
+      return { rejectedRangeError: true }
+    }
     const topLabel = s.topFactor.replace(`*`, ` × `)
     const topPct = `${(s.topShare * 100).toFixed(1)}%`
     return {
+      rejectedRangeError: false,
       crashed: false,
       hasDoctype: true,
       noForeignLeak: true,
@@ -355,6 +382,7 @@ oracleProperty({
           !html.includes(`<title>Atlas <script>`)
         : html.includes(`<title>Atlas for ${s.subject}</title>`)
       observe(`result`, {
+        rejectedRangeError: false,
         crashed: false,
         hasDoctype: html.startsWith(`<!doctype html>`),
         noForeignLeak:
@@ -372,8 +400,12 @@ oracleProperty({
           html.includes(`class="code-line hl"`),
         hasCalloutBlock: html.includes(`class="callout"`),
       })
-    } catch {
-      observe(`result`, { crashed: true })
+    } catch (err) {
+      if (err instanceof RangeError) {
+        observe(`result`, { rejectedRangeError: true })
+      } else {
+        observe(`result`, { crashed: true })
+      }
     }
   },
   check: (_h, trace, expected) => {

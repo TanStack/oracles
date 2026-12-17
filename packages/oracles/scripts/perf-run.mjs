@@ -153,6 +153,15 @@ const {
   testStationaryTwinDiff,
   theilSenSlope,
 } = await import(`../src/perf-analyzer.ts`)
+const { reconcileBenchmarkCoverage } = await import(
+  `../src/benchmark-harvest.ts`
+)
+
+function sumHeapProfileBytes(node) {
+  let s = node?.selfSize || 0
+  if (node?.children) for (const c of node.children) s += sumHeapProfileBytes(c)
+  return s
+}
 
 // ============================================================================
 // WORKER 2: Node Phase 1 (--expose-gc: null gate, drift, wall/p95, GC-inclusive allocs, WeakRef)
@@ -556,6 +565,50 @@ if (spec.browserEntry && existsSync(spec.browserEntry)) {
   await page.addScriptTag({ path: prodBundle })
   const prod = await page.evaluate(() => window.__runPerfBrowserProd())
 
+  // Pass 2 (Observer-Isolated Browser GC-Inclusive Allocations via Playwright CDP HeapProfiler!)
+  let browserAllocCells = null
+  const hasAllocRunner = await page.evaluate(
+    () => typeof window.__runPerfBrowserAllocCell === `function`,
+  )
+  if (hasAllocRunner && prod?.hypercubeCells) {
+    await cdp.send(`HeapProfiler.enable`)
+    browserAllocCells = []
+    for (const cell of prod.hypercubeCells) {
+      if (cell.status === `crash`) {
+        browserAllocCells.push({
+          runtime: cell.runtime,
+          op: cell.op,
+          flags: cell.flags,
+          allocB: null,
+          status: `crash`,
+        })
+        continue
+      }
+      const reps = cell.allocReps ?? 3
+      await cdp.send(`HeapProfiler.startSampling`, {
+        samplingInterval: 1024,
+        includeObjectsCollectedByMajorGC: true,
+        includeObjectsCollectedByMinorGC: true,
+      })
+      const ok = await page.evaluate(
+        ({ c, r }) => window.__runPerfBrowserAllocCell(c, r),
+        { c: cell, r: reps },
+      )
+      const { profile } = await cdp.send(`HeapProfiler.stopSampling`)
+      const allocB = ok
+        ? Math.round(sumHeapProfileBytes(profile?.head) / reps)
+        : null
+      browserAllocCells.push({
+        runtime: cell.runtime,
+        op: cell.op,
+        flags: cell.flags,
+        allocB,
+        status: ok ? `ok` : `crash`,
+      })
+    }
+    await cdp.send(`HeapProfiler.disable`)
+  }
+
   let trustedClick = null
   let retainedHeap = null
   const hasClick = await page.evaluate(
@@ -630,7 +683,7 @@ if (spec.browserEntry && existsSync(spec.browserEntry)) {
     await devPage.close()
   }
   await browser.close()
-  browserData = { prod, dev, trustedClick, retainedHeap }
+  browserData = { prod, browserAllocCells, dev, trustedClick, retainedHeap }
   writeFileSync(
     join(outDir, `phase1-browser.json`),
     JSON.stringify(browserData, null, 2),
@@ -657,7 +710,9 @@ if (browserData?.prod?.hypercubeCells && browserData?.prod?.hypercubeFlags) {
     )
   }
   const allocByKey = new Map()
-  for (const c of node1.allocHypercube?.cells ?? []) {
+  const allocSource =
+    browserData.browserAllocCells ?? node1.allocHypercube?.cells ?? []
+  for (const c of allocSource) {
     allocByKey.set(
       `${c.runtime}|${c.op}|${c.flags.keyed}|${c.flags.memo}|${c.flags.effects}`,
       c,
@@ -816,6 +871,16 @@ for (const r of pass0.pass0Results) {
   }
 }
 
+// Optional fail-closed coverage ledger against Round 0 scan.json (--scan <path>)
+const scanArg = flag(`--scan`, null)
+let coverageLedger = null
+if (scanArg && existsSync(resolve(scanArg))) {
+  const scan = JSON.parse(readFileSync(resolve(scanArg), `utf8`))
+  const expectedModes = scan.coverageChecklist?.modes ?? scan.runtimeModes ?? []
+  const claim = spec.coverageClaim ?? { swept: [], deferred: [] }
+  coverageLedger = reconcileBenchmarkCoverage(expectedModes, claim)
+}
+
 const report = {
   name: spec.name,
   elapsedSec: Number(((performance.now() - tStart) / 1000).toFixed(1)),
@@ -828,6 +893,7 @@ const report = {
   browserProbes: browserData?.prod?.probes ?? null,
   atlasPhase2,
   autoSnippets,
+  coverageLedger,
 }
 
 writeFileSync(join(outDir, `perf-report.json`), JSON.stringify(report, null, 2))
