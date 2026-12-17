@@ -6,7 +6,9 @@ description: Run deterministic zero-cost pre-scan (surface, AST signals, API cou
 # Surface & Input-Space Cartography Swarm (v3 — Deterministic Pre-Scan + Louvain Clustering)
 
 Use this skill **before** writing an oracle file or running performance sweeps
-(and as the opening reconnaissance step of `oracles-explore`).
+(and as the opening reconnaissance step of `oracles-explore`). Round 0, the
+deterministic scan, is always run. The swarm rounds (1–2) are optional when
+the next step (an oracle or a perf spec) encodes the input dimensions itself.
 
 ## Architecture: Deterministic Pre-Scan (`$0.00`, `< 200 ms`) → Bounded Swarm
 

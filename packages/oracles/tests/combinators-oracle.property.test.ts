@@ -79,6 +79,7 @@ import {
   edgeNumbers,
   edgeRecordPairs,
   edgeStrings,
+  freshModuleUrl,
   grayCodeHypercube,
   logLadder,
   makeFixturePool,
@@ -2254,6 +2255,172 @@ oracleProperty({
       history: { constructed: `valid-covering-array` },
       law: `exhaustive-workload-axes`,
       corrupt: () => replaceResult({ ok: false }),
+    },
+  ],
+})
+
+// ============================================================================
+// Law: one module instance per hypercube cell
+// ============================================================================
+
+/**
+ * Some targets keep their modes in module state (`enablePatches()`,
+ * `setAutoFreeze(false)`), so cells measured in one process leak into each
+ * other. `freshModuleUrl(url, cellKey)` names a separate instance of the
+ * same module for each cell: `await import(freshModuleUrl(url, key))`. The
+ * encoding is free; the law is about the URLs it gives.
+ */
+interface FreshUrlCase {
+  readonly base:
+    `file` | `file-with-query` | `file-with-hash` | `http` | `relative` | `bare`
+  readonly keys: ReadonlyArray<string>
+}
+
+const BASE_URLS: Record<FreshUrlCase[`base`], string> = {
+  file: `file:///work/dist/immer.production.mjs`,
+  'file-with-query': `file:///work/dist/x.mjs?v=1&mode=prod`,
+  'file-with-hash': `file:///work/dist/x.mjs#entry`,
+  http: `http://localhost:5173/src/index.ts?import`,
+  relative: `./dist/x.mjs`,
+  bare: `immer`,
+}
+
+const freshUrlArb: fc.Arbitrary<FreshUrlCase> = fc.record({
+  base: fc.constantFrom<FreshUrlCase[`base`]>(
+    `file`,
+    `file-with-query`,
+    `file-with-hash`,
+    `http`,
+    `relative`,
+    `bare`,
+  ),
+  keys: fc.array(
+    fc.oneof(
+      fc.constantFrom(`p0m1a0`, `a&b=c`, `#frag?`, `ü/ünï`, ``, `p0m1a0`),
+      fc.string({ unit: `binary`, maxLength: 6 }),
+    ),
+    { minLength: 1, maxLength: 5 },
+  ),
+})
+
+const isAbsoluteBase = (base: FreshUrlCase[`base`]): boolean =>
+  base !== `relative` && base !== `bare`
+
+oracleProperty({
+  id: `combinators.fresh-module-url`,
+  owns: [`src/combinators.ts#freshModuleUrl`],
+  law: {
+    statement: `For every absolute module URL and cell keys, freshModuleUrl gives the same URL for the same key and different URLs for different keys, each keeping the original origin, path, query parameters (with their values) and hash; a module specifier that is not an absolute URL throws RangeError.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17 (A-14): add a helper for loading a fresh copy of a module per hypercube cell`,
+    limits: `Only the URL is judged; that the host loads a separate instance per distinct URL is ESM semantics.`,
+  },
+  histories: {
+    arbitrary: freshUrlArb,
+    runs: 100,
+    fixedSeeds: [20261217],
+    states: [
+      `repeated-key`,
+      `special-character-key`,
+      `query-and-hash-kept`,
+      `not-absolute`,
+    ],
+    constructed: [
+      {
+        name: `repeated-and-special-keys`,
+        enters: [
+          `repeated-key`,
+          `special-character-key`,
+          `query-and-hash-kept`,
+        ],
+        build: (base: FreshUrlCase): FreshUrlCase => ({
+          ...base,
+          base: `file-with-query`,
+          keys: [`a&b=c`, `#frag?`, `a&b=c`, ...base.keys.slice(0, 2)],
+        }),
+      },
+      {
+        name: `not-absolute`,
+        enters: [`not-absolute`],
+        build: (base: FreshUrlCase): FreshUrlCase => ({
+          ...base,
+          base: `bare`,
+        }),
+      },
+    ],
+  },
+  reached: (c) => {
+    const st: Array<string> = []
+    if (new Set(c.keys).size < c.keys.length) st.push(`repeated-key`)
+    if (c.keys.some((k) => /[&=#?/]/.test(k))) st.push(`special-character-key`)
+    if (c.base === `file-with-query` || c.base === `file-with-hash`) {
+      st.push(`query-and-hash-kept`)
+    }
+    if (!isAbsoluteBase(c.base)) st.push(`not-absolute`)
+    return st
+  },
+  model: (c) => {
+    if (!isAbsoluteBase(c.base)) return { crashed: false, threw: `RangeError` }
+    const base = new URL(BASE_URLS[c.base])
+    return {
+      crashed: false,
+      threw: null,
+      sameForSameKey: true,
+      distinctForDistinctKeys: true,
+      kept: c.keys.map(() => ({
+        origin: base.origin,
+        pathname: base.pathname,
+        hash: base.hash,
+        params: [...base.searchParams.entries()],
+      })),
+    }
+  },
+  driver: (c, observe) => {
+    const base = BASE_URLS[c.base]
+    try {
+      const urls = c.keys.map((k) => freshModuleUrl(base, k))
+      const byKey = new Map<string, Set<string>>()
+      c.keys.forEach((k, i) =>
+        byKey.set(k, (byKey.get(k) ?? new Set()).add(urls[i]!)),
+      )
+      const distinctUrls = new Set(urls)
+      observe(`result`, {
+        crashed: false,
+        threw: null,
+        sameForSameKey: [...byKey.values()].every((set) => set.size === 1),
+        distinctForDistinctKeys: distinctUrls.size === byKey.size,
+        kept: urls.map((u) => {
+          const url = new URL(u)
+          const original = new URL(base)
+          return {
+            origin: url.origin,
+            pathname: url.pathname,
+            hash: url.hash,
+            params: [...original.searchParams.keys()].map((name) => [
+              name,
+              url.searchParams.get(name),
+            ]),
+          }
+        }),
+      })
+    } catch (error) {
+      observe(`result`, {
+        crashed: false,
+        threw: error instanceof RangeError ? `RangeError` : String(error),
+      })
+    }
+  },
+  check: (_c, trace, expected) =>
+    differs(`result`, `fresh-module-url`, readResult(trace), expected) ?? pass,
+  calibrations: [
+    {
+      name: `one-url-for-every-cell`,
+      history: { constructed: `repeated-and-special-keys` },
+      law: `fresh-module-url`,
+      corrupt: (trace) =>
+        replaceResult({
+          ...readResult<object>(trace),
+          distinctForDistinctKeys: false,
+        }),
     },
   ],
 })

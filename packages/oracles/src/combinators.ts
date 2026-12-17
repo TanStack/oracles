@@ -753,3 +753,20 @@ export function restrictionPairs<T>(
       },
     )
 }
+
+/**
+ * An import URL that loads a separate module instance for one hypercube cell,
+ * for targets whose modes are module-global (plugins enabled by a call).
+ */
+export function freshModuleUrl(moduleUrl: string, cellKey: string): string {
+  let url: URL
+  try {
+    url = new URL(moduleUrl)
+  } catch {
+    throw new RangeError(
+      `freshModuleUrl needs an absolute module URL (file:, http:), got ${JSON.stringify(moduleUrl)}`,
+    )
+  }
+  url.searchParams.set(`oracles-cell`, cellKey)
+  return url.href
+}

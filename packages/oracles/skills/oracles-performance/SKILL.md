@@ -89,16 +89,18 @@ Atlas Triage → Mutant-Calibrated Zero-Monkeypatch CI Promotion.**
 
 ## Phase 0 — Surface Cartography & Environment Audit
 
-1. **Run `oracles-cartography` first** (especially on unfamiliar or multi-mode
-   libraries) to produce `cartography/{surface-map.md,candidate-laws.json,generators.mjs,validation-receipt.json}`
-   with `validateCartographyPackage(...).ok === true`.
+1. **Run the deterministic scan first** (`scripts/cartography-scan.mjs`,
+   Round 0 of `oracles-cartography`): surface, mode flags, benchmarks,
+   authority, coupling clusters. The multi-agent swarm (Rounds 1–2) is
+   optional when the perf spec encodes the input dimensions directly.
 2. **Pin one exact production bundle across Pass 0, Phase 1, and Phase 4:**
    Check `package.json` `exports` **and** inspect `dist/` for `*.production.*`
    / `*.prod.*` even when `exports` omits `"production"`. Use
    `--conditions=browser` for client paths.
 3. **Differential Reference Twin (when available):** If `devDependencies`
-   already includes a spec-compatible reference runtime (e.g. `react-dom`,
-   `immer`, native API), pair it as an A/B twin!
+   includes a reference runtime the target's docs compare against (the scan
+   lists these as `referenceTwins`), or a hand-written immutable / native
+   equivalent exists, pair it as an A/B twin.
 4. **jsdom / Headless DOM Warning (critical!):** jsdom's `insertBefore` and
    event bubbling are artificially **`O(N²)`**. Always pair DOM ladders with a
    raw-DOM jsdom control or Pass 0 JS block scan before investigating wall-time
@@ -128,11 +130,25 @@ batching, canceling/round-trip, mode twins, and container/value-domain twins):
 - **Decompose harvested repo benchmarks into generator dimensions (never
   defer runtime workloads):** Map every workload, metric (`wall`, `p95`,
   `alloc`, `retainedHeap`, `domNodes`, `bundleFootprint`), and runtime mode
-  (`NODE_ENV=development`, `devtools`, `jsx-runtime`, `hydration`, `streaming`,
-  `trusted-input`) from `scan.json` into composable `fast-check`/DoE axes and
+  (`NODE_ENV=development`, headful or cold browsers, trusted input, CPU
+  throttling, and the target's own mode flags) from `scan.json` into composable
+  `fast-check`/DoE axes and
   verify coverage via `reconcileBenchmarkCoverage` (only external non-runtime
   pipelines such as separate app bundlers or unavailable browsers belong in
   `scopeLimits`).
+- **Ladder both size and edit count.** For every collection × operation family
+  (and with patches, plugins or options on), ladder the base size `N` _and_
+  the number of edits `k` per call (`regimeGrid` over `N × Δ/N`). A cost
+  quadratic in `k` — one inverse patch `unshift`ed per Set add — is invisible
+  to a ladder over `N` alone.
+- **Name variant arms for the paired diff.** Give a flag/plugin/option-on
+  workload the id `baseline@variant` (or `pairsWith: 'baseline'`). Pass 0 then
+  reports `pairedArmDiffs`: the blocks the variant runs more or fewer times
+  per element, which localizes a flag's cost even when every block is linear.
+- **Module-global modes get a module instance per cell.** When a target's
+  modes live in module state (`enablePatches()`, `setAutoFreeze()`), import it
+  once per hypercube cell with `await import(freshModuleUrl(url, cellKey))`
+  from `combinators`, so cells cannot leak into each other.
 - **Structured DoE** (`logLadder`, `regimeGrid`, `grayCodeHypercube`) for Phase
   2 scaling, fANOVA, PRIM, and the Algorithmic Atlas + **large-`N` spot checks
   (`20k–150k`, depth `2k–10k`)**.
