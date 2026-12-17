@@ -1972,7 +1972,7 @@ oracleProperty({
     `src/combinators.ts#restrictionPairs`,
   ],
   law: {
-    statement: `coveringArray2 covers 100% of all pairwise factor-value pairs across k>=1 factors (throwing on empty factors/domains) in sub-exponential rows; zipfIndices yields count valid indices in [0,universe) with index 0 most frequent for skew>0; workingSetSizes spans below, at, and above capacity; burstySchedule returns count non-negative gaps with 0 inside bursts and >0 between bursts; restrictionPairs preserves canShrinkWithoutContext and guarantees restricted strictly extends base by >=1 predicate.`,
+    statement: `coveringArray2 covers 100% of all pairwise factor-value pairs across k>=1 factors (throwing on empty factors/domains) in sub-exponential rows; zipfIndices yields count valid indices in [0,universe) with index 0 most frequent for skew>0; workingSetSizes(c) for an integer capacity c >= 2 is the sorted distinct sizes floor(c/2), c-1, c, c+1, 2c and 4c (so at least one strictly below capacity), and throws RangeError for c < 2, where no non-empty working set is below capacity; burstySchedule returns count non-negative gaps with 0 inside bursts and >0 between bursts; restrictionPairs preserves canShrinkWithoutContext and guarantees restricted strictly extends base by >=1 predicate.`,
     authority: `Kyle Mathews, 2026-12-17T00:35Z ("better to put compute time into running really exhaustive benchmarks on a full set of input combinations (using heuristics to make this tractable)"); frozen design grammar v2 FP11 (2-way Pairwise CIT); methods: pairwise combinatorial interaction testing (Kuhn, Wallace et al., NIST), workload characterization (Gregg, Systems Performance), cardinality restriction monotonicity (Ba & Rigger, CERT, ICSE 2024), all cited in the user's lineage and brief`,
     limits: `Tests finite integer domains and deterministic inverse-CDF Zipf draws.`,
   },
@@ -1988,6 +1988,8 @@ oracleProperty({
       `invalid-zipf`,
       `valid-working-set`,
       `invalid-working-set`,
+      `smallest-capacity`,
+      `rejected-capacity-one`,
       `valid-bursty`,
       `invalid-bursty`,
       `valid-restriction`,
@@ -2038,6 +2040,22 @@ oracleProperty({
         build: (): ExhaustiveAxesHistory => ({
           kind: `working-set`,
           capacity: 100,
+        }),
+      },
+      {
+        name: `capacity-boundary`,
+        enters: [`smallest-capacity`, `valid-working-set`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `working-set`,
+          capacity: 2,
+        }),
+      },
+      {
+        name: `capacity-one`,
+        enters: [`rejected-capacity-one`, `invalid-working-set`],
+        build: (): ExhaustiveAxesHistory => ({
+          kind: `working-set`,
+          capacity: 1,
         }),
       },
       {
@@ -2100,7 +2118,11 @@ oracleProperty({
         : [`invalid-zipf`]
     }
     if (h.kind === `working-set`) {
-      return h.capacity >= 1 ? [`valid-working-set`] : [`invalid-working-set`]
+      return [
+        h.capacity >= 2 ? `valid-working-set` : `invalid-working-set`,
+        ...(h.capacity === 2 ? [`smallest-capacity`] : []),
+        ...(h.capacity === 1 ? [`rejected-capacity-one`] : []),
+      ]
     }
     if (h.kind === `bursty`) {
       return h.count >= 1 && h.burstSize >= 1
@@ -2183,21 +2205,19 @@ oracleProperty({
       return
     }
     if (h.kind === `working-set`) {
-      const valid = h.capacity >= 1
+      // Below capacity needs a non-empty working set smaller than c: c >= 2.
+      const valid = h.capacity >= 2
       try {
         const sizes = workingSetSizes(h.capacity)
+        const c = h.capacity
         const expected = [
-          ...new Set([
-            Math.max(1, Math.floor(h.capacity * 0.5)),
-            Math.max(1, h.capacity - 1),
-            h.capacity,
-            h.capacity + 1,
-            h.capacity * 2,
-            h.capacity * 4,
-          ]),
+          ...new Set([Math.floor(c / 2), c - 1, c, c + 1, 2 * c, 4 * c]),
         ].sort((a, b) => a - b)
         observe(`result`, {
-          ok: valid && JSON.stringify(sizes) === JSON.stringify(expected),
+          ok:
+            valid &&
+            sizes.some((n) => n < c) &&
+            JSON.stringify(sizes) === JSON.stringify(expected),
         })
       } catch (err) {
         observe(`result`, { ok: !valid && err instanceof RangeError })

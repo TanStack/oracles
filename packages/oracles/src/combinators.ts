@@ -683,13 +683,18 @@ export function zipfIndices(
   return out
 }
 
+/**
+ * Working-set sizes around a cache capacity: below (half, one less), at, and
+ * above (one more, double, quadruple). A capacity of 1 has no non-empty
+ * working set below it, so capacity must be at least 2.
+ */
 export function workingSetSizes(capacity: number): Array<number> {
-  if (!Number.isInteger(capacity) || capacity < 1) {
-    throw new RangeError(`workingSetSizes requires an integer capacity >= 1`)
+  if (!Number.isInteger(capacity) || capacity < 2) {
+    throw new RangeError(`workingSetSizes requires an integer capacity >= 2`)
   }
   const candidates = [
-    Math.max(1, Math.floor(capacity * 0.5)),
-    Math.max(1, capacity - 1),
+    Math.floor(capacity / 2),
+    capacity - 1,
     capacity,
     capacity + 1,
     capacity * 2,
