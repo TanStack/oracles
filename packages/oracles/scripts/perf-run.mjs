@@ -27,7 +27,9 @@ const mode = args.includes(`--pass0-worker`)
   ? `pass0`
   : args.includes(`--node-worker`)
     ? `node`
-    : `orchestrator`
+    : args.includes(`--depth-probe`)
+      ? `depth-probe`
+      : `orchestrator`
 const VALUE_FLAGS = new Set([`--out`, `--only`, `--scan`])
 const flag = (k, def) => {
   const idx = args.indexOf(k)
@@ -84,6 +86,16 @@ function sliceSourceSnippet(srcRoot, loc, radiusBefore = 3, radiusAfter = 8) {
 // ============================================================================
 // WORKER 1: Pass 0 (--jitless pure-JS V8 Precise Coverage + exact stack bisection)
 // ============================================================================
+// One depth probe in a fresh process: exit 0 when the run succeeds.
+if (mode === `depth-probe`) {
+  const spec = (await import(pathToFileURL(specPath).href)).default
+  const at = args.indexOf(`--depth-probe`)
+  const dc = (spec.depthChecks ?? []).find((c) => c.id === args[at + 1])
+  const escapes = []
+  process.on(`uncaughtException`, (err) => escapes.push(err))
+  process.exit(dc && probeDepth(dc, Number(args[at + 2]), escapes) ? 0 : 1)
+}
+
 if (mode === `pass0`) {
   const spec = (await import(pathToFileURL(specPath).href)).default
   const session = new Session()
@@ -156,9 +168,13 @@ if (mode === `pass0`) {
     })
   }
   process.on(`uncaughtException`, onUncaught)
+  const isolatedDepthChecks = []
   for (const dc of spec.depthChecks ?? []) {
-    const lo = bisectDepthCeiling(dc, uncaughtEscapes)
+    const { ceiling: lo, isolated } = depthCeiling(dc, uncaughtEscapes, [
+      `--jitless`,
+    ])
     stackCeilings[dc.id] = lo
+    if (isolated) isolatedDepthChecks.push(dc.id)
     if (typeof dc.errorPathRun === `function`) {
       const testDepth = Math.max(1, lo - (dc.nearCeilingOffset ?? 5))
       const beforeEsc = uncaughtEscapes.length
@@ -208,6 +224,7 @@ if (mode === `pass0`) {
       uncaughtEscapes,
       errorPathEscapes,
       sectionErrors,
+      isolatedDepthChecks,
     }),
   )
   process.exit(0)
@@ -297,24 +314,61 @@ async function runBatch(batch, from, to) {
  * throws, fails `postCheck`, nor adds to `escapes` (uncaught errors),
  * assuming failure is monotone in depth.
  */
-function bisectDepthCeiling(dc, escapes) {
+function bisectDepthCeiling(maxTry, probe) {
   let lo = 0
-  let hi = dc.maxTry ?? 2500
+  let hi = maxTry
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1
-    const before = escapes.length
-    let ok = true
-    try {
-      const res = dc.run(mid)
-      if (dc.postCheck && !dc.postCheck(res)) ok = false
-    } catch {
-      ok = false
-    }
-    if (escapes.length > before) ok = false
-    if (ok) lo = mid
+    if (probe(mid)) lo = mid
     else hi = mid - 1
   }
   return lo
+}
+
+/** Whether a depth check's run succeeds at depth `d` in this process. */
+function probeDepth(dc, d, escapes) {
+  const before = escapes.length
+  try {
+    const res = dc.run(d)
+    if (dc.postCheck && !dc.postCheck(res)) return false
+  } catch {
+    return false
+  }
+  return escapes.length === before
+}
+
+/** The same probe in a fresh Node process with `nodeFlags`. */
+function probeDepthFresh(dc, d, nodeFlags) {
+  try {
+    execFileSync(
+      process.execPath,
+      [...nodeFlags, SELF, specPath, `--depth-probe`, dc.id, String(d)],
+      { stdio: `ignore`, env: { ...process.env, NODE_ENV: `production` } },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A depth check's ceiling: the largest depth whose run succeeds on its own.
+ * Bisection assumes independent probes, but a target that one failed probe
+ * leaves broken (React's client renderer after a stack overflow) fails every
+ * later probe. When depth 1 succeeded before the bisection and fails after
+ * it, the check is bisected again with every probe in a fresh process.
+ */
+function depthCeiling(dc, escapes, nodeFlags, fresh = false) {
+  const maxTry = dc.maxTry ?? 2500
+  const freshCeiling = () =>
+    bisectDepthCeiling(maxTry, (d) => probeDepthFresh(dc, d, nodeFlags))
+  // A check already known to break its target probes only in fresh processes.
+  if (fresh) return { ceiling: freshCeiling(), isolated: true }
+  const probe = (d) => probeDepth(dc, d, escapes)
+  const saneBefore = probe(1)
+  const ceiling = bisectDepthCeiling(maxTry, probe)
+  if (!saneBefore || probe(1)) return { ceiling, isolated: false }
+  return { ceiling: freshCeiling(), isolated: true }
 }
 
 /** A source whose runs all call `fn`: how a spec's own closure measures. */
@@ -693,10 +747,19 @@ if (mode === `node`) {
   process.on(`uncaughtException`, onJitUncaught)
   for (const dc of spec.depthChecks ?? []) {
     const range = await section(`jitStackCeilings`, dc.id, () => {
-      const ceilings = Array.from({ length: JIT_CEILING_RUNS }, () =>
-        bisectDepthCeiling(dc, jitEscapes),
-      )
-      return { low: Math.min(...ceilings), high: Math.max(...ceilings) }
+      const first = depthCeiling(dc, jitEscapes, [`--expose-gc`])
+      const runs = [
+        first,
+        ...Array.from({ length: JIT_CEILING_RUNS - 1 }, () =>
+          depthCeiling(dc, jitEscapes, [`--expose-gc`], first.isolated),
+        ),
+      ]
+      const ceilings = runs.map((r) => r.ceiling)
+      return {
+        low: Math.min(...ceilings),
+        high: Math.max(...ceilings),
+        ...(runs.some((r) => r.isolated) ? { isolated: true } : {}),
+      }
     })
     if (range) jitStackCeilings[dc.id] = range
   }
@@ -1000,6 +1063,7 @@ if (runStage(`pass0`)) {
           stackCeilings: raw.stackCeilings,
           uncaughtEscapes: raw.uncaughtEscapes ?? [],
           sectionErrors: raw.sectionErrors ?? [],
+          isolatedDepthChecks: raw.isolatedDepthChecks ?? [],
           errorPathEscapes: raw.errorPathEscapes ?? [],
         },
         null,

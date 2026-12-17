@@ -205,6 +205,10 @@ oracleProperty({
     // moves between runs (A-7a): the runner bisects repeatedly and reports
     // the range, in the report and the digest.
     jitStackRange: { recRange: true, alwaysFailZero: true, inDigest: true },
+    // A depth check whose failed probe breaks the target (React's client
+    // renderer) is bisected again with every probe in a fresh process, so
+    // its ceiling is the largest depth that succeeds on its own (Redact r2 T2).
+    isolatedCeiling: { jitless: 300, jit: [300, 300], isolated: [`wedging`] },
     retentionFreed: true,
     snippetSliced: true,
     ledgerDetectedSilentDrop: true,
@@ -379,6 +383,11 @@ oracleProperty({
           `    run: (d) => recurse(d),`,
           `    errorPathRun: (d) => { recurse(Math.min(d, 10)); throw new Error('user boom') },`,
           `    expectError: (e) => e.message === 'user boom',`,
+          `  }, {`,
+          `    id: 'wedging',`,
+          `    maxTry: 400,`,
+          // Like React's client renderer: after one overflow every later run fails.
+          `    run: (d) => { if (globalThis.__wedged) throw new Error('wedged'); if (d > 300) { globalThis.__wedged = true; throw new RangeError('overflow') } return d },`,
           `  }, {`,
           `    id: 'swallows',`,
           `    maxTry: 200,`,
@@ -796,6 +805,11 @@ oracleProperty({
         quadraticDetected: Boolean(
           quad && quad.topSuperLinear.some((f: { b: number }) => f.b >= 1.8),
         ),
+        isolatedCeiling: {
+          jitless: rep.pass0.stackCeilings.wedging ?? null,
+          jit: [jitRange.wedging?.low ?? null, jitRange.wedging?.high ?? null],
+          isolated: rep.pass0.isolatedDepthChecks ?? [],
+        },
         jitStackRange: {
           recRange:
             typeof jitRange.rec?.low === `number` &&
