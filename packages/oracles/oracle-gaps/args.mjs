@@ -60,7 +60,7 @@ export const usage = `Usage: oracle-gaps --package <dir> [--source <src/x.ts,...
   oracle-gaps --stop-daemon --package <dir>
   oracle-gaps start --package <dir> --source <src/x.ts,...> [check options]
   oracle-gaps watch --log <path> [--pid <n>] [--from-line <n>]
-  oracle-gaps stop --pid <n>
+  oracle-gaps stop --pid <n> [--log <path>]
   oracle-gaps --help
 
 Defaults: --env-prefix ORACLE; --test-timeout 65000 (Vitest's per-test limit,
@@ -94,8 +94,10 @@ run's stream is written there once), and prints one line, \`oracle-gaps:
 started pid=<n> log=<path>\` once the run runs. A run through the daemon
 (\`--daemon\`) writes its lines only when the daemon replies, so its watch
 reports everything at once. stop ends that run and every process it started,
-on every platform, by the pid start printed, and waits for the tree to end; a
-pid that runs but cannot be signalled fails. watch blocks until the log holds
+on every platform, by the pid start printed or by the log it printed (a pid
+file beside the log records the run, and a pid given beside a log that names
+another run refuses), and waits for the tree to end; a pid that runs but
+cannot be signalled fails. watch blocks until the log holds
 a line to act on — a failing oracle of the baseline (\`baseline fail\`), the
 baseline's decisive failing line (\`baseline <k> of <n> oracle file(s)
 failed\`), \`blocked\`, a \`gap\`, or \`done\` — at or after the line the

@@ -169,22 +169,28 @@ export function parseWatchArgs(argv, cwd = process.cwd()) {
 }
 
 /**
- * The option of `stop`: the pid of the run to end, the one `start` printed.
- * Any other option refuses.
+ * The options of `stop`: the pid of the run to end, the one `start` printed,
+ * or the log that names it (`--log`, the path `start` printed, whose pid
+ * file beside it records the run), or both — a pid beside a log that names
+ * another run refuses, so a copied pid cannot end a stranger's process.
+ * One of the two is required. Any other option refuses.
  */
-export function parseStopArgs(argv) {
-  const args = parseOptions(argv, [`pid`], `stop`)
-  if (args.pid === undefined)
+export function parseStopArgs(argv, cwd = process.cwd()) {
+  const args = parseOptions(argv, [`pid`, `log`], `stop`)
+  if (args.pid === undefined && args.log === undefined)
     throw new Refusal(
-      `stop --pid is required`,
-      `Pass stop --pid the process id oracle-gaps start printed, such as --pid 1234.`,
+      `stop --pid or --log is required`,
+      `Pass stop the pid oracle-gaps start printed, or the log it printed, whose pid file names the run.`,
     )
-  if (!countable(args.pid))
+  if (args.pid !== undefined && !countable(args.pid))
     throw new Refusal(
       `stop --pid must be a whole number greater than 0 and at most 2^53 - 1, not "${args.pid}"`,
       `Pass stop --pid a whole number greater than 0 and at most 2^53 - 1, such as --pid 1234.`,
     )
-  return { pid: Number(args.pid) }
+  return {
+    pid: args.pid === undefined ? undefined : Number(args.pid),
+    log: args.log === undefined ? undefined : resolve(cwd, args.log),
+  }
 }
 
 /**
@@ -290,8 +296,24 @@ async function startCommand(argv) {
     process.stdout.write(`${ending.done}\n`)
     return ending.exitCode
   }
+  // The run's own pid, recorded beside its log: `stop --log` names the run
+  // by it, and refuses a pid that is not this run's.
+  writeFileSync(`${log}.pid`, `${child.pid}\n`)
   console.log(`oracle-gaps: started pid=${child.pid} log=${posix(log)}`)
   return 0
+}
+
+/**
+ * The pid a run's `start` recorded beside its log, or nothing: the authority
+ * `stop --log` names the run by.
+ */
+function readPidFile(pidFile) {
+  try {
+    const text = readFileSync(pidFile, `utf8`).trim()
+    return countable(text) ? Number(text) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -437,15 +459,33 @@ async function watchCommand(argv) {
 }
 
 /**
- * Ends the background run `pid` started, with its whole tree, and waits for
- * the tree to end: a stop that says `stopped` has stopped. A run that
- * already ended is a success — `stop` is the caller's way to give up on a
- * run, and a run that is gone needs no giving up on. A pid that runs but
- * cannot be signalled (another user's process, or one this run never was)
- * fails, rather than reporting a stop that did not happen.
+ * Ends the background run by its pid or by its log, with its whole tree,
+ * and waits for the tree to end: a stop that says `stopped` has stopped. A
+ * pid given beside a log that names another run refuses, so a copied pid
+ * cannot end a stranger's process; a log whose pid file is gone or names
+ * nothing countable refuses. A run that already ended is a success —
+ * `stop` is the caller's way to give up on a run, and a run that is gone
+ * needs no giving up on. A pid that runs but cannot be signalled (another
+ * user's process, or one this run never was) fails, rather than reporting
+ * a stop that did not happen.
  */
 async function stopCommand(argv) {
-  const { pid } = parseStopArgs(argv)
+  const { pid: named, log } = parseStopArgs(argv)
+  let pid = named
+  if (log !== undefined) {
+    const recorded = readPidFile(`${log}.pid`)
+    if (recorded === undefined)
+      throw new Refusal(
+        `stop --log ${posix(log)} names no run`,
+        `Pass stop the log oracle-gaps start printed, whose pid file beside it names the run.`,
+      )
+    if (pid === undefined) pid = recorded
+    else if (pid !== recorded)
+      throw new Refusal(
+        `stop --pid ${pid} is not the run of ${posix(log)}, which is pid ${recorded}`,
+        `Stop that run with --pid ${recorded}, or drop --log.`,
+      )
+  }
   const signalled = signalTree(pid, `SIGTERM`)
   // The signal is async; the run ends its own tree within its stop grace
   // (index.mjs), and this wait only sees it done.

@@ -15,6 +15,7 @@
  * decideWatchStep({ found: [], alive: false, watched: 4242 }) // → exited: one last read before the exit stands
  * planWatch({ scan, wait, isAlive, pid, fromLine }) // → the first read that holds a line reports it; a read that holds none moves the next read on; a dead run gets one more read, then the exit
  * parseWatchArgs(['--log', 'x']) // → { log, pid, fromLine }, or a refusal that names the option
+ * parseStopArgs(['--log', 'x']) // → { log }: the log names the run, or a refusal
  * resumeLine(3, '7') // → 3: a --from-line wins
  * resumeLine(undefined, 'x') // → 1: no cursor names no line, where '12' gives 12
  * ```
@@ -51,8 +52,9 @@
  * more read at the same line decides between a report and the exit — a
  * `done` written as the run died is reported, not missed. A watch that
  * names no run reads until a read reports. Arguments: for every argument
- * list, each subcommand parses its own options (`--log` for watch, `--pid`
- * for stop, the check's own for start), takes an inline value whole (split
+ * list, each subcommand parses its own options (`--log` for watch; `--pid`
+ * or the `--log` that names the run for stop; the check's own for start),
+ * takes an inline value whole (split
  * at the first `=`), and refuses the rest — an unknown option, an option
  * with no value or one that names another option, a missing required
  * option, or a value that is not a whole number Node can count — naming
@@ -463,8 +465,11 @@ const ARGUMENT_KINDS = [
   `watch bad pid`,
   `watch bad from-line`,
   `stop valid`,
+  `stop by its log`,
+  `stop by log and pid`,
   `stop no pid`,
   `stop pid no value`,
+  `stop log no value`,
   `stop bad pid`,
   `stop unknown`,
   `start no package`,
@@ -477,6 +482,8 @@ const parsedKinds = new Set([
   `watch default cwd`,
   `watch log equals`,
   `stop valid`,
+  `stop by its log`,
+  `stop by log and pid`,
   `start help`,
 ])
 
@@ -529,14 +536,20 @@ function argumentFaultOf(h, dir) {
       return { argv: [`--log`, LOG, `--from-line`, value] }
     case `stop valid`:
       return { argv: [`--pid`, `4242`] }
+    case `stop by its log`:
+      return { argv: [`--log`, LOG] }
+    case `stop by log and pid`:
+      return { argv: [`--pid`, `4242`, `--log`, LOG] }
     case `stop no pid`:
       return { argv: [] }
     case `stop pid no value`:
       return { argv: [`--pid`] }
+    case `stop log no value`:
+      return { argv: [`--log`] }
     case `stop bad pid`:
       return { argv: [`--pid`, value] }
     case `stop unknown`:
-      return { argv: [`--pid`, `4242`, `--log`, LOG] }
+      return { argv: [`--pid`, `4242`, `--wait`, `1`] }
     case `start no package`:
       return { argv: [`--source`, `src/x.ts`] }
     case `start help`:
@@ -586,14 +599,20 @@ const argumentModel = (h) => {
       return notWhole(`watch --from-line`)
     case `stop valid`:
       return { parsed: { pid: 4242 } }
+    case `stop by its log`:
+      return { parsed: { log: resolve(WATCH_CWD, LOG) } }
+    case `stop by log and pid`:
+      return { parsed: { pid: 4242, log: resolve(WATCH_CWD, LOG) } }
     case `stop no pid`:
-      return refused(`stop --pid is required`)
+      return refused(`stop --pid or --log is required`)
     case `stop pid no value`:
       return refused(`stop --pid has no value`)
+    case `stop log no value`:
+      return refused(`stop --log has no value`)
     case `stop bad pid`:
       return notWhole(`stop --pid`)
     case `stop unknown`:
-      return refused(`stop --log is not an option of stop`)
+      return refused(`stop --wait is not an option of stop`)
     case `start no package`:
       return refused(`--package is required`)
     case `start help`:
@@ -645,7 +664,7 @@ const argumentDriver = (h, observe) => {
       }
     } else if (h.kind.startsWith(`stop`)) {
       try {
-        observe(`parsed`, plainOf(parseStopArgs(argv)))
+        observe(`parsed`, plainOf(parseStopArgs(argv, WATCH_CWD)))
       } catch (error) {
         observe(`refused`, refusalOf(error))
       }
@@ -1115,7 +1134,7 @@ oracleProperty({
     `oracle-gaps/watch.mjs#parseStartArgs`,
   ],
   law: {
-    statement: `For every argument list, watch parses --log (required), --pid and --from-line (whole numbers greater than 0 and at most 2^53 - 1, each also inline with =, whose value is what follows the first =), stop parses --pid (required, the same number rule), and start parses the check's own arguments (args.mjs) and refuses --stop-daemon; any other option, an option with no value or one whose value names another option, a missing required option, or a value that is not a countable whole number refuses the subcommand, naming the option and the value as written, and a refusal carries one nonempty fix line.`,
+    statement: `For every argument list, watch parses --log (required), --pid and --from-line (whole numbers greater than 0 and at most 2^53 - 1, each also inline with =, whose value is what follows the first =), stop parses --pid (the same number rule) or --log (one of the two required), and start parses the check's own arguments (args.mjs) and refuses --stop-daemon; any other option, an option with no value or one whose value names another option, a missing required option, or a value that is not a countable whole number refuses the subcommand, naming the option and the value as written, and a refusal carries one nonempty fix line.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: the subcommands are the CLI's interface, and a misspelled option must not be silently ignored (the usage text's own rule, args.mjs); the value rules come from the review of this pull request (three families): a path may hold an =, an empty or option-like value waits forever, and a number Node cannot count moves the cursor by a rounded amount.`,
     limits: `One fault per history, from the subcommands' own options; a bad value is one of 0, -3, 1.5, x, empty, 2^53 + 1 (which rounds when Node counts it), or 310 nines (which it cannot). The check's own argument domain (its options, paths, and fixtures) belongs to the static oracle (args.mjs); the fix directive is judged as one nonempty line, not by its text.`,
   },
@@ -1212,6 +1231,21 @@ oracleProperty({
         name: `stop no pid`,
         enters: [`stop refused`],
         build: () => ({ kind: `stop no pid`, value: `0`, inline: false }),
+      },
+      {
+        name: `stop by its log`,
+        enters: [`stop parsed`],
+        build: () => ({ kind: `stop by its log`, value: `0`, inline: false }),
+      },
+      {
+        name: `stop log no value`,
+        enters: [`stop refused`],
+        build: () => ({ kind: `stop log no value`, value: `0`, inline: false }),
+      },
+      {
+        name: `stop pid that is no number`,
+        enters: [`stop refused`],
+        build: () => ({ kind: `stop bad pid`, value: `0`, inline: false }),
       },
       {
         name: `stop pid no value`,

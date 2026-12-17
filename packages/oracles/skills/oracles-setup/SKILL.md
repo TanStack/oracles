@@ -537,12 +537,15 @@ call returns). When the run dies before writing `done`, it exits 1 with
 `oracle-gaps: watch exited without done` on stderr.
 
 - Stop the run — the whole process tree, on every platform — by the pid
-  `start` printed. Never stop it by name (`pkill -f oracle-gaps`,
-  `killall`): that kills every matching process on the machine, including
-  other people's and other agents' runs:
+  `start` printed, or by the log it printed (the pid file `start` recorded
+  beside it names the run, so a copied pid cannot end a stranger's
+  process). Never stop it by name (`pkill -f oracle-gaps`, `killall`): that
+  kills every matching process on the machine, including other people's and
+  other agents' runs:
 
 ```sh
 oracle-gaps stop --pid "$PID"
+oracle-gaps stop --log "$LOG"
 ```
 
 When `watch` exits, read the new lines from the log (starting where `watch`

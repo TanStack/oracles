@@ -549,7 +549,9 @@ oracleProperty({
       problems.push(`the second start failed: ${second.stdout}${second.stderr}`)
     } else {
       const [, pid2, log2] = secondHead
-      const stopped = run(`stop`, `--pid`, pid2)
+      // By the log, which names the run by the pid start recorded beside
+      // it: a copied pid cannot end a stranger's process.
+      const stopped = run(`stop`, `--log`, log2)
       if (stopped.status !== 0)
         problems.push(`stop exited ${stopped.status}, want 0`)
       // A stop that says stopped has stopped: the run ends within its stop
