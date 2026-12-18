@@ -44,6 +44,8 @@ import {
 import { diffPairedArms } from '../src/perf-run-pass0'
 import { buildAtlasPhase2 } from '../src/perf-run-phase2'
 import { buildPerfDigest } from '../src/perf-run-digest'
+import { summarizeLadders } from '../src/perf-samples'
+import type { RawArm, RawLadder } from '../src/perf-samples'
 import type { Observation } from '../src/oracle-property'
 
 /** Equal as the runner writes them: JSON drops undefined fields. */
@@ -176,8 +178,8 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (which validates every run first, running the smallest point of every spec section and the coverage ledger, listing every failing section and exiting non-zero before Pass 0 on any) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
-    authority: `Kyle Mathews, 2026-12-16T23:53Z ("Oracle first?") and 2026-12-17T03:47Z ("Yup fix oracle first. Remember only goal is a clean fast excellent run in redact"); runner owns everything an agent would otherwise wire ("agents aren't supposed to have to connect anything", 2026-12-17T14:51Z; "make this as decision-free as possible for agents", 00:31Z); harness hygiene per oracles-performance SKILL.md (each timed Node sample above 50–200 µs; --jitless V8 Precise Coverage Pass 0) and ATLAS.md §2–3 (PRIM boxes, crash cells)`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (which validates every run first, running the smallest point of every spec section and the coverage ledger, listing every failing section and exiting non-zero before Pass 0 on any) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, records every Node arm raw in phase1-node.json (each batch's wall time and start time, runs per batch, single-run allocation samples) with nothing reduced there, samples the subject and twin arms of a point in alternation, reports each point's summaries and its subject-twin relation (median pair ratio by round, paired bootstrap interval, Wilcoxon signed-rank p, Holm-adjusted p across the report) as the samples module applied to those raw arms, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    authority: `Kyle Mathews, 2026-12-14T23:10Z ("Let's store the raw data so we can do full tests") and design grammar v2 FP10/O3 (raw per-sample arrays; matched A/B pairs with Mann-Whitney U and bootstrap ratio CIs); Kyle Mathews, 2026-12-16T23:53Z ("Oracle first?") and 2026-12-17T03:47Z ("Yup fix oracle first. Remember only goal is a clean fast excellent run in redact"); runner owns everything an agent would otherwise wire ("agents aren't supposed to have to connect anything", 2026-12-17T14:51Z; "make this as decision-free as possible for agents", 00:31Z); harness hygiene per oracles-performance SKILL.md (each timed Node sample above 50–200 µs; --jitless V8 Precise Coverage Pass 0) and ATLAS.md §2–3 (PRIM boxes, crash cells)`,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
   histories: {
@@ -254,6 +256,13 @@ oracleProperty({
     validateListsEveryFailure: {
       exitedNonZero: true,
       failures: [`activeSearch`, `depthChecks:deep`, `retentionChecks:legacy`],
+    },
+    rawSamples: {
+      everyArmRaw: true,
+      nothingReduced: true,
+      pairedInterleaved: true,
+      summariesWired: true,
+      pairedSeparated: true,
     },
     hasGcAndLagTelemetry: true,
     hasWarmupAndClusters: true,
@@ -397,6 +406,7 @@ oracleProperty({
           `  nodeWorkloads: [`,
           `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, expectedMaxSlope: 0.25, verify: (_ctx, n) => n > 0, run: (_ctx, n) => linearWork(n) },`,
           `    { id: 'sublin', sizes: [16, 64, 256, 1024], expectedMaxSlope: 0.2, run: (_ctx, n) => subLinearWork(n) },`,
+          `    { id: 'paired', sizes: [1000, 2000, 4000], run: (_ctx, n) => linearWork(n), twinRun: (_ctx, n) => linearWork(4 * n) },`,
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           `    { id: 'linear@double', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) + linearWork(n) },`,
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
@@ -724,6 +734,8 @@ oracleProperty({
       const rep = JSON.parse(
         readFileSync(join(outDir, `perf-report.json`), `utf8`),
       )
+      // The main run's raw Node stage, read before later runs reuse outDir.
+      const rawNodeText = readFileSync(join(outDir, `phase1-node.json`), `utf8`)
       const lin = rep.pass0.pass0Results.find(
         (r: { id: string }) => r.id === `linear`,
       )
@@ -1182,6 +1194,83 @@ oracleProperty({
             .map((e) => [e.section, e.error])
             .sort(),
         },
+        // FP10: the Node stage records each arm raw (batch times, their start
+        // times, single-run allocation samples) and reduces nothing; the
+        // report's summaries and the subject-twin relation are the samples
+        // module applied to those raw arms; the arms of a pair are sampled in
+        // alternation (O3), so drift falls on both.
+        rawSamples: (() => {
+          type RawPoint = {
+            n: number
+            medianMs?: unknown
+            arms?: { subject?: RawArm; twin?: RawArm }
+          }
+          const raw = JSON.parse(rawNodeText) as {
+            nodeLadders: Record<string, { points: Array<RawPoint> }>
+          }
+          const armRecorded = (a: RawArm | undefined): boolean =>
+            a !== undefined &&
+            Array.isArray(a.batchMs) &&
+            a.batchMs.length >= 11 &&
+            a.startMs.length === a.batchMs.length &&
+            Number.isInteger(a.inner) &&
+            a.inner >= 1 &&
+            a.allocBytes.length >= 1
+          const points = Object.values(raw.nodeLadders).flatMap((l) => l.points)
+          const pairedRaw = raw.nodeLadders.paired?.points ?? []
+          type ReportPoint = Record<string, unknown> & {
+            twin?: Record<string, unknown> | null
+            relation?: Record<string, unknown> | null
+          }
+          const reported = rep.node1.nodeLadders as Record<
+            string,
+            { points: Array<ReportPoint> }
+          >
+          return {
+            everyArmRaw: points.every(
+              (p) =>
+                armRecorded(p.arms?.subject) &&
+                (p.arms?.twin === undefined || armRecorded(p.arms.twin)),
+            ),
+            nothingReduced: points.every((p) => p.medianMs === undefined),
+            pairedInterleaved:
+              pairedRaw.length > 0 &&
+              pairedRaw.every((p) => {
+                const s = p.arms?.subject?.startMs
+                const t = p.arms?.twin?.startMs
+                return (
+                  s !== undefined &&
+                  t !== undefined &&
+                  s.every(
+                    (_, i) =>
+                      i === s.length - 1 ||
+                      Math.max(s[i]!, t[i]!) < Math.min(s[i + 1]!, t[i + 1]!),
+                  )
+                )
+              }),
+            // The report's ladders are summarizeLadders of the raw file:
+            // summaries, paired relations and their Holm-adjusted p.
+            summariesWired: sameJson(
+              rep.node1.nodeLadders,
+              summarizeLadders(
+                (
+                  JSON.parse(rawNodeText) as {
+                    nodeLadders: Record<string, RawLadder>
+                  }
+                ).nodeLadders,
+              ),
+            ),
+            // The twin does four times the subject's work: the interval of
+            // subject / twin lies below 1 and the test separates them.
+            pairedSeparated: (() => {
+              const rel = reported.paired?.points.at(-1)?.relation as
+                { hi: number; p: number } | null | undefined
+              return (
+                rel !== undefined && rel !== null && rel.hi < 1 && rel.p < 0.01
+              )
+            })(),
+          }
+        })(),
         allocAttribution: {
           recorded: heapRecorded,
           topAllocator:

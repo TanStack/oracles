@@ -1,3 +1,4 @@
+import padjust from '@stdlib/stats-padjust'
 import fc from 'fast-check'
 
 export interface StationaryDriftOptions {
@@ -212,18 +213,9 @@ export function testStationaryTwinDiff(
   }
 }
 
+/** Holm's step-down adjustment (Holm 1979), by @stdlib/stats-padjust. */
 export function holmBonferroni(pValues: ReadonlyArray<number>): Array<number> {
-  const m = pValues.length
-  const order = pValues
-    .map((_, i) => i)
-    .sort((a, b) => pValues[a]! - pValues[b]!)
-  const adjusted = pValues.slice()
-  let running = 0
-  for (const [rank, idx] of order.entries()) {
-    running = Math.min(1, Math.max(running, pValues[idx]! * (m - rank)))
-    adjusted[idx] = running
-  }
-  return adjusted
+  return pValues.length === 0 ? [] : padjust([...pValues], `holm`)
 }
 
 export function theilSenSlope(

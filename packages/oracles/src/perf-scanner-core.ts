@@ -1,3 +1,9 @@
+import regression from 'regression'
+import type { DataPoint } from 'regression'
+
+/** regression-js rounds coefficients and r² to 2 decimals by default. */
+const FULL_PRECISION = { precision: 12 }
+
 export interface SourceMapV3Input {
   readonly mappings: string
   readonly sources: ReadonlyArray<string>
@@ -216,71 +222,6 @@ export function lookupInheritedCount(
   return 0
 }
 
-// The three functions below are adapted from regression-js 2.0.1
-// (https://github.com/Tom-Alexander/regression-js), its `logarithmic` and
-// `power` least-squares fits and `determinationCoefficient`, without its
-// default rounding of coefficients and predictions to 2 decimals.
-//
-// The MIT License (MIT). Copyright (c) Tom Alexander <me@tomalexander.co.nz>
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to
-// deal in the Software without restriction, including without limitation the
-// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
-// sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions: The above
-// copyright notice and this permission notice shall be included in all copies
-// or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
-// WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-// TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-// LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
-// CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-// SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-type Point = readonly [number, number]
-
-/** y = a + b·ln(x), least squares. */
-function logarithmicFit(data: ReadonlyArray<Point>): (x: number) => number {
-  const sum = [0, 0, 0, 0]
-  const len = data.length
-  for (const [x, y] of data) {
-    sum[0]! += Math.log(x)
-    sum[1]! += y * Math.log(x)
-    sum[2]! += y
-    sum[3]! += Math.log(x) ** 2
-  }
-  const b =
-    (len * sum[1]! - sum[2]! * sum[0]!) / (len * sum[3]! - sum[0]! * sum[0]!)
-  const a = (sum[2]! - b * sum[0]!) / len
-  return (x) => a + b * Math.log(x)
-}
-
-/** y = a·x^b, least squares on ln(y) against ln(x). */
-function powerFit(data: ReadonlyArray<Point>): (x: number) => number {
-  const sum = [0, 0, 0, 0]
-  const len = data.length
-  for (const [x, y] of data) {
-    sum[0]! += Math.log(x)
-    sum[1]! += Math.log(y) * Math.log(x)
-    sum[2]! += Math.log(y)
-    sum[3]! += Math.log(x) ** 2
-  }
-  const b = (len * sum[1]! - sum[0]! * sum[2]!) / (len * sum[3]! - sum[0]! ** 2)
-  const a = Math.exp((sum[2]! - b * sum[0]!) / len)
-  return (x) => a * x ** b
-}
-
-/** r² of a fit's predictions against the observations, on their own scale. */
-function determinationCoefficient(
-  data: ReadonlyArray<Point>,
-  predict: (x: number) => number,
-): number {
-  const mean = data.reduce((a, [, y]) => a + y, 0) / data.length
-  const ssyy = data.reduce((a, [, y]) => a + (y - mean) ** 2, 0)
-  const sse = data.reduce((a, [x, y]) => a + (y - predict(x)) ** 2, 0)
-  return 1 - sse / ssyy
-}
-
 function olsR2(xs: ReadonlyArray<number>, ys: ReadonlyArray<number>) {
   const n = xs.length
   const mx = xs.reduce((s, v) => s + v, 0) / n
@@ -316,7 +257,7 @@ export function fitScalingModels(
   if (ys[n - 1]! <= 0) {
     return { valid: false, reason: `trailing-zero` }
   }
-  const pts: Array<readonly [number, number]> = []
+  const pts: Array<DataPoint> = []
   for (const [i, x] of xs.entries()) {
     const y = ys[i]!
     if (x > 0 && y > 0) pts.push([x, y])
@@ -339,8 +280,8 @@ export function fitScalingModels(
     distinctSizes >= 3 &&
     bHi > 0 &&
     bHi < 0.5 &&
-    determinationCoefficient(pts, logarithmicFit(pts)) >
-      determinationCoefficient(pts, powerFit(pts))
+    regression.logarithmic(pts, FULL_PRECISION).r2 >
+      regression.power(pts, FULL_PRECISION).r2
   let expR: number | null = null
   let expR2: number | null = null
   if (pow.slope > 2) {

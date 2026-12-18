@@ -242,7 +242,18 @@ unmount() }` WeakRefs from a `retentionChecks` box and drop the
      heap profile (`heap/<id>.json`, under `--jitless` so nothing is
      inlined); the report's `allocAttribution` and the digest's
      `allocHotspots` (for flagged divergences) name the functions that
-     allocated the bytes. Check `perf-digest.json` for
+     allocated the bytes. The Node stage records every ladder arm raw in
+     `phase1-node.json` (design grammar FP10): each batch's wall time and
+     start time, the runs per batch, and single-run allocation samples;
+     nothing is reduced there. A workload with `twinRun` has its two arms
+     sampled in alternation (ABBA rounds), so drift falls on both. The
+     report's ladder points are `src/perf-samples.ts` applied to those raw
+     arms: per-run median and p95, warmup head and tail, allocation, and for
+     a pair the `relation`, computed over rounds as pairs: `ratio` (the
+     median of the per-round subject / twin ratios), its paired bootstrap
+     `lo`–`hi` interval, the Wilcoxon signed-rank `p`, and `pHolm` (Holm-
+     Bonferroni over every relation in the report). Judge a pair by its
+     interval and `pHolm`, never by one ratio. Check `perf-digest.json` for
      `suspectUnflushedAsync.length === 0`,
      `probeCalibrationWarnings.length === 0` and `sectionErrors.length === 0`.
 

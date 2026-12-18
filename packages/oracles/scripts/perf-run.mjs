@@ -278,12 +278,8 @@ registerHooks({
 
 // Normal-JIT only: dynamically import our zero-gap TS analysis modules!
 const { decodeSourceMapV3 } = await import(`../src/perf-scanner-core.ts`)
-const {
-  classifyWarmupRegime,
-  evaluateMetamorphicSuite,
-  testStationaryTwinDiff,
-  theilSenSlope,
-} = await import(`../src/perf-analyzer.ts`)
+const { evaluateMetamorphicSuite, testStationaryTwinDiff, theilSenSlope } =
+  await import(`../src/perf-analyzer.ts`)
 const {
   analyzePass0Workload,
   diffPairedArms,
@@ -291,6 +287,9 @@ const {
   formatMappedPosition,
 } = await import(`../src/perf-run-pass0.ts`)
 const { buildAtlasPhase2 } = await import(`../src/perf-run-phase2.ts`)
+const { summarizeArm, summarizeLadders } = await import(
+  `../src/perf-samples.ts`
+)
 const {
   findDivergences,
   findLowActivity,
@@ -514,18 +513,34 @@ if (mode === `node`) {
   const eld = monitorEventLoopDelay({ resolution: 10 })
   eld.enable()
 
-  /** GC-inclusive bytes per run. */
+  /** GC-inclusive bytes per run, for allocation hypercubes in specs. */
   async function measureAllocBytes(source, reps = 3) {
     const batch = await source.batch(Math.min(reps, source.chunk))
-    await session.post(`HeapProfiler.startSampling`, {
-      samplingInterval: 1024,
-      includeObjectsCollectedByMajorGC: true,
-      includeObjectsCollectedByMinorGC: true,
-    })
+    await session.post(`HeapProfiler.startSampling`, HEAP_SAMPLING)
     await runBatch(batch, 0, Math.min(reps, source.chunk))
     const { profile } = await session.post(`HeapProfiler.stopSampling`)
     await batch.done()
     return Math.round(sumHeapProfileBytes(profile.head) / reps)
+  }
+
+  const HEAP_SAMPLING = {
+    samplingInterval: 1024,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  }
+
+  /** Raw GC-inclusive sampled bytes of single runs, one per sample. */
+  async function sampleAllocBytes(source, reps) {
+    const bytes = []
+    for (let r = 0; r < reps; r++) {
+      const batch = await source.batch(1)
+      await session.post(`HeapProfiler.startSampling`, HEAP_SAMPLING)
+      await runBatch(batch, 0, 1)
+      const { profile } = await session.post(`HeapProfiler.stopSampling`)
+      await batch.done()
+      bytes.push(sumHeapProfileBytes(profile.head))
+    }
+    return bytes
   }
 
   /**
@@ -547,49 +562,54 @@ if (mode === `node`) {
     return { ms, awaited }
   }
 
-  const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
   /** Harness hygiene (SKILL.md): a timed sample lasts at least 50 µs. */
   const SAMPLE_FLOOR_MS = 0.05
+  const stageStart = process.hrtime.bigint()
 
-  // Timings keep 6 significant digits: a fixed 5 decimals rounded a
-  // nanosecond-scale median to 0.
-  async function timeNodeOp(source, warmup = 4, reps = 11) {
-    let { awaited } = await timeBatch(source, warmup)
-    // Repeat each sample until it lasts at least 0.5 ms (the 50 µs floor, with margin).
-    let inner = 1
-    while (inner < 1 << 22 && (await timeBatch(source, inner)).ms < 0.5) {
-      inner *= 4
+  /**
+   * Raw wall samples of the arms of one point (design grammar FP10, O3):
+   * each round times every arm once, in alternating order (ABBA), so drift
+   * and order effects fall on every arm. Records each batch's wall time and
+   * start time and reduces nothing; an arm whose median batch is shorter
+   * than the 50 µs floor is sampled again with 4x the runs per batch.
+   */
+  async function sampleArms(sources, warmup = 4, reps = 11) {
+    const arms = []
+    for (const source of sources) {
+      const { awaited } = await timeBatch(source, warmup)
+      // Runs per batch: until a batch lasts 0.5 ms (the floor, with margin).
+      let inner = 1
+      while (inner < 1 << 22 && (await timeBatch(source, inner)).ms < 0.5) {
+        inner *= 4
+      }
+      arms.push({ source, inner, awaited, batchMs: [], startMs: [] })
     }
-    // A load spike during calibration can leave `inner` too small; resample
-    // with more repeats until the median sample meets the 50 µs floor.
-    let samples = []
     for (;;) {
-      samples = []
-      for (let i = 0; i < reps; i++) {
-        const sample = await timeBatch(source, inner)
-        awaited ||= sample.awaited
-        samples.push(sample.ms / inner)
+      for (const arm of arms) {
+        arm.batchMs = []
+        arm.startMs = []
       }
-      if (pct(samples, 0.5) * inner >= SAMPLE_FLOOR_MS || inner >= 1 << 22) {
-        break
+      for (let r = 0; r < reps; r++) {
+        for (const arm of r % 2 === 0 ? arms : [...arms].reverse()) {
+          arm.startMs.push(Number(process.hrtime.bigint() - stageStart) / 1e6)
+          const batch = await timeBatch(arm.source, arm.inner)
+          arm.awaited ||= batch.awaited
+          arm.batchMs.push(batch.ms)
+        }
       }
-      inner *= 4
+      const short = arms.filter(
+        (a) => pct(a.batchMs, 0.5) < SAMPLE_FLOOR_MS && a.inner < 1 << 22,
+      )
+      if (short.length === 0) break
+      for (const arm of short) arm.inner *= 4
     }
-    return {
-      medianMs: Number(pct(samples, 0.5).toPrecision(6)),
-      p95Ms: Number(pct(samples, 0.95).toPrecision(6)),
-      warmupRegime: classifyWarmupRegime(samples).regime,
-      innerRepeats: inner,
-      // Whether the workload returned promises (each run then costs a microtask).
-      awaited,
-      sampleMs: Number((pct(samples, 0.5) * inner).toPrecision(6)),
-      // The first and last three samples: a tail far below the head means the
-      // JIT optimized the work away while sampling (a warmup collapse).
-      warmup: {
-        headMs: Number(mean(samples.slice(0, 3)).toPrecision(6)),
-        tailMs: Number(mean(samples.slice(-3)).toPrecision(6)),
-      },
-    }
+    return arms.map(({ source: _source, ...raw }) => raw)
+  }
+
+  // Specs measure through the samples module's summary of a raw arm.
+  async function timeNodeOp(source, warmup, reps) {
+    const [arm] = await sampleArms([source], warmup, reps)
+    return summarizeArm({ ...arm, allocBytes: [0] })
   }
 
   // A throwing section is recorded and the stage goes on: what was measured
@@ -681,8 +701,27 @@ if (mode === `node`) {
       for (const n of wl.sizes) {
         const allocReps = n <= 400 ? 5 : 2
         const subject = await contextSource(cold, n, wl)
-        const wall = await timeNodeOp(subject)
-        const allocB = await measureAllocBytes(subject, allocReps)
+        const twin = wl.twinRun
+          ? await contextSource(cold, n, {
+              run: wl.twinRun,
+              setup: wl.twinSetup,
+              cleanup: wl.twinCleanup,
+            })
+          : null
+        const sampled = await sampleArms(twin ? [subject, twin] : [subject])
+        const arms = {
+          subject: {
+            ...sampled[0],
+            allocBytes: await sampleAllocBytes(subject, allocReps),
+          },
+        }
+        if (twin) {
+          arms.twin = {
+            ...sampled[1],
+            allocBytes: await sampleAllocBytes(twin, allocReps),
+          }
+          await twin.close()
+        }
         await subject.close()
         // The arm still does its work at this size (off the clock): a run that
         // fails verify is not a measurement of the workload.
@@ -693,56 +732,10 @@ if (mode === `node`) {
           if (wl.cleanup) await wl.cleanup(ctx)
           if (!verified) throw new Error(`verify() returned false at n=${n}`)
         }
-        let twin = null
-        if (wl.twinRun) {
-          const twinSource = await contextSource(cold, n, {
-            run: wl.twinRun,
-            setup: wl.twinSetup,
-            cleanup: wl.twinCleanup,
-          })
-          const tWall = await timeNodeOp(twinSource)
-          const tAllocB = await measureAllocBytes(twinSource, allocReps)
-          await twinSource.close()
-          twin = { ...tWall, allocKB: Number((tAllocB / 1024).toFixed(1)) }
-        }
-        points.push({
-          n,
-          ...wall,
-          allocKB: Number((allocB / 1024).toFixed(1)),
-          twin,
-        })
+        points.push({ n, arms })
       }
-      const xs = points.map((p) => Math.log(p.n))
-      const bWall = Number(
-        theilSenSlope(
-          xs,
-          points.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
-        ).toFixed(2),
-      )
-      // Heap sampling resolves 1 KB (its 1024-byte interval): smaller is unmeasured.
-      const bAlloc = Number(
-        theilSenSlope(
-          xs,
-          points.map((p) => Math.log(Math.max(p.allocKB, 1))),
-        ).toFixed(2),
-      )
-      const bTwin = points[0]?.twin
-        ? Number(
-            theilSenSlope(
-              xs,
-              points.map((p) => Math.log(Math.max(p.twin.medianMs, 1e-6))),
-            ).toFixed(2),
-          )
-        : null
-      return {
-        desc: wl.desc ?? wl.id,
-        bWall,
-        bAlloc,
-        bTwin,
-        cold,
-        warmupRegime: points.at(-1)?.warmupRegime ?? `flat`,
-        points,
-      }
+      // Raw: the orchestrator's samples module summarizes it (FP10).
+      return { desc: wl.desc ?? wl.id, cold, points }
     })
     if (ladder) nodeLadders[wl.id] = ladder
   }
@@ -1480,7 +1473,14 @@ console.log(
   `[perf-run] 4/4 Phase 2 (src/perf-analyzer.ts + guided active search + auto source-snippet slicing)...`,
 )
 const pass0 = JSON.parse(readFileSync(join(outDir, `pass0.json`), `utf8`))
-const node1 = JSON.parse(readFileSync(join(outDir, `phase1-node.json`), `utf8`))
+// phase1-node.json holds the raw arms; the report holds their summaries.
+const node1Raw = JSON.parse(
+  readFileSync(join(outDir, `phase1-node.json`), `utf8`),
+)
+const node1 = {
+  ...node1Raw,
+  nodeLadders: summarizeLadders(node1Raw.nodeLadders ?? {}),
+}
 
 // Optional Guided Active Search (Siegmund surrogate + active acquisition over candidatePool)
 let activeSearchSummary = null
