@@ -33,9 +33,29 @@ used with other languages, and porting the full toolkit to them is a top priorit
 <details>
 <summary>Tooling and contributor reference</summary>
 
+## How the check judges a mutant
+
+A mutant's copies run only the owner tests that reached its code in the
+unmutated run, in chunks: its named histories first, then its generated units,
+then its determinism units, each group fastest first. Calibrations never run.
+The copies stop at the first kill. A kill stands when the tests of its chunk
+pass with no mutant active. If they do not, the mutant runs again as before.
+
+In a mutant's copy, an oracle property stops at its first failure and does not
+shrink it: a kill needs one failing history, not the smallest one. A run with
+no mutant active shrinks as before.
+
 ## Time limits
 
-A mutant copy runs under a wall-clock backstop: `--hang-limit` (60 s by default)
+Each mutant has 10 s of its copies' run time. A mutant whose copies spend it
+without a kill is a gap (`timeout`, cause `out of time`): its directive names
+how many of its reaching tests ran and the test that ran when time ran out.
+In a mutant's copy, each test may run for the larger of 2 s and 5 times its
+unmutated time. The check stops a test past that, and its chunk's other tests run.
+A mutant that a stopped test held and no other test killed is a gap
+(`timeout`, cause `a test ran too long`) whose directive names the test.
+
+A mutant copy also runs under a wall-clock backstop: `--hang-limit` (60 s by default)
 plus 300 times the file's unmutated time. A copy cut by the backstop is reported
 as a gap (`timeout`). The cut itself never kills, but a verdict that the copy
 recorded before the cut, on a reproducible route, still kills the mutant. The
