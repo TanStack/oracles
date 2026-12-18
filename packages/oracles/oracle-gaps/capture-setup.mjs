@@ -405,10 +405,10 @@ function foldChildren() {
       }
       continue
     }
-    if (op === `W`) wrote.add(key)
+    if (op === `W`) markOwn(key)
     // A child's stat or listing of a path the tree wrote before it is the
     // tree's own output too: its key names the file, as ownOutput maps it.
-    else if (!wrote.has(ownKeyOf(key)) && !reads.has(key)) reads.set(key, hash)
+    else if (!isOwn(key) && !reads.has(key)) reads.set(key, hash)
   }
   childRead += Buffer.byteLength(text.slice(0, end + 1))
   // The capture append in spin() is watched too. Consume the child event
@@ -422,7 +422,35 @@ function foldChildren() {
  */
 function ownOutput(key) {
   foldChildren()
-  return wrote.has(ownKeyOf(key))
+  return isOwn(key)
+}
+// Whether the tree wrote, or made, the path a read names: by the name it was
+// read under, or by its real path, so a read through a link the test made to
+// its own output is no input either (decision by Kyle Mathews, 2026-12-17:
+// the store keeps such runs). A missing path's real path is its directory's.
+function realKeyOf(own) {
+  if (!own.startsWith(`fs:`)) return own
+  const path = own.slice(3)
+  const original = globalThis.__oracleGapsOriginalFs
+  try {
+    return `fs:${posixOf(original.realpathSync(path))}`
+  } catch {
+    try {
+      return `fs:${posixOf(original.realpathSync(dirname(path)))}/${basename(path)}`
+    } catch {
+      return own
+    }
+  }
+}
+function isOwn(key) {
+  const own = ownKeyOf(key)
+  return wrote.has(own) || wrote.has(realKeyOf(own))
+}
+// A write marks the path as named and its real path, so a read under either
+// spelling is the tree's own.
+function markOwn(key) {
+  wrote.add(key)
+  wrote.add(realKeyOf(key))
 }
 // The write log's key for a read's key: a stat, metadata, or listing of a path
 // names the path, which the log keys as `fs:` (the tree's writes and makes).
@@ -474,7 +502,7 @@ watchReads((key, write) => {
     !ownOutput(key)
   )
     reads.set(key, key.startsWith(`env:`) ? null : inputHash(key))
-  if (write === true) wrote.add(key)
+  if (write === true) markOwn(key)
 })
 if (!globalThis.__oracleGapsChildren) {
   globalThis.__oracleGapsChildren = true

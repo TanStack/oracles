@@ -449,6 +449,10 @@ const cacheHistories = [
   // A child launched with a clean environment drops the preload, so none of
   // its reads are logged: its copy never checks in, and is never reused.
   { target: `clean environment child`, initial: true },
+  // The test writes a file into a directory it makes and reads it through a
+  // link it makes, itself and in its child: its own output, so no input, and
+  // the run is stored (decision by Kyle Mathews, 2026-12-17).
+  { target: `linked own output`, initial: true },
 ]
 const baselineState = (report) => {
   if (report.baseline.length !== 1) return `missing`
@@ -531,6 +535,7 @@ async function cacheDriver(history, observe) {
       join(dir, `owner.test.mjs`),
       `
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { oracleProperty, differs, pass } from ${JSON.stringify(join(packageRoot, `dist/esm/index.js`))}
 const source = new URL('./source.mjs', import.meta.url).href
 oracleProperty({
@@ -538,6 +543,17 @@ oracleProperty({
   law: { statement: 'The native value is true.', authority: 'cache fixture contract', limits: 'One native return value.' },
   histories: { enumerated: [0], states: [] }, model: () => true,
   driver: (_history, observe) => {
+    ${
+      history.target === `linked own output`
+        ? `const made = mkdtempSync(new URL('./.made-', import.meta.url).pathname)
+    writeFileSync(made + '/own.mjs', 'export const own = 1')
+    symlinkSync(made, made + '.link', 'dir')
+    readFileSync(made + '.link/own.mjs', 'utf8')
+    const linked = spawnSync(process.execPath, ['--input-type=module', '-e', 'import('+JSON.stringify(made + '.link/own.mjs')+')'], { encoding: 'utf8' })
+    rmSync(made + '.link'); rmSync(made, { recursive: true })
+    if (linked.status !== 0) throw new Error(linked.stderr)`
+        : ``
+    }
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', 'import('+JSON.stringify(source)+').then(async m=>console.log(await m.run()))'], { encoding: 'utf8'${history.target === `clean environment child` ? `, env: { PATH: process.env.PATH }` : ``} })
     observe('value', result.status === 0 ? result.stdout.trim() === 'true' : { status: result.status, stderr: result.stderr })
   },
@@ -605,6 +621,7 @@ oracleProperty({
       `package exports edited`,
       `missing native dependency edited`,
       `clean environment child edited`,
+      `linked own output edited`,
       `passing baseline restored`,
       `failing baseline restored`,
     ],
