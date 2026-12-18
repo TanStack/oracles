@@ -51,7 +51,8 @@ interface ApiPlan {
   /** How many functions are this API (an object or class: its methods). */
   readonly runNames: 1 | 3
   /** Which of them ran: none, the first, or the last. */
-  readonly ran: `none` | `first` | `last`
+  /** `class-field`: the first ran, and V8 named it `Cls.name` (a class-field arrow). */
+  readonly ran: `none` | `first` | `last` | `class-field`
   readonly referenced: boolean
   readonly deferral: `none` | `reasoned` | `blank`
 }
@@ -65,7 +66,7 @@ interface SurfacePlan {
 const apiArb: fc.Arbitrary<ApiPlan> = fc.record({
   kind: fc.constantFrom<Kind>(`function`, `object`, `value`),
   runNames: fc.constantFrom<1 | 3>(1, 3),
-  ran: fc.constantFrom<ApiPlan[`ran`]>(`none`, `first`, `last`),
+  ran: fc.constantFrom<ApiPlan[`ran`]>(`none`, `first`, `last`, `class-field`),
   referenced: fc.boolean(),
   deferral: fc.constantFrom<ApiPlan[`deferral`]>(
     `none`,
@@ -99,6 +100,8 @@ function inputsOf(plan: SurfacePlan) {
     const names = runNamesOf(p, i)
     if (p.ran === `first` && names[0]) ranFunctions.add(names[0])
     if (p.ran === `last` && names.at(-1)) ranFunctions.add(names.at(-1)!)
+    if (p.ran === `class-field` && names[0])
+      ranFunctions.add(`Immer2.${names[0]}`)
     if (p.referenced) referencedNames.add(`api${i}`)
     if (p.deferral === `reasoned`) {
       deferred.push({ id: `api:api${i}`, reason: `covered by the browser run` })
@@ -158,6 +161,9 @@ function reached(plan: SurfacePlan): Array<string> {
     st.push(`swept-and-deferred`)
   }
   if (has((p) => p.deferral === `blank`)) st.push(`blank-deferral`)
+  if (has((p) => p.kind !== `value` && p.ran === `class-field`)) {
+    st.push(`class-field-name`)
+  }
   if (predict(plan).ok) st.push(`all-covered`)
   return st
 }
@@ -169,13 +175,14 @@ const STATES = [
   `swept-and-deferred`,
   `blank-deferral`,
   `all-covered`,
+  `class-field-name`,
 ]
 
 oracleProperty({
   id: `api-coverage.attested-by-measurement`,
   owns: [`src/api-coverage.ts`],
   law: {
-    statement: `For every public surface, attestApiCoverage counts an API as swept exactly when it was measured (a function or object API: one of the functions that are it ran; a value export: the harness references it by name; a callable API that is only referenced is not swept), defers an unmeasured API only with a non-blank reason, and reports the rest as silently dropped; ok exactly when nothing is silently dropped and no deferral is blank; a deferral naming no public API is ignored; every list is sorted.`,
+    statement: `For every public surface, attestApiCoverage counts an API as swept exactly when it was measured (a function or object API: one of the functions that are it ran, under its own name or as Class.name, V8's name for a class-field arrow; a value export: the harness references it by name; a callable API that is only referenced is not swept), defers an unmeasured API only with a non-blank reason, and reports the rest as silently dropped; ok exactly when nothing is silently dropped and no deferral is blank; a deferral naming no public API is ignored; every list is sorted.`,
     authority: AUTHORITY,
     limits: `Which functions ran and which names the harness references are inputs; the runner measures them and the perf-run oracle judges that end to end.`,
   },
@@ -190,6 +197,13 @@ oracleProperty({
         enters: STATES.filter((s) => s !== `all-covered`),
         build: (): SurfacePlan => ({
           apis: [
+            {
+              kind: `function`,
+              runNames: 1,
+              ran: `class-field`,
+              referenced: false,
+              deferral: `none`,
+            },
             {
               kind: `function`,
               runNames: 1,

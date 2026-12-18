@@ -875,6 +875,25 @@ process.env.NODE_ENV = `production`
 // imports the target.
 v8.setFlagsFromString(`--no-turbo-inlining`)
 v8.setFlagsFromString(`--no-maglev-inlining`)
+// Public-API coverage is measured, not declared (decision 2026-12-17): V8
+// records which target functions run from here on, the spec's import
+// included (a global plugin switch is called there), through validation's
+// smoke runs.
+const scanForValidate = flag(`--scan`, null)
+const scanData =
+  scanForValidate && existsSync(resolve(scanForValidate))
+    ? JSON.parse(readFileSync(resolve(scanForValidate), `utf8`))
+    : null
+const apiSurface =
+  args.includes(`--validate`) || flag(`--only`, `all`) !== `phase2`
+    ? (scanData?.apiSurface ?? null)
+    : null
+const coverage = apiSurface ? new Session() : null
+if (coverage) {
+  coverage.connect()
+  await coverage.post(`Profiler.enable`)
+  await coverage.post(`Profiler.startPreciseCoverage`, { callCount: true })
+}
 const spec = (await import(pathToFileURL(specPath).href)).default
 const validateOnly = args.includes(`--validate`)
 const onlyStage = flag(`--only`, `all`)
@@ -888,20 +907,6 @@ const runStage = (stage) => onlyStage === `all` || onlyStage === stage
 // stops after it; --only phase2 re-analyzes artifacts and skips it.
 if (validateOnly || onlyStage !== `phase2`) {
   const checks = []
-  // Public-API coverage is measured, not declared: V8 records which target
-  // functions the smoke runs below execute (decision 2026-12-17).
-  const scanForValidate = flag(`--scan`, null)
-  const scanData =
-    scanForValidate && existsSync(resolve(scanForValidate))
-      ? JSON.parse(readFileSync(resolve(scanForValidate), `utf8`))
-      : null
-  const apiSurface = scanData?.apiSurface ?? null
-  const coverage = apiSurface ? new Session() : null
-  if (coverage) {
-    coverage.connect()
-    await coverage.post(`Profiler.enable`)
-    await coverage.post(`Profiler.startPreciseCoverage`, { callCount: true })
-  }
   const check = async (section, id, fn) => {
     const at = id === undefined ? { section } : { section, id }
     try {
@@ -911,7 +916,7 @@ if (validateOnly || onlyStage !== `phase2`) {
       checks.push({
         ...at,
         ok: false,
-        error: `${err?.name ?? `Error`}: ${String(err?.message ?? err).slice(0, 200)}`,
+        error: `${err?.name ?? `Error`}: ${String(err?.message ?? err).slice(0, 4000)}`,
       })
     }
   }

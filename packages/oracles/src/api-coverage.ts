@@ -28,11 +28,17 @@ export interface ApiCoverageInput {
 export function attestApiCoverage(
   input: ApiCoverageInput,
 ): CoverageLedgerResult {
+  // V8 names a class-field arrow `Class.field`: it ran under its last segment.
+  const ran = new Set<string>()
+  for (const name of input.ranFunctions) {
+    ran.add(name)
+    ran.add(name.slice(name.lastIndexOf(`.`) + 1))
+  }
   const measured = input.apis
     .filter((api) =>
       api.kind === `value`
         ? input.referencedNames.has(api.name)
-        : api.runNames.some((n) => input.ranFunctions.has(n)),
+        : api.runNames.some((n) => ran.has(n)),
     )
     .map((api) => `api:${api.name}`)
   return reconcileBenchmarkCoverage(

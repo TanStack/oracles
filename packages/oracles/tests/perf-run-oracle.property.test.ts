@@ -106,6 +106,8 @@ const TARGET_SOURCE = [
   // Public API the harness never calls (deferred by the main spec) and a
   // value export it can only reference.
   `export function unusedApi() { return 1 }`,
+  // Called only at spec import, like a global plugin switch (enableMapSet).
+  `export function enableThing() { return true }`,
   // Its bytes are allocated in a named helper: allocation attribution names it.
   `export function makeRows(n) { const rows = []; for (let i = 0; i < n; i++) rows.push({ i, s: 'r' + i }); return rows }`,
   `export function allocHeavy(n) { return makeRows(n).length }`,
@@ -241,8 +243,9 @@ oracleProperty({
       ranPass0: false,
     },
     // Public-API coverage is measured at validation, not declared (decision
-    // 2026-12-17): the main spec runs or defers every API and passes; the
-    // clean spec runs only linearWork, so the rest are silently dropped.
+    // 2026-12-17): the main spec runs or defers every API and passes, a call
+    // made when the spec is imported included (Immer r3 T-1); the clean spec
+    // runs only linearWork, so the rest are silently dropped.
     apiCoverage: {
       mainOk: true,
       incompleteDrops: [`api:MARKER`, `api:unusedApi`],
@@ -377,7 +380,8 @@ oracleProperty({
       writeFileSync(
         specPath,
         [
-          `import { linearWork, subLinearWork, quadWork, recurse, drain, allocHeavy, MARKER } from './target.mjs'`,
+          `import { linearWork, subLinearWork, quadWork, recurse, drain, allocHeavy, enableThing, MARKER } from './target.mjs'`,
+          `enableThing()`,
           `void MARKER`,
           `import { writeFileSync } from 'node:fs'`,
           // Fresh contexts alive at once, per process (pass 0, node, Pass D).
@@ -491,6 +495,11 @@ oracleProperty({
             { name: `MARKER`, kind: `value`, runNames: [] },
             { name: `allocHeavy`, kind: `function`, runNames: [`allocHeavy`] },
             { name: `drain`, kind: `function`, runNames: [`drain`] },
+            {
+              name: `enableThing`,
+              kind: `function`,
+              runNames: [`enableThing`],
+            },
             { name: `linearWork`, kind: `function`, runNames: [`linearWork`] },
             ...(c.kind === `quadratic-and-linear`
               ? [{ name: `quadWork`, kind: `function`, runNames: [`quadWork`] }]
