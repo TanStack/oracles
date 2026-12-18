@@ -3499,13 +3499,24 @@ export default async (env) => {
               0,
             )
           const next = ending.select?.[0] ?? testsIn.get(ending.file)?.[0]?.key
+          // The next test's file and names, which summary.md's command
+          // replays with no mutant, to time it (decision by Kyle Mathews,
+          // 2026-12-18). A name that holds ` > ` splits in two, and the
+          // replay pattern still selects it: it joins names by either join.
+          const names =
+            next === undefined
+              ? undefined
+              : next.slice(fileOf(next).length + ` > `.length).split(` > `)
           st.cut = {
             ran: Math.min(ran, reaching.length),
             of: reaching.length,
             next:
               next === undefined
                 ? relative(ending.file)
-                : `${relative(fileOf(next))} > ${next.split(` > `).slice(1).join(` > `)}`,
+                : `${relative(fileOf(next))} > ${names.join(` > `)}`,
+            ...(next === undefined
+              ? {}
+              : { file: relative(fileOf(next)), names }),
           }
         }
         st.units.push(...counted.units)

@@ -24,9 +24,11 @@ import {
   blockedLines,
   change,
   codeSpan,
+  commandLine,
   escapeControls,
   gapLine,
   kindOf,
+  replayPattern,
   streamLine,
   verdictLine,
 } from './stream.mjs'
@@ -301,6 +303,7 @@ export function renderReport({
   config,
   typecheck,
   judgedOnly,
+  platform = process.platform,
 }) {
   const gaps = gapsOf(results)
   const guards = results.filter((r) => r.probeGuard)
@@ -392,6 +395,24 @@ export function renderReport({
         `  - Key: ${codeSpan(gap.key)}; rerun: \`--only ${gap.id}\``,
         `  - ${messageOf(gap)}`,
       )
+      // A mutant its limit cut: the command that runs its next test with no
+      // mutant, so its author can time that test (decision by Kyle Mathews,
+      // 2026-12-18). It runs from the package, as the baseline's replay does.
+      if (gap.detail === `out of time` && gap.cut?.names)
+        lines.push(
+          `  - Time the next test with no mutant: ${codeSpan(
+            commandLine(
+              [
+                `oracle-replay`,
+                ...(config === undefined ? [] : [`--config`, config]),
+                gap.cut.file,
+                `-t`,
+                escapeControls(replayPattern(gap.cut.names)),
+              ],
+              platform,
+            ),
+          )}`,
+        )
       if (gap.oracleFiles?.length)
         lines.push(`  - Owners: ${gap.oracleFiles.join(`, `)}`)
       if (gap.changedTests?.length)
