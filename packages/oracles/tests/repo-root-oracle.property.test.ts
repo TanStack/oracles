@@ -7,8 +7,9 @@
  * ```
  *
  * The law: the root is the nearest directory, from the package directory up
- * to the filesystem root, that holds `.git`, `pnpm-workspace.yaml` or
- * `lerna.json`, or a `package.json` with a `workspaces` field; with none,
+ * to and including the filesystem root, that holds `.git`,
+ * `pnpm-workspace.yaml` or `lerna.json`, or a `package.json` with a
+ * `workspaces` field (one that does not parse marks nothing); with none,
  * the package directory itself. A tree without git history (an archive, a
  * blind evaluation copy) still finds its workspace root (Redact r2 T1).
  *
@@ -36,31 +37,44 @@ type Marker =
   | `lerna`
   | `package-workspaces`
   | `package-plain`
+  | `package-broken`
 
-/** Directories from the filesystem root's child (index 0) down to the package. */
-const chainArb = fc.array(
-  fc.constantFrom<Marker>(
-    `none`,
-    `none`,
-    `package-plain`,
-    `git`,
-    `pnpm-workspace`,
-    `lerna`,
-    `package-workspaces`,
+interface Plan {
+  /** Directories from the filesystem root's child (index 0) down to the package. */
+  readonly chain: ReadonlyArray<Marker>
+  /** Whether the filesystem root itself holds `.git`. */
+  readonly rootGit: boolean
+}
+
+const planArb: fc.Arbitrary<Plan> = fc.record({
+  chain: fc.array(
+    fc.constantFrom<Marker>(
+      `none`,
+      `none`,
+      `package-plain`,
+      `git`,
+      `pnpm-workspace`,
+      `lerna`,
+      `package-workspaces`,
+      `package-broken`,
+    ),
+    { minLength: 1, maxLength: 8 },
   ),
-  { minLength: 1, maxLength: 8 },
-)
+  rootGit: fc.boolean(),
+})
 
 const dirOf = (i: number): string =>
   `/` + Array.from({ length: i + 1 }, (_, k) => `d${k}`).join(`/`)
 
-function filesOf(chain: ReadonlyArray<Marker>): Map<string, string> {
+function filesOf({ chain, rootGit }: Plan): Map<string, string> {
   const files = new Map<string, string>()
+  if (rootGit) files.set(`/.git`, ``)
   chain.forEach((m, i) => {
     const dir = dirOf(i)
     if (m === `git`) files.set(`${dir}/.git`, ``)
-    if (m === `pnpm-workspace`)
+    if (m === `pnpm-workspace`) {
       files.set(`${dir}/pnpm-workspace.yaml`, `packages: []`)
+    }
     if (m === `lerna`) files.set(`${dir}/lerna.json`, `{}`)
     if (m === `package-workspaces`) {
       files.set(
@@ -68,32 +82,45 @@ function filesOf(chain: ReadonlyArray<Marker>): Map<string, string> {
         JSON.stringify({ workspaces: [`packages/*`] }),
       )
     }
-    if (m === `package-plain`)
+    if (m === `package-plain`) {
       files.set(`${dir}/package.json`, JSON.stringify({ name: `x` }))
+    }
+    if (m === `package-broken`) {
+      files.set(`${dir}/package.json`, `{ "workspaces": [`)
+    }
   })
   return files
 }
 
-/** The nearest marked directory at or above the package; else the package. */
-function predict(chain: ReadonlyArray<Marker>): string {
+const marks = (m: Marker): boolean =>
+  m !== `none` && m !== `package-plain` && m !== `package-broken`
+
+/** The nearest marked directory, the root included; else the package. */
+function predict({ chain, rootGit }: Plan): string {
   for (let i = chain.length - 1; i >= 0; i--) {
-    if (chain[i] !== `none` && chain[i] !== `package-plain`) return dirOf(i)
+    if (marks(chain[i]!)) return dirOf(i)
   }
-  return dirOf(chain.length - 1)
+  return rootGit ? `/` : dirOf(chain.length - 1)
 }
 
-const STATES = [`workspace-above-package`, `no-marker`, `deep-chain`]
+const STATES = [
+  `workspace-above-package`,
+  `no-marker`,
+  `deep-chain`,
+  `broken-package-json`,
+  `filesystem-root`,
+]
 
 oracleProperty({
   id: `repo-root.nearest-workspace`,
   owns: [`src/repo-root.ts`],
   law: {
-    statement: `For every directory chain, findRepoRoot returns the nearest directory at or above the package that holds .git, pnpm-workspace.yaml, lerna.json, or a package.json with a workspaces field (a plain package.json does not mark a root), with no depth limit; with none, the package directory.`,
+    statement: `For every directory chain, findRepoRoot returns the nearest directory at or above the package, up to and including the filesystem root, that holds .git, pnpm-workspace.yaml, lerna.json, or a package.json with a workspaces field (a plain or unparseable package.json does not mark a root), with no depth limit; with none, the package directory.`,
     authority: `cartography-scan.mjs header ("walks up to the repo root so monorepo docs/benchmarks/scripts/examples are never missed"); Redact r2 blind run T1 (a tree without .git stopped at packages/redact and missed the repo docs and benchmarks)`,
-    limits: `A package.json that cannot be parsed marks nothing.`,
+    limits: `Paths are POSIX absolute paths.`,
   },
   histories: {
-    arbitrary: chainArb,
+    arbitrary: planArb,
     runs: 100,
     fixedSeeds: [20261217],
     states: STATES,
@@ -101,45 +128,61 @@ oracleProperty({
       {
         name: `redact-layout`,
         enters: [`workspace-above-package`, `deep-chain`],
-        build: (): ReadonlyArray<Marker> => [
-          `none`,
-          `pnpm-workspace`,
-          `none`,
-          `none`,
-          `none`,
-          `none`,
-          `package-plain`,
-        ],
+        build: (): Plan => ({
+          chain: [
+            `none`,
+            `pnpm-workspace`,
+            `none`,
+            `none`,
+            `none`,
+            `none`,
+            `package-plain`,
+          ],
+          rootGit: false,
+        }),
       },
       {
         name: `archive-without-markers`,
-        enters: [`no-marker`],
-        build: (): ReadonlyArray<Marker> => [`none`, `package-plain`],
+        enters: [`no-marker`, `broken-package-json`],
+        build: (): Plan => ({
+          chain: [`none`, `package-broken`, `package-plain`],
+          rootGit: false,
+        }),
+      },
+      {
+        name: `git-at-filesystem-root`,
+        enters: [`filesystem-root`, `workspace-above-package`],
+        build: (): Plan => ({
+          chain: [`none`, `package-plain`],
+          rootGit: true,
+        }),
       },
     ],
   },
-  reached: (chain) => {
+  reached: (plan) => {
     const st: Array<string> = []
-    const root = predict(chain)
-    if (root !== dirOf(chain.length - 1)) st.push(`workspace-above-package`)
-    if (chain.every((m) => m === `none` || m === `package-plain`))
-      st.push(`no-marker`)
-    if (
-      // The old scan checked the package and 4 parents: 5 levels up was out of reach.
-      chain.length - 1 - (root.split(`/`).length - 2) >=
-      5
-    )
-      st.push(`deep-chain`)
+    const root = predict(plan)
+    const pkg = dirOf(plan.chain.length - 1)
+    if (root !== pkg) st.push(`workspace-above-package`)
+    if (!plan.rootGit && !plan.chain.some(marks)) st.push(`no-marker`)
+    // The old scan checked the package and 4 parents: 5 levels up was out of reach.
+    const levels =
+      root === `/`
+        ? plan.chain.length
+        : pkg.split(`/`).length - root.split(`/`).length
+    if (levels >= 5) st.push(`deep-chain`)
+    if (plan.chain.includes(`package-broken`)) st.push(`broken-package-json`)
+    if (root === `/`) st.push(`filesystem-root`)
     return st
   },
-  model: (chain) => ({ crashed: false, root: predict(chain) }),
-  driver: (chain, observe) => {
-    const files = filesOf(chain)
+  model: (plan) => ({ crashed: false, root: predict(plan) }),
+  driver: (plan, observe) => {
+    const files = filesOf(plan)
     try {
       observe(`result`, {
         crashed: false,
         root: findRepoRoot(
-          dirOf(chain.length - 1),
+          dirOf(plan.chain.length - 1),
           (p) => files.get(p) ?? null,
         ),
       })
@@ -147,7 +190,7 @@ oracleProperty({
       observe(`result`, { crashed: true, error: String(error) })
     }
   },
-  check: (_chain, trace, expected) =>
+  check: (_plan, trace, expected) =>
     differs(`result`, `repo-root`, readResult(trace), expected) ?? pass,
   calibrations: [
     {
