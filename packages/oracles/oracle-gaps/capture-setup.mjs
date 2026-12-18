@@ -21,8 +21,9 @@
 // copied into the target package, so `vitest` here is the target's own copy
 // and its `chai` is the one the tests use.
 //
-// In a mutant run, fast-check stops a property at its first failure instead
-// of shrinking it: a kill needs one failing history, not the smallest one.
+// In a mutant run, the oracle framework stops a property's unit at its first
+// failure instead of shrinking it: a kill needs one failing history, not the
+// smallest one.
 import mutationSwitch from './mutation-switch.cjs'
 import { createHook } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
@@ -259,6 +260,12 @@ function stateOf() {
   return unit ? { ...run, ...unit } : run
 }
 const state = stateOf()
+// In a mutant run, the oracle framework stops a property's unit at its first
+// failure and does not shrink it: a kill needs one failing history, not the
+// smallest one (maintainer decision, 2026-12-18). Set for every copy, as a
+// worker keeps `__oracle` globals from one copy to the next. An unmutated
+// run shrinks, so a failure it reports names its smallest history.
+globalThis.__oracleFirstFailure = state.mutant != null
 // A test-only hook for the CLI's own oracle, not for users:
 // ORACLE_GAPS_TEST_TORN_ROWS names a directory where each batch's watchdog
 // counts its polls (`state.hold`, check.mjs). A batch's closing row is then
@@ -633,9 +640,10 @@ const fc = await import(`fast-check`).catch(() => undefined)
 if (fc) {
   // A property that takes no seed from the shared config would draw new
   // histories on every run; a global seed makes every run draw the same ones.
-  // Nothing else changes: a mutant run that stopped properties at their
-  // first failure would also stop the shrinking that a calibration checks,
-  // and fail it under every mutant.
+  // Nothing else changes: a global stop at the first failure would also
+  // stop the shrinking that a test of fast-check itself checks, and fail it
+  // under every mutant, so only the oracle framework's own units stop
+  // (`__oracleFirstFailure` above).
   fc.configureGlobal({
     ...fc.readConfigureGlobal(),
     seed: fc.readConfigureGlobal().seed ?? 20251102,
