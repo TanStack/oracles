@@ -7,18 +7,34 @@ interface DigestLadderPoint {
   readonly medianMs: number
   readonly p95Ms?: number
   readonly allocKB?: number
-  readonly twin?: {
-    readonly medianMs: number
-    readonly allocKB?: number
-  } | null
 }
 
 interface DigestNodeLadder {
   readonly desc: string
   readonly bWall: number
-  readonly bTwin: number | null
   readonly warmupRegime: string
+  readonly elapsedMs: number
   readonly points: ReadonlyArray<DigestLadderPoint>
+}
+
+type RelationFinding = `a-slower` | `a-faster` | `no-difference`
+
+/** A Node-stage relation between two of the target's workloads (a against b). */
+interface DigestRelation {
+  readonly id: string
+  readonly kind: string
+  readonly a: string
+  readonly b: string
+  readonly expect: RelationFinding | null
+  readonly finding: RelationFinding | null
+  readonly holds: boolean | null
+  readonly points: ReadonlyArray<{
+    readonly n: number
+    readonly ratio: number
+    readonly lo: number
+    readonly hi: number
+    readonly pHolm: number
+  }>
 }
 
 interface DigestBrowserLadder {
@@ -50,6 +66,7 @@ export interface PerfReportForDigest {
     readonly counters?: unknown
     readonly compatProbes?: unknown
     readonly nodeLadders: Readonly<Record<string, DigestNodeLadder>>
+    readonly relations: ReadonlyArray<DigestRelation>
   }
   readonly browserLadders: Readonly<Record<string, DigestBrowserLadder>>
   readonly browserFrameMetrics: unknown
@@ -219,18 +236,40 @@ export function buildPerfDigest(
           {
             desc: v.desc,
             bWall: v.bWall,
-            bTwin: v.bTwin,
             warmupRegime: v.warmupRegime,
+            elapsedMs: v.elapsedMs,
             maxN: last?.n ?? null,
             lastMs: last?.medianMs ?? null,
             lastP95Ms: last?.p95Ms ?? null,
             lastAllocKB: last?.allocKB ?? null,
-            twinMs: last?.twin?.medianMs ?? null,
-            twinAllocKB: last?.twin?.allocKB ?? null,
           },
         ]
       }),
     ),
+    // A relation that found a difference, or failed its expectation.
+    relationFindings: node1.relations
+      .filter(
+        (r) =>
+          r.points.length > 0 &&
+          (r.finding !== `no-difference` || r.holds === false),
+      )
+      .map((r) => {
+        const last = r.points.at(-1)!
+        return {
+          id: r.id,
+          kind: r.kind,
+          a: r.a,
+          b: r.b,
+          expect: r.expect,
+          finding: r.finding,
+          holds: r.holds,
+          n: last.n,
+          ratio: last.ratio,
+          lo: last.lo,
+          hi: last.hi,
+          pHolm: last.pHolm,
+        }
+      }),
     browserLadderVerdicts: Object.fromEntries(
       Object.entries(report.browserLadders).map(([k, v]) => [
         k,

@@ -41,8 +41,8 @@
  *    at least 87% of trials (the bootstrap's measured coverage, less noise), the test rejects equal arms (p < 0.05) in at most
  *    10%, and it separates a 1.5x or larger shift in at least 90%: what pairing
  *    buys (an unpaired test loses that power to the drift).
- * 4. Raw arms (below). 5. Ladders (below). 6. Holm-Bonferroni across a report
- *    (below).
+ * 4. Raw arms (below). 5. Ladders (below). 6. Relations across the Node
+ *    stage, with Holm-Bonferroni over every relation point (below).
  *
  * The models are independent of the libraries: the exact p by enumerating
  * every sign pattern, the normal CDF by Simpson integration, the median by
@@ -109,24 +109,18 @@ const py = {
     >,
   summarizeLadder: (raw: RawLadder) =>
     analysis.call(`summarizeLadder`, raw) as Promise<LadderReport>,
-  summarizeLadders: (raw: Readonly<Record<string, RawLadder>>) =>
-    analysis.call(`summarizeLadders`, raw) as Promise<
-      Record<string, LadderReport>
+  summarizeNodeStage: (
+    ladders: Readonly<Record<string, RawLadder>>,
+    relations: ReadonlyArray<Record<string, unknown>>,
+  ) =>
+    analysis.call(`summarizeNodeStage`, ladders, relations) as Promise<
+      Record<string, unknown>
     >,
 }
 
-interface PointReport extends Record<string, unknown> {
-  readonly n: number
-  readonly medianMs: number
-  readonly allocKB: number
-  readonly twin: { readonly medianMs: number } | null
-  readonly relation: { readonly p: number } | null
-}
 interface LadderReport extends Record<string, unknown> {
   readonly bWall: number
   readonly bAlloc: number
-  readonly bTwin: number | null
-  readonly points: ReadonlyArray<PointReport>
 }
 
 // ============================================================================
@@ -1092,16 +1086,25 @@ oracleProperty({
 // Law 5: ladders
 // ============================================================================
 
+/**
+ * The runner records each workload's ladder raw: one warm-up per workload
+ * (Kyle's prototype: warm until block medians agree, not per size), each
+ * point's single arm and how long the point took. summarizeLadder reports
+ * each point as its arm's summary with its elapsed time, the Theil-Sen
+ * log-log slopes of the medians and allocations, the last point's warm-up
+ * regime, and passes the warm-up record and the ladder's description and
+ * cold flag through. There is no twin: comparisons are relations (law 6).
+ */
 interface LadderHistory {
   readonly points: ReadonlyArray<ArmHistory>
-  readonly withTwin: boolean
   readonly cold: boolean
+  readonly warmupMs: number
 }
 
 const ladderArb: fc.Arbitrary<LadderHistory> = fc.record({
   points: fc.array(armArb, { minLength: 2, maxLength: 5 }),
-  withTwin: fc.boolean(),
   cold: fc.boolean(),
+  warmupMs: fc.constantFrom(0, 60, 1200),
 })
 
 const sizeOf = (i: number): number => 10 * 2 ** i
@@ -1110,11 +1113,11 @@ function ladderOf(h: LadderHistory): RawLadder {
   return {
     desc: `ladder`,
     cold: h.cold,
+    warmup: { ms: h.warmupMs, calls: 100, converged: h.warmupMs > 0 },
     points: h.points.map((p, i) => ({
       n: sizeOf(i),
-      arms: h.withTwin
-        ? { subject: armOf(p), twin: twinOf(p) }
-        : { subject: armOf(p) },
+      arm: armOf(p),
+      elapsedMs: 10 * (i + 1),
     })),
   }
 }
@@ -1133,46 +1136,39 @@ function modelSlope(
   return modelMedian(slopes)
 }
 
-/** Each point's summarizeArm and compareArms calls, observed separately (law 4). */
-type LadderParts = ReadonlyArray<{
-  readonly subject: Record<string, unknown> & {
+/** Each point's summarizeArm, observed separately (law 4). */
+type LadderParts = ReadonlyArray<
+  Record<string, unknown> & {
     readonly medianMs: number
     readonly allocKB: number
     readonly warmupRegime: string
   }
-  readonly twin:
-    (Record<string, unknown> & { readonly medianMs: number }) | null
-  readonly relation: Record<string, unknown> | null
-}>
+>
 
 function predictLadder(h: LadderHistory, trace: ReadonlyArray<Observation>) {
   const parts = trace.find((e) => e.checkpoint === `parts`)?.value as
     LadderParts | undefined
   if (parts === undefined) return null
   const xs = h.points.map((_, i) => Math.log(sizeOf(i)))
+  const raw = ladderOf(h)
   return {
     desc: `ladder`,
     cold: h.cold,
+    warmup: raw.warmup,
+    elapsedMs: raw.points.reduce((s, p) => s + p.elapsedMs, 0),
     bWall: modelSlope(
       xs,
-      parts.map((p) => Math.log(Math.max(p.subject.medianMs, 1e-6))),
+      parts.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
     ),
     bAlloc: modelSlope(
       xs,
-      parts.map((p) => Math.log(Math.max(p.subject.allocKB, 1))),
+      parts.map((p) => Math.log(Math.max(p.allocKB, 1))),
     ),
-    bTwin: h.withTwin
-      ? modelSlope(
-          xs,
-          parts.map((p) => Math.log(Math.max(p.twin!.medianMs, 1e-6))),
-        )
-      : null,
-    warmupRegime: parts.at(-1)!.subject.warmupRegime,
+    warmupRegime: parts.at(-1)!.warmupRegime,
     points: parts.map((p, i) => ({
       n: sizeOf(i),
-      ...p.subject,
-      twin: p.twin,
-      relation: p.relation,
+      ...p,
+      elapsedMs: raw.points[i]!.elapsedMs,
     })),
   }
 }
@@ -1181,7 +1177,7 @@ function predictLadder(h: LadderHistory, trace: ReadonlyArray<Observation>) {
 const SLOPE_TOLERANCE = 1e-9
 
 function sameLadder(actual: unknown, expected: unknown): boolean {
-  const slopes = [`bWall`, `bAlloc`, `bTwin`] as const
+  const slopes = [`bWall`, `bAlloc`] as const
   if (actual === null || expected === null) return actual === expected
   const a = actual as Record<string, unknown>
   const e = expected as Record<string, unknown>
@@ -1203,39 +1199,39 @@ function sameLadder(actual: unknown, expected: unknown): boolean {
 
 oracleProperty({
   id: `perf-samples.summarize-ladder`,
-  owns: [`src/perf-samples.ts#summarizeLadder`],
+  owns: [`analysis/perf_analysis/samples.py#summarize_ladder`],
   law: {
-    statement: `For every raw ladder, summarizeLadder reports each point as n plus its subject's summarizeArm, the twin's summarizeArm and compareArms(subject, twin, seed n), or null for both without a twin, and the unrounded Theil-Sen log-log slopes of the subject's medians (floored at 1e-6 ms), its allocations (floored at 1 KB) and the twin's medians (null without a twin), the last point's warmup regime, and the ladder's description and cold flag.`,
-    authority: AUTHORITY,
+    statement: `For every raw ladder, summarizeLadder reports each point as n plus its arm's summarizeArm and its elapsed ms; the ladder's total elapsed ms; the unrounded Theil-Sen log-log slopes of the medians (floored at 1e-6 ms) and of the allocations (floored at 1 KB); the last point's warmup regime; and the warm-up record, description and cold flag as recorded. A ladder has no twin.`,
+    authority: `${AUTHORITY}; Kyle Mathews, 2026-12-18 ("Why are you still doing twins? You do a warmup per size?? Look at how the skill did it")`,
     limits: `Point summaries are judged by law 4; this law judges the ladder's slopes and assembly.`,
   },
   histories: {
     arbitrary: ladderArb,
     runs: 100,
     fixedSeeds: [20261217],
-    states: [`with-twin`, `without-twin`, `sub-kb-alloc`],
+    states: [`sub-kb-alloc`, `warmed`, `not-warmed`],
     constructed: [
       {
-        name: `twin-and-small-alloc`,
-        enters: [`with-twin`, `sub-kb-alloc`],
+        name: `small-alloc-warmed`,
+        enters: [`sub-kb-alloc`, `warmed`],
         build: (): LadderHistory => ({
-          withTwin: true,
           cold: false,
+          warmupMs: 60,
           points: [1, 2, 4].map((k) => ({
             batchMs: [k, k, k, k, k],
             inner: 4,
             allocBytes: [100 * k],
             awaited: false,
-            twinFactor: 3,
+            twinFactor: 1,
           })),
         }),
       },
       {
-        name: `no-twin`,
-        enters: [`without-twin`],
+        name: `cold-unwarmed`,
+        enters: [`not-warmed`],
         build: (): LadderHistory => ({
-          withTwin: false,
           cold: true,
+          warmupMs: 0,
           points: [1, 4].map((k) => ({
             batchMs: [k, 2 * k, k, k],
             inner: 1,
@@ -1248,7 +1244,7 @@ oracleProperty({
     ],
   },
   reached: (h) => [
-    h.withTwin ? `with-twin` : `without-twin`,
+    h.warmupMs > 0 ? `warmed` : `not-warmed`,
     ...(h.points.some((p) => modelMedian(p.allocBytes) < 1024)
       ? [`sub-kb-alloc`]
       : []),
@@ -1258,14 +1254,7 @@ oracleProperty({
     const raw = ladderOf(h)
     observe(`result`, await py.summarizeLadder(raw))
     const parts = []
-    for (const point of raw.points) {
-      const { subject, twin } = point.arms
-      parts.push({
-        subject: await py.summarizeArm(subject),
-        twin: twin ? await py.summarizeArm(twin) : null,
-        relation: twin ? await py.compareArms(subject, twin, point.n) : null,
-      })
-    }
+    for (const point of raw.points) parts.push(await py.summarizeArm(point.arm))
     observe(`parts`, parts)
   },
   check: (_h, trace, expected) => {
@@ -1280,7 +1269,7 @@ oracleProperty({
   calibrations: [
     {
       name: `alloc-slope-unfloored`,
-      history: { constructed: `twin-and-small-alloc` },
+      history: { constructed: `small-alloc-warmed` },
       law: `summarize-ladder`,
       corrupt: (trace, h) => {
         const cur = readResult<Record<string, unknown>>(trace)
@@ -1298,28 +1287,106 @@ oracleProperty({
 })
 
 // ============================================================================
-// Law 6: Holm-Bonferroni across a report
+// Law 6: relations across the Node stage
 // ============================================================================
 
 /**
- * A report holds many relations (every point of every ladder with a twin), so
- * some will reach p < 0.05 by chance. summarizeLadders reports each ladder as
- * summarizeLadder does and adds to every relation its Holm-adjusted p over all
- * the report's relations, in ladder then point order (Holm 1979; the
- * prototype's "Holm-Bonferroni" over all paired A/B records). holmBonferroni
- * itself is judged by the analyzer's oracle; this law judges what it is
- * applied to.
+ * A performance law relates two of the target's own workloads (an arm
+ * `x@variant` against its base `x`, implicitly, or any pair the spec
+ * declares): Kyle's prototype's twins were relations inside the library
+ * (batched vs separate, plugin on vs off, produce vs produceWithPatches),
+ * not an outside library. The runner samples related workloads in the same
+ * rounds, so round i of each arm forms a pair. summarizeNodeStage reports
+ * every ladder (law 5) and every relation at each size both sides share: the
+ * paired comparison of a against b (law 4, seeded by the size), its Holm p
+ * over every relation point of the stage, and the relation's finding at the
+ * largest shared size: a-slower when the interval lies above 1 and the Holm
+ * p is below 0.05, a-faster when it lies below 1 and the Holm p is below
+ * 0.05, else no-difference; holds is whether the finding is the relation's
+ * expectation (null without one).
  */
-interface ReportHistory {
-  readonly ladders: ReadonlyArray<LadderHistory>
+type Finding = `a-slower` | `a-faster` | `no-difference`
+
+interface RelationPlan {
+  readonly a: number
+  readonly b: number
+  readonly expect: Finding | null
 }
 
-const reportArb: fc.Arbitrary<ReportHistory> = fc.record({
-  ladders: fc.array(ladderArb, { minLength: 0, maxLength: 3 }),
+interface StageHistory {
+  readonly ladders: ReadonlyArray<{
+    readonly factor: number
+    readonly from: 0 | 1
+    readonly batchMs: ReadonlyArray<number>
+  }>
+  readonly relations: ReadonlyArray<RelationPlan>
+}
+
+const STAGE_SIZES = [10, 20, 40]
+
+/** Every arm of a stage shares the round count: related arms are sampled together. */
+const stageArb: fc.Arbitrary<StageHistory> = fc.record({
+  ladders: fc.array(
+    fc.record({
+      factor: fc.constantFrom(0.25, 1, 1.02, 4),
+      from: fc.constantFrom<0 | 1>(0, 1),
+      batchMs: fc.array(fc.double({ min: 0.5, max: 2, noNaN: true }), {
+        minLength: 8,
+        maxLength: 8,
+      }),
+    }),
+    { minLength: 2, maxLength: 4 },
+  ),
+  relations: fc.array(
+    fc.record({
+      a: fc.integer({ min: 0, max: 3 }),
+      b: fc.integer({ min: 0, max: 3 }),
+      expect: fc.constantFrom<Finding | null>(
+        `a-slower`,
+        `a-faster`,
+        `no-difference`,
+        null,
+      ),
+    }),
+    { maxLength: 4 },
+  ),
 })
 
-function rawReportOf(h: ReportHistory): Record<string, RawLadder> {
-  return Object.fromEntries(h.ladders.map((l, i) => [`w${i}`, ladderOf(l)]))
+/** Relations between existing, distinct ladders. */
+const relationsOf = (h: StageHistory) =>
+  h.relations.filter(
+    (r) => r.a < h.ladders.length && r.b < h.ladders.length && r.a !== r.b,
+  )
+
+function stageOf(h: StageHistory) {
+  const ladders: Record<string, RawLadder> = {}
+  h.ladders.forEach((l, i) => {
+    ladders[`w${i}`] = {
+      desc: `w${i}`,
+      cold: false,
+      warmup: { ms: 60, calls: 100, converged: true },
+      points: STAGE_SIZES.slice(l.from).map((n) => ({
+        n,
+        // Shared base noise, scaled: related arms differ by their factors.
+        arm: {
+          batchMs: l.batchMs.map((v, r) => v * l.factor * n * (1 + 0.01 * r)),
+          inner: 1,
+          startMs: l.batchMs.map((_, r) => r * 10),
+          allocBytes: [2048],
+          awaited: false,
+        },
+        elapsedMs: 5,
+      })),
+    }
+  })
+  const relations = relationsOf(h).map((r, k) => ({
+    id: `r${k}`,
+    kind: `declared`,
+    a: `w${r.a}`,
+    b: `w${r.b}`,
+    expect: r.expect,
+  }))
+  return { ladders, relations }
 }
 
 /** Holm's step-down adjustment (Holm 1979): sorted p_(k) times (m - k), running maximum, capped at 1. */
@@ -1334,146 +1401,179 @@ function modelHolm(ps: ReadonlyArray<number>): Array<number> {
   return out
 }
 
-function predictReport(h: ReportHistory, trace: ReadonlyArray<Observation>) {
-  const ladders = trace.find((e) => e.checkpoint === `ladders`)?.value as
-    ReadonlyArray<LadderReport> | undefined
-  if (ladders === undefined) return null
-  const adjusted = modelHolm(
-    ladders.flatMap((l) =>
-      l.points.flatMap((p) => (p.relation ? [p.relation.p] : [])),
-    ),
-  )
+interface Comparison {
+  readonly ratio: number
+  readonly lo: number
+  readonly hi: number
+  readonly level: number
+  readonly p: number
+}
+
+function predictStage(h: StageHistory, trace: ReadonlyArray<Observation>) {
+  const read = (c: string) => trace.find((e) => e.checkpoint === c)?.value
+  const ladders = read(`ladders`) as Record<string, unknown> | undefined
+  const pairs = read(`pairs`) as
+    ReadonlyArray<ReadonlyArray<{ n: number } & Comparison>> | undefined
+  if (ladders === undefined || pairs === undefined) return null
+  const { relations } = stageOf(h)
+  const adjusted = modelHolm(pairs.flat().map((c) => c.p))
   let k = 0
-  return Object.fromEntries(
-    ladders.map((l, i) => [
-      `w${i}`,
-      {
-        ...l,
-        points: l.points.map((p) => ({
-          ...p,
-          relation: p.relation
-            ? { ...p.relation, pHolm: adjusted[k++]! }
-            : null,
-        })),
-      },
-    ]),
-  )
+  return {
+    ladders,
+    relations: relations.map((rel, i) => {
+      const points = pairs[i]!.map((c) => ({ ...c, pHolm: adjusted[k++]! }))
+      const last = points.at(-1)
+      const finding: Finding | null =
+        last === undefined
+          ? null
+          : last.lo > 1 && last.pHolm < 0.05
+            ? `a-slower`
+            : last.hi < 1 && last.pHolm < 0.05
+              ? `a-faster`
+              : `no-difference`
+      return {
+        ...rel,
+        points,
+        finding,
+        holds:
+          rel.expect === null || finding === null
+            ? null
+            : finding === rel.expect,
+      }
+    }),
+  }
 }
 
 oracleProperty({
-  id: `perf-samples.holm-across-report`,
-  owns: [`src/perf-samples.ts#summarizeLadders`],
+  id: `perf-samples.node-stage-relations`,
+  owns: [`analysis/perf_analysis/samples.py#summarize_node_stage`],
   law: {
-    statement: `For every set of raw ladders, summarizeLadders reports each ladder as summarizeLadder does, and adds to every subject-twin relation pHolm, the Holm-Bonferroni adjustment of its p over every relation in the report, taken in ladder order and then point order; a ladder without a twin keeps null relations.`,
-    authority: AUTHORITY,
-    limits: `Relations from other stages (browser, hypercube) are not yet in the family.`,
+    statement: `For every Node stage (raw ladders and relations between them), summarizeNodeStage reports each ladder as summarizeLadder does, and each relation with, at every size both sides share (ascending), compareArms of a's arm against b's (seed n) and its Holm-adjusted p over every relation point of the stage in relation then size order; its finding at the largest shared size (a-slower: lo > 1 and Holm p < 0.05; a-faster: hi < 1 and Holm p < 0.05; else no-difference; null with no shared size); and holds, whether the finding equals its expectation (null without one).`,
+    authority: `${AUTHORITY}; Kyle Mathews, 2026-12-18 ("Why are you still doing twins?"; "Metamorphic relationships are what we focus on", 2026-12-18); the prototype's relation catalog (gist 8a92ff4b SKILL.md:28-29, 72-73: cost(4N) vs cost(N), batched vs separate, op_k vs op_1)`,
+    limits: `Relations judged here are Node wall-time relations; the browser stage and the hypercube still pair subject and twin.`,
   },
   histories: {
-    arbitrary: reportArb,
+    arbitrary: stageArb,
     runs: 60,
     fixedSeeds: [20261217],
-    states: [`several-relations`, `mixed-twins`, `empty-report`],
+    states: [
+      `a-slower`,
+      `a-faster`,
+      `no-difference`,
+      `partial-overlap`,
+      `expectation-held`,
+      `expectation-failed`,
+    ],
     constructed: [
       {
-        name: `mixed`,
-        enters: [`several-relations`, `mixed-twins`],
-        build: (): ReportHistory => ({
+        name: `every-finding`,
+        enters: [
+          `a-slower`,
+          `a-faster`,
+          `no-difference`,
+          `partial-overlap`,
+          `expectation-held`,
+          `expectation-failed`,
+        ],
+        build: (): StageHistory => ({
           ladders: [
             {
-              withTwin: true,
-              cold: false,
-              points: [1, 2].map((k) => ({
-                batchMs: [k, k * 1.1, k * 0.9, k, k * 1.2],
-                inner: 1,
-                allocBytes: [2048],
-                awaited: false,
-                twinFactor: 3,
-              })),
+              factor: 4,
+              from: 0,
+              batchMs: [1, 1.1, 0.9, 1, 1.2, 0.8, 1, 1.05],
             },
             {
-              withTwin: false,
-              cold: false,
-              points: [1, 2].map((k) => ({
-                batchMs: [k, k, k, k],
-                inner: 1,
-                allocBytes: [2048],
-                awaited: false,
-                twinFactor: 1,
-              })),
+              factor: 1,
+              from: 1,
+              batchMs: [1, 1.1, 0.9, 1, 1.2, 0.8, 1, 1.05],
             },
+            {
+              factor: 1.02,
+              from: 0,
+              batchMs: [1.9, 0.6, 1.3, 1.1, 0.7, 1.6, 0.9, 1.2],
+            },
+          ],
+          relations: [
+            { a: 0, b: 1, expect: `a-slower` },
+            { a: 1, b: 0, expect: `a-slower` },
+            { a: 2, b: 1, expect: `no-difference` },
           ],
         }),
       },
-      {
-        name: `empty`,
-        enters: [`empty-report`],
-        build: (): ReportHistory => ({ ladders: [] }),
-      },
     ],
   },
-  reached: (h) => {
-    const withTwin = h.ladders.filter((l) => l.withTwin)
-    return [
-      ...(withTwin.flatMap((l) => l.points).length >= 2
-        ? [`several-relations`]
-        : []),
-      ...(withTwin.length > 0 && withTwin.length < h.ladders.length
-        ? [`mixed-twins`]
-        : []),
-      ...(h.ladders.length === 0 ? [`empty-report`] : []),
-    ]
+  reached: (h, trace) => {
+    const out = predictStage(h, trace)
+    const st: Array<string> = []
+    for (const r of out?.relations ?? []) {
+      if (r.finding) st.push(r.finding)
+      if (r.holds === true) st.push(`expectation-held`)
+      if (r.holds === false) st.push(`expectation-failed`)
+    }
+    const { relations } = stageOf(h)
+    if (
+      relations.some(
+        (r) =>
+          h.ladders[Number(r.a.slice(1))]!.from !==
+          h.ladders[Number(r.b.slice(1))]!.from,
+      )
+    ) {
+      st.push(`partial-overlap`)
+    }
+    return st
   },
-  model: predictReport,
+  model: predictStage,
   driver: async (h, observe) => {
-    const raw = rawReportOf(h)
-    observe(`result`, await py.summarizeLadders(raw))
-    const ladders = []
-    for (const ladder of Object.values(raw)) {
-      ladders.push(await py.summarizeLadder(ladder))
+    const raw = stageOf(h)
+    observe(`result`, await py.summarizeNodeStage(raw.ladders, raw.relations))
+    const ladders: Record<string, unknown> = {}
+    for (const [id, l] of Object.entries(raw.ladders)) {
+      ladders[id] = await py.summarizeLadder(l)
     }
     observe(`ladders`, ladders)
+    const pairs = []
+    for (const rel of raw.relations) {
+      const a = raw.ladders[rel.a]!
+      const b = raw.ladders[rel.b]!
+      const shared = a.points.filter((p) => b.points.some((q) => q.n === p.n))
+      const row = []
+      for (const p of shared) {
+        const q = b.points.find((x) => x.n === p.n)!
+        row.push({ n: p.n, ...(await py.compareArms(p.arm, q.arm, p.n)) })
+      }
+      pairs.push(row)
+    }
+    observe(`pairs`, pairs)
   },
   check: (_h, trace, expected) =>
     differs(
       `result`,
-      `holm-across-report`,
+      `node-stage-relations`,
       JSON.parse(JSON.stringify(readResult(trace))),
       JSON.parse(JSON.stringify(expected)),
     ) ?? pass,
   calibrations: [
     {
-      name: `unadjusted-p`,
-      history: { constructed: `mixed` },
-      law: `holm-across-report`,
-      corrupt: (trace) => {
-        const cur = readResult<
-          Record<
-            string,
-            {
-              points: Array<{ relation: { p: number; pHolm: number } | null }>
-            }
-          >
-        >(trace)
-        const unadjusted = Object.fromEntries(
-          Object.entries(cur).map(([id, l]) => [
-            id,
-            {
-              ...l,
-              points: l.points.map((p) => ({
-                ...p,
-                relation: p.relation
-                  ? { ...p.relation, pHolm: p.relation.p }
-                  : null,
+      name: `unadjusted-p-in-finding`,
+      history: { constructed: `every-finding` },
+      law: `node-stage-relations`,
+      corrupt: (trace) =>
+        trace.map((e) => {
+          if (e.checkpoint !== `result`) return e
+          const cur = e.value as {
+            relations: Array<{ points: Array<{ p: number }> }>
+          }
+          return {
+            ...e,
+            value: {
+              ...cur,
+              relations: cur.relations.map((r) => ({
+                ...r,
+                points: r.points.map((pt) => ({ ...pt, pHolm: pt.p })),
               })),
             },
-          ]),
-        )
-        // Only the report changes; the observed ladders stay, so the model
-        // still predicts the adjusted p the corruption lacks.
-        return trace.map((e) =>
-          e.checkpoint === `result` ? { ...e, value: unadjusted } : e,
-        )
-      },
+          }
+        }),
     },
   ],
 })

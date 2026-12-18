@@ -96,40 +96,58 @@ def _log_slope(ns, ys):
 
 
 def summarize_ladder(raw):
-    points = []
-    for point in raw["points"]:
-        subject = point["arms"]["subject"]
-        twin = point["arms"].get("twin")
-        points.append(
-            {
-                "n": point["n"],
-                **summarize_arm(subject),
-                "twin": summarize_arm(twin) if twin else None,
-                "relation": compare_arms(subject, twin, point["n"]) if twin else None,
-            }
-        )
+    """A workload's ladder: each point's arm summary and elapsed time, the
+    log-log slopes, and the one warm-up as recorded. No twin: comparisons
+    are relations (summarize_node_stage)."""
+    points = [
+        {"n": p["n"], **summarize_arm(p["arm"]), "elapsedMs": p["elapsedMs"]}
+        for p in raw["points"]
+    ]
     ns = [p["n"] for p in points]
-    twins = [p["twin"] for p in points if p["twin"]]
     return {
         "desc": raw["desc"],
         "cold": raw["cold"],
+        "warmup": raw["warmup"],
+        "elapsedMs": float(sum(p["elapsedMs"] for p in raw["points"])),
         "bWall": _log_slope(ns, [max(p["medianMs"], 1e-6) for p in points]),
         # Heap sampling resolves 1 KB (its 1024-byte interval): smaller is unmeasured.
         "bAlloc": _log_slope(ns, [max(p["allocKB"], 1) for p in points]),
-        "bTwin": _log_slope(ns, [max(t["medianMs"], 1e-6) for t in twins])
-        if len(twins) == len(points)
-        else None,
         "warmupRegime": points[-1]["warmupRegime"],
         "points": points,
     }
 
 
-def summarize_ladders(raw):
-    """Every ladder, each relation with its Holm p over the report's relations."""
-    ladders = {lid: summarize_ladder(ladder) for lid, ladder in raw.items()}
-    relations = [p["relation"] for l in ladders.values() for p in l["points"] if p["relation"]]
-    if relations:
-        adjusted = multipletests([r["p"] for r in relations], method="holm")[1]
-        for relation, p_holm in zip(relations, adjusted):
-            relation["pHolm"] = float(p_holm)
-    return ladders
+def _finding(point):
+    if point["lo"] > 1 and point["pHolm"] < 0.05:
+        return "a-slower"
+    if point["hi"] < 1 and point["pHolm"] < 0.05:
+        return "a-faster"
+    return "no-difference"
+
+
+def summarize_node_stage(ladders, relations):
+    """Every ladder, and every relation (a against b, the target's own
+    workloads) at each size both sides share: the paired comparison of the
+    arms sampled in the same rounds, Holm over every relation point of the
+    stage, and the finding at the largest shared size."""
+    out = []
+    for rel in relations:
+        b_points = {p["n"]: p for p in ladders[rel["b"]]["points"]}
+        points = [
+            {"n": p["n"], **compare_arms(p["arm"], b_points[p["n"]]["arm"], p["n"])}
+            for p in ladders[rel["a"]]["points"]
+            if p["n"] in b_points
+        ]
+        out.append({**rel, "points": points})
+    flat = [pt for rel in out for pt in rel["points"]]
+    if flat:
+        for pt, p_holm in zip(flat, multipletests([pt["p"] for pt in flat], method="holm")[1]):
+            pt["pHolm"] = float(p_holm)
+    for rel in out:
+        finding = _finding(rel["points"][-1]) if rel["points"] else None
+        rel["finding"] = finding
+        rel["holds"] = None if rel["expect"] is None or finding is None else finding == rel["expect"]
+    return {
+        "ladders": {lid: summarize_ladder(ladder) for lid, ladder in ladders.items()},
+        "relations": out,
+    }

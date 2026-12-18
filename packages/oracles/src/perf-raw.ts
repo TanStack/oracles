@@ -14,14 +14,35 @@ export interface RawArm {
   readonly awaited: boolean
 }
 
-/** A ladder point: the subject arm, and the twin arm sampled in alternation with it. */
+/** A ladder point: the workload's arm at one size and how long the point took. */
 export interface RawLadderPoint {
   readonly n: number
-  readonly arms: { readonly subject: RawArm; readonly twin?: RawArm }
+  readonly arm: RawArm
+  /** Wall ms the point took: warm-up excluded, allocation sampling included. */
+  readonly elapsedMs: number
+}
+
+/** The workload's one warm-up (Kyle's prototype: warm until block medians agree). */
+export interface RawWarmup {
+  readonly ms: number
+  readonly calls: number
+  /** Whether two consecutive block medians agreed within 15% before the cap. */
+  readonly converged: boolean
 }
 
 export interface RawLadder {
   readonly desc: string
   readonly cold: boolean
+  readonly warmup: RawWarmup
   readonly points: ReadonlyArray<RawLadderPoint>
+}
+
+/** Two of the target's own workloads whose costs the spec relates (a against b). */
+export interface RawRelation {
+  readonly id: string
+  /** `variant` for an implicit `x@v` against `x`; otherwise the spec's kind. */
+  readonly kind: string
+  readonly a: string
+  readonly b: string
+  readonly expect: `a-slower` | `a-faster` | `no-difference` | null
 }

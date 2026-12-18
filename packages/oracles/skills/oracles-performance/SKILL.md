@@ -99,10 +99,15 @@ Atlas Triage → Mutant-Calibrated Zero-Monkeypatch CI Promotion.**
    Check `package.json` `exports` **and** inspect `dist/` for `*.production.*`
    / `*.prod.*` even when `exports` omits `"production"`. Use
    `--conditions=browser` for client paths.
-3. **Differential Reference Twin (when available):** If `devDependencies`
-   includes a reference runtime the target's docs compare against (the scan
-   lists these as `referenceTwins`), or a hand-written immutable / native
-   equivalent exists, pair it as an A/B twin.
+3. **Relations, not twins.** A performance law relates two of the target's
+   own workloads: an arm `x@variant` (a plugin, option or mode turned on)
+   against its base `x` (the id before the last `@`), related automatically, or any pair you declare in
+   the spec's `relations` (`{ a, b, kind, expect }`, expect one of
+   `a-slower`, `a-faster`, `no-difference`): batched against separate,
+   cost(4N) against cost(N), op_k against op_1, a round trip against its
+   baseline. Another library is rarely needed; when the target's docs
+   compare against one, make it an ordinary workload `x@impl` on one side
+   of a relation. `twinRun` is gone and fails validation.
 4. **jsdom / Headless DOM Warning (critical!):** jsdom's `insertBefore` and
    event bubbling are artificially **`O(N²)`**. Always pair DOM ladders with a
    raw-DOM jsdom control or Pass 0 JS block scan before investigating wall-time
@@ -242,20 +247,29 @@ unmount() }` WeakRefs from a `retentionChecks` box and drop the
      heap profile (`heap/<id>.json`, under `--jitless` so nothing is
      inlined); the report's `allocAttribution` and the digest's
      `allocHotspots` (for flagged divergences) name the functions that
-     allocated the bytes. The Node stage records every ladder arm raw in
-     `phase1-node.json` (design grammar FP10): each batch's wall time and
-     start time, the runs per batch, and single-run allocation samples;
-     nothing is reduced there. A workload with `twinRun` has its two arms
-     sampled in alternation (ABBA rounds), so drift falls on both. The
-     report's ladder points are the Python analysis package
+     allocated the bytes. The Node stage records every workload raw in
+     `phase1-node.json` (design grammar FP10) and reduces nothing: one
+     warm-up per workload (until two consecutive block medians agree
+     within 15%, after at least 50 ms or 10,000 calls), then at each size
+     each batch's wall and start time, the runs per batch (carried from the
+     previous size), single-run allocation samples, every call it made and
+     the point's elapsed ms. A point takes at most the spec's
+     `sampleBudgetMs` (default 1000) but never fewer than 7 rounds (11 at
+     most) for an unrelated workload, and for related ones never fewer
+     than ceil(log2(80 m)) rounds (30 at most), m being the stage's
+     relation points: the exact paired test's smallest p with r pairs is
+     2 / 2^r, and Holm over m points needs it well below 0.05 / m.
+     Related workloads are sampled together in rotating rounds, so round i
+     of each arm forms a pair. The report is the Python analysis package
      (`analysis/`, scipy and statsmodels; needs `uv`, and `UV_DEFAULT_INDEX`
-     when PyPI is not reachable) applied to those raw
-     arms: per-run median and p95, warmup head and tail, allocation, and for
-     a pair the `relation`, computed over rounds as pairs: `ratio` (the
-     median of the per-round subject / twin ratios), its paired bootstrap
-     `lo`–`hi` interval, the Wilcoxon signed-rank `p`, and `pHolm` (Holm-
-     Bonferroni over every relation in the report). Judge a pair by its
-     interval and `pHolm`, never by one ratio. Check `perf-digest.json` for
+     when PyPI is not reachable) applied to those records: each ladder's
+     per-run median and p95, warmup head and tail, allocation and slopes,
+     and each relation at every shared size: `ratio` (median of the
+     per-round a / b ratios), its paired bootstrap `lo`–`hi` interval, the
+     Wilcoxon signed-rank `p`, `pHolm` (Holm over every relation point),
+     its `finding` (`a-slower`, `a-faster`, `no-difference`) and whether it
+     `holds` its expectation. Judge a relation by its interval and `pHolm`,
+     never by one ratio. Check `perf-digest.json` for
      `suspectUnflushedAsync.length === 0`,
      `probeCalibrationWarnings.length === 0` and `sectionErrors.length === 0`.
 

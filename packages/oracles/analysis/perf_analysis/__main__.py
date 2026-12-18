@@ -17,7 +17,7 @@ FUNCTIONS = {
     "summarizeArm": samples.summarize_arm,
     "compareArms": samples.compare_arms,
     "summarizeLadder": samples.summarize_ladder,
-    "summarizeLadders": samples.summarize_ladders,
+    "summarizeNodeStage": samples.summarize_node_stage,
     "theilSenSlope": perf_stats.theil_sen_slope,
     "warmupRegime": perf_stats.warmup_regime,
     "fitScalingModels": perf_stats.fit_scaling_models,

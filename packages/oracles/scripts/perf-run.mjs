@@ -66,6 +66,56 @@ function pct(arr, q) {
   return s[Math.min(s.length - 1, Math.floor(s.length * q))]
 }
 
+/**
+ * The relations between the spec's own Node workloads (a against b): every
+ * `id@variant` against the id before its last `@`, and every relation the spec declares.
+ * A twin is not special: another implementation is a workload `x@impl`.
+ */
+function relationsOf(spec) {
+  const ids = new Set((spec.nodeWorkloads ?? []).map((w) => w.id))
+  const implicit = (spec.nodeWorkloads ?? []).flatMap((w) => {
+    // A variant of a variant (x@a@b) relates to x@a.
+    const base = w.id.slice(0, w.id.lastIndexOf(`@`))
+    return w.id.includes(`@`) && ids.has(base)
+      ? [
+          {
+            id: `${w.id}~${base}`,
+            kind: `variant`,
+            a: w.id,
+            b: base,
+            expect: null,
+          },
+        ]
+      : []
+  })
+  const declared = (spec.relations ?? []).map((r) => ({
+    id: r.id ?? `${r.a}~${r.b}`,
+    kind: r.kind ?? `declared`,
+    a: r.a,
+    b: r.b,
+    expect: r.expect ?? null,
+  }))
+  return [...implicit, ...declared]
+}
+
+/** A declared relation must name two workloads that share a size. */
+function checkRelation(spec, rel) {
+  const byId = new Map((spec.nodeWorkloads ?? []).map((w) => [w.id, w]))
+  for (const side of [rel.a, rel.b]) {
+    if (!byId.has(side))
+      throw new Error(`relation ${rel.id}: no workload ${side}`)
+  }
+  if (!byId.get(rel.a).sizes.some((n) => byId.get(rel.b).sizes.includes(n))) {
+    throw new Error(`relation ${rel.id}: ${rel.a} and ${rel.b} share no size`)
+  }
+  const expects = [`a-slower`, `a-faster`, `no-difference`, null]
+  if (!expects.includes(rel.expect)) {
+    throw new Error(
+      `relation ${rel.id}: expect must be one of ${expects.join(`, `)}`,
+    )
+  }
+}
+
 function sliceSourceSnippet(srcRoot, loc, radiusBefore = 3, radiusAfter = 8) {
   if (!srcRoot || !loc) return null
   const m = /^(.*?):(\d+)(?::\d+)?$/.exec(loc)
@@ -571,52 +621,125 @@ if (mode === `node`) {
 
   /** Harness hygiene (SKILL.md): a timed sample lasts at least 50 µs. */
   const SAMPLE_FLOOR_MS = 0.05
+  /** Runs per batch aim for a batch of 0.5-8 ms (the floor, with margin). */
+  const BATCH_TARGET_MS = 0.5
   const stageStart = process.hrtime.bigint()
+  const nowMs = () => Number(process.hrtime.bigint() - stageStart) / 1e6
+  // Kyle's prototype hygiene (gist 8a92ff4b SKILL.md:236-240): warm up once,
+  // until two consecutive block medians agree within 15%, after at least
+  // 50 ms or 10,000 calls (V8 tier-up); capped so a slow op cannot stall.
+  const WARMUP_FLOOR_MS = 50
+  const WARMUP_FLOOR_CALLS = 10_000
+  const WARMUP_CAP_MS = 2_000
+  // The exact two-sided signed-rank test needs 7 pairs to reach p < 0.05;
+  // an unrelated workload needs only its medians.
+  const UNRELATED_ROUNDS = { min: 7, max: 11 }
+  const sampleBudgetMs = spec.sampleBudgetMs ?? 1_000
+
+  /** Runs per batch, from a starting guess; every call it makes is counted. */
+  async function calibrate(source, start) {
+    let inner = start
+    let calls = 0
+    let awaited = false
+    for (let step = 0; step < 24; step++) {
+      const b = await timeBatch(source, inner)
+      calls += inner
+      awaited ||= b.awaited
+      if (b.ms < BATCH_TARGET_MS && inner < 1 << 22) inner *= 4
+      else if (b.ms > 16 * BATCH_TARGET_MS && inner > 1) {
+        inner = Math.max(1, Math.floor(inner / 4))
+      } else break
+    }
+    return { inner, calls, awaited }
+  }
+
+  /** The workload's one warm-up, at its first size. */
+  async function warmUp(source) {
+    const t0 = nowMs()
+    const cal = await calibrate(source, 1)
+    let calls = cal.calls
+    let awaited = cal.awaited
+    let prev = null
+    let converged = false
+    while (nowMs() - t0 < WARMUP_CAP_MS) {
+      const b = await timeBatch(source, cal.inner)
+      calls += cal.inner
+      awaited ||= b.awaited
+      const perRun = b.ms / cal.inner
+      const floorMet =
+        nowMs() - t0 >= WARMUP_FLOOR_MS || calls >= WARMUP_FLOOR_CALLS
+      if (prev !== null && floorMet && Math.abs(perRun - prev) <= 0.15 * prev) {
+        converged = true
+        break
+      }
+      prev = perRun
+      // Libraries that schedule microtasks must not fill the queue.
+      await Promise.resolve()
+    }
+    return {
+      inner: cal.inner,
+      awaited,
+      warmup: { ms: nowMs() - t0, calls, converged },
+    }
+  }
 
   /**
-   * Raw wall samples of the arms of one point (design grammar FP10, O3):
-   * each round times every arm once, in alternating order (ABBA), so drift
-   * and order effects fall on every arm. Records each batch's wall time and
-   * start time and reduces nothing; an arm whose median batch is shorter
-   * than the 50 µs floor is sampled again with 4x the runs per batch.
+   * Raw samples of the arms of one point (design grammar FP10, O3): each
+   * round times every arm once, in a rotating order, so drift and order
+   * effects fall on every arm and round i of each arm forms a pair. A point
+   * takes at most sampleBudgetMs but never fewer than rounds.min rounds.
+   * Records each batch's wall time and start time and reduces nothing; when
+   * an arm's median batch is below the 50 µs floor, its runs per batch grow
+   * 4x and the point is sampled again (the discarded runs are counted).
    */
-  async function sampleArms(sources, warmup = 4, reps = 11) {
-    const arms = []
-    for (const source of sources) {
-      const { awaited } = await timeBatch(source, warmup)
-      // Runs per batch: until a batch lasts 0.5 ms (the floor, with margin).
-      let inner = 1
-      while (inner < 1 << 22 && (await timeBatch(source, inner)).ms < 0.5) {
-        inner *= 4
-      }
-      arms.push({ source, inner, awaited, batchMs: [], startMs: [] })
-    }
+  async function sampleRounds(arms, rounds) {
     for (;;) {
       for (const arm of arms) {
         arm.batchMs = []
         arm.startMs = []
       }
-      for (let r = 0; r < reps; r++) {
-        for (const arm of r % 2 === 0 ? arms : [...arms].reverse()) {
-          arm.startMs.push(Number(process.hrtime.bigint() - stageStart) / 1e6)
+      const t0 = nowMs()
+      for (let r = 0; r < rounds.max; r++) {
+        for (let i = 0; i < arms.length; i++) {
+          const arm = arms[(i + r) % arms.length]
+          const t = nowMs()
+          arm.startMs.push(t)
           const batch = await timeBatch(arm.source, arm.inner)
+          arm.ownMs += nowMs() - t
           arm.awaited ||= batch.awaited
           arm.batchMs.push(batch.ms)
         }
+        if (r + 1 >= rounds.min && nowMs() - t0 >= sampleBudgetMs) break
       }
       const short = arms.filter(
         (a) => pct(a.batchMs, 0.5) < SAMPLE_FLOOR_MS && a.inner < 1 << 22,
       )
-      if (short.length === 0) break
+      if (short.length === 0) return
+      for (const arm of arms) arm.probeCalls += arm.batchMs.length * arm.inner
       for (const arm of short) arm.inner *= 4
     }
-    return arms.map(({ source: _source, ...raw }) => raw)
   }
 
   // Specs measure through the samples module's summary of a raw arm.
-  async function timeNodeOp(source, warmup, reps) {
-    const [arm] = await sampleArms([source], warmup, reps)
-    return analyze(`summarizeArm`, { ...arm, allocBytes: [0] })
+  async function timeNodeOp(source) {
+    const wu = await warmUp(source)
+    const arm = {
+      source,
+      inner: wu.inner,
+      awaited: wu.awaited,
+      probeCalls: 0,
+      ownMs: 0,
+      batchMs: [],
+      startMs: [],
+    }
+    await sampleRounds([arm], UNRELATED_ROUNDS)
+    return analyze(`summarizeArm`, {
+      batchMs: arm.batchMs,
+      inner: arm.inner,
+      startMs: arm.startMs,
+      allocBytes: [0],
+      awaited: arm.awaited,
+    })
   }
 
   // A throwing section is recorded and the stage goes on: what was measured
@@ -700,51 +823,130 @@ if (mode === `node`) {
       })
 
   // 3. Node workloads (wall median + p95 + GC-inclusive allocs + optional reference twin)
+  // Workloads joined by relations are sampled together, point by point.
+  const relations = relationsOf(spec)
+  const workloads = spec.nodeWorkloads ?? []
+  const parent = new Map(workloads.map((w) => [w.id, w.id]))
+  const root = (id) => {
+    while (parent.get(id) !== id) id = parent.get(id)
+    return id
+  }
+  for (const r of relations) {
+    if (parent.has(r.a) && parent.has(r.b)) parent.set(root(r.a), root(r.b))
+  }
+  const components = new Map()
+  for (const w of workloads) {
+    const k = root(w.id)
+    if (!components.has(k)) components.set(k, [])
+    components.get(k).push(w)
+  }
+  // Related workloads: the exact signed-rank test's smallest p with r pairs
+  // is 2 / 2^r, and Holm over the stage's m relation points needs it well
+  // below 0.05 / m, so related points take ceil(log2(80 m)) rounds or more
+  // (Kyle's prototype: >= 25-30 pairs for A/B, gist SKILL.md:223-224).
+  const sizesOf = (id) => workloads.find((w) => w.id === id)?.sizes ?? []
+  const relationPoints = relations.reduce(
+    (sum, r) =>
+      sum + sizesOf(r.a).filter((n) => sizesOf(r.b).includes(n)).length,
+    0,
+  )
+  const relatedMin = Math.max(
+    7,
+    Math.ceil(Math.log2(80 * Math.max(1, relationPoints))),
+  )
+  const RELATED_ROUNDS = { min: relatedMin, max: Math.max(relatedMin, 30) }
   const nodeLadders = {}
-  for (const wl of spec.nodeWorkloads ?? []) {
-    const ladder = await section(`nodeWorkloads`, wl.id, async () => {
-      const points = []
-      const cold = wl.freshCtxPerRun === true
-      for (const n of wl.sizes) {
-        const allocReps = n <= 400 ? 5 : 2
-        const subject = await contextSource(cold, n, wl)
-        const twin = wl.twinRun
-          ? await contextSource(cold, n, {
-              run: wl.twinRun,
-              setup: wl.twinSetup,
-              cleanup: wl.twinCleanup,
-            })
-          : null
-        const sampled = await sampleArms(twin ? [subject, twin] : [subject])
-        const arms = {
-          subject: {
-            ...sampled[0],
-            allocBytes: await sampleAllocBytes(subject, allocReps),
-          },
-        }
-        if (twin) {
-          arms.twin = {
-            ...sampled[1],
-            allocBytes: await sampleAllocBytes(twin, allocReps),
+  for (const members of components.values()) {
+    const sampled = await section(
+      `nodeWorkloads`,
+      members.map((m) => m.id).join(`+`),
+      async () => {
+        const state = new Map(
+          members.map((w) => [w.id, { inner: 1, warmup: null, points: [] }]),
+        )
+        const sizes = [...new Set(members.flatMap((w) => w.sizes))].sort(
+          (x, y) => x - y,
+        )
+        for (const n of sizes) {
+          const allocReps = n <= 400 ? 5 : 2
+          const arms = []
+          for (const w of members.filter((m) => m.sizes.includes(n))) {
+            const st = state.get(w.id)
+            const source = await contextSource(w.freshCtxPerRun === true, n, w)
+            const arm = {
+              w,
+              st,
+              source,
+              ownMs: 0,
+              probeCalls: 0,
+              batchMs: [],
+              startMs: [],
+            }
+            if (st.warmup === null) {
+              const wu = await warmUp(source)
+              st.warmup = wu.warmup
+              arm.inner = wu.inner
+              arm.awaited = wu.awaited
+            } else {
+              const t = nowMs()
+              const c = await calibrate(source, st.inner)
+              arm.ownMs += nowMs() - t
+              arm.inner = c.inner
+              arm.awaited = c.awaited
+              arm.probeCalls = c.calls
+            }
+            arms.push(arm)
           }
-          await twin.close()
+          await sampleRounds(
+            arms,
+            members.length > 1 ? RELATED_ROUNDS : UNRELATED_ROUNDS,
+          )
+          for (const arm of arms) {
+            const t = nowMs()
+            arm.allocBytes = await sampleAllocBytes(arm.source, allocReps)
+            arm.ownMs += nowMs() - t
+            await arm.source.close()
+            // The arm still does its work at this size (off the clock): a
+            // run that fails verify is not a measurement of the workload.
+            const wl = arm.w
+            if (wl.verify) {
+              const ctx = wl.setup ? await wl.setup(n) : n
+              await wl.run(ctx, n)
+              const verified = await wl.verify(ctx, n)
+              if (wl.cleanup) await wl.cleanup(ctx)
+              if (!verified) {
+                throw new Error(`verify() returned false at n=${n}`)
+              }
+            }
+            arm.st.inner = arm.inner
+            arm.st.points.push({
+              n,
+              arm: {
+                batchMs: arm.batchMs,
+                inner: arm.inner,
+                startMs: arm.startMs,
+                allocBytes: arm.allocBytes,
+                awaited: arm.awaited,
+                probeCalls: arm.probeCalls,
+                allocCalls: allocReps,
+              },
+              elapsedMs: arm.ownMs,
+            })
+          }
         }
-        await subject.close()
-        // The arm still does its work at this size (off the clock): a run that
-        // fails verify is not a measurement of the workload.
-        if (wl.verify) {
-          const ctx = wl.setup ? await wl.setup(n) : n
-          await wl.run(ctx, n)
-          const verified = await wl.verify(ctx, n)
-          if (wl.cleanup) await wl.cleanup(ctx)
-          if (!verified) throw new Error(`verify() returned false at n=${n}`)
-        }
-        points.push({ n, arms })
-      }
-      // Raw: the orchestrator's samples module summarizes it (FP10).
-      return { desc: wl.desc ?? wl.id, cold, points }
-    })
-    if (ladder) nodeLadders[wl.id] = ladder
+        // Raw: the orchestrator's samples module summarizes it (FP10).
+        return members.map((w) => [
+          w.id,
+          {
+            desc: w.desc ?? w.id,
+            cold: w.freshCtxPerRun === true,
+            warmup: state.get(w.id).warmup,
+            points: state.get(w.id).points,
+          },
+        ])
+      },
+    )
+    for (const [id, ladder] of sampled ?? []) nodeLadders[id] = ladder
   }
 
   // 4. Sync-builder WeakRef retention checks
@@ -778,7 +980,7 @@ if (mode === `node`) {
   // 5. Optional Node hypercube & alloc hypercube (so pure-Node libraries build full Atlas Phase 2 without Chromium!)
   // Specs measure with plain functions, each on the context its closure holds.
   const specMeasures = {
-    timeNodeOp: (fn, warmup, reps) => timeNodeOp(fnSource(fn), warmup, reps),
+    timeNodeOp: (fn) => timeNodeOp(fnSource(fn)),
     measureAllocBytes: (fn, reps) => measureAllocBytes(fnSource(fn), reps),
   }
   const nodeHypercube = spec.runHypercube
@@ -845,6 +1047,7 @@ if (mode === `node`) {
         gcSummary,
         eventLoopLagP99Ms,
         nodeLadders,
+        relations,
         retention,
         jitStackCeilings,
         nodeHypercube,
@@ -929,9 +1132,9 @@ if (validateOnly || onlyStage !== `phase2`) {
     }
     if (wl.cleanup) await wl.cleanup(ctx)
     if (wl.twinRun) {
-      const twinCtx = wl.twinSetup ? await wl.twinSetup(n) : n
-      await wl.twinRun(twinCtx, n)
-      if (wl.twinCleanup) await wl.twinCleanup(twinCtx)
+      throw new Error(
+        `twinRun is gone: make the other implementation its own workload (${wl.id}@impl), which relates to ${wl.id}`,
+      )
     }
   }
   for (const wl of spec.pass0Workloads ?? []) {
@@ -939,6 +1142,9 @@ if (validateOnly || onlyStage !== `phase2`) {
   }
   for (const wl of spec.nodeWorkloads ?? []) {
     await check(`nodeWorkloads`, wl.id, () => smokeWorkload(wl))
+  }
+  for (const rel of relationsOf(spec)) {
+    await check(`relations`, rel.id, () => checkRelation(spec, rel))
   }
   for (const dc of spec.depthChecks ?? []) {
     await check(`depthChecks`, dc.id, () => {
@@ -1491,9 +1697,15 @@ const pass0 = JSON.parse(readFileSync(join(outDir, `pass0.json`), `utf8`))
 const node1Raw = JSON.parse(
   readFileSync(join(outDir, `phase1-node.json`), `utf8`),
 )
+const nodeStage = await analyze(
+  `summarizeNodeStage`,
+  node1Raw.nodeLadders ?? {},
+  node1Raw.relations ?? [],
+)
 const node1 = {
   ...node1Raw,
-  nodeLadders: await analyze(`summarizeLadders`, node1Raw.nodeLadders ?? {}),
+  nodeLadders: nodeStage.ladders,
+  relations: nodeStage.relations,
 }
 
 // Optional Guided Active Search (Siegmund surrogate + active acquisition over candidatePool)

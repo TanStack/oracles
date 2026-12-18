@@ -78,8 +78,7 @@ interface WorkloadPlan {
   readonly diverges: boolean
   readonly snippetBytes: 40 | 2000
   readonly clusterMembers: 1 | 12
-  readonly ladder:
-    `none` | `subject-only` | `with-twin` | `bare-point` | `no-points`
+  readonly ladder: `none` | `full` | `bare-point` | `no-points`
 }
 
 type FreeFormShape = `object` | `array` | `number` | `null`
@@ -104,7 +103,14 @@ interface DigestPlan {
   readonly escapesRecorded: boolean
   readonly atlas: boolean
   readonly browserLadders: 0 | 1 | 2
+  /** The Node stage's relations: what each found, and what it expected. */
+  readonly relations: ReadonlyArray<{
+    readonly finding: RelationFinding
+    readonly expect: RelationFinding | null
+  }>
 }
+
+type RelationFinding = `a-slower` | `a-faster` | `no-difference`
 
 const workloadArb: fc.Arbitrary<WorkloadPlan> = fc.record({
   bands: fc.subarray<Band>([`super`, `log`, `linear`]),
@@ -113,8 +119,8 @@ const workloadArb: fc.Arbitrary<WorkloadPlan> = fc.record({
   clusterMembers: fc.constantFrom<1 | 12>(1, 12),
   ladder: fc.constantFrom<WorkloadPlan[`ladder`]>(
     `none`,
-    `subject-only`,
-    `with-twin`,
+    `full`,
+    `full`,
     `bare-point`,
     `no-points`,
   ),
@@ -153,6 +159,22 @@ const digestPlanArb: fc.Arbitrary<DigestPlan> = fc.record({
   escapesRecorded: fc.boolean(),
   atlas: fc.boolean(),
   browserLadders: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
+  relations: fc.array(
+    fc.record({
+      finding: fc.constantFrom<RelationFinding>(
+        `a-slower`,
+        `a-faster`,
+        `no-difference`,
+      ),
+      expect: fc.constantFrom<RelationFinding | null>(
+        `a-slower`,
+        `a-faster`,
+        `no-difference`,
+        null,
+      ),
+    }),
+    { maxLength: 6 },
+  ),
 })
 
 const CLEAN_COPY: WorkloadPlan = {
@@ -160,7 +182,7 @@ const CLEAN_COPY: WorkloadPlan = {
   diverges: false,
   snippetBytes: 2000,
   clusterMembers: 12,
-  ladder: `with-twin`,
+  ladder: `full`,
 }
 
 function allWorkloads(plan: DigestPlan): Array<WorkloadPlan> {
@@ -277,10 +299,7 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
               medianMs: 1.5 + i,
               p95Ms: 2 + i,
               allocKB: 3 + i,
-              twin:
-                w.ladder === `with-twin`
-                  ? { medianMs: 0.5 + i, allocKB: 1 + i }
-                  : null,
+              elapsedMs: 7 + i,
             }
       return [
         [
@@ -288,8 +307,8 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
           {
             desc: `ladder ${i}`,
             bWall: 1 + i,
-            bTwin: i,
             warmupRegime: `flat`,
+            elapsedMs: 70 + i,
             points: w.ladder === `no-points` ? [] : [point],
           },
         ],
@@ -329,6 +348,26 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
     },
     node1: {
       nodeLadders,
+      relations: plan.relations.map((r, k) => ({
+        id: `rel${k}`,
+        kind: `variant`,
+        a: `w${k}@v`,
+        b: `w${k}`,
+        expect: r.expect,
+        points: [
+          {
+            n: 40,
+            ratio: 1.5 + k,
+            lo: 1.2 + k,
+            hi: 1.8 + k,
+            level: 0.95,
+            p: 0.01,
+            pHolm: 0.02,
+          },
+        ],
+        finding: r.finding,
+        holds: r.expect === null ? null : r.expect === r.finding,
+      })),
       nullGate: marker(`nullGate`),
       chainedDrift: marker(`chainedDrift`),
       gcSummary: marker(`gcSummary`),
@@ -550,18 +589,41 @@ function expectedDigest(report: PerfReportForDigest): Record<string, unknown> {
         {
           desc: v.desc,
           bWall: v.bWall,
-          bTwin: v.bTwin,
           warmupRegime: v.warmupRegime,
+          elapsedMs: v.elapsedMs,
           maxN: last?.n ?? null,
           lastMs: last?.medianMs ?? null,
           lastP95Ms: last?.p95Ms ?? null,
           lastAllocKB: last?.allocKB ?? null,
-          twinMs: last?.twin?.medianMs ?? null,
-          twinAllocKB: last?.twin?.allocKB ?? null,
         },
       ]
     }),
   )
+  // A relation that found a difference, or failed its expectation, at its
+  // largest shared size.
+  out.relationFindings = report.node1.relations
+    .filter(
+      (r) =>
+        r.points.length > 0 &&
+        (r.finding !== `no-difference` || r.holds === false),
+    )
+    .map((r) => {
+      const last = r.points.at(-1)!
+      return {
+        id: r.id,
+        kind: r.kind,
+        a: r.a,
+        b: r.b,
+        expect: r.expect,
+        finding: r.finding,
+        holds: r.holds,
+        n: last.n,
+        ratio: last.ratio,
+        lo: last.lo,
+        hi: last.hi,
+        pHolm: last.pHolm,
+      }
+    })
   out.browserLadderVerdicts = Object.fromEntries(
     Object.entries(report.browserLadders).map(([k, v]) => [
       k,
@@ -599,11 +661,17 @@ function budgetOf(plan: DigestPlan): number {
     workloads.filter(
       (w) => w.bands.includes(`super`) || w.bands.includes(`log`),
     ).length + Math.min(plan.divergences, 30)
+  const relationFindings = plan.relations.filter(
+    (r) =>
+      r.finding !== `no-difference` ||
+      (r.expect !== null && r.expect !== r.finding),
+  ).length
   return (
     8192 +
     400 * workloads.length +
     4096 * anomalies +
-    512 * (plan.counters.length + 2)
+    512 * (plan.counters.length + 2) +
+    300 * relationFindings
   )
 }
 
@@ -658,7 +726,7 @@ oracleProperty({
   id: `perf-run-digest.anomalies-and-concision`,
   owns: [`src/perf-run-digest.ts`],
   law: {
-    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent), keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, keeps every cross-instrument divergence report that carries a flag (verbatim, in report order) and no other, with each flagged workload's sampled allocation total and top three allocators, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value.`,
+    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent; a Node ladder also its elapsed ms, and no twin), keeps every Node-stage relation whose finding is not no-difference or whose expectation failed, at its largest shared size (id, kind, a, b, expect, finding, holds, n, ratio, lo, hi, pHolm), keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, keeps every cross-instrument divergence report that carries a flag (verbatim, in report order) and no other, with each flagged workload's sampled allocation total and top three allocators, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value + 300 B per relation finding.`,
     authority: AUTHORITY,
     limits: `Browser data, active search and Phase 2 pass through unchanged; the budget counts them as the runner produced them.`,
   },
@@ -705,7 +773,7 @@ oracleProperty({
               diverges: true,
               snippetBytes: 2000,
               clusterMembers: 12,
-              ladder: `with-twin`,
+              ladder: `full`,
             },
             {
               bands: [`log`],

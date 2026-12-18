@@ -45,7 +45,7 @@ import { diffPairedArms } from '../src/perf-run-pass0'
 import { buildAtlasPhase2 } from '../src/perf-run-phase2'
 import { buildPerfDigest } from '../src/perf-run-digest'
 import { startAnalysis } from '../src/analysis-bridge'
-import type { RawArm, RawLadder } from '../src/perf-raw'
+import type { RawArm, RawLadder, RawRelation } from '../src/perf-raw'
 import type { Observation } from '../src/oracle-property'
 
 /** Equal as the runner writes them: JSON drops undefined fields. */
@@ -178,8 +178,8 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (which validates every run first, running the smallest point of every spec section and the coverage ledger, listing every failing section and exiting non-zero before Pass 0 on any) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, records every Node arm raw in phase1-node.json (each batch's wall time and start time, runs per batch, single-run allocation samples) with nothing reduced there, samples the subject and twin arms of a point in alternation, reports each point's summaries and its subject-twin relation (median pair ratio by round, paired bootstrap interval, Wilcoxon signed-rank p, Holm-adjusted p across the report) as the samples module applied to those raw arms, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
-    authority: `Kyle Mathews, 2026-12-14T23:10Z ("Let's store the raw data so we can do full tests") and design grammar v2 FP10/O3 (raw per-sample arrays; matched A/B pairs with Mann-Whitney U and bootstrap ratio CIs); Kyle Mathews, 2026-12-16T23:53Z ("Oracle first?") and 2026-12-17T03:47Z ("Yup fix oracle first. Remember only goal is a clean fast excellent run in redact"); runner owns everything an agent would otherwise wire ("agents aren't supposed to have to connect anything", 2026-12-17T14:51Z; "make this as decision-free as possible for agents", 00:31Z); harness hygiene per oracles-performance SKILL.md (each timed Node sample above 50–200 µs; --jitless V8 Precise Coverage Pass 0) and ATLAS.md §2–3 (PRIM boxes, crash cells)`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (which validates every run first, running the smallest point of every spec section and the coverage ledger, listing every failing section and exiting non-zero before Pass 0 on any) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, records every Node workload raw in phase1-node.json (one warm-up per workload, ended when two consecutive block medians agree within 15% after at least 50 ms or 10,000 calls; each point's arm, its elapsed ms and every call it made, which equals the target's own count, with no warm-up at later sizes) with nothing reduced there, samples each point for at most the spec's sampleBudgetMs but never fewer than 7 rounds (11 at most) for a workload without relations, and never fewer than ceil(log2(80 m)) rounds (30 at most) for a related one, m being the stage's relation points, so the exact paired test can reach Holm significance, relates every workload id@variant to the id before its last @ and every declared relation (rejecting twinRun and relations with unknown sides at validation), samples related workloads in the same rounds, and reports each ladder and each relation (paired comparison per shared size, Holm p, finding, holds) as the samples module applied to those raw records, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    authority: `Kyle Mathews, 2026-12-14T23:10Z ("Let's store the raw data so we can do full tests"), 2026-12-18 ("Why are you still doing twins? You do a warmup per size?? Look at how the skill did it"; the prototype's hygiene: gist 8a92ff4b SKILL.md:233-240) and design grammar v2 FP10/O3 (raw per-sample arrays; matched A/B pairs with Mann-Whitney U and bootstrap ratio CIs); Kyle Mathews, 2026-12-16T23:53Z ("Oracle first?") and 2026-12-17T03:47Z ("Yup fix oracle first. Remember only goal is a clean fast excellent run in redact"); runner owns everything an agent would otherwise wire ("agents aren't supposed to have to connect anything", 2026-12-17T14:51Z; "make this as decision-free as possible for agents", 00:31Z); harness hygiene per oracles-performance SKILL.md (each timed Node sample above 50–200 µs; --jitless V8 Precise Coverage Pass 0) and ATLAS.md §2–3 (PRIM boxes, crash cells)`,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
   histories: {
@@ -255,14 +255,25 @@ oracleProperty({
     },
     validateListsEveryFailure: {
       exitedNonZero: true,
-      failures: [`activeSearch`, `depthChecks:deep`, `retentionChecks:legacy`],
+      failures: [
+        `activeSearch`,
+        `depthChecks:deep`,
+        `nodeWorkloads:twinned`,
+        `relations:ok~nope`,
+        `retentionChecks:legacy`,
+      ],
     },
     rawSamples: {
       everyArmRaw: true,
       nothingReduced: true,
-      pairedInterleaved: true,
+      warmedOnce: true,
+      callsAccounted: true,
+      budgetFloor: true,
+      relationsRecorded: true,
+      relationsInterleaved: true,
+      relatedRoundsFloor: true,
       summariesWired: true,
-      pairedSeparated: true,
+      relationFound: true,
     },
     hasGcAndLagTelemetry: true,
     hasWarmupAndClusters: true,
@@ -398,15 +409,28 @@ oracleProperty({
           // The NODE_ENV each process's runs saw (Pass 0, Node, Pass D, validate).
           `const envs = new Set()`,
           `process.on('exit', () => writeFileSync(${JSON.stringify(dir)} + '/live-' + process.pid + '.json', JSON.stringify({ max: live.max, envs: [...envs] })))`,
+          // Every call the Node worker makes to the counted workload, per size.
+          `const counted = {}`,
+          `process.on('exit', () => { if (process.argv.includes('--node-worker')) writeFileSync(${JSON.stringify(dir)} + '/counted.json', JSON.stringify(counted)) })`,
+          `const spin = (ms) => { const t = performance.now(); while (performance.now() - t < ms); return ms }`,
           `import { mappedQuad } from './dist/target.mjs'`,
           `export default {`,
           `  name: 'synthetic-target',`,
+          `  sampleBudgetMs: 50,`,
+          `  relations: [{ id: 'paired-batched', kind: 'batched-vs-separate', a: 'paired', b: 'paired@x4', expect: 'a-faster' }],`,
           `  srcRoot: ${JSON.stringify(dir)},`,
           `  urlFilterSubstr: 'target.mjs',`,
           `  nodeWorkloads: [`,
           `    { id: 'linear', sizes: ${JSON.stringify(sizes)}, expectedMaxSlope: 0.25, verify: (_ctx, n) => n > 0, run: (_ctx, n) => linearWork(n) },`,
           `    { id: 'sublin', sizes: [16, 64, 256, 1024], expectedMaxSlope: 0.2, run: (_ctx, n) => subLinearWork(n) },`,
-          `    { id: 'paired', sizes: [1000, 2000, 4000], run: (_ctx, n) => linearWork(n), twinRun: (_ctx, n) => linearWork(4 * n) },`,
+          // A relation inside the target: paired@x4 does four times the work.
+          `    { id: 'paired', sizes: [1000, 2000, 4000], run: (_ctx, n) => linearWork(n) },`,
+          `    { id: 'paired@x4', sizes: [1000, 2000, 4000], run: (_ctx, n) => linearWork(4 * n) },`,
+          // A variant of a variant relates to the id before its last @.
+          `    { id: 'paired@x4@again', sizes: [1000, 2000, 4000], run: (_ctx, n) => linearWork(4 * n) },`,
+          `    { id: 'counted', sizes: [100, 200, 400], run: (_ctx, n) => { counted[n] = (counted[n] ?? 0) + 1; return linearWork(n) } },`,
+          // 20 ms a run against a 50 ms point budget: sampled at the floor.
+          `    { id: 'slowpoint', sizes: [4, 8], run: () => spin(20) },`,
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           `    { id: 'linear@double', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) + linearWork(n) },`,
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
@@ -557,6 +581,8 @@ oracleProperty({
           `export default {`,
           `  name: 'broken',`,
           `  depthChecks: [{ id: 'deep', run: 'not a function' }],`,
+          `  nodeWorkloads: [{ id: 'twinned', sizes: [10], run: () => 1, twinRun: () => 1 }, { id: 'ok', sizes: [10], run: () => 1 }],`,
+          `  relations: [{ a: 'ok', b: 'nope' }],`,
           `  retentionChecks: [{ id: 'legacy', build: () => ({ w1: new WeakRef({}), unmount() {} }) }],`,
           `  activeSearch: { featureNames: ['a'], candidatePool: [{ a: 0 }], measure: () => { throw new Error('measure broke') } },`,
           `}`,
@@ -739,15 +765,12 @@ oracleProperty({
       // The samples analysis (Python, judged by its own oracle) applied to
       // the raw file: the report must carry exactly this.
       const analysis = startAnalysis(resolve(process.cwd(), `analysis`))
-      const expectedLadders = await analysis
-        .call(
-          `summarizeLadders`,
-          (
-            JSON.parse(rawNodeText) as {
-              nodeLadders: Record<string, RawLadder>
-            }
-          ).nodeLadders,
-        )
+      const rawStage = JSON.parse(rawNodeText) as {
+        nodeLadders: Record<string, RawLadder>
+        relations: Array<RawRelation>
+      }
+      const expectedStage = await analysis
+        .call(`summarizeNodeStage`, rawStage.nodeLadders, rawStage.relations)
         .finally(() => analysis.close())
       const lin = rep.pass0.pass0Results.find(
         (r: { id: string }) => r.id === `linear`,
@@ -1212,67 +1235,157 @@ oracleProperty({
         // report's summaries and the subject-twin relation are the samples
         // module applied to those raw arms; the arms of a pair are sampled in
         // alternation (O3), so drift falls on both.
+        // FP10 and relations-first: the Node stage records every workload
+        // raw (one warm-up per workload, each point's arm, its elapsed time
+        // and every call it made) and reduces nothing; related workloads are
+        // sampled in the same rounds; the report is the samples module
+        // applied to the raw record.
         rawSamples: (() => {
-          type RawPoint = {
+          type RawPointRecord = {
             n: number
             medianMs?: unknown
-            arms?: { subject?: RawArm; twin?: RawArm }
+            arms?: unknown
+            arm?: RawArm & { probeCalls?: number; allocCalls?: number }
+            elapsedMs?: number
+          }
+          type RawLadderRecord = {
+            warmup?: { ms?: number; calls?: number; converged?: boolean }
+            points: Array<RawPointRecord>
           }
           const raw = JSON.parse(rawNodeText) as {
-            nodeLadders: Record<string, { points: Array<RawPoint> }>
+            nodeLadders: Record<string, RawLadderRecord>
+            relations?: Array<{
+              kind: string
+              a: string
+              b: string
+              expect: unknown
+            }>
           }
-          const armRecorded = (a: RawArm | undefined): boolean =>
-            a !== undefined &&
-            Array.isArray(a.batchMs) &&
-            a.batchMs.length >= 11 &&
-            a.startMs.length === a.batchMs.length &&
-            Number.isInteger(a.inner) &&
-            a.inner >= 1 &&
-            a.allocBytes.length >= 1
-          const points = Object.values(raw.nodeLadders).flatMap((l) => l.points)
-          const pairedRaw = raw.nodeLadders.paired?.points ?? []
-          type ReportPoint = Record<string, unknown> & {
-            twin?: Record<string, unknown> | null
-            relation?: Record<string, unknown> | null
+          const armRecorded = (p: RawPointRecord): boolean => {
+            const a = p.arm
+            return (
+              a !== undefined &&
+              Array.isArray(a.batchMs) &&
+              a.batchMs.length >= 7 &&
+              a.startMs.length === a.batchMs.length &&
+              Number.isInteger(a.inner) &&
+              a.inner >= 1 &&
+              a.allocBytes.length >= 1 &&
+              typeof p.elapsedMs === `number` &&
+              p.elapsedMs > 0
+            )
           }
-          const reported = rep.node1.nodeLadders as Record<
-            string,
-            { points: Array<ReportPoint> }
-          >
-          return {
-            everyArmRaw: points.every(
-              (p) =>
-                armRecorded(p.arms?.subject) &&
-                (p.arms?.twin === undefined || armRecorded(p.arms.twin)),
-            ),
-            nothingReduced: points.every((p) => p.medianMs === undefined),
-            pairedInterleaved:
-              pairedRaw.length > 0 &&
-              pairedRaw.every((p) => {
-                const s = p.arms?.subject?.startMs
-                const t = p.arms?.twin?.startMs
-                return (
-                  s !== undefined &&
-                  t !== undefined &&
-                  s.every(
-                    (_, i) =>
-                      i === s.length - 1 ||
-                      Math.max(s[i]!, t[i]!) < Math.min(s[i + 1]!, t[i + 1]!),
-                  )
-                )
-              }),
-            // The report's ladders are summarizeLadders of the raw file:
-            // summaries, paired relations and their Holm-adjusted p.
-            summariesWired: sameJson(rep.node1.nodeLadders, expectedLadders),
-            // The twin does four times the subject's work: the interval of
-            // subject / twin lies below 1 and the test separates them.
-            pairedSeparated: (() => {
-              const rel = reported.paired?.points.at(-1)?.relation as
-                { hi: number; p: number } | null | undefined
+          const rawLadders = Object.entries(raw.nodeLadders)
+          const points = rawLadders.flatMap(([, l]) => l.points)
+          const counted = JSON.parse(
+            readFileSync(join(dir, `counted.json`), `utf8`),
+          ) as Record<string, number>
+          const countedLadder = raw.nodeLadders.counted
+          const callsOf = (p: RawPointRecord) =>
+            p.arm === undefined
+              ? Number.NaN
+              : p.arm.batchMs.length * p.arm.inner +
+                (p.arm.probeCalls ?? Number.NaN) +
+                (p.arm.allocCalls ?? Number.NaN)
+          const interleaved = (a: string, b: string): boolean =>
+            (raw.nodeLadders[a]?.points ?? []).length > 0 &&
+            (raw.nodeLadders[a]?.points ?? []).every((p) => {
+              const q = raw.nodeLadders[b]?.points.find((x) => x.n === p.n)
+              const s = p.arm?.startMs
+              const t = q?.arm?.startMs
               return (
-                rel !== undefined && rel !== null && rel.hi < 1 && rel.p < 0.01
+                s !== undefined &&
+                t !== undefined &&
+                s.length === t.length &&
+                s.every(
+                  (_, i) =>
+                    i === s.length - 1 ||
+                    Math.max(s[i]!, t[i]!) < Math.min(s[i + 1]!, t[i + 1]!),
+                )
+              )
+            })
+          const has = (kind: string, a: string, b: string) =>
+            (raw.relations ?? []).some(
+              (r) => r.kind === kind && r.a === a && r.b === b,
+            )
+          const rels = (rep.node1.relations ?? []) as Array<{
+            a: string
+            b: string
+            finding: string | null
+            holds: boolean | null
+          }>
+          return {
+            everyArmRaw: points.every(armRecorded),
+            nothingReduced: points.every(
+              (p) => p.medianMs === undefined && p.arms === undefined,
+            ),
+            // Kyle's prototype: warm up once per workload, until block
+            // medians agree, after at least 50 ms or 10k calls.
+            warmedOnce: rawLadders.every(
+              ([, l]) =>
+                typeof l.warmup?.ms === `number` &&
+                typeof l.warmup.calls === `number` &&
+                (l.warmup.converged !== true ||
+                  l.warmup.ms >= 50 ||
+                  l.warmup.calls >= 10000),
+            ),
+            // The runner's accounting is the target's own count: warm-up
+            // calls only at the first size, none per size.
+            callsAccounted:
+              countedLadder !== undefined &&
+              countedLadder.points.every(
+                (p, i) =>
+                  counted[String(p.n)] ===
+                  callsOf(p) +
+                    (i === 0 ? (countedLadder.warmup?.calls ?? Number.NaN) : 0),
+              ),
+            budgetFloor:
+              (raw.nodeLadders.slowpoint?.points ?? []).every(
+                (p) => p.arm?.batchMs.length === 7,
+              ) && (raw.nodeLadders.slowpoint?.points.length ?? 0) > 0,
+            relationsRecorded:
+              has(`variant`, `paired@x4`, `paired`) &&
+              has(`variant`, `linear@double`, `linear`) &&
+              has(`variant`, `paired@x4@again`, `paired@x4`) &&
+              has(`batched-vs-separate`, `paired`, `paired@x4`),
+            relationsInterleaved: interleaved(`paired`, `paired@x4`),
+            // The exact signed-rank test's smallest p with r pairs is
+            // 2 / 2^r; Holm over m relation points needs 2 / 2^r well below
+            // 0.05 / m, so related points take at least ceil(log2(80 m))
+            // rounds (Kyle's prototype: >= 25-30 pairs).
+            relatedRoundsFloor: (() => {
+              const relsRaw = raw.relations ?? []
+              const sizesOf = (id: string) =>
+                (raw.nodeLadders[id]?.points ?? []).map((p) => p.n)
+              const m = relsRaw.reduce(
+                (sum, r) =>
+                  sum +
+                  sizesOf(r.a).filter((n) => sizesOf(r.b).includes(n)).length,
+                0,
+              )
+              const floor = Math.max(7, Math.ceil(Math.log2(80 * m)))
+              const related = new Set(relsRaw.flatMap((r) => [r.a, r.b]))
+              return (
+                m > 0 &&
+                [...related].every((id) =>
+                  (raw.nodeLadders[id]?.points ?? []).every(
+                    (p) => (p.arm?.batchMs.length ?? 0) >= floor,
+                  ),
+                )
               )
             })(),
+            summariesWired: sameJson(
+              {
+                ladders: rep.node1.nodeLadders,
+                relations: rep.node1.relations,
+              },
+              expectedStage,
+            ),
+            relationFound:
+              rels.find((r) => r.a === `paired@x4` && r.b === `paired`)
+                ?.finding === `a-slower` &&
+              rels.find((r) => r.a === `paired` && r.b === `paired@x4`)
+                ?.holds === true,
           }
         })(),
         allocAttribution: {
