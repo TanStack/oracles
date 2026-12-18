@@ -6196,8 +6196,12 @@ async function driver(plan, observe) {
         states.add(`a test that depends on an earlier test`)
       if (m.function === `w_late` && m.outcome === `killed`)
         states.add(`a kill after a caught verdict`)
-      if (m.function === `w_prop` && m.outcome === `killed`)
-        states.add(`a kill through state an earlier test stored`)
+      // A test that only judges what an earlier test stored reaches no
+      // site, so the mutant's copies never run it, and the mutant that the
+      // storing test saw change is not judged (decision by Kyle Mathews,
+      // 2026-12-18, "these tests are just bad").
+      if (m.function === `w_prop` && m.class === `not-judged`)
+        states.add(`a judge of stored state never runs in its mutant's copies`)
       if (m.function === `w_load` && m.outcome === `killed`)
         states.add(`a mutant of code run at module load killed`)
       if (
@@ -10013,7 +10017,7 @@ const required = [
   `a getter the capture left unread`,
   `a test that depends on an earlier test`,
   `a kill after a caught verdict`,
-  `a kill through state an earlier test stored`,
+  `a judge of stored state never runs in its mutant's copies`,
   `a mutant of code run at module load killed`,
   `a mutant of module data killed through its reader`,
   `a returned value made undefined not distinguished`,

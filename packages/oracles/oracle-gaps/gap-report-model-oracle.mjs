@@ -2671,7 +2671,8 @@ const witness = [
     ],
   },
   // A test that never calls this function judges what an earlier test
-  // stored from it, so it sees the mutant through shared state.
+  // stored from it. It reaches no site, so a mutant's copies never run it,
+  // and the mutant is not judged (decision by Kyle Mathews, 2026-12-18).
   {
     id: `w_prop`,
     owners: [`a`],
@@ -6722,12 +6723,19 @@ function model(plan) {
       )
     )
       return `setup-error`
+    // A test that only judges what an earlier test stored (`judgesShared`)
+    // calls no production code, so it reaches no site, and a mutant's
+    // copies, which run only its reaching tests, never run it: its mutant is
+    // a survivor (decision by Kyle Mathews, 2026-12-18, "these tests are
+    // just bad").
     const reaching = atLoad
       ? tests
-      : tests.filter((t) =>
-          partsOf(t).some((part) =>
-            interpret(plan, t.fn, part.input, sites).reached.has(site.id),
-          ),
+      : tests.filter(
+          (t) =>
+            !t.judgesShared &&
+            partsOf(t).some((part) =>
+              interpret(plan, t.fn, part.input, sites).reached.has(site.id),
+            ),
         )
     // An operator mutant's copies run only its reaching tests, and never a
     // calibration; a site that ran at load runs its owner files whole (L3
