@@ -869,9 +869,15 @@ function cutOf(h, fi, slot) {
       : { law: CUT_LAW[first.under[slot].kind], t: first }
   if (kinds.includes(`timeoutMessage`) && !kinds.includes(`setupError`))
     return { gap: `backstop` }
-  if (cutTests(h, fi, slot).length > 0) return { gap: `a test ran too long` }
   return {}
 }
+// The gap cut that names file `fi`'s timeout under `slot`: its copy's own
+// cut, or else a test of it that ran past its own limit, whose cut is a unit
+// of its own after the copy's (`unitsOf`), so a cut by count or by state
+// that kills does not hide it.
+const gapOf = (h, fi, slot) =>
+  cutOf(h, fi, slot).gap ??
+  (cutTests(h, fi, slot).length > 0 ? `a test ran too long` : undefined)
 // The tests of file `fi` that ran past their own limit under the mutant in
 // `slot`, in a file that loaded. Only an operator mutant's copies have a
 // per-test limit (check.mjs `runOwners`); an authored copy's test runs on.
@@ -895,7 +901,7 @@ function failureOf(h, slot, tests, work = false) {
   const under = ({ t }) => t.under[slot].kind
   // The first gap cut in report order names a timeout's cause.
   const files = [...new Set(tests.map((x) => x.fi))]
-  const timedOut = files.map((fi) => cutOf(h, fi, slot).gap).find(Boolean)
+  const timedOut = files.map((fi) => gapOf(h, fi, slot)).find(Boolean)
   const setup = tests.some((x) => under(x) === `setupError`)
   const ran = tests.filter(
     (x) =>
@@ -1383,7 +1389,7 @@ function ordinaryOutcome(h, mi, files) {
   const under = ({ t }) => t.under[mi].kind
   // A gap cut in any of the files (the backstop, or a spin that could follow
   // the clock).
-  const timedOut = files.some((fi) => cutOf(h, fi, mi).gap)
+  const timedOut = files.some((fi) => gapOf(h, fi, mi))
   const ran = tests.filter(
     (x) =>
       !h.files[x.fi].tests.some((t) => ENDS_RUN.includes(t.under[mi].kind)) &&
