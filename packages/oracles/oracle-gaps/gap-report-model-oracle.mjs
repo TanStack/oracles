@@ -6729,11 +6729,19 @@ function model(plan) {
             interpret(plan, t.fn, part.input, sites).reached.has(site.id),
           ),
         )
-    if (reaching.every((t) => t.flaky)) return `indeterminate`
+    // An operator mutant's copies run only its reaching tests, and never a
+    // calibration; a site that ran at load runs its owner files whole (L3
+    // and the order, decisions by Kyle Mathews, 2026-12-17; plan.mjs
+    // `judgeSequence`). With no deterministic test left to compare, the
+    // mutant is indeterminate (classify.mjs).
+    const judging = atLoad
+      ? tests
+      : reaching.filter((t) => t.route !== `calibration`)
+    if (judging.every((t) => t.flaky)) return `indeterminate`
     const judged = {}
     const kind = judge(
       plan,
-      tests,
+      judging,
       sites,
       { site: site.id },
       { detail: judged, lawSpins: lawSpinsAt(site) },
