@@ -1203,13 +1203,6 @@ function beginTest(context) {
   // a mutant's copy draws what the original drew.
   const key = testKey(context.task)
   const copy = context.task.file?.filepath
-  // A copy with per-test limits tells its batch's watchdog when each test
-  // begins, so that a test past its own limit is cut (check.mjs runBatch).
-  if (unit?.testBegins && state.capture)
-    appendFileSync(
-      state.capture,
-      `${JSON.stringify({ file: copy, begin: key })}\n`,
-    )
   installRandom(
     unit?.file !== undefined && key.startsWith(`${copy} > `)
       ? `${unit.file}${key.slice(copy.length)}`
