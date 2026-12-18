@@ -237,6 +237,7 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
       sizes: [10, 20, 40],
       expectedMaxSlope: null,
       maxObserved: findingOf(id, steepest ?? `flat`, 0),
+      bBlocks: null,
       totalHits: [10, 20, 40],
       topSuperLinear: listed(`super`),
       topLogLinear: listed(`log`),

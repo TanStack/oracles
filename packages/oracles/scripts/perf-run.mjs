@@ -278,8 +278,9 @@ registerHooks({
 
 // Normal-JIT only: dynamically import our zero-gap TS analysis modules!
 const { decodeSourceMapV3 } = await import(`../src/perf-scanner-core.ts`)
-const { evaluateMetamorphicSuite, testStationaryTwinDiff, theilSenSlope } =
-  await import(`../src/perf-analyzer.ts`)
+const { evaluateMetamorphicSuite, testStationaryTwinDiff } = await import(
+  `../src/perf-analyzer.ts`
+)
 const {
   analyzePass0Workload,
   diffPairedArms,
@@ -1180,9 +1181,16 @@ if (runStage(`pass0`)) {
         sourceMapCache.get(filePath),
       )
     }
-    const pass0Results = raw.rawWorkloads.map((wl) =>
-      analyzePass0Workload(wl, resolveLoc),
-    )
+    // Pass 0's fits and slopes run in the Python analysis package.
+    const pass0Stats = {
+      fitScalingModelsBatch: (sizes, countsList) =>
+        analyze(`fitScalingModelsBatch`, sizes, countsList),
+      theilSenSlope: (xs, ys) => analyze(`theilSenSlope`, xs, ys),
+    }
+    const pass0Results = []
+    for (const wl of raw.rawWorkloads) {
+      pass0Results.push(await analyzePass0Workload(wl, resolveLoc, pass0Stats))
+    }
     writeFileSync(
       join(outDir, `pass0.json`),
       JSON.stringify(
@@ -1589,16 +1597,22 @@ for (const [kind, pair] of Object.entries(browserData?.prod?.ladders ?? {})) {
   if (!Array.isArray(arrA) || arrA.length === 0) continue
   const xs = arrA.map((p) => Math.log(p.n))
   const bA = Number(
-    theilSenSlope(
-      xs,
-      arrA.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
+    (
+      await analyze(
+        `theilSenSlope`,
+        xs,
+        arrA.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
+      )
     ).toFixed(2),
   )
   const bB = Array.isArray(arrB)
     ? Number(
-        theilSenSlope(
-          xs,
-          arrB.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
+        (
+          await analyze(
+            `theilSenSlope`,
+            xs,
+            arrB.map((p) => Math.log(Math.max(p.medianMs, 1e-6))),
+          )
         ).toFixed(2),
       )
     : null
@@ -1812,7 +1826,7 @@ if (existsSync(heapDir)) {
 // Optional open metamorphic law suite evaluated over all measured artifacts
 const metamorphicSuite =
   typeof spec.metamorphicLaws === `function`
-    ? evaluateMetamorphicSuite(
+    ? await evaluateMetamorphicSuite(
         await spec.metamorphicLaws({
           pass0,
           node1,
@@ -1820,6 +1834,7 @@ const metamorphicSuite =
           browserProbes: browserData?.prod?.probes ?? null,
           atlasPhase2,
         }),
+        (xs, ys) => analyze(`theilSenSlope`, xs, ys),
       )
     : null
 

@@ -88,7 +88,6 @@
   },
   "devDependencies": {
     "@fast-check/vitest": "^0.5.0",
-    "@types/regression": "^2.0.6",
     "fast-check": "^4.10.2",
     "typescript-for-tanstack-oracles": "npm:typescript@^5.9.2",
     "vitest": "^4.1.12"
@@ -97,7 +96,6 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@stdlib/stats-padjust": "^0.2.3",
-    "regression": "^2.0.1"
+    "@stdlib/stats-padjust": "^0.2.3"
   }
 }

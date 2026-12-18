@@ -213,6 +213,7 @@ function pass0ResultsOf(plan: FindingsPlan): Array<Pass0Result> {
       topSuperLinear: shown.filter((f) => f.b >= 1.35),
       topLogLinear: shown.filter((f) => f.b >= 1.12 && f.b < 1.35),
       topLinear: shown.filter((f) => f.b < 1.12),
+      bBlocks: null,
       blockClusters: [],
       pairsWith: null,
       blocks: [],
@@ -710,6 +711,8 @@ interface MeasuredWorkloadPlan {
   readonly bWall: 0 | 1 | 2
   readonly bAlloc: 1 | 2 | null
   readonly bWork: 0 | 1 | 2 | null
+  /** Pass 0's bBlocks, generated apart from the hits so the report must carry it. */
+  readonly bBlocks: 0.4 | 1 | 1.6 | null
   readonly maxWork: 1 | 50
   readonly hits: `growing` | `tiny` | `ten` | `zero-at-largest`
   readonly warmup: `steady` | `collapsed` | `edge` | `absent`
@@ -724,6 +727,7 @@ const measuredArb: fc.Arbitrary<ReadonlyArray<MeasuredWorkloadPlan>> = fc.array(
     bWall: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
     bAlloc: fc.constantFrom<1 | 2 | null>(1, 2, null),
     bWork: fc.constantFrom<0 | 1 | 2 | null>(0, 1, 2, null),
+    bBlocks: fc.constantFrom<0.4 | 1 | 1.6 | null>(0.4, 1, 1.6, null),
     maxWork: fc.constantFrom<1 | 50>(1, 50),
     hits: fc.constantFrom<MeasuredWorkloadPlan[`hits`]>(
       `growing`,
@@ -787,6 +791,7 @@ function measuredInputs(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
         blockClusters: [],
         pairsWith: null,
         blocks: [],
+        bBlocks: w.bBlocks,
       })
     }
     if (w.inLadders) {
@@ -806,24 +811,6 @@ function measuredInputs(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
   return { pass0Results, ladders }
 }
 
-/** Theil–Sen slope of log(hits) on log(N): the model's own median of pairwise slopes. */
-function logLogTheilSen(ys: ReadonlyArray<number>): number {
-  const slopes: Array<number> = []
-  for (let a = 0; a < ys.length; a++) {
-    for (let b = a + 1; b < ys.length; b++) {
-      slopes.push(
-        (Math.log(ys[b]!) - Math.log(ys[a]!)) /
-          (Math.log(MEASURED_SIZES[b]!) - Math.log(MEASURED_SIZES[a]!)),
-      )
-    }
-  }
-  slopes.sort((x, z) => x - z)
-  const mid = slopes.length >> 1
-  return slopes.length % 2
-    ? slopes[mid]!
-    : (slopes[mid - 1]! + slopes[mid]!) / 2
-}
-
 function predictMeasured(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
   const divergenceInputs: Array<unknown> = []
   const collapses: Array<unknown> = []
@@ -839,10 +826,7 @@ function predictMeasured(plan: ReadonlyArray<MeasuredWorkloadPlan>) {
           bWall: w.bWall,
           bAlloc: w.bAlloc,
           bWork: p0 && w.bWork !== null ? w.bWork : null,
-          bBlocks:
-            p0 && hits.length >= 2 && hits.every((h) => h > 0)
-              ? Number(logLogTheilSen(hits).toFixed(2))
-              : null,
+          bBlocks: p0 ? w.bBlocks : null,
           maxWork: p0 && w.bWork !== null ? w.maxWork : null,
           isCold: w.cold,
         },
@@ -874,7 +858,7 @@ oracleProperty({
     `src/perf-run-findings.ts#findLowActivity`,
   ],
   law: {
-    statement: `For every set of measured workloads: each workload with a Node ladder gets a divergence report whose input is its ladder's wall and allocation slopes, its Pass 0 steepest-block slope and that block's final count (null without a Pass 0 result), the Theil–Sen log-log slope of its Pass 0 total hits (2 decimals; null with fewer than two sizes or when any total is 0) and its cold flag, and whose flags are classifyDivergences of that input; a ladder whose largest point's sample tail is below a tenth of its head is a warmup collapse; a Pass 0 workload with fewer than 10 block hits at every size (or no sizes) is low activity, reported with its largest total (0 without sizes).`,
+    statement: `For every set of measured workloads: each workload with a Node ladder gets a divergence report whose input is its ladder's wall and allocation slopes, its Pass 0 steepest-block slope and that block's final count (null without a Pass 0 result), its Pass 0 result's bBlocks (the Theil–Sen slope of its total hits, computed by Pass 0; null without a Pass 0 result) and its cold flag, and whose flags are classifyDivergences of that input; a ladder whose largest point's sample tail is below a tenth of its head is a warmup collapse; a Pass 0 workload with fewer than 10 block hits at every size (or no sizes) is low activity, reported with its largest total (0 without sizes).`,
     authority: `skills/oracles-performance/SKILL.md (cross-instrument divergence is mandatory; check WARMUP_COLLAPSE / LOW_OR_ZERO_ACTIVITY); decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17 (A-4): agents must not have to wire anything; the runner does all of these`,
     limits: `classifyDivergences thresholds are judged by the perf-analyzer oracle; a constant-work workload is not low activity unless it ran fewer than 10 blocks.`,
   },
@@ -913,6 +897,7 @@ oracleProperty({
             inLadders: true,
             inPass0: true,
             bWork: 0,
+            bBlocks: 1.6,
             bWall: 2,
             hits: `growing`,
             warmup: `collapsed`,
@@ -937,6 +922,7 @@ oracleProperty({
             inLadders: true,
             inPass0: true,
             bWork: 1,
+            bBlocks: 1.6,
             hits: `zero-at-largest`,
             sizes: 4,
           },

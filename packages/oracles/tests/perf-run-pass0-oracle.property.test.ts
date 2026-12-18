@@ -41,6 +41,7 @@
  * clustering of co-scaling blocks is judged by the perf-analyzer oracle;
  * this oracle checks only that every finding is a cluster member.
  */
+import { resolve as resolvePath } from 'node:path'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/oracle-property'
 import {
@@ -48,8 +49,63 @@ import {
   diffPairedArms,
   formatCoverageLocation,
 } from '../src/perf-run-pass0'
+import { startAnalysis } from '../src/analysis-bridge'
 import type { Observation } from '../src/oracle-property'
-import type { DecodedSourceMap } from '../src/perf-scanner-core'
+import type {
+  DecodedSourceMap,
+  ScalingModelFit,
+} from '../src/perf-scanner-core'
+import type { Pass0Stats } from '../src/perf-run-pass0'
+
+/** Pass 0's fits and slopes run in the Python analysis package (decision A). */
+const analysis = startAnalysis(resolvePath(process.cwd(), `analysis`))
+const pyStats: Pass0Stats = {
+  fitScalingModelsBatch: (sizes, countsList) =>
+    analysis.call(`fitScalingModelsBatch`, sizes, countsList) as Promise<
+      ReadonlyArray<ScalingModelFit>
+    >,
+  theilSenSlope: (xs, ys) =>
+    analysis.call(`theilSenSlope`, xs, ys) as Promise<number>,
+}
+
+/** Theil-Sen: the median of the pairwise slopes, to 2 decimals. */
+function modelTheilSen(
+  xs: ReadonlyArray<number>,
+  ys: ReadonlyArray<number>,
+): number {
+  const slopes: Array<number> = []
+  for (let i = 0; i < xs.length; i++) {
+    for (let j = i + 1; j < xs.length; j++) {
+      if (xs[j] !== xs[i]) slopes.push((ys[j]! - ys[i]!) / (xs[j]! - xs[i]!))
+    }
+  }
+  slopes.sort((a, z) => a - z)
+  const m = slopes.length
+  const median =
+    m % 2 === 1
+      ? slopes[(m - 1) / 2]!
+      : (slopes[m / 2 - 1]! + slopes[m / 2]!) / 2
+  return Number(median.toFixed(2))
+}
+
+/** bBlocks: the slope of all block hits, when every size has some. */
+function withBBlocks<
+  T extends {
+    totalHits: ReadonlyArray<number>
+    echo: { sizes: ReadonlyArray<number> }
+  },
+>(r: T): T & { bBlocks: number | null } {
+  const ok = r.totalHits.length >= 2 && r.totalHits.every((h) => h > 0)
+  return {
+    ...r,
+    bBlocks: ok
+      ? modelTheilSen(
+          r.echo.sizes.map((n) => Math.log(n)),
+          r.totalHits.map((h) => Math.log(h)),
+        )
+      : null,
+  }
+}
 
 const AUTHORITY = `Pass 0 classification in skills/oracles-performance/SKILL.md (Pass 0 pinpoints O(N), O(N log N), O(N²) work to src:line:col); decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-17: design-grammar form C moves this analysis into a pure module with its own oracle, and linear blocks are ranked and reported by calls per element`
 
@@ -384,7 +440,7 @@ oracleProperty({
   id: `perf-run-pass0.classification`,
   owns: [`src/perf-run-pass0.ts#analyzePass0Workload`],
   law: {
-    statement: `For every Pass 0 workload, analyzePass0Workload reports each block that ran at the largest size with b (its log-log least-squares slope, 3 decimals), bHi (the slope over the last two sizes), r2 (4 decimals), its counts, fnName, location and callsPerElem (count at the largest size ÷ that size, 2 decimals); it lists blocks with b ≥ 0.75 under super-linear (b ≥ 1.35), log-linear (1.12 ≤ b < 1.35) or linear (b < 1.12), at most five each; the super-linear and log-linear lists put the steepest first with ties to the larger final count, the linear list puts the most calls per element first (a tie goes to the steeper block); blocks equal in both slope and final count keep V8's report order (shorter range first, then coverage order); maxObserved is the steepest valid block of any slope (ties to the larger final count, then report order); a script reported twice lists each block once with the larger count; totalHits sums every reported range per size; every listed block is a co-scaling cluster member with its location, fnName, b and final count; blocks lists every block that ran at the largest size once, with that final count, in report order; the result echoes id, desc, sizes and expectedMaxSlope (null when absent).`,
+    statement: `For every Pass 0 workload, analyzePass0Workload reports each block that ran at the largest size with b (its log-log least-squares slope, 3 decimals), bHi (the slope over the last two sizes), r2 (4 decimals), its counts, fnName, location and callsPerElem (count at the largest size ÷ that size, 2 decimals); it lists blocks with b ≥ 0.75 under super-linear (b ≥ 1.35), log-linear (1.12 ≤ b < 1.35) or linear (b < 1.12), at most five each; the super-linear and log-linear lists put the steepest first with ties to the larger final count, the linear list puts the most calls per element first (a tie goes to the steeper block); blocks equal in both slope and final count keep V8's report order (shorter range first, then coverage order); maxObserved is the steepest valid block of any slope (ties to the larger final count, then report order); a script reported twice lists each block once with the larger count; totalHits sums every reported range per size; every listed block is a co-scaling cluster member with its location, fnName, b and final count; blocks lists every block that ran at the largest size once, with that final count, in report order; bBlocks is the Theil-Sen log-log slope of totalHits over the sizes (2 decimals) when there are at least two sizes and every total is positive, else null; the result echoes id, desc, sizes and expectedMaxSlope (null when absent).`,
     authority: AUTHORITY,
     limits: `Disjoint function-level ranges only; nested-range inheritance belongs to the perf-scanner-core oracle.`,
   },
@@ -483,10 +539,10 @@ oracleProperty({
     ],
   },
   reached: reachedPass0,
-  model: (plan) => predictPass0(plan),
-  driver: (plan, observe) => {
+  model: (plan) => withBBlocks(predictPass0(plan)),
+  driver: async (plan, observe) => {
     try {
-      const r = analyzePass0Workload(
+      const r = await analyzePass0Workload(
         {
           id: `w`,
           ...(plan.desc === null ? {} : { desc: plan.desc }),
@@ -497,6 +553,7 @@ oracleProperty({
           rawSnapshots: snapshotsOf(plan),
         },
         (url, offset) => `${url}@${offset}`,
+        pyStats,
       )
       const record = (f: (typeof r.topLinear)[number]) => ({
         loc: f.loc,
@@ -526,6 +583,7 @@ oracleProperty({
           )
           .sort((a, z) => String(a[0]).localeCompare(String(z[0]))),
         blocks: r.blocks.map((b) => [b.loc, b.fnName, b.last]),
+        bBlocks: r.bBlocks,
       })
     } catch (error) {
       observe(`result`, { crashed: true, error: String(error) })
@@ -976,10 +1034,10 @@ oracleProperty({
     return st
   },
   model: (plan) => predictPaired(plan),
-  driver: (plan, observe) => {
+  driver: async (plan, observe) => {
     try {
       const resolve = (url: string, offset: number) => `${url}@${offset}`
-      const baseline = analyzePass0Workload(
+      const baseline = await analyzePass0Workload(
         {
           id: baselineIdOf(plan.mode),
           sizes: BASE_SIZES,
@@ -990,9 +1048,10 @@ oracleProperty({
           ),
         },
         resolve,
+        pyStats,
       )
       const variantSizes = plan.sameSizes ? BASE_SIZES : SHORT_SIZES
-      const variant = analyzePass0Workload(
+      const variant = await analyzePass0Workload(
         {
           id: variantIdOf(plan.mode),
           sizes: variantSizes,
@@ -1001,6 +1060,7 @@ oracleProperty({
           rawSnapshots: armSnapshots(plan.blocks, variantSizes, variantPerElem),
         },
         resolve,
+        pyStats,
       )
       observe(`result`, {
         crashed: false,

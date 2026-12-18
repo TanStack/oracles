@@ -528,6 +528,7 @@ const ciB = (h: CiHistory): Array<number> => {
 }
 
 const CI_STATES = [
+  `ulp-apart-ratios`,
   `single-pair`,
   `even-length`,
   `non-positive`,
@@ -551,6 +552,15 @@ function ciReached(h: CiHistory): Array<string> {
   if (equalLengths) {
     const r = pairRatios(h)
     if (new Set(r).size < r.length) st.push(`tied-ratios`)
+  }
+  if (equalLengths) {
+    const r = pairRatios(h)
+    const lo = Math.min(...r)
+    const hi = Math.max(...r)
+    // Distinct ratios one or two ulps apart: interpolating between them can
+    // round outside both (SciPy's percentile interval did).
+    if (lo !== hi && hi - lo <= 2 * Number.EPSILON * hi)
+      st.push(`ulp-apart-ratios`)
   }
   return st
 }
@@ -618,6 +628,21 @@ oracleProperty({
           pairs: [{ a: 0, b: 2 }],
           dropLast: false,
           seed: 3,
+          scaleExp: 0,
+        }),
+      },
+      {
+        // The shrunk counterexample a random campaign found (2026-12-17):
+        // SciPy's percentile interval came out one ulp below the smaller ratio.
+        name: `ulp-apart-ratios`,
+        enters: [`ulp-apart-ratios`],
+        build: (): CiHistory => ({
+          pairs: [
+            { a: 0.4668784590458857, b: 1 },
+            { a: 0.46687845904588576, b: 1 },
+          ],
+          dropLast: false,
+          seed: 0,
           scaleExp: 0,
         }),
       },

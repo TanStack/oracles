@@ -62,6 +62,7 @@
  * Limits: `fanovaPairwise` assumes balanced factorial coverage over the named
  * factors; unstructured LHS grids remain out of scope here.
  */
+import { resolve } from 'node:path'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
@@ -79,9 +80,9 @@ import {
   holmBonferroni,
   primBumpHunt,
   testStationaryTwinDiff,
-  theilSenSlope,
   updatePerfFuzzFrontier,
 } from '../src/perf-analyzer.js'
+import { startAnalysis } from '../src/analysis-bridge'
 import type { Observation } from '../src/index.js'
 import type {
   DivergenceFlag,
@@ -89,6 +90,13 @@ import type {
   DolanMoreCell,
   FactorialCell,
 } from '../src/perf-analyzer.js'
+
+/** Slopes run in the Python analysis package (decision A, 2026-12-17). */
+const analysis = startAnalysis(resolve(process.cwd(), `analysis`))
+const theilSenSlope = (
+  xs: ReadonlyArray<number>,
+  ys: ReadonlyArray<number>,
+): Promise<number> => analysis.call(`theilSenSlope`, xs, ys) as Promise<number>
 
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
   const obs = trace.find((entry) => entry.checkpoint === `result`)
@@ -500,7 +508,7 @@ oracleProperty({
   id: `perf-analyzer.holm-and-theil-sen`,
   owns: [
     `src/perf-analyzer.ts#holmBonferroni`,
-    `src/perf-analyzer.ts#theilSenSlope`,
+    `analysis/perf_analysis/perf_stats.py#theil_sen_slope`,
   ],
   law: {
     statement: `holmBonferroni matches exact step-down FWER adjustment in [p_i, 1]; theilSenSlope recovers the exact slope of linear data despite an extreme outlier, averages the two middle pairwise slopes on even counts, and throws RangeError on invalid inputs.`,
@@ -579,7 +587,7 @@ oracleProperty({
       ? [`theil-even-pairs`, `theil-outlier-resistant`]
       : [`theil-outlier-resistant`]
   },
-  driver: (h, observe) => {
+  driver: async (h, observe) => {
     try {
       if (h.op === `holm`) {
         const got = holmBonferroni(h.pValues)
@@ -601,9 +609,9 @@ oracleProperty({
         const xs = [1, 2, 3, 4, 5, 6]
         const ys = xs.map((x) => h.slope * x + h.intercept)
         ys[5] = h.outlier
-        const sOddPairs = theilSenSlope(xs, ys)
-        const sEvenPairs = theilSenSlope([0, 1, 2, 3], [0, 1, 5, 6])
-        const sTwoPts = theilSenSlope([1, 2], [3, 7])
+        const sOddPairs = await theilSenSlope(xs, ys)
+        const sEvenPairs = await theilSenSlope([0, 1, 2, 3], [0, 1, 5, 6])
+        const sTwoPts = await theilSenSlope([1, 2], [3, 7])
         observe(`result`, {
           crashed: false,
           ok:
@@ -615,9 +623,10 @@ oracleProperty({
       }
       let threwRangeError = false
       try {
-        if (h.variant === `empty`) theilSenSlope([], [])
-        else if (h.variant === `same-x`) theilSenSlope([2, 2, 2], [1, 2, 3])
-        else theilSenSlope([1, 2, 3], [1, 2])
+        if (h.variant === `empty`) await theilSenSlope([], [])
+        else if (h.variant === `same-x`)
+          await theilSenSlope([2, 2, 2], [1, 2, 3])
+        else await theilSenSlope([1, 2, 3], [1, 2])
       } catch (err) {
         threwRangeError = err instanceof RangeError
       }
@@ -1361,7 +1370,7 @@ oracleProperty({
     })),
   },
   reached: (k) => [k],
-  driver: (kind, observe) => {
+  driver: async (kind, observe) => {
     try {
       if (kind === `warmup-too-short`) {
         const rejects = (fn: () => unknown) => {
@@ -1461,92 +1470,102 @@ oracleProperty({
         })
         return
       }
-      const suite = evaluateMetamorphicSuite([
-        { id: `ord-ok`, kind: `order`, lhs: 10, rhs: 10 },
-        { id: `ord-bad`, kind: `order`, lhs: 15, rhs: 10, tolerance: 1.1 },
-        { id: `sym-ok`, kind: `symmetry`, left: 10, right: 11, tolerance: 1.2 },
-        { id: `sym-zero`, kind: `symmetry`, left: 0, right: 0 },
-        {
-          id: `sym-bad`,
-          kind: `symmetry`,
-          left: 1,
-          right: 199,
-          tolerance: 1.5,
-        },
-        {
-          id: `sym-neg-bad`,
-          kind: `symmetry`,
-          left: -1,
-          right: -100,
-          tolerance: 1.25,
-        },
-        { id: `inv-ok`, kind: `invariance`, baseline: 10, perturbed: 10 },
-        {
-          id: `inv-bad`,
-          kind: `invariance`,
-          baseline: 10,
-          perturbed: 25,
-          absTolerance: 2,
-        },
-        {
-          id: `scale-ok`,
-          kind: `scaling`,
-          sizes: [10, 20, 40],
-          costs: [10, 20, 40],
-          maxExponent: 1.15,
-        },
-        {
-          id: `scale-bad`,
-          kind: `scaling`,
-          sizes: [10, 20, 40],
-          costs: [100, 400, 1600],
-          maxExponent: 1.2,
-        },
-        {
-          id: `exact-ok`,
-          kind: `exact`,
-          left: { a: [1, 2], b: new Map([[`k`, 1]]), c: 2n },
-          right: { c: 2n, b: new Map([[`k`, 1]]), a: [1, 2] },
-        },
-        {
-          id: `exact-map-bad`,
-          kind: `exact`,
-          left: new Map([[`a`, 1]]),
-          right: new Map([[`b`, 2]]),
-        },
-        { id: `exact-nan-bad`, kind: `exact`, left: Number.NaN, right: null },
-        { id: `exact-bad`, kind: `exact`, left: { a: 1 }, right: { b: 1 } },
-        {
-          id: `cust-ok`,
-          kind: `custom`,
-          evaluate: () => ({ ok: true, detail: `custom passed` }),
-        },
-        {
-          id: `cust-bad`,
-          kind: `custom`,
-          evaluate: () => ({ ok: false, detail: `custom failed` }),
-        },
-      ])
-      const scalingRejectsNonPositive = (() => {
-        try {
-          evaluateMetamorphicLaw({
-            id: `bad-scale`,
+      const suite = await evaluateMetamorphicSuite(
+        [
+          { id: `ord-ok`, kind: `order`, lhs: 10, rhs: 10 },
+          { id: `ord-bad`, kind: `order`, lhs: 15, rhs: 10, tolerance: 1.1 },
+          {
+            id: `sym-ok`,
+            kind: `symmetry`,
+            left: 10,
+            right: 11,
+            tolerance: 1.2,
+          },
+          { id: `sym-zero`, kind: `symmetry`, left: 0, right: 0 },
+          {
+            id: `sym-bad`,
+            kind: `symmetry`,
+            left: 1,
+            right: 199,
+            tolerance: 1.5,
+          },
+          {
+            id: `sym-neg-bad`,
+            kind: `symmetry`,
+            left: -1,
+            right: -100,
+            tolerance: 1.25,
+          },
+          { id: `inv-ok`, kind: `invariance`, baseline: 10, perturbed: 10 },
+          {
+            id: `inv-bad`,
+            kind: `invariance`,
+            baseline: 10,
+            perturbed: 25,
+            absTolerance: 2,
+          },
+          {
+            id: `scale-ok`,
             kind: `scaling`,
             sizes: [10, 20, 40],
-            costs: [0, 1, 2],
-            maxExponent: 1,
-          })
+            costs: [10, 20, 40],
+            maxExponent: 1.15,
+          },
+          {
+            id: `scale-bad`,
+            kind: `scaling`,
+            sizes: [10, 20, 40],
+            costs: [100, 400, 1600],
+            maxExponent: 1.2,
+          },
+          {
+            id: `exact-ok`,
+            kind: `exact`,
+            left: { a: [1, 2], b: new Map([[`k`, 1]]), c: 2n },
+            right: { c: 2n, b: new Map([[`k`, 1]]), a: [1, 2] },
+          },
+          {
+            id: `exact-map-bad`,
+            kind: `exact`,
+            left: new Map([[`a`, 1]]),
+            right: new Map([[`b`, 2]]),
+          },
+          { id: `exact-nan-bad`, kind: `exact`, left: Number.NaN, right: null },
+          { id: `exact-bad`, kind: `exact`, left: { a: 1 }, right: { b: 1 } },
+          {
+            id: `cust-ok`,
+            kind: `custom`,
+            evaluate: () => ({ ok: true, detail: `custom passed` }),
+          },
+          {
+            id: `cust-bad`,
+            kind: `custom`,
+            evaluate: () => ({ ok: false, detail: `custom failed` }),
+          },
+        ],
+        theilSenSlope,
+      )
+      const scalingRejectsNonPositive = await (async () => {
+        try {
+          await evaluateMetamorphicLaw(
+            {
+              id: `bad-scale`,
+              kind: `scaling`,
+              sizes: [10, 20, 40],
+              costs: [0, 1, 2],
+              maxExponent: 1,
+            },
+            theilSenSlope,
+          )
           return false
         } catch (err) {
           return err instanceof RangeError
         }
       })()
-      const single = evaluateMetamorphicLaw({
-        id: `s1`,
-        kind: `order`,
-        lhs: 1,
-        rhs: 2,
-      })
+      const single = await evaluateMetamorphicLaw(
+        { id: `s1`, kind: `order`, lhs: 1, rhs: 2 },
+        theilSenSlope,
+      )
       const twin = compareTwinOutcomes([
         {
           id: `eq`,
@@ -1587,6 +1606,10 @@ oracleProperty({
       const divPairs = twin.divergences
         .map((d) => `${d.id}:${d.kind}`)
         .join(`,`)
+      const onlyExact = await evaluateMetamorphicSuite(
+        [{ id: `only`, kind: `exact`, left: 1, right: 1 }],
+        theilSenSlope,
+      )
       observe(`result`, {
         ok:
           !suite.ok &&
@@ -1595,9 +1618,7 @@ oracleProperty({
             `ord-bad,sym-bad,sym-neg-bad,inv-bad,scale-bad,exact-map-bad,exact-nan-bad,exact-bad,cust-bad` &&
           scalingRejectsNonPositive &&
           single.status === `pass` &&
-          evaluateMetamorphicSuite([
-            { id: `only`, kind: `exact`, left: 1, right: 1 },
-          ]).ok &&
+          onlyExact.ok &&
           twin.total === 6 &&
           twin.matched === 1 &&
           divPairs ===

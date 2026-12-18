@@ -50,10 +50,15 @@ def paired_ratio_ci(a, b, seed, resamples=2000, level=0.95):
         method="percentile",
         random_state=np.random.default_rng(seed),
     )
+    # The endpoints are order statistics of SciPy's bootstrap distribution:
+    # its own interpolated interval can round one ulp outside every
+    # resampled median (two ratios an ulp apart did).
+    dist = res.bootstrap_distribution
+    tail = (1 - level) / 2
     return {
         "ratio": ratio,
-        "lo": float(res.confidence_interval.low),
-        "hi": float(res.confidence_interval.high),
+        "lo": float(np.quantile(dist, tail, method="inverted_cdf")),
+        "hi": float(np.quantile(dist, 1 - tail, method="inverted_cdf")),
         "level": level,
     }
 

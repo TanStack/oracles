@@ -1,12 +1,28 @@
 import { clusterCoScalingBlocks } from './perf-analyzer'
 import {
   buildCoverageSnapshot,
-  fitScalingModels,
   lookupInheritedCount,
   resolveMappedLocation,
 } from './perf-scanner-core'
 import type { CoScalingBlockCluster } from './perf-analyzer'
-import type { DecodedSourceMap, ScriptCoverageInput } from './perf-scanner-core'
+import type {
+  DecodedSourceMap,
+  ScalingModelFit,
+  ScriptCoverageInput,
+} from './perf-scanner-core'
+
+/** The statistics Pass 0 needs, from the analysis package (decision A). */
+export interface Pass0Stats {
+  /** fitScalingModels of every count series over one ladder of sizes. */
+  readonly fitScalingModelsBatch: (
+    sizes: ReadonlyArray<number>,
+    countsList: ReadonlyArray<ReadonlyArray<number>>,
+  ) => Promise<ReadonlyArray<ScalingModelFit>>
+  readonly theilSenSlope: (
+    xs: ReadonlyArray<number>,
+    ys: ReadonlyArray<number>,
+  ) => Promise<number>
+}
 
 /** One Pass 0 workload as the `--jitless` worker records it: a coverage snapshot per size. */
 export interface RawPass0Workload {
@@ -68,6 +84,8 @@ export interface Pass0Result {
   readonly blockClusters: ReadonlyArray<CoScalingBlockCluster>
   readonly pairsWith: string | null
   readonly blocks: ReadonlyArray<BlockCount>
+  /** The Theil-Sen log-log slope of totalHits (2 decimals); null unless every size has hits. */
+  readonly bBlocks: number | null
 }
 
 /** Maps a script URL and a character offset in it to `path:line:col`. */
@@ -124,10 +142,11 @@ export function formatMappedPosition(
 }
 
 /** Fits every coverage block of one workload and ranks the scaling ones. */
-export function analyzePass0Workload(
+export async function analyzePass0Workload(
   workload: RawPass0Workload,
   resolveLoc: ResolveCoverageLocation,
-): Pass0Result {
+  stats: Pass0Stats,
+): Promise<Pass0Result> {
   const snapshots = workload.rawSnapshots.map((s) => buildCoverageSnapshot(s))
   const lastSnap = snapshots[snapshots.length - 1]
   const largestN = workload.sizes.at(-1) ?? 1
@@ -135,6 +154,8 @@ export function analyzePass0Workload(
   const blocks: Array<BlockCount> = []
   let maxValidFinding: Pass0Finding | null = null
   const seen = new Set<string>()
+  const series: Array<{ loc: string; fnName: string; counts: Array<number> }> =
+    []
   for (const [url, ranges] of lastSnap?.byScript.entries() ?? []) {
     for (const r of ranges) {
       const k = `${url}|${r.start}|${r.end}|${r.fnName}`
@@ -143,31 +164,42 @@ export function analyzePass0Workload(
       const counts = snapshots.map((sn) =>
         lookupInheritedCount(sn, url, r.start, r.end, r.fnName),
       )
+      const loc = resolveLoc(url, r.start)
       const last = counts.at(-1) ?? 0
-      if (last > 0)
-        blocks.push({ loc: resolveLoc(url, r.start), fnName: r.fnName, last })
-      const fit = fitScalingModels(workload.sizes, counts)
-      if (!fit.valid) continue
-      const entry: Pass0Finding = {
-        b: Number(fit.b.toFixed(3)),
-        bHi: Number(fit.bHi.toFixed(3)),
-        r2: Number(fit.r2.toFixed(4)),
-        counts,
-        fnName: r.fnName,
-        loc: resolveLoc(url, r.start),
-        callsPerElem: Number(((counts.at(-1) ?? 0) / largestN).toFixed(2)),
-      }
-      if (
-        !maxValidFinding ||
-        entry.b > maxValidFinding.b ||
-        (entry.b === maxValidFinding.b &&
-          (entry.counts.at(-1) ?? 0) > (maxValidFinding.counts.at(-1) ?? 0))
-      ) {
-        maxValidFinding = entry
-      }
-      // Listed by its reported (rounded) slope, like the bands below.
-      if (entry.b >= 0.75) findings.push(entry)
+      if (last > 0) blocks.push({ loc, fnName: r.fnName, last })
+      series.push({ loc, fnName: r.fnName, counts })
     }
+  }
+  // One call fits every block of the workload.
+  const fits =
+    series.length === 0
+      ? []
+      : await stats.fitScalingModelsBatch(
+          workload.sizes,
+          series.map((b) => b.counts),
+        )
+  for (const [i, { loc, fnName, counts }] of series.entries()) {
+    const fit = fits[i]!
+    if (!fit.valid) continue
+    const entry: Pass0Finding = {
+      b: Number(fit.b.toFixed(3)),
+      bHi: Number(fit.bHi.toFixed(3)),
+      r2: Number(fit.r2.toFixed(4)),
+      counts,
+      fnName,
+      loc,
+      callsPerElem: Number(((counts.at(-1) ?? 0) / largestN).toFixed(2)),
+    }
+    if (
+      !maxValidFinding ||
+      entry.b > maxValidFinding.b ||
+      (entry.b === maxValidFinding.b &&
+        (entry.counts.at(-1) ?? 0) > (maxValidFinding.counts.at(-1) ?? 0))
+    ) {
+      maxValidFinding = entry
+    }
+    // Listed by its reported (rounded) slope, like the bands below.
+    if (entry.b >= 0.75) findings.push(entry)
   }
   findings.sort(
     (a, b) => b.b - a.b || (b.counts.at(-1) ?? 0) - (a.counts.at(-1) ?? 0),
@@ -175,13 +207,25 @@ export function analyzePass0Workload(
   // Slope bands are our calibration: N log N fits b ≈ 1.1–1.3 over a
   // 10–1000 ladder, so 1.12 and 1.35 separate linear, log-linear and
   // super-linear; 0.75 drops sub-linear blocks from the lists.
+  const totalHits = snapshots.map((s) => s.totalHits)
+  const bBlocks =
+    totalHits.length >= 2 && totalHits.every((h) => h > 0)
+      ? Number(
+          (
+            await stats.theilSenSlope(
+              workload.sizes.map((n) => Math.log(n)),
+              totalHits.map((h) => Math.log(h)),
+            )
+          ).toFixed(2),
+        )
+      : null
   return {
     id: workload.id,
     desc: workload.desc,
     sizes: workload.sizes,
     expectedMaxSlope: workload.expectedMaxSlope ?? null,
     maxObserved: maxValidFinding,
-    totalHits: snapshots.map((s) => s.totalHits),
+    totalHits,
     topSuperLinear: findings.filter((f) => f.b >= 1.35).slice(0, 5),
     topLogLinear: findings.filter((f) => f.b >= 1.12 && f.b < 1.35).slice(0, 5),
     // Linear blocks all scale alike: read the one doing the most work per element first.
@@ -199,6 +243,7 @@ export function analyzePass0Workload(
     ).slice(0, 6),
     pairsWith: workload.pairsWith ?? null,
     blocks,
+    bBlocks,
   }
 }
 

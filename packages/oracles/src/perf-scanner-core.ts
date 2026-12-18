@@ -1,9 +1,3 @@
-import regression from 'regression'
-import type { DataPoint } from 'regression'
-
-/** regression-js rounds coefficients and r² to 2 decimals by default. */
-const FULL_PRECISION = { precision: 12 }
-
 export interface SourceMapV3Input {
   readonly mappings: string
   readonly sources: ReadonlyArray<string>
@@ -66,8 +60,11 @@ export type ScalingModelFit =
       readonly bHi: number
       readonly r2: number
       readonly isLogLike: boolean
+      /** Fit only when the Theil-Sen log-log slope exceeds 2.2. */
       readonly expR: number | null
       readonly expR2: number | null
+      /** Whether the exponential model's AIC beats the power law's. */
+      readonly expWins: boolean | null
     }
 
 const VLQ_CHARS = `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/`
@@ -220,85 +217,4 @@ export function lookupInheritedCount(
     if (r.fnName === fnName && r.start <= start && r.end >= end) return r.count
   }
   return 0
-}
-
-function olsR2(xs: ReadonlyArray<number>, ys: ReadonlyArray<number>) {
-  const n = xs.length
-  const mx = xs.reduce((s, v) => s + v, 0) / n
-  const my = ys.reduce((s, v) => s + v, 0) / n
-  let num = 0
-  let denX = 0
-  let denY = 0
-  for (let i = 0; i < n; i++) {
-    const dx = xs[i]! - mx
-    const dy = ys[i]! - my
-    num += dx * dy
-    denX += dx * dx
-    denY += dy * dy
-  }
-  const slope = num / denX
-  const r2 = ys.every((y) => y === ys[0]) ? 1 : (num * num) / (denX * denY)
-  return { slope, r2 }
-}
-
-export function fitScalingModels(
-  xs: ReadonlyArray<number>,
-  ys: ReadonlyArray<number>,
-): ScalingModelFit {
-  const n = xs.length
-  for (let i = 1; i < n - 1; i++) {
-    if (ys[i]! === 0 && ys[i - 1]! > 0 && ys[i + 1]! > 0) {
-      return { valid: false, reason: `interior-zero-dropout` }
-    }
-  }
-  if (n === 0) {
-    return { valid: false, reason: `too-few-positive-points` }
-  }
-  if (ys[n - 1]! <= 0) {
-    return { valid: false, reason: `trailing-zero` }
-  }
-  const pts: Array<DataPoint> = []
-  for (const [i, x] of xs.entries()) {
-    const y = ys[i]!
-    if (x > 0 && y > 0) pts.push([x, y])
-  }
-  // Equal last two sizes also covers a ladder of one repeated size.
-  if (pts.length < 3 || pts[pts.length - 1]![0] === pts[pts.length - 2]![0]) {
-    return { valid: false, reason: `too-few-positive-points` }
-  }
-  const lxs = pts.map((p) => Math.log(p[0]))
-  const lys = pts.map((p) => Math.log(p[1]))
-  const pow = olsR2(lxs, lys)
-  const pLast = pts[pts.length - 1]!
-  const pPrev = pts[pts.length - 2]!
-  const bHi = Math.log(pLast[1] / pPrev[1]) / Math.log(pLast[0] / pPrev[0])
-  // Both models are scored by r² on the raw counts, as regression-js does:
-  // the R² of y and of ln y are on different scales and do not compare.
-  // Two distinct sizes fit both two-parameter models exactly: no evidence.
-  const distinctSizes = new Set(pts.map((p) => p[0])).size
-  const isLogLike =
-    distinctSizes >= 3 &&
-    bHi > 0 &&
-    bHi < 0.5 &&
-    regression.logarithmic(pts, FULL_PRECISION).r2 >
-      regression.power(pts, FULL_PRECISION).r2
-  let expR: number | null = null
-  let expR2: number | null = null
-  if (pow.slope > 2) {
-    const expFit = olsR2(
-      pts.map((p) => p[0]),
-      lys,
-    )
-    expR = Math.exp(expFit.slope)
-    expR2 = expFit.r2
-  }
-  return {
-    valid: true,
-    b: pow.slope,
-    bHi,
-    r2: pow.r2,
-    isLogLike,
-    expR,
-    expR2,
-  }
 }

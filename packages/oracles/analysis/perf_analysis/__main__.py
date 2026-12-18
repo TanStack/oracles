@@ -20,6 +20,8 @@ FUNCTIONS = {
     "summarizeLadders": samples.summarize_ladders,
     "theilSenSlope": perf_stats.theil_sen_slope,
     "warmupRegime": perf_stats.warmup_regime,
+    "fitScalingModels": perf_stats.fit_scaling_models,
+    "fitScalingModelsBatch": perf_stats.fit_scaling_models_batch,
 }
 
 

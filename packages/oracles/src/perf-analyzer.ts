@@ -218,28 +218,6 @@ export function holmBonferroni(pValues: ReadonlyArray<number>): Array<number> {
   return pValues.length === 0 ? [] : padjust([...pValues], `holm`)
 }
 
-export function theilSenSlope(
-  xs: ReadonlyArray<number>,
-  ys: ReadonlyArray<number>,
-): number {
-  if (xs.length !== ys.length || xs.length < 2) {
-    throw new RangeError(
-      `theilSenSlope requires equal-length arrays with at least 2 points`,
-    )
-  }
-  const slopes: Array<number> = []
-  for (const [i, xi] of xs.entries()) {
-    for (let j = i + 1; j < xs.length; j++) {
-      const dx = xs[j]! - xi
-      if (dx !== 0) slopes.push((ys[j]! - ys[i]!) / dx)
-    }
-  }
-  if (slopes.length === 0) {
-    throw new RangeError(`theilSenSlope requires at least 2 distinct x values`)
-  }
-  return medianSorted(sortedCopy(slopes))
-}
-
 export function classifyDivergences(
   input: DivergenceInput,
 ): Array<DivergenceFlag> {
@@ -695,9 +673,16 @@ function deepEqualValues(
   return true
 }
 
-export function evaluateMetamorphicLaw(
+/** A Theil-Sen slope, from the analysis package (decision A). */
+export type SlopeOf = (
+  xs: ReadonlyArray<number>,
+  ys: ReadonlyArray<number>,
+) => Promise<number>
+
+export async function evaluateMetamorphicLaw(
   law: MetamorphicLawSpec,
-): MetamorphicVerdict {
+  slopeOf: SlopeOf,
+): Promise<MetamorphicVerdict> {
   switch (law.kind) {
     case `order`: {
       const tol = law.tolerance ?? 1
@@ -758,7 +743,7 @@ export function evaluateMetamorphicLaw(
       }
       const xs = law.sizes.map((s) => Math.log(s))
       const ys = law.costs.map((c) => Math.log(c))
-      const slope = theilSenSlope(xs, ys)
+      const slope = await slopeOf(xs, ys)
       const ok = slope <= law.maxExponent
       return {
         id: law.id,
@@ -785,10 +770,12 @@ export function evaluateMetamorphicLaw(
   }
 }
 
-export function evaluateMetamorphicSuite(
+export async function evaluateMetamorphicSuite(
   laws: ReadonlyArray<MetamorphicLawSpec>,
-): MetamorphicSuiteResult {
-  const all = laws.map(evaluateMetamorphicLaw)
+  slopeOf: SlopeOf,
+): Promise<MetamorphicSuiteResult> {
+  const all: Array<MetamorphicVerdict> = []
+  for (const law of laws) all.push(await evaluateMetamorphicLaw(law, slopeOf))
   const violated = all.filter((v) => v.status === `violated`)
   return {
     ok: violated.length === 0,

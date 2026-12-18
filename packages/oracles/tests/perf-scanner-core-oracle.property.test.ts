@@ -9,7 +9,7 @@
  * resolveMappedLocation(decodeSourceMapV3(map), 1, 15) // → { source: `src/a.ts`, line: 4, col: 3, snippet }
  * lookupInheritedCount(snapshot, `file:///a.js`, 10, 20, `f`) // → child count, or innermost enclosing parent count
  * fitScalingModels([10, 30, 90], [30, 0, 270]) // → { valid: false, reason: `interior-zero-dropout` }
- * fitScalingModels([10, 30, 90], [100, 900, 8100]) // → { valid: true, b: 2, isLogLike: false, expR: null }
+ * fitScalingModels([10, 30, 90], [100, 900, 8100]) // → { valid: true, b: 2, isLogLike: false, expR: null, expWins: null }
  * ```
  *
  * V8's `Profiler.takePreciseCoverage` omits any child block range whose
@@ -42,7 +42,7 @@
  *   with interior zero-dropouts, trailing zeros, or fewer than 3 positive
  *   points, flags pure `c * log(N)` curves as `isLogLike: true`, recovers
  *   exact power-law slopes `b`, `bHi`, and `r2` for `c * N^b`, and populates
- *   `expR` and `expR2` iff `b > 2`
+ *   `expR`, `expR2` and `expWins` (AIC) only when the Theil-Sen slope exceeds 2.2
  *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-16).
  *
  * Each law uses an independent reference encoder, full-tree table, or analytic
@@ -50,17 +50,27 @@
  *
  * Limits: Source Map v3 indexed/sectioned maps are outside scope.
  */
+import { resolve } from 'node:path'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
   buildCoverageSnapshot,
   decodeSourceMapV3,
-  fitScalingModels,
   lookupInheritedCount,
   resolveMappedLocation,
 } from '../src/perf-scanner-core.js'
+import { startAnalysis } from '../src/analysis-bridge'
 import type { Observation } from '../src/index.js'
 import type { ScriptCoverageInput } from '../src/perf-scanner-core.js'
+import type { ScalingModelFit } from '../src/perf-scanner-core'
+
+/** The fits run in the Python analysis package (decision A, 2026-12-17). */
+const analysis = startAnalysis(resolve(process.cwd(), `analysis`))
+const fitScalingModels = (
+  xs: ReadonlyArray<number>,
+  ys: ReadonlyArray<number>,
+): Promise<ScalingModelFit> =>
+  analysis.call(`fitScalingModels`, xs, ys) as Promise<ScalingModelFit>
 
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
   const obs = trace.find((entry) => entry.checkpoint === `result`)
@@ -959,7 +969,7 @@ const scalingCurveArb: fc.Arbitrary<ScalingCurveHistory> = fc.oneof(
   fc.record({ shape: fc.constant(`r2-tie-in-range` as const) }),
   fc.record({
     shape: fc.constant(`power` as const),
-    exponent: fc.constantFrom(0.5, 1, 1.5, 2),
+    exponent: fc.constantFrom(0.5, 1, 1.5, 2, 2.1, 3),
     coeff: fc.integer({ min: 1, max: 10 }),
   }),
   fc.record({ shape: fc.constant(`boundary-exp-threshold` as const) }),
@@ -998,16 +1008,160 @@ const scalingCurveArb: fc.Arbitrary<ScalingCurveHistory> = fc.oneof(
   }),
 )
 
+function seriesOf(h: ScalingCurveHistory): [Array<number>, Array<number>] {
+  let xs: Array<number>
+  let ys: Array<number>
+  switch (h.shape) {
+    case `interior-zero`:
+      xs = [10, 30, 90]
+      ys = [10 * h.scale, 0, 90 * h.scale]
+      break
+    case `trailing-zero`:
+      xs = [10, 30, 90]
+      ys = [10 * h.scale, 30 * h.scale, 0]
+      break
+    case `trailing-double-zero`:
+      xs = [10, 30, 90]
+      ys = [10, 0, 0]
+      break
+    case `empty`:
+      xs = []
+      ys = []
+      break
+    case `too-few`:
+      xs = [10, 30, 90]
+      ys = [0, 30, 90]
+      break
+    case `leading-double-zero`:
+      xs = [10, 30, 90]
+      ys = [0, 0, 90]
+      break
+    case `leading-zero-x-invalid`:
+      xs = [0, 30, 90]
+      ys = [10, 30, 90]
+      break
+    case `leading-zero-valid`:
+      xs = [0, 10, 30, 90]
+      ys = [0, 10, 30, 90]
+      break
+    case `flat`:
+      xs = [10, 30, 90]
+      ys = [h.value, h.value, h.value]
+      break
+    case `bhi-zero-log`:
+      xs = [1, 4, 16, 64]
+      ys = [1, 4, 6, 6]
+      break
+    case `exact-bhi-05`:
+      xs = [1, 4, 16]
+      ys = [1, 3, 6]
+      break
+    case `r2-tie-in-range`:
+      xs = [1, 16, 256]
+      ys = [1, 1, Math.E]
+      break
+    case `power`:
+      xs = [10, 30, 90, 270]
+      ys = xs.map((x) => h.coeff * x ** h.exponent)
+      break
+    case `boundary-exp-threshold`:
+      xs = [1, 2, 4, 8]
+      ys = [1, 4, 16, 64]
+      break
+    case `log`:
+      xs = [8, 64, 512, 4096].slice(0, h.points)
+      ys = xs.map((x) => h.coeff * Math.log(x))
+      break
+    case `exp`:
+      xs = [4, 6, 8, 10]
+      ys = xs.map((x) => h.base ** x)
+      break
+    case `ragged`:
+      xs = RAGGED_SIZES
+      ys = [...h.counts]
+      break
+    case `two-distinct-sizes`:
+      xs = [10, 10, 20]
+      ys = [h.first, h.first, h.last]
+      break
+  }
+  return [xs, ys]
+}
+
+/** Least squares of ys on xs: slope, intercept, residual sum of squares and r². */
+function leastSquares(xs: ReadonlyArray<number>, ys: ReadonlyArray<number>) {
+  const n = xs.length
+  const mx = xs.reduce((a, v) => a + v, 0) / n
+  const my = ys.reduce((a, v) => a + v, 0) / n
+  let sxy = 0
+  let sxx = 0
+  let syy = 0
+  for (let i = 0; i < n; i++) {
+    sxy += (xs[i]! - mx) * (ys[i]! - my)
+    sxx += (xs[i]! - mx) ** 2
+    syy += (ys[i]! - my) ** 2
+  }
+  const slope = sxy / sxx
+  const intercept = my - slope * mx
+  const rss = ys.reduce(
+    (a, y, i) => a + (y - intercept - slope * xs[i]!) ** 2,
+    0,
+  )
+  return {
+    slope,
+    intercept,
+    rss,
+    r2: syy === 0 ? 1 : (sxy * sxy) / (sxx * syy),
+  }
+}
+
+/**
+ * The prototype analyzer's exponential check (phase2-analyzer.py:171-187):
+ * only when the Theil-Sen log-log slope exceeds 2.2, fit ln y = c + x ln r
+ * and compare it with the power law by AIC, n ln(RSS/n) + 4 on ln y.
+ */
+function expectedExp(
+  xs: ReadonlyArray<number>,
+  ys: ReadonlyArray<number>,
+): { r: number; r2: number; wins: boolean } | null {
+  const pts = xs.flatMap((x, i) => (x > 0 && ys[i]! > 0 ? [[x, ys[i]!]] : []))
+  if (pts.length < 3) return null
+  const lx = pts.map(([x]) => Math.log(x!))
+  const ly = pts.map(([, y]) => Math.log(y!))
+  const slopes: Array<number> = []
+  for (let i = 0; i < lx.length; i++) {
+    for (let j = i + 1; j < lx.length; j++) {
+      if (lx[j] !== lx[i]) slopes.push((ly[j]! - ly[i]!) / (lx[j]! - lx[i]!))
+    }
+  }
+  slopes.sort((a, z) => a - z)
+  const m = slopes.length
+  const ts =
+    m % 2 === 1
+      ? slopes[(m - 1) / 2]!
+      : (slopes[m / 2 - 1]! + slopes[m / 2]!) / 2
+  if (!(ts > 2.2)) return null
+  const n = pts.length
+  const aic = (rss: number) => n * Math.log(Math.max(rss / n, 1e-18)) + 4
+  const exp = leastSquares(
+    pts.map(([x]) => x!),
+    ly,
+  )
+  const power = leastSquares(lx, ly)
+  return {
+    r: Math.exp(exp.slope),
+    r2: exp.r2,
+    wins: aic(exp.rss) < aic(power.rss),
+  }
+}
+
 oracleProperty({
   id: `perf-scanner-core.fit-scaling-models`,
-  owns: [
-    `src/perf-scanner-core.ts#olsR2`,
-    `src/perf-scanner-core.ts#fitScalingModels`,
-  ],
+  owns: [`analysis/perf_analysis/perf_stats.py#fit_scaling_models`],
   work: { ratio: 1.05 },
   law: {
-    statement: `For every scale ladder, fitScalingModels rejects interior zero-dropouts, trailing zeros, and fewer than 3 positive points; classifies a curve as isLogLike exactly when it has at least three distinct sizes, its last-segment slope is in (0, 0.5) and the least-squares fit c + d·ln N has a higher r² on the raw counts than the least-squares fit a·N^b (r² of predictions against observations on the raw scale, as regression-js computes it; equivalently a smaller squared error), so pure log(N) curves are log-like; recovers exact power-law slope b, bHi, and r2; and fits expR iff b > 2.`,
-    authority: `Kyle Mathews' brief (pasted 2026-12-17T00:07Z): "Expected scaling exponents. Per operation, fit cost ≈ a·nᵇ on log-log … Flag b drifting up"; method lineage: per-basic-block empirical complexity fits, Goldsmith, Aiken & Wilkerson, trend-prof, FSE 2007; JIT interior-zero-dropout rejection per oracles-performance SKILL.md module list; the log-versus-power comparison follows regression-js's r² on the original scale, per Kyle Mathews 2026-12-17 ("copy over the correct code from the npm package")`,
+    statement: `For every scale ladder, fitScalingModels rejects interior zero-dropouts, trailing zeros, and fewer than 3 positive points; classifies a curve as isLogLike exactly when it has at least three distinct sizes, its last-segment slope is in (0, 0.5) and the least-squares fit c + d·ln N has a higher r² on the raw counts than the least-squares fit a·N^b (r² of predictions against observations on the raw scale, as regression-js computes it; equivalently a smaller squared error), so pure log(N) curves are log-like; recovers exact power-law slope b, bHi, and r2; and, only when the Theil-Sen log-log slope exceeds 2.2, fits ln y = c + x·ln r by least squares, reporting expR = r, its r² (expR2), and expWins: the exponential model's AIC n·ln(RSS/n) + 4 on ln y is below the power model's; otherwise expR, expR2 and expWins are null.`,
+    authority: `Kyle Mathews' brief (pasted 2026-12-17T00:07Z): "Expected scaling exponents. Per operation, fit cost ≈ a·nᵇ on log-log … Flag b drifting up"; method lineage: per-basic-block empirical complexity fits, Goldsmith, Aiken & Wilkerson, trend-prof, FSE 2007; JIT interior-zero-dropout rejection per oracles-performance SKILL.md module list; the log-versus-power comparison follows regression-js's r² on the original scale, per Kyle Mathews 2026-12-17 ("copy over the correct code from the npm package"); the exponential gate (Theil-Sen > 2.2) and AIC choice are Kyle's prototype analyzer's (gist 8a92ff4b, phase2-analyzer.py:171-187); fits by scipy.stats.linregress and sklearn r2_score (decision A, 2026-12-17)`,
     limits: `Checks analytic curves and integer count ladders; isLogLike's raw-scale comparison is judged on ragged integer ladders of six sizes.`,
   },
   model: (h) => {
@@ -1029,7 +1183,6 @@ oracleProperty({
           bHi: 1,
           minR2: 0.9999,
           isLogLike: false,
-          expR: null,
         }
       case `flat`:
         return {
@@ -1038,7 +1191,6 @@ oracleProperty({
           bHi: 0,
           minR2: 0.9999,
           isLogLike: false,
-          expR: null,
         }
       case `bhi-zero-log`:
         return {
@@ -1047,7 +1199,6 @@ oracleProperty({
           bHi: 0,
           minR2: 0.7,
           isLogLike: false,
-          expR: null,
         }
       case `exact-bhi-05`:
         return {
@@ -1056,7 +1207,6 @@ oracleProperty({
           bHi: 0.5,
           minR2: 0.9,
           isLogLike: false,
-          expR: null,
         }
       case `r2-tie-in-range`:
         return {
@@ -1065,7 +1215,6 @@ oracleProperty({
           bHi: null,
           minR2: 0.7,
           isLogLike: false,
-          expR: null,
         }
       case `power`:
         return {
@@ -1074,7 +1223,6 @@ oracleProperty({
           bHi: h.exponent,
           minR2: 0.9999,
           isLogLike: false,
-          expR: null,
         }
       case `boundary-exp-threshold`:
         return {
@@ -1083,7 +1231,6 @@ oracleProperty({
           bHi: 2,
           minR2: 0.9999,
           isLogLike: false,
-          expR: null,
         }
       case `log`:
         return {
@@ -1092,7 +1239,6 @@ oracleProperty({
           bHi: null,
           minR2: 0.8,
           isLogLike: true,
-          expR: null,
         }
       case `exp`:
         return {
@@ -1101,7 +1247,6 @@ oracleProperty({
           bHi: null,
           minR2: 0.8,
           isLogLike: false,
-          expR: h.base,
         }
       // Counts of at most 60 over a 32x ladder keep b below 2: no exp fit.
       // Two distinct sizes: the fit is valid, and never log-like.
@@ -1112,7 +1257,6 @@ oracleProperty({
           bHi: null,
           minR2: 0.9999,
           isLogLike: false,
-          expR: null,
         }
       case `ragged`:
         return {
@@ -1121,7 +1265,6 @@ oracleProperty({
           bHi: null,
           minR2: 0,
           isLogLike: sameScaleLogLike(RAGGED_SIZES, h.counts),
-          expR: null,
         }
     }
   },
@@ -1143,6 +1286,8 @@ oracleProperty({
       `exact-bhi-05-curve`,
       `r2-tie-in-range-curve`,
       `power-curve`,
+      `between-exp-gates`,
+      `power-past-exp-gate`,
       `boundary-exp-threshold`,
       `log-curve`,
       `exp-curve`,
@@ -1281,6 +1426,26 @@ oracleProperty({
         }),
       },
       {
+        // Between the old gate (b > 2) and the prototype's (2.2): no exponential fit.
+        name: `between-exp-gates`,
+        enters: [`power-curve`, `between-exp-gates`],
+        build: (): ScalingCurveHistory => ({
+          shape: `power`,
+          exponent: 2.1,
+          coeff: 1,
+        }),
+      },
+      {
+        // Past the gate, but the power law fits ln y exactly: the power model wins.
+        name: `power-past-exp-gate`,
+        enters: [`power-curve`, `power-past-exp-gate`],
+        build: (): ScalingCurveHistory => ({
+          shape: `power`,
+          exponent: 3,
+          coeff: 1,
+        }),
+      },
+      {
         name: `exp-curve`,
         enters: [`exp-curve`],
         build: (): ScalingCurveHistory => ({ shape: `exp`, base: 2 }),
@@ -1314,7 +1479,11 @@ oracleProperty({
       case `r2-tie-in-range`:
         return [`r2-tie-in-range-curve`]
       case `power`:
-        return [`power-curve`]
+        return [
+          `power-curve`,
+          ...(h.exponent === 2.1 ? [`between-exp-gates`] : []),
+          ...(h.exponent === 3 ? [`power-past-exp-gate`] : []),
+        ]
       case `boundary-exp-threshold`:
         return [`boundary-exp-threshold`]
       case `log`:
@@ -1332,91 +1501,16 @@ oracleProperty({
         ]
     }
   },
-  driver: (h, observe) => {
-    let xs: Array<number>
-    let ys: Array<number>
-    switch (h.shape) {
-      case `interior-zero`:
-        xs = [10, 30, 90]
-        ys = [10 * h.scale, 0, 90 * h.scale]
-        break
-      case `trailing-zero`:
-        xs = [10, 30, 90]
-        ys = [10 * h.scale, 30 * h.scale, 0]
-        break
-      case `trailing-double-zero`:
-        xs = [10, 30, 90]
-        ys = [10, 0, 0]
-        break
-      case `empty`:
-        xs = []
-        ys = []
-        break
-      case `too-few`:
-        xs = [10, 30, 90]
-        ys = [0, 30, 90]
-        break
-      case `leading-double-zero`:
-        xs = [10, 30, 90]
-        ys = [0, 0, 90]
-        break
-      case `leading-zero-x-invalid`:
-        xs = [0, 30, 90]
-        ys = [10, 30, 90]
-        break
-      case `leading-zero-valid`:
-        xs = [0, 10, 30, 90]
-        ys = [0, 10, 30, 90]
-        break
-      case `flat`:
-        xs = [10, 30, 90]
-        ys = [h.value, h.value, h.value]
-        break
-      case `bhi-zero-log`:
-        xs = [1, 4, 16, 64]
-        ys = [1, 4, 6, 6]
-        break
-      case `exact-bhi-05`:
-        xs = [1, 4, 16]
-        ys = [1, 3, 6]
-        break
-      case `r2-tie-in-range`:
-        xs = [1, 16, 256]
-        ys = [1, 1, Math.E]
-        break
-      case `power`:
-        xs = [10, 30, 90, 270]
-        ys = xs.map((x) => h.coeff * x ** h.exponent)
-        break
-      case `boundary-exp-threshold`:
-        xs = [1, 2, 4, 8]
-        ys = [1, 4, 16, 64]
-        break
-      case `log`:
-        xs = [8, 64, 512, 4096].slice(0, h.points)
-        ys = xs.map((x) => h.coeff * Math.log(x))
-        break
-      case `exp`:
-        xs = [4, 6, 8, 10]
-        ys = xs.map((x) => h.base ** x)
-        break
-      case `ragged`:
-        xs = RAGGED_SIZES
-        ys = [...h.counts]
-        break
-      case `two-distinct-sizes`:
-        xs = [10, 10, 20]
-        ys = [h.first, h.first, h.last]
-        break
-    }
+  driver: async (h, observe) => {
+    const [xs, ys] = seriesOf(h)
     try {
-      const fit = fitScalingModels(xs, ys)
+      const fit = await fitScalingModels(xs, ys)
       observe(`result`, { crashed: false, fit })
     } catch {
       observe(`result`, { crashed: true, fit: null })
     }
   },
-  check: (_h, trace, expected) => {
+  check: (h, trace, expected) => {
     const obs = readResult<{
       crashed: boolean
       fit:
@@ -1430,6 +1524,7 @@ oracleProperty({
             isLogLike: boolean
             expR: number | null
             expR2: number | null
+            expWins: boolean | null
           }
     }>(trace)
     if (obs.crashed || obs.fit == null) {
@@ -1455,13 +1550,15 @@ oracleProperty({
     const r2Ok =
       Number.isFinite(fit.r2) && fit.r2 >= expected.minR2 && fit.r2 <= 1 + 1e-9
     const logOk = fit.isLogLike === expected.isLogLike
+    const want = expectedExp(...seriesOf(h))
+    const close = (x: number | null, y: number) =>
+      x !== null && Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y))
     const expOk =
-      expected.expR === null
-        ? fit.expR === null && fit.expR2 === null
-        : fit.expR !== null &&
-          Math.abs(fit.expR - expected.expR) < 1e-6 &&
-          fit.expR2 !== null &&
-          fit.expR2 > 0.9999
+      want === null
+        ? fit.expR === null && fit.expR2 === null && fit.expWins === null
+        : close(fit.expR, want.r) &&
+          close(fit.expR2, want.r2) &&
+          fit.expWins === want.wins
     return (
       differs(
         `result`,
@@ -1487,6 +1584,7 @@ oracleProperty({
             isLogLike: false,
             expR: null,
             expR2: null,
+            expWins: null,
           },
         }),
     },
@@ -1505,6 +1603,7 @@ oracleProperty({
             isLogLike: false,
             expR: null,
             expR2: null,
+            expWins: null,
           },
         }),
     },
@@ -1591,7 +1690,7 @@ oracleProperty({
     ],
   },
   reached: (h) => [h.kind],
-  driver: (h, observe) => {
+  driver: async (h, observe) => {
     if (h.kind === `malformed-vlq`) {
       let threwRange = false
       try {
@@ -1637,7 +1736,7 @@ oracleProperty({
       observe(`result`, { ok: fChild === 20 && gChild === 3 })
       return
     }
-    const fit = fitScalingModels([h.xVal, h.xVal, h.xVal], [1, 2, 3])
+    const fit = await fitScalingModels([h.xVal, h.xVal, h.xVal], [1, 2, 3])
     observe(`result`, {
       ok: !fit.valid && fit.reason === `too-few-positive-points`,
     })

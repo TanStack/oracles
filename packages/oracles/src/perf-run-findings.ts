@@ -1,4 +1,4 @@
-import { classifyDivergences, theilSenSlope } from './perf-analyzer'
+import { classifyDivergences } from './perf-analyzer'
 import type { DivergenceFlag, DivergenceInput } from './perf-analyzer'
 import type { Pass0Finding, Pass0Result } from './perf-run-pass0'
 
@@ -263,20 +263,11 @@ export function findDivergences(
   return Object.entries(nodeLadders).map(([id, ladder]) => {
     const p0 = pass0ById.get(id)
     const top = p0?.maxObserved ?? null
-    const bBlocks =
-      p0 && p0.totalHits.length >= 2 && p0.totalHits.every((h) => h > 0)
-        ? Number(
-            theilSenSlope(
-              p0.sizes.map((n) => Math.log(n)),
-              p0.totalHits.map((h) => Math.log(h)),
-            ).toFixed(2),
-          )
-        : null
     const input: DivergenceInput = {
       bWall: ladder.bWall,
       bAlloc: ladder.bAlloc ?? null,
       bWork: top?.b ?? null,
-      bBlocks,
+      bBlocks: p0?.bBlocks ?? null,
       maxWork: top ? (top.counts.at(-1) ?? null) : null,
       isCold: ladder.cold === true,
     }
