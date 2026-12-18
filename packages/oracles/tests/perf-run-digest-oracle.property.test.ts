@@ -105,12 +105,13 @@ interface DigestPlan {
   readonly browserLadders: 0 | 1 | 2
   /** The Node stage's relations: what each found, and what it expected. */
   readonly relations: ReadonlyArray<{
-    readonly finding: RelationFinding
+    readonly finding: StageFinding
     readonly expect: RelationFinding | null
   }>
 }
 
 type RelationFinding = `a-slower` | `a-faster` | `no-difference`
+type StageFinding = RelationFinding | `underpowered`
 
 const workloadArb: fc.Arbitrary<WorkloadPlan> = fc.record({
   bands: fc.subarray<Band>([`super`, `log`, `linear`]),
@@ -161,10 +162,11 @@ const digestPlanArb: fc.Arbitrary<DigestPlan> = fc.record({
   browserLadders: fc.constantFrom<0 | 1 | 2>(0, 1, 2),
   relations: fc.array(
     fc.record({
-      finding: fc.constantFrom<RelationFinding>(
+      finding: fc.constantFrom<StageFinding>(
         `a-slower`,
         `a-faster`,
         `no-difference`,
+        `underpowered`,
       ),
       expect: fc.constantFrom<RelationFinding | null>(
         `a-slower`,
@@ -354,19 +356,32 @@ function buildReport(plan: DigestPlan): PerfReportForDigest {
         a: `w${k}@v`,
         b: `w${k}`,
         expect: r.expect,
+        // Two shared sizes; the decisive one is the smaller unless underpowered.
         points: [
           {
-            n: 40,
+            n: 20,
             ratio: 1.5 + k,
             lo: 1.2 + k,
             hi: 1.8 + k,
             level: 0.95,
             p: 0.01,
-            pHolm: 0.02,
+          },
+          {
+            n: 40,
+            ratio: 2.5 + k,
+            lo: 2.2 + k,
+            hi: 2.8 + k,
+            level: 0.95,
+            p: 0.2,
           },
         ],
+        decisiveN: r.finding === `underpowered` ? null : 20,
+        pHolm: r.finding === `underpowered` ? null : 0.02,
         finding: r.finding,
-        holds: r.expect === null ? null : r.expect === r.finding,
+        holds:
+          r.expect === null || r.finding === `underpowered`
+            ? null
+            : r.expect === r.finding,
       })),
       nullGate: marker(`nullGate`),
       chainedDrift: marker(`chainedDrift`),
@@ -608,7 +623,9 @@ function expectedDigest(report: PerfReportForDigest): Record<string, unknown> {
         (r.finding !== `no-difference` || r.holds === false),
     )
     .map((r) => {
-      const last = r.points.at(-1)!
+      // At the decisive size; an underpowered relation at its largest.
+      const point =
+        r.points.find((pt) => pt.n === r.decisiveN) ?? r.points.at(-1)!
       return {
         id: r.id,
         kind: r.kind,
@@ -617,11 +634,11 @@ function expectedDigest(report: PerfReportForDigest): Record<string, unknown> {
         expect: r.expect,
         finding: r.finding,
         holds: r.holds,
-        n: last.n,
-        ratio: last.ratio,
-        lo: last.lo,
-        hi: last.hi,
-        pHolm: last.pHolm,
+        n: point.n,
+        ratio: point.ratio,
+        lo: point.lo,
+        hi: point.hi,
+        pHolm: r.pHolm,
       }
     })
   out.browserLadderVerdicts = Object.fromEntries(
@@ -726,7 +743,7 @@ oracleProperty({
   id: `perf-run-digest.anomalies-and-concision`,
   owns: [`src/perf-run-digest.ts`],
   law: {
-    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent; a Node ladder also its elapsed ms, and no twin), keeps every Node-stage relation whose finding is not no-difference or whose expectation failed, at its largest shared size (id, kind, a, b, expect, finding, holds, n, ratio, lo, hi, pHolm), keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, keeps every cross-instrument divergence report that carries a flag (verbatim, in report order) and no other, with each flagged workload's sampled allocation total and top three allocators, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value + 300 B per relation finding.`,
+    statement: `For every report, buildPerfDigest copies the runner's summaries and findings verbatim (missing escape lists as []), keeps every super-linear workload with its top cluster and snippet and every log-linear one with its top block and snippet, gives every linear-only workload exactly one linearHotspots line (id, fnName, location, b and callsPerElem of its top linear block, no snippet or cluster), keeps one verdict per Node and browser ladder (the last point's values, null when absent; a Node ladder also its elapsed ms, and no twin), keeps every Node-stage relation whose finding is not no-difference (underpowered included) or whose expectation failed, at its decisive size (its largest shared size when underpowered): id, kind, a, b, expect, finding, holds, n, ratio, lo, hi and its Holm p, keeps each spec-defined counter and compat-probe value verbatim when its JSON text is at most 512 bytes or absent and otherwise as { omittedBytes } (a value that is not a record is judged whole), lists at most 30 compat divergences with their count, keeps every cross-instrument divergence report that carries a flag (verbatim, in report order) and no other, with each flagged workload's sampled allocation total and top three allocators, passes PRIM, fANOVA and Dolan–Moré through (null without Phase 2), and serializes to at most 8 KB + 400 B per workload + 4 KB per anomaly + 512 B per free-form value + 300 B per relation finding.`,
     authority: AUTHORITY,
     limits: `Browser data, active search and Phase 2 pass through unchanged; the budget counts them as the runner produced them.`,
   },

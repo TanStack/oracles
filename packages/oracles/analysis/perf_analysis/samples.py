@@ -117,37 +117,60 @@ def summarize_ladder(raw):
     }
 
 
-def _finding(point):
-    if point["lo"] > 1 and point["pHolm"] < 0.05:
+def _finding(point, p_holm):
+    if point["lo"] > 1 and p_holm < 0.05:
         return "a-slower"
-    if point["hi"] < 1 and point["pHolm"] < 0.05:
+    if point["hi"] < 1 and p_holm < 0.05:
         return "a-faster"
     return "no-difference"
 
 
-def summarize_node_stage(ladders, relations):
+def summarize_node_stage(ladders, relations, rounds_floor):
     """Every ladder, and every relation (a against b, the target's own
-    workloads) at each size both sides share: the paired comparison of the
-    arms sampled in the same rounds, Holm over every relation point of the
-    stage, and the finding at the largest shared size."""
+    workloads) with its paired comparison at each size both sides share.
+    A relation is judged at its decisive point: the largest shared size
+    whose rounds reach the floor the runner aimed for (an expensive point
+    stops at its time budget first). Holm runs over the decisive points;
+    a relation with none is underpowered."""
     out = []
     for rel in relations:
         b_points = {p["n"]: p for p in ladders[rel["b"]]["points"]}
+        shared = [p for p in ladders[rel["a"]]["points"] if p["n"] in b_points]
         points = [
             {"n": p["n"], **compare_arms(p["arm"], b_points[p["n"]]["arm"], p["n"])}
-            for p in ladders[rel["a"]]["points"]
-            if p["n"] in b_points
+            for p in shared
         ]
-        out.append({**rel, "points": points})
-    flat = [pt for rel in out for pt in rel["points"]]
-    if flat:
-        for pt, p_holm in zip(flat, multipletests([pt["p"] for pt in flat], method="holm")[1]):
-            pt["pHolm"] = float(p_holm)
-    for rel in out:
-        finding = _finding(rel["points"][-1]) if rel["points"] else None
-        rel["finding"] = finding
-        rel["holds"] = None if rel["expect"] is None or finding is None else finding == rel["expect"]
+        decisive = next(
+            (
+                pt
+                for pt, p in reversed(list(zip(points, shared)))
+                if len(p["arm"]["batchMs"]) >= rounds_floor
+                and len(b_points[p["n"]]["arm"]["batchMs"]) >= rounds_floor
+            ),
+            None,
+        )
+        out.append({"rel": rel, "points": points, "decisive": decisive})
+    decisive = [r["decisive"] for r in out if r["decisive"] is not None]
+    adjusted = iter(
+        multipletests([d["p"] for d in decisive], method="holm")[1] if decisive else []
+    )
+    relations_out = []
+    for r in out:
+        point = r["decisive"]
+        p_holm = float(next(adjusted)) if point is not None else None
+        finding = "underpowered" if point is None else _finding(point, p_holm)
+        expect = r["rel"]["expect"]
+        relations_out.append(
+            {
+                **r["rel"],
+                "points": r["points"],
+                "decisiveN": point["n"] if point is not None else None,
+                "pHolm": p_holm,
+                "finding": finding,
+                "holds": None if expect is None or finding == "underpowered" else finding == expect,
+            }
+        )
     return {
         "ladders": {lid: summarize_ladder(ladder) for lid, ladder in ladders.items()},
-        "relations": out,
+        "relations": relations_out,
     }

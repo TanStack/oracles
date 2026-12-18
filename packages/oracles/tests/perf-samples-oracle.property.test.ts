@@ -112,10 +112,14 @@ const py = {
   summarizeNodeStage: (
     ladders: Readonly<Record<string, RawLadder>>,
     relations: ReadonlyArray<Record<string, unknown>>,
+    roundsFloor: number,
   ) =>
-    analysis.call(`summarizeNodeStage`, ladders, relations) as Promise<
-      Record<string, unknown>
-    >,
+    analysis.call(
+      `summarizeNodeStage`,
+      ladders,
+      relations,
+      roundsFloor,
+    ) as Promise<Record<string, unknown>>,
 }
 
 interface LadderReport extends Record<string, unknown> {
@@ -1296,14 +1300,22 @@ oracleProperty({
  * declares): Kyle's prototype's twins were relations inside the library
  * (batched vs separate, plugin on vs off, produce vs produceWithPatches),
  * not an outside library. The runner samples related workloads in the same
- * rounds, so round i of each arm forms a pair. summarizeNodeStage reports
- * every ladder (law 5) and every relation at each size both sides share: the
- * paired comparison of a against b (law 4, seeded by the size), its Holm p
- * over every relation point of the stage, and the relation's finding at the
- * largest shared size: a-slower when the interval lies above 1 and the Holm
- * p is below 0.05, a-faster when it lies below 1 and the Holm p is below
- * 0.05, else no-difference; holds is whether the finding is the relation's
- * expectation (null without one).
+ * rounds, so round i of each arm forms a pair, and it records the round
+ * floor it aimed for: the rounds the exact signed-rank test needs to reach
+ * Holm significance over one claim per relation. A point stops at its time
+ * budget once it has 7 rounds, so an expensive point can fall short of the
+ * floor.
+ *
+ * summarizeNodeStage reports every ladder (law 5) and every relation with,
+ * at each size both sides share (ascending), the paired comparison of a
+ * against b (law 4, seeded by the size). A relation is judged at its
+ * decisive point: the largest shared size whose rounds reach the floor.
+ * Its Holm p is taken over the decisive points of every relation (in
+ * relation order), and its finding there is a-slower when the interval
+ * lies above 1 and the Holm p is below 0.05, a-faster when it lies below 1
+ * and the Holm p is below 0.05, else no-difference; a relation with no
+ * decisive point is underpowered. holds is whether the finding is the
+ * relation's expectation (null without one, or when underpowered).
  */
 type Finding = `a-slower` | `a-faster` | `no-difference`
 
@@ -1320,19 +1332,22 @@ interface StageHistory {
     readonly batchMs: ReadonlyArray<number>
   }>
   readonly relations: ReadonlyArray<RelationPlan>
+  /** Rounds sampled at each of the three sizes (budget-limited or not). */
+  readonly roundsBySize: ReadonlyArray<8 | 14>
+  readonly roundsFloor: 9 | 12
 }
 
 const STAGE_SIZES = [10, 20, 40]
 
-/** Every arm of a stage shares the round count: related arms are sampled together. */
+/** Every arm at a size shares that size's rounds: related arms are sampled together. */
 const stageArb: fc.Arbitrary<StageHistory> = fc.record({
   ladders: fc.array(
     fc.record({
       factor: fc.constantFrom(0.25, 1, 1.02, 4),
       from: fc.constantFrom<0 | 1>(0, 1),
       batchMs: fc.array(fc.double({ min: 0.5, max: 2, noNaN: true }), {
-        minLength: 8,
-        maxLength: 8,
+        minLength: 14,
+        maxLength: 14,
       }),
     }),
     { minLength: 2, maxLength: 4 },
@@ -1350,6 +1365,11 @@ const stageArb: fc.Arbitrary<StageHistory> = fc.record({
     }),
     { maxLength: 4 },
   ),
+  roundsBySize: fc.array(fc.constantFrom<8 | 14>(8, 14), {
+    minLength: 3,
+    maxLength: 3,
+  }),
+  roundsFloor: fc.constantFrom<9 | 12>(9, 12),
 })
 
 /** Relations between existing, distinct ladders. */
@@ -1358,6 +1378,9 @@ const relationsOf = (h: StageHistory) =>
     (r) => r.a < h.ladders.length && r.b < h.ladders.length && r.a !== r.b,
   )
 
+const roundsAt = (h: StageHistory, n: number): number =>
+  h.roundsBySize[STAGE_SIZES.indexOf(n)]!
+
 function stageOf(h: StageHistory) {
   const ladders: Record<string, RawLadder> = {}
   h.ladders.forEach((l, i) => {
@@ -1365,18 +1388,23 @@ function stageOf(h: StageHistory) {
       desc: `w${i}`,
       cold: false,
       warmup: { ms: 60, calls: 100, converged: true },
-      points: STAGE_SIZES.slice(l.from).map((n) => ({
-        n,
-        // Shared base noise, scaled: related arms differ by their factors.
-        arm: {
-          batchMs: l.batchMs.map((v, r) => v * l.factor * n * (1 + 0.01 * r)),
-          inner: 1,
-          startMs: l.batchMs.map((_, r) => r * 10),
-          allocBytes: [2048],
-          awaited: false,
-        },
-        elapsedMs: 5,
-      })),
+      points: STAGE_SIZES.slice(l.from).map((n) => {
+        const batchMs = l.batchMs
+          .slice(0, roundsAt(h, n))
+          .map((v, r) => v * l.factor * n * (1 + 0.01 * r))
+        return {
+          n,
+          // Shared base noise, scaled: related arms differ by their factors.
+          arm: {
+            batchMs,
+            inner: 1,
+            startMs: batchMs.map((_, r) => r * 10),
+            allocBytes: [2048],
+            awaited: false,
+          },
+          elapsedMs: 5,
+        }
+      }),
     }
   })
   const relations = relationsOf(h).map((r, k) => ({
@@ -1386,7 +1414,7 @@ function stageOf(h: StageHistory) {
     b: `w${r.b}`,
     expect: r.expect,
   }))
-  return { ladders, relations }
+  return { ladders, relations, roundsFloor: h.roundsFloor }
 }
 
 /** Holm's step-down adjustment (Holm 1979): sorted p_(k) times (m - k), running maximum, capped at 1. */
@@ -1416,27 +1444,34 @@ function predictStage(h: StageHistory, trace: ReadonlyArray<Observation>) {
     ReadonlyArray<ReadonlyArray<{ n: number } & Comparison>> | undefined
   if (ladders === undefined || pairs === undefined) return null
   const { relations } = stageOf(h)
-  const adjusted = modelHolm(pairs.flat().map((c) => c.p))
+  // The decisive point: the largest shared size whose rounds reach the floor.
+  const decisive = pairs.map(
+    (row) =>
+      [...row].reverse().find((c) => roundsAt(h, c.n) >= h.roundsFloor) ?? null,
+  )
+  const adjusted = modelHolm(decisive.flatMap((c) => (c ? [c.p] : [])))
   let k = 0
   return {
     ladders,
     relations: relations.map((rel, i) => {
-      const points = pairs[i]!.map((c) => ({ ...c, pHolm: adjusted[k++]! }))
-      const last = points.at(-1)
-      const finding: Finding | null =
-        last === undefined
-          ? null
-          : last.lo > 1 && last.pHolm < 0.05
-            ? `a-slower`
-            : last.hi < 1 && last.pHolm < 0.05
-              ? `a-faster`
-              : `no-difference`
+      const point = decisive[i] ?? null
+      const pHolm = point ? adjusted[k++]! : null
+      const finding =
+        point === null || pHolm === null
+          ? (`underpowered` as const)
+          : point.lo > 1 && pHolm < 0.05
+            ? (`a-slower` as const)
+            : point.hi < 1 && pHolm < 0.05
+              ? (`a-faster` as const)
+              : (`no-difference` as const)
       return {
         ...rel,
-        points,
+        points: pairs[i],
+        decisiveN: point?.n ?? null,
+        pHolm,
         finding,
         holds:
-          rel.expect === null || finding === null
+          rel.expect === null || finding === `underpowered`
             ? null
             : finding === rel.expect,
       }
@@ -1444,60 +1479,94 @@ function predictStage(h: StageHistory, trace: ReadonlyArray<Observation>) {
   }
 }
 
+const STAGE_STATES = [
+  `a-slower`,
+  `a-faster`,
+  `no-difference`,
+  `underpowered`,
+  `decided-below-largest`,
+  `partial-overlap`,
+  `expectation-held`,
+  `expectation-failed`,
+]
+
 oracleProperty({
   id: `perf-samples.node-stage-relations`,
   owns: [`analysis/perf_analysis/samples.py#summarize_node_stage`],
   law: {
-    statement: `For every Node stage (raw ladders and relations between them), summarizeNodeStage reports each ladder as summarizeLadder does, and each relation with, at every size both sides share (ascending), compareArms of a's arm against b's (seed n) and its Holm-adjusted p over every relation point of the stage in relation then size order; its finding at the largest shared size (a-slower: lo > 1 and Holm p < 0.05; a-faster: hi < 1 and Holm p < 0.05; else no-difference; null with no shared size); and holds, whether the finding equals its expectation (null without one).`,
-    authority: `${AUTHORITY}; Kyle Mathews, 2026-12-18 ("Why are you still doing twins?"; "Metamorphic relationships are what we focus on", 2026-12-18); the prototype's relation catalog (gist 8a92ff4b SKILL.md:28-29, 72-73: cost(4N) vs cost(N), batched vs separate, op_k vs op_1)`,
+    statement: `For every Node stage (raw ladders, relations between them, and the round floor the runner aimed for), summarizeNodeStage reports each ladder as summarizeLadder does, and each relation with compareArms of a's arm against b's (seed n) at every size both sides share (ascending); its decisive size, the largest shared size whose rounds reach the floor (null if none); its Holm p over the decisive points of every relation in relation order; its finding at the decisive size (a-slower: lo > 1 and Holm p < 0.05; a-faster: hi < 1 and Holm p < 0.05; else no-difference; underpowered with no decisive size); and holds, whether the finding equals its expectation (null without one, or when underpowered).`,
+    authority: `${AUTHORITY}; Kyle Mathews, 2026-12-18 ("Why are you still doing twins?"; "Metamorphic relationships are what we focus on"; the prototype's catalog, gist 8a92ff4b SKILL.md:28-29, 72-73, and its >= 25-30 pairs, :223-224)`,
     limits: `Relations judged here are Node wall-time relations; the browser stage and the hypercube still pair subject and twin.`,
   },
   histories: {
     arbitrary: stageArb,
-    runs: 60,
+    runs: 80,
     fixedSeeds: [20261217],
-    states: [
-      `a-slower`,
-      `a-faster`,
-      `no-difference`,
-      `partial-overlap`,
-      `expectation-held`,
-      `expectation-failed`,
-    ],
+    states: STAGE_STATES,
     constructed: [
       {
         name: `every-finding`,
-        enters: [
-          `a-slower`,
-          `a-faster`,
-          `no-difference`,
-          `partial-overlap`,
-          `expectation-held`,
-          `expectation-failed`,
-        ],
+        enters: STAGE_STATES.filter((st) => st !== `underpowered`),
         build: (): StageHistory => ({
           ladders: [
             {
               factor: 4,
               from: 0,
-              batchMs: [1, 1.1, 0.9, 1, 1.2, 0.8, 1, 1.05],
+              batchMs: [
+                1, 1.1, 0.9, 1, 1.2, 0.8, 1, 1.05, 1, 1.1, 0.9, 1, 1.2, 0.8,
+              ],
             },
             {
               factor: 1,
               from: 1,
-              batchMs: [1, 1.1, 0.9, 1, 1.2, 0.8, 1, 1.05],
+              batchMs: [
+                1, 1.1, 0.9, 1, 1.2, 0.8, 1, 1.05, 1, 1.1, 0.9, 1, 1.2, 0.8,
+              ],
             },
             {
               factor: 1.02,
               from: 0,
-              batchMs: [1.9, 0.6, 1.3, 1.1, 0.7, 1.6, 0.9, 1.2],
+              batchMs: [
+                1.9, 0.6, 1.3, 1.1, 0.7, 1.6, 0.9, 1.2, 1.5, 0.8, 1.4, 1, 0.9,
+                1.3,
+              ],
+            },
+            {
+              factor: 1,
+              from: 0,
+              batchMs: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
             },
           ],
           relations: [
             { a: 0, b: 1, expect: `a-slower` },
             { a: 1, b: 0, expect: `a-slower` },
             { a: 2, b: 1, expect: `no-difference` },
+            { a: 3, b: 0, expect: null },
           ],
+          // Only the middle size reaches the floor: the largest is budget-limited.
+          roundsBySize: [8, 14, 8],
+          roundsFloor: 12,
+        }),
+      },
+      {
+        name: `nothing-reaches-the-floor`,
+        enters: [`underpowered`],
+        build: (): StageHistory => ({
+          ladders: [
+            {
+              factor: 4,
+              from: 0,
+              batchMs: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            },
+            {
+              factor: 1,
+              from: 0,
+              batchMs: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            },
+          ],
+          relations: [{ a: 0, b: 1, expect: `a-slower` }],
+          roundsBySize: [8, 8, 8],
+          roundsFloor: 9,
         }),
       },
     ],
@@ -1506,9 +1575,17 @@ oracleProperty({
     const out = predictStage(h, trace)
     const st: Array<string> = []
     for (const r of out?.relations ?? []) {
-      if (r.finding) st.push(r.finding)
+      st.push(r.finding)
       if (r.holds === true) st.push(`expectation-held`)
       if (r.holds === false) st.push(`expectation-failed`)
+      const largest = r.points?.at(-1)?.n
+      if (
+        r.decisiveN !== null &&
+        largest !== undefined &&
+        r.decisiveN < largest
+      ) {
+        st.push(`decided-below-largest`)
+      }
     }
     const { relations } = stageOf(h)
     if (
@@ -1525,7 +1602,10 @@ oracleProperty({
   model: predictStage,
   driver: async (h, observe) => {
     const raw = stageOf(h)
-    observe(`result`, await py.summarizeNodeStage(raw.ladders, raw.relations))
+    observe(
+      `result`,
+      await py.summarizeNodeStage(raw.ladders, raw.relations, raw.roundsFloor),
+    )
     const ladders: Record<string, unknown> = {}
     for (const [id, l] of Object.entries(raw.ladders)) {
       ladders[id] = await py.summarizeLadder(l)
@@ -1554,14 +1634,15 @@ oracleProperty({
     ) ?? pass,
   calibrations: [
     {
-      name: `unadjusted-p-in-finding`,
+      name: `decided-at-the-largest-size`,
       history: { constructed: `every-finding` },
       law: `node-stage-relations`,
+      // The design this replaced: judge at the largest size, enough rounds or not.
       corrupt: (trace) =>
         trace.map((e) => {
           if (e.checkpoint !== `result`) return e
           const cur = e.value as {
-            relations: Array<{ points: Array<{ p: number }> }>
+            relations: Array<{ points: Array<{ n: number }> }>
           }
           return {
             ...e,
@@ -1569,7 +1650,7 @@ oracleProperty({
               ...cur,
               relations: cur.relations.map((r) => ({
                 ...r,
-                points: r.points.map((pt) => ({ ...pt, pHolm: pt.p })),
+                decisiveN: r.points.at(-1)?.n ?? null,
               })),
             },
           }

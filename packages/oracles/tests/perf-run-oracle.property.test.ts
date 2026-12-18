@@ -178,7 +178,7 @@ oracleProperty({
   id: `perf-run.end-to-end-jitless-and-node`,
   owns: [`scripts/perf-run.mjs`],
   law: {
-    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (which validates every run first, running the smallest point of every spec section and the coverage ledger, listing every failing section and exiting non-zero before Pass 0 on any) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, records every Node workload raw in phase1-node.json (one warm-up per workload, ended when two consecutive block medians agree within 15% after at least 50 ms or 10,000 calls; each point's arm, its elapsed ms and every call it made, which equals the target's own count, with no warm-up at later sizes) with nothing reduced there, samples each point for at most the spec's sampleBudgetMs but never fewer than 7 rounds (11 at most) for a workload without relations, and never fewer than ceil(log2(80 m)) rounds (30 at most) for a related one, m being the stage's relation points, so the exact paired test can reach Holm significance, relates every workload id@variant to the id before its last @ and every declared relation (rejecting twinRun and relations with unknown sides at validation), samples related workloads in the same rounds, and reports each ladder and each relation (paired comparison per shared size, Holm p, finding, holds) as the samples module applied to those raw records, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
+    statement: `For every synthetic JS target containing planted O(N) or O(N^2) loops and a recursive depth check, running scripts/perf-run.mjs (which validates every run first, running the smallest point of every spec section and the coverage ledger, listing every failing section and exiting non-zero before Pass 0 on any) succeeds cleanly under real --jitless and --expose-gc subprocesses, detects O(N^2) in topSuperLinear (b >= 1.8) iff planted, resolves Pass 0 locations in a source-mapped target to the original source line and column, bisects a finite stack ceiling (and, under the normal JIT, reports the low and high ceilings of repeated bisections), records an error-path escape when a depth check's errorPathRun throws an error its expectError rejects or none at all (and not when the expected error passes through), passes WeakRef retention (control, released and afterUnmount slots; a box without them fails naming them), auto-slices a matching source snippet, profiles each Pass D workload for its whole 40 ms budget (a cold workload: until its budget or 32 chunks of at most 64 fresh contexts) with no harness frame among its top functions, holds at most 64 fresh contexts at once in any process, reports PRIM crash boxes over crash cells only and slow boxes over every slow non-crash cell, times every Node sample for at least 50 µs, records every Node workload raw in phase1-node.json (one warm-up per workload, ended when two consecutive block medians agree within 15% after at least 50 ms or 10,000 calls; each point's arm, its elapsed ms and every call it made, which equals the target's own count, with no warm-up at later sizes) with nothing reduced there, samples each point for at most the spec's sampleBudgetMs but never fewer than 7 rounds (11 at most) for a workload without relations, and at most 30 for a related one, recording the round floor it aimed for (ceil(log2(80 R)) for R relations, the rounds the exact paired test needs to reach Holm significance), reporting a relation whose points stopped below the floor as underpowered, relates every workload id@variant to the id before its last @ and every declared relation (rejecting twinRun and relations with unknown sides at validation), samples related workloads in the same rounds, and reports each ladder and each relation (paired comparison per shared size, Holm p, finding, holds) as the samples module applied to those raw records, computes every derived report section (findings, paired-arm diffs, divergences, warmup collapses, low activity, Phase 2, the digest) as its module applied to the report's own inputs, and runs the measurement checks itself: a cross-instrument divergence report for every Node ladder (its wall slope as input), an allocation slope and a sample head and tail at every ladder point, a cold ladder for a workload with freshCtxPerRun whose timed runs each get their own context, and a low-activity entry for a workload that never runs the target (and none for one that does), all carried into the digest.`,
     authority: `Kyle Mathews, 2026-12-14T23:10Z ("Let's store the raw data so we can do full tests"), 2026-12-18 ("Why are you still doing twins? You do a warmup per size?? Look at how the skill did it"; the prototype's hygiene: gist 8a92ff4b SKILL.md:233-240) and design grammar v2 FP10/O3 (raw per-sample arrays; matched A/B pairs with Mann-Whitney U and bootstrap ratio CIs); Kyle Mathews, 2026-12-16T23:53Z ("Oracle first?") and 2026-12-17T03:47Z ("Yup fix oracle first. Remember only goal is a clean fast excellent run in redact"); runner owns everything an agent would otherwise wire ("agents aren't supposed to have to connect anything", 2026-12-17T14:51Z; "make this as decision-free as possible for agents", 00:31Z); harness hygiene per oracles-performance SKILL.md (each timed Node sample above 50–200 µs; --jitless V8 Precise Coverage Pass 0) and ATLAS.md §2–3 (PRIM boxes, crash cells)`,
     limits: `Node + --jitless + --expose-gc path; Chromium bundling is exercised by browser targets.`,
   },
@@ -271,7 +271,8 @@ oracleProperty({
       budgetFloor: true,
       relationsRecorded: true,
       relationsInterleaved: true,
-      relatedRoundsFloor: true,
+      floorRecorded: true,
+      budgetBeatsFloor: true,
       summariesWired: true,
       relationFound: true,
     },
@@ -431,6 +432,9 @@ oracleProperty({
           `    { id: 'counted', sizes: [100, 200, 400], run: (_ctx, n) => { counted[n] = (counted[n] ?? 0) + 1; return linearWork(n) } },`,
           // 20 ms a run against a 50 ms point budget: sampled at the floor.
           `    { id: 'slowpoint', sizes: [4, 8], run: () => spin(20) },`,
+          // A related pair too slow to reach the round floor within the budget.
+          `    { id: 'slowpair', sizes: [4, 8], run: () => spin(20) },`,
+          `    { id: 'slowpair@more', sizes: [4, 8], run: () => spin(25) },`,
           `    { id: 'unflushedNoop', sizes: [100, 200], run: () => 1 },`,
           `    { id: 'linear@double', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => linearWork(n) + linearWork(n) },`,
           `    { id: 'mappedQuad', sizes: ${JSON.stringify(sizes)}, run: (_ctx, n) => mappedQuad(n) },`,
@@ -768,9 +772,15 @@ oracleProperty({
       const rawStage = JSON.parse(rawNodeText) as {
         nodeLadders: Record<string, RawLadder>
         relations: Array<RawRelation>
+        roundsFloor: number
       }
       const expectedStage = await analysis
-        .call(`summarizeNodeStage`, rawStage.nodeLadders, rawStage.relations)
+        .call(
+          `summarizeNodeStage`,
+          rawStage.nodeLadders,
+          rawStage.relations,
+          rawStage.roundsFloor,
+        )
         .finally(() => analysis.close())
       const lin = rep.pass0.pass0Results.find(
         (r: { id: string }) => r.id === `linear`,
@@ -1349,31 +1359,42 @@ oracleProperty({
               has(`variant`, `paired@x4@again`, `paired@x4`) &&
               has(`batched-vs-separate`, `paired`, `paired@x4`),
             relationsInterleaved: interleaved(`paired`, `paired@x4`),
-            // The exact signed-rank test's smallest p with r pairs is
-            // 2 / 2^r; Holm over m relation points needs 2 / 2^r well below
-            // 0.05 / m, so related points take at least ceil(log2(80 m))
-            // rounds (Kyle's prototype: >= 25-30 pairs).
-            relatedRoundsFloor: (() => {
-              const relsRaw = raw.relations ?? []
-              const sizesOf = (id: string) =>
-                (raw.nodeLadders[id]?.points ?? []).map((p) => p.n)
-              const m = relsRaw.reduce(
-                (sum, r) =>
-                  sum +
-                  sizesOf(r.a).filter((n) => sizesOf(r.b).includes(n)).length,
-                0,
+            // The runner records the round floor it aimed for: the exact
+            // signed-rank test's smallest p with r pairs is 2 / 2^r, and
+            // Holm over one claim per relation (R of them) needs it well
+            // below 0.05 / R, so ceil(log2(80 R)) rounds (Kyle's prototype:
+            // >= 25-30 pairs). Every point still stops at its budget once it
+            // has 7 rounds.
+            floorRecorded: (() => {
+              const r = (raw.relations ?? []).length
+              const related = new Set(
+                (raw.relations ?? []).flatMap((x) => [x.a, x.b]),
               )
-              const floor = Math.max(7, Math.ceil(Math.log2(80 * m)))
-              const related = new Set(relsRaw.flatMap((r) => [r.a, r.b]))
               return (
-                m > 0 &&
+                r > 0 &&
+                (raw as { roundsFloor?: number }).roundsFloor ===
+                  Math.max(7, Math.ceil(Math.log2(80 * r))) &&
                 [...related].every((id) =>
                   (raw.nodeLadders[id]?.points ?? []).every(
-                    (p) => (p.arm?.batchMs.length ?? 0) >= floor,
+                    (p) => (p.arm?.batchMs.length ?? 0) >= 7,
                   ),
                 )
               )
             })(),
+            // A relation whose points stop at the budget below the floor is
+            // underpowered, not no-difference.
+            budgetBeatsFloor:
+              (raw.nodeLadders[`slowpair`]?.points ?? []).every(
+                (p) => p.arm?.batchMs.length === 7,
+              ) &&
+              (
+                (rep.node1.relations ?? []) as Array<{
+                  a: string
+                  b: string
+                  finding: string
+                }>
+              ).find((r) => r.a === `slowpair@more` && r.b === `slowpair`)
+                ?.finding === `underpowered`,
             summariesWired: sameJson(
               {
                 ladders: rep.node1.nodeLadders,

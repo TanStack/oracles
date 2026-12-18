@@ -18,6 +18,7 @@ interface DigestNodeLadder {
 }
 
 type RelationFinding = `a-slower` | `a-faster` | `no-difference`
+type StageFinding = RelationFinding | `underpowered`
 
 /** A Node-stage relation between two of the target's workloads (a against b). */
 interface DigestRelation {
@@ -26,14 +27,17 @@ interface DigestRelation {
   readonly a: string
   readonly b: string
   readonly expect: RelationFinding | null
-  readonly finding: RelationFinding | null
+  readonly finding: StageFinding
   readonly holds: boolean | null
+  /** The largest shared size whose rounds reached the floor; null when underpowered. */
+  readonly decisiveN: number | null
+  /** Holm p over the stage's decisive points; null when underpowered. */
+  readonly pHolm: number | null
   readonly points: ReadonlyArray<{
     readonly n: number
     readonly ratio: number
     readonly lo: number
     readonly hi: number
-    readonly pHolm: number
   }>
 }
 
@@ -254,7 +258,9 @@ export function buildPerfDigest(
           (r.finding !== `no-difference` || r.holds === false),
       )
       .map((r) => {
-        const last = r.points.at(-1)!
+        // At the decisive size; an underpowered relation at its largest.
+        const at =
+          r.points.find((pt) => pt.n === r.decisiveN) ?? r.points.at(-1)!
         return {
           id: r.id,
           kind: r.kind,
@@ -263,11 +269,11 @@ export function buildPerfDigest(
           expect: r.expect,
           finding: r.finding,
           holds: r.holds,
-          n: last.n,
-          ratio: last.ratio,
-          lo: last.lo,
-          hi: last.hi,
-          pHolm: last.pHolm,
+          n: at.n,
+          ratio: at.ratio,
+          lo: at.lo,
+          hi: at.hi,
+          pHolm: r.pHolm,
         }
       }),
     browserLadderVerdicts: Object.fromEntries(

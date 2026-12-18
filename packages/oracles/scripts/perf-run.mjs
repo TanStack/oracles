@@ -840,21 +840,18 @@ if (mode === `node`) {
     if (!components.has(k)) components.set(k, [])
     components.get(k).push(w)
   }
-  // Related workloads: the exact signed-rank test's smallest p with r pairs
-  // is 2 / 2^r, and Holm over the stage's m relation points needs it well
-  // below 0.05 / m, so related points take ceil(log2(80 m)) rounds or more
-  // (Kyle's prototype: >= 25-30 pairs for A/B, gist SKILL.md:223-224).
-  const sizesOf = (id) => workloads.find((w) => w.id === id)?.sizes ?? []
-  const relationPoints = relations.reduce(
-    (sum, r) =>
-      sum + sizesOf(r.a).filter((n) => sizesOf(r.b).includes(n)).length,
-    0,
-  )
-  const relatedMin = Math.max(
+  // A relation is judged where its rounds reach this floor: the exact
+  // signed-rank test's smallest p with r pairs is 2 / 2^r, and Holm over one
+  // claim per relation needs it well below 0.05 / R (Kyle's prototype: >=
+  // 25-30 pairs, gist SKILL.md:223-224). Related points sample up to 30
+  // rounds, but every point stops at its budget once it has 7: an expensive
+  // point may fall short, and the analysis judges the relation at a size
+  // that reached the floor (or reports it underpowered).
+  const roundsFloor = Math.max(
     7,
-    Math.ceil(Math.log2(80 * Math.max(1, relationPoints))),
+    Math.ceil(Math.log2(80 * Math.max(1, relations.length))),
   )
-  const RELATED_ROUNDS = { min: relatedMin, max: Math.max(relatedMin, 30) }
+  const RELATED_ROUNDS = { min: 7, max: 30 }
   const nodeLadders = {}
   for (const members of components.values()) {
     const sampled = await section(
@@ -1048,6 +1045,7 @@ if (mode === `node`) {
         eventLoopLagP99Ms,
         nodeLadders,
         relations,
+        roundsFloor,
         retention,
         jitStackCeilings,
         nodeHypercube,
@@ -1701,6 +1699,7 @@ const nodeStage = await analyze(
   `summarizeNodeStage`,
   node1Raw.nodeLadders ?? {},
   node1Raw.relations ?? [],
+  node1Raw.roundsFloor ?? 7,
 )
 const node1 = {
   ...node1Raw,

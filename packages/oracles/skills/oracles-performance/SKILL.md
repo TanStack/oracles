@@ -254,11 +254,14 @@ unmount() }` WeakRefs from a `retentionChecks` box and drop the
      each batch's wall and start time, the runs per batch (carried from the
      previous size), single-run allocation samples, every call it made and
      the point's elapsed ms. A point takes at most the spec's
-     `sampleBudgetMs` (default 1000) but never fewer than 7 rounds (11 at
-     most) for an unrelated workload, and for related ones never fewer
-     than ceil(log2(80 m)) rounds (30 at most), m being the stage's
-     relation points: the exact paired test's smallest p with r pairs is
-     2 / 2^r, and Holm over m points needs it well below 0.05 / m.
+     `sampleBudgetMs` (default 1000) once it has 7 rounds: up to 11 for an
+     unrelated workload and 30 for a related one. The runner records the
+     round floor a relation needs, ceil(log2(80 R)) for R relations (the
+     exact paired test's smallest p with r pairs is 2 / 2^r, and Holm over
+     one claim per relation needs it well below 0.05 / R). A relation is
+     judged at its decisive size, the largest shared size whose rounds
+     reached the floor; with none it is `underpowered`, never a false
+     `no-difference`.
      Related workloads are sampled together in rotating rounds, so round i
      of each arm forms a pair. The report is the Python analysis package
      (`analysis/`, scipy and statsmodels; needs `uv`, and `UV_DEFAULT_INDEX`
@@ -266,9 +269,10 @@ unmount() }` WeakRefs from a `retentionChecks` box and drop the
      per-run median and p95, warmup head and tail, allocation and slopes,
      and each relation at every shared size: `ratio` (median of the
      per-round a / b ratios), its paired bootstrap `lo`–`hi` interval, the
-     Wilcoxon signed-rank `p`, `pHolm` (Holm over every relation point),
-     its `finding` (`a-slower`, `a-faster`, `no-difference`) and whether it
-     `holds` its expectation. Judge a relation by its interval and `pHolm`,
+     Wilcoxon signed-rank `p`; and per relation its `decisiveN`, `pHolm`
+     (Holm over the decisive points), its `finding` (`a-slower`,
+     `a-faster`, `no-difference`, `underpowered`) and whether it `holds`
+     its expectation. Judge a relation by its interval and `pHolm`,
      never by one ratio. Check `perf-digest.json` for
      `suspectUnflushedAsync.length === 0`,
      `probeCalibrationWarnings.length === 0` and `sectionErrors.length === 0`.
