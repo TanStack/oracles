@@ -247,7 +247,9 @@ unmount() }` WeakRefs from a `retentionChecks` box and drop the
      start time, the runs per batch, and single-run allocation samples;
      nothing is reduced there. A workload with `twinRun` has its two arms
      sampled in alternation (ABBA rounds), so drift falls on both. The
-     report's ladder points are `src/perf-samples.ts` applied to those raw
+     report's ladder points are the Python analysis package
+     (`analysis/`, scipy and statsmodels; needs `uv`, and `UV_DEFAULT_INDEX`
+     when PyPI is not reachable) applied to those raw
      arms: per-run median and p95, warmup head and tail, allocation, and for
      a pair the `relation`, computed over rounds as pairs: `ratio` (the
      median of the per-round subject / twin ratios), its paired bootstrap

@@ -1,0 +1,5 @@
+# The lockfile records the index it resolved from (an internal mirror here);
+# pyproject.toml pins exact versions instead.
+uv.lock
+.venv/
+__pycache__/

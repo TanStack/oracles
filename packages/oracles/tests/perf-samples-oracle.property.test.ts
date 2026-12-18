@@ -19,16 +19,17 @@
  * (Wilcoxon + Paired Bootstrap 95% CI + Holm-Bonferroni)").
  *
  * The laws:
- * 1. Wilcoxon signed-rank, as @stdlib/stats-wilcoxon computes it (R's
- *    `wilcox.test` semantics; Kyle Mathews, 2026-12-17: "use stdlib"). For
- *    every two equal-length samples, the zero differences a_i - b_i are
- *    dropped, the rest are ranked by absolute value (ties at their mean rank),
- *    W is the positive rank sum, and p is two-sided: exact (twice the tail of
- *    the 2^n equally likely sign patterns on W's side of the mean) when at
- *    most 50 differences remain, none was zero and no two tie, else the
- *    normal approximation with tie correction and a 0.5 continuity
- *    correction. Our wrapper caps p at 1 and gives p = 1 when no differences
- *    remain (the library throws). Unequal lengths are a RangeError.
+ * 1. Wilcoxon signed-rank, as scipy.stats.wilcoxon computes it with its
+ *    defaults (decision A, Kyle Mathews, 2026-12-17). For every two
+ *    equal-length samples, the zero differences a_i - b_i are dropped, the
+ *    rest are ranked by absolute value (ties at their mean rank), W is the
+ *    smaller of the positive and negative rank sums, and p is two-sided:
+ *    twice the share of the 2^n sign patterns whose positive rank sum is at
+ *    most W, when no difference was zero or tied and at most 50 remain, or
+ *    when some was and the input has at most 13 pairs (SciPy's Notes); else
+ *    the normal approximation with tie correction and no continuity
+ *    correction. p = 1 when no differences remain. Unequal lengths are a
+ *    RangeError.
  * 2. Paired ratio interval. For every two equal-length samples of positive
  *    values, the ratio is the median of the per-pair ratios a_i / b_i; the
  *    percentile bootstrap interval over those pairs is ordered, lies between
@@ -43,13 +44,14 @@
  * 4. Raw arms (below). 5. Ladders (below). 6. Holm-Bonferroni across a report
  *    (below).
  *
- * The models are independent: the exact p by enumerating every sign pattern
- * (not a recurrence), the normal CDF by Simpson integration (not the ported
- * erf), the median by sorting, and the interval's laws as bounds rather than a
+ * The models are independent of the libraries: the exact p by enumerating
+ * every sign pattern, the normal CDF by Simpson integration, the median by
+ * sorting, and the interval's laws as bounds rather than a
  * re-run of the resampling.
  *
  * Limits: the calibration law samples log-normal arms with log-normal drift.
  */
+import { resolve } from 'node:path'
 import fc from 'fast-check'
 import {
   differs,
@@ -57,20 +59,12 @@ import {
   pass,
   violation,
 } from '../src/oracle-property'
-import { classifyWarmupRegime, holmBonferroni } from '../src/perf-analyzer'
-import {
-  compareArms,
-  median,
-  pairedRatioCi,
-  summarizeArm,
-  summarizeLadder,
-  summarizeLadders,
-  wilcoxonSignedRank,
-} from '../src/perf-samples'
+import { startAnalysis } from '../src/analysis-bridge'
+import { classifyWarmupRegime } from '../src/perf-analyzer'
 import type { Observation } from '../src/oracle-property'
-import type { RawArm, RawLadder } from '../src/perf-samples'
+import type { RawArm, RawLadder } from '../src/perf-raw'
 
-const AUTHORITY = `Design grammar v2 (FP1, FP10, O3 matched A/B pairs, P5 ABTest + BootRatioCI); Kyle Mathews's prototype analyzer (gist 8a92ff4b, phase2-analyzer.py:394-418: paired bootstrap of per-pair ratios, Wilcoxon signed-rank, Holm-Bonferroni); Wilcoxon 1945; Kyle Mathews, 2026-12-17 ("Yes, use stdlib"): @stdlib/stats-wilcoxon 0.2.3 (R wilcox.test semantics), @stdlib/stats-padjust (holm), @stdlib/random-sample; Efron 1979; Holm 1979`
+const AUTHORITY = `Design grammar v2 (FP1, FP10, O3 matched A/B pairs, P5 ABTest + BootRatioCI); Kyle Mathews's prototype analyzer (gist 8a92ff4b, phase2-analyzer.py:394-418: paired bootstrap of per-pair ratios, Wilcoxon signed-rank, Holm-Bonferroni); Wilcoxon 1945; Kyle Mathews, 2026-12-17, decision A (statistics from established Python libraries: scipy.stats.wilcoxon and scipy.stats.bootstrap 1.17, statsmodels multipletests holm, numpy quantile); Efron 1979; Holm 1979`
 
 function readResult<T>(trace: ReadonlyArray<Observation>): T {
   return trace.find((entry) => entry.checkpoint === `result`)?.value as T
@@ -78,6 +72,61 @@ function readResult<T>(trace: ReadonlyArray<Observation>): T {
 
 function replaceResult(value: unknown): Array<Observation> {
   return [{ checkpoint: `result`, value }]
+}
+
+// ============================================================================
+// Production: the Python analysis package, through its bridge
+// ============================================================================
+
+interface Wilcoxon {
+  readonly w: number
+  readonly n: number
+  readonly p: number
+}
+interface Interval {
+  readonly ratio: number
+  readonly lo: number
+  readonly hi: number
+  readonly level: number
+}
+
+const analysis = startAnalysis(resolve(process.cwd(), `analysis`))
+const py = {
+  wilcoxon: (a: ReadonlyArray<number>, b: ReadonlyArray<number>) =>
+    analysis.call(`wilcoxonSignedRank`, a, b) as Promise<Wilcoxon>,
+  ci: (
+    a: ReadonlyArray<number>,
+    b: ReadonlyArray<number>,
+    seed: number,
+    resamples: number,
+  ) =>
+    analysis.call(`pairedRatioCi`, a, b, seed, resamples) as Promise<Interval>,
+  summarizeArm: (arm: RawArm) =>
+    analysis.call(`summarizeArm`, arm) as Promise<Record<string, unknown>>,
+  compareArms: (a: RawArm, b: RawArm, seed: number) =>
+    analysis.call(`compareArms`, a, b, seed) as Promise<
+      Interval & { readonly p: number }
+    >,
+  summarizeLadder: (raw: RawLadder) =>
+    analysis.call(`summarizeLadder`, raw) as Promise<LadderReport>,
+  summarizeLadders: (raw: Readonly<Record<string, RawLadder>>) =>
+    analysis.call(`summarizeLadders`, raw) as Promise<
+      Record<string, LadderReport>
+    >,
+}
+
+interface PointReport extends Record<string, unknown> {
+  readonly n: number
+  readonly medianMs: number
+  readonly allocKB: number
+  readonly twin: { readonly medianMs: number } | null
+  readonly relation: { readonly p: number } | null
+}
+interface LadderReport extends Record<string, unknown> {
+  readonly bWall: number
+  readonly bAlloc: number
+  readonly bTwin: number | null
+  readonly points: ReadonlyArray<PointReport>
 }
 
 // ============================================================================
@@ -174,17 +223,20 @@ const bOf = (h: PairHistory): Array<number> => {
 type WilcoxonOutcome =
   { crashed: string } | { crashed: false; w: number; n: number; p: number }
 
-/** Whether the library takes the exact distribution (R's wilcox.test rule). */
-function exactFor(h: PairHistory): boolean {
+/**
+ * Whether SciPy enumerates sign patterns (its `method="auto"`, documented in
+ * scipy.stats.wilcoxon's Notes): without zeros or ties, for at most 50
+ * differences; with zeros or ties, when the input (zeros included) has at
+ * most 13 pairs. Otherwise it takes the normal approximation.
+ */
+function exhaustiveFor(h: PairHistory): boolean {
   const a = aOf(h)
   const b = bOf(h)
   const d = a.map((v, i) => v - b[i]!)
   const kept = d.filter((x) => x !== 0)
-  return (
-    kept.length <= 50 &&
-    kept.length === d.length &&
-    new Set(kept.map(Math.abs)).size === kept.length
-  )
+  const tiesOrZeros =
+    kept.length < d.length || new Set(kept.map(Math.abs)).size < kept.length
+  return tiesOrZeros ? d.length <= 13 : kept.length <= 50
 }
 
 function predictWilcoxon(h: PairHistory): WilcoxonOutcome {
@@ -195,48 +247,38 @@ function predictWilcoxon(h: PairHistory): WilcoxonOutcome {
   const n = d.length
   if (n === 0) return { crashed: false, w: 0, n: 0, p: 1 }
   const ranks = modelRanks(d.map(Math.abs))
-  const w = ranks.reduce((s, r, i) => (d[i]! > 0 ? s + r : s), 0)
-  const mean = (n * (n + 1)) / 4
-  if (exactFor(h)) {
+  const plus = ranks.reduce((s, r, i) => (d[i]! > 0 ? s + r : s), 0)
+  const w = Math.min(plus, (n * (n + 1)) / 2 - plus)
+  if (exhaustiveFor(h)) {
     if (n > 14) {
-      throw new Error(
-        `the model enumerates exact sign patterns for n <= 14 only`,
-      )
+      throw new Error(`the model enumerates sign patterns for n <= 14 only`)
     }
-    // Every sign pattern's positive rank sum; the two-sided p doubles the
-    // tail on W's side of the mean.
+    // Every sign pattern over the (mean) ranks: twice the share whose
+    // positive rank sum is at most W.
     let atMost = 0
-    let atLeast = 0
     for (let mask = 0; mask < 2 ** n; mask++) {
       let sum = 0
-      for (let r = 1; r <= n; r++) if (mask & (1 << (r - 1))) sum += r
+      for (let i = 0; i < n; i++) if (mask & (1 << i)) sum += ranks[i]!
       if (sum <= w) atMost++
-      if (sum >= w) atLeast++
     }
-    const tail = w > mean ? atLeast : atMost
-    return { crashed: false, w, n, p: Math.min(1, (2 * tail) / 2 ** n) }
+    return { crashed: false, w, n, p: Math.min(1, (2 * atMost) / 2 ** n) }
   }
   const counts = new Map<number, number>()
   for (const v of d.map(Math.abs)) counts.set(v, (counts.get(v) ?? 0) + 1)
   let ties = 0
   for (const t of counts.values()) ties += t * t * t - t
   const se = Math.sqrt((n * (n + 1) * (2 * n + 1)) / 24 - ties / 48)
-  // Continuity correction: 0.5 toward the mean.
-  const z = (w - mean - 0.5 * Math.sign(w - mean)) / se
-  return {
-    crashed: false,
-    w,
-    n,
-    p: Math.min(1, 2 * (1 - normalCdf(Math.abs(z)))),
-  }
+  const z = (w - (n * (n + 1)) / 4) / se
+  return { crashed: false, w, n, p: Math.min(1, 2 * normalCdf(-Math.abs(z))) }
 }
 
 const WILCOXON_STATES = [
   `zeros-dropped`,
   `tied-differences`,
   `exact`,
+  `ties-enumerated`,
   `approx-past-50`,
-  `zeros-force-approx`,
+  `ties-past-13`,
   `no-differences`,
   `unequal-lengths`,
   `significant`,
@@ -246,33 +288,36 @@ function wilcoxonReached(h: PairHistory): Array<string> {
   const st: Array<string> = []
   const m = predictWilcoxon(h)
   if (isUnequal(h)) st.push(`unequal-lengths`)
-  const deltas = h.pairs.map((p) => p.delta)
-  if (deltas.some((x) => x === 0)) st.push(`zeros-dropped`)
-  const abs = deltas.filter((x) => x !== 0).map(Math.abs)
-  if (new Set(abs).size < abs.length) st.push(`tied-differences`)
+  const a = aOf(h)
+  const b = bOf(h)
   if (m.crashed === false) {
+    const d = a.map((v, i) => v - b[i]!)
+    const kept = d.filter((x) => x !== 0)
+    const zeros = kept.length < d.length
+    const tied = new Set(kept.map(Math.abs)).size < kept.length
+    if (zeros) st.push(`zeros-dropped`)
+    if (tied) st.push(`tied-differences`)
     if (m.n === 0) st.push(`no-differences`)
-    const exact = exactFor(h)
-    if (exact && m.n > 0) st.push(`exact`)
-    if (!exact && m.n > 50) st.push(`approx-past-50`)
-    if (!exact && m.n > 0 && m.n <= 50 && deltas.some((x) => x === 0)) {
-      st.push(`zeros-force-approx`)
-    }
+    const exhaustive = exhaustiveFor(h)
+    if (exhaustive && m.n > 0 && !zeros && !tied) st.push(`exact`)
+    if (exhaustive && m.n > 0 && (zeros || tied)) st.push(`ties-enumerated`)
+    if (!exhaustive && !zeros && !tied) st.push(`approx-past-50`)
+    if (!exhaustive && (zeros || tied)) st.push(`ties-past-13`)
     if (m.p < 0.05) st.push(`significant`)
   }
   return st
 }
 
-/** The ported erf is good to 1.2e-7; Simpson's rule here to about 1e-12. */
+/** SciPy's normal CDF is near machine precision; Simpson's rule here to about 1e-12. */
 const P_TOLERANCE = 1e-6
 
 oracleProperty({
   id: `perf-samples.wilcoxon-signed-rank`,
   owns: [`src/perf-samples.ts#wilcoxonSignedRank`],
   law: {
-    statement: `For every two equal-length samples, wilcoxonSignedRank drops zero differences a_i - b_i, ranks the rest by absolute value (ties at their mean rank), reports W = the positive rank sum, the number of differences kept, and the two-sided p, capped at 1: exact (twice the tail of the 2^n sign patterns on W's side of n(n+1)/4) when at most 50 remain, none was zero and none tie, else the normal approximation with tie correction (variance n(n+1)(2n+1)/24 - sum(t^3 - t)/48) and a 0.5 continuity correction toward the mean, within 1e-6; p = 1 with no differences left; unequal lengths are a RangeError.`,
+    statement: `For every two equal-length samples, wilcoxonSignedRank drops zero differences a_i - b_i, ranks the rest by absolute value (ties at their mean rank), reports W = the smaller of the positive and negative rank sums, the number of differences kept, and the two-sided p (scipy.stats.wilcoxon with its defaults): twice the share of the 2^n sign patterns over those ranks whose positive rank sum is at most W, when no difference was zero or tied and at most 50 remain, or when some was and the input has at most 13 pairs; else the normal approximation with tie correction (variance n(n+1)(2n+1)/24 - sum(t^3 - t)/48) and no continuity correction; within 1e-6; p = 1 with no differences left; unequal lengths are a RangeError.`,
     authority: AUTHORITY,
-    limits: `Zero differences are dropped (the library's default zeroMethod wilcox), not split (Pratt). The exact p is judged for up to 14 differences (the model enumerates every sign pattern); 15..50 untied differences are not generated.`,
+    limits: `Zero differences are dropped (zero_method wilcox), not split (Pratt). The exact p is judged for up to 14 differences (the model enumerates every sign pattern); 15..50 untied differences are not generated.`,
   },
   histories: {
     arbitrary: pairArb,
@@ -286,7 +331,7 @@ oracleProperty({
           `zeros-dropped`,
           `tied-differences`,
           `significant`,
-          `zeros-force-approx`,
+          `ties-past-13`,
         ],
         build: (): PairHistory => ({
           pairs: [
@@ -339,6 +384,17 @@ oracleProperty({
         }),
       },
       {
+        name: `small-ties`,
+        enters: [`ties-enumerated`, `tied-differences`],
+        build: (): PairHistory => ({
+          pairs: [1, 1, -2, 2, 3, 3, 4, 5].map((delta, i) => ({
+            a: 10 + i / 5,
+            delta,
+          })),
+          unequal: false,
+        }),
+      },
+      {
         name: `all-zero`,
         enters: [`no-differences`, `zeros-dropped`],
         build: (): PairHistory => ({
@@ -366,9 +422,9 @@ oracleProperty({
   },
   reached: wilcoxonReached,
   model: predictWilcoxon,
-  driver: (h, observe) => {
+  driver: async (h, observe) => {
     try {
-      const r = wilcoxonSignedRank(aOf(h), bOf(h))
+      const r = await py.wilcoxon(aOf(h), bOf(h))
       observe(`result`, {
         crashed: false,
         w: r.w,
@@ -461,16 +517,9 @@ const ciArb: fc.Arbitrary<CiHistory> = fc.record({
     { minLength: 1, maxLength: 12 },
   ),
   dropLast: fc.boolean(),
-  // stdlib seeds are 1..2^32 - 1; it silently ignores 0 (unseeded).
-  seed: fc.oneof(
-    { weight: 8, arbitrary: fc.integer({ min: 1, max: 2 ** 32 - 1 }) },
-    { weight: 1, arbitrary: fc.constantFrom(0, 2 ** 32, 1.5) },
-  ),
+  seed: fc.integer({ min: 0, max: 2 ** 32 - 1 }),
   scaleExp: fc.integer({ min: -3, max: 3 }),
 })
-
-const validSeed = (seed: number): boolean =>
-  Number.isInteger(seed) && seed >= 1 && seed <= 2 ** 32 - 1
 
 const ciA = (h: CiHistory): Array<number> => h.pairs.map((p) => p.a)
 const ciB = (h: CiHistory): Array<number> => {
@@ -479,7 +528,6 @@ const ciB = (h: CiHistory): Array<number> => {
 }
 
 const CI_STATES = [
-  `invalid-seed`,
   `single-pair`,
   `even-length`,
   `non-positive`,
@@ -500,7 +548,6 @@ function ciReached(h: CiHistory): Array<string> {
   if (a.length === 1) st.push(`single-pair`)
   if (a.length % 2 === 0) st.push(`even-length`)
   if (a.some((v) => !(v > 0))) st.push(`non-positive`)
-  if (!validSeed(h.seed)) st.push(`invalid-seed`)
   if (equalLengths) {
     const r = pairRatios(h)
     if (new Set(r).size < r.length) st.push(`tied-ratios`)
@@ -521,11 +568,7 @@ interface CiOutcome {
 
 function predictCi(h: CiHistory): CiOutcome {
   const a = ciA(h)
-  if (
-    a.length !== ciB(h).length ||
-    a.some((v) => !(v > 0)) ||
-    !validSeed(h.seed)
-  ) {
+  if (a.length !== ciB(h).length || a.some((v) => !(v > 0))) {
     return { crashed: `RangeError` }
   }
   return {
@@ -547,7 +590,7 @@ oracleProperty({
     `src/perf-samples.ts#mulberry32`,
   ],
   law: {
-    statement: `For every two equal-length samples of positive values and seed, pairedRatioCi returns ratio = the median of the pair ratios a_i / b_i (the middle value, or the mean of the two middle values) and a 0.95 interval with lo <= hi inside [min, max] of the pair ratios, the same interval for the same seed, and exactly 2^k times the interval when a is scaled by 2^k; a non-positive value, unequal lengths, or a seed outside the integers 1..2^32 - 1 (stdlib ignores 0 and rejects larger) are a RangeError.`,
+    statement: `For every two equal-length samples of positive values and seed, pairedRatioCi returns ratio = the median of the pair ratios a_i / b_i (the middle value, or the mean of the two middle values) and a 0.95 interval with lo <= hi inside [min, max] of the pair ratios, the same interval for the same seed, and exactly 2^k times the interval when a is scaled by 2^k; a non-positive value or unequal lengths are a RangeError.`,
     authority: AUTHORITY,
     limits: `These are exact laws of any percentile bootstrap over pairs; coverage is law 3.`,
   },
@@ -579,19 +622,6 @@ oracleProperty({
         }),
       },
       {
-        name: `seed-zero`,
-        enters: [`invalid-seed`],
-        build: (): CiHistory => ({
-          pairs: [
-            { a: 1, b: 2 },
-            { a: 4, b: 1 },
-          ],
-          dropLast: false,
-          seed: 0,
-          scaleExp: 0,
-        }),
-      },
-      {
         name: `unequal`,
         enters: [`unequal-lengths`],
         build: (): CiHistory => ({
@@ -609,17 +639,18 @@ oracleProperty({
   },
   reached: ciReached,
   model: predictCi,
-  driver: (h, observe) => {
+  driver: async (h, observe) => {
     try {
       const a = ciA(h)
       const b = ciB(h)
-      const r = pairedRatioCi(a, b, { seed: h.seed, resamples: 400 })
-      const again = pairedRatioCi(a, b, { seed: h.seed, resamples: 400 })
+      const r = await py.ci(a, b, h.seed, 400)
+      const again = await py.ci(a, b, h.seed, 400)
       const scale = 2 ** h.scaleExp
-      const scaled = pairedRatioCi(
+      const scaled = await py.ci(
         a.map((v) => v * scale),
         b,
-        { seed: h.seed, resamples: 400 },
+        h.seed,
+        400,
       )
       const ratios = pairRatios(h)
       observe(`result`, {
@@ -732,20 +763,23 @@ function unpairedP(x: ReadonlyArray<number>, y: ReadonlyArray<number>): number {
   return 2 * (1 - normalCdf(z))
 }
 
-const rates = (
+const rates = async (
   h: CalibrationHistory,
-  p: (t: Trial, which: `a` | `equal`) => number,
-  ci: (t: Trial, seed: number) => { lo: number; hi: number },
+  p: (t: Trial, which: `a` | `equal`) => Promise<number> | number,
+  ci: (
+    t: Trial,
+    seed: number,
+  ) => Promise<{ lo: number; hi: number }> | { lo: number; hi: number },
 ) => {
   let covered = 0
   let falseRejects = 0
   let detected = 0
-  trialsOf(h).forEach((t, i) => {
-    const c = ci(t, h.seed + i)
+  for (const [i, t] of trialsOf(h).entries()) {
+    const c = await ci(t, h.seed + i)
     if (c.lo <= h.trueRatio && h.trueRatio <= c.hi) covered++
-    if (p(t, `equal`) < 0.05) falseRejects++
-    if (p(t, `a`) < 0.05) detected++
-  })
+    if ((await p(t, `equal`)) < 0.05) falseRejects++
+    if ((await p(t, `a`)) < 0.05) detected++
+  }
   return {
     coverageRate: covered / TRIALS,
     sizeRate: falseRejects / TRIALS,
@@ -787,13 +821,13 @@ oracleProperty({
     ...(h.sd === 0.2 ? [`widest-noise`] : []),
   ],
   model: () => ({ coverage: true, size: true, power: true }),
-  driver: (h, observe) => {
+  driver: async (h, observe) => {
     observe(
       `result`,
-      rates(
+      await rates(
         h,
-        (t, which) => wilcoxonSignedRank(t[which], t.b).p,
-        (t, seed) => pairedRatioCi(t.a, t.b, { seed, resamples: 500 }),
+        async (t, which) => (await py.wilcoxon(t[which], t.b)).p,
+        (t, seed) => py.ci(t.a, t.b, seed, 500),
       ),
     )
   },
@@ -823,13 +857,13 @@ oracleProperty({
       history: { constructed: `hardest` },
       law: `calibrated`,
       // The design this replaced: a rank-sum test that ignores the pairing.
-      driver: (h, observe) => {
+      driver: async (h, observe) => {
         observe(
           `result`,
-          rates(
+          await rates(
             h,
             (t, which) => unpairedP(t[which], t.b),
-            (t, seed) => pairedRatioCi(t.a, t.b, { seed, resamples: 500 }),
+            (t, seed) => py.ci(t.a, t.b, seed, 500),
           ),
         )
       },
@@ -839,14 +873,14 @@ oracleProperty({
       history: { constructed: `hardest` },
       law: `calibrated`,
       // An interval collapsed to its point estimate covers the truth almost never.
-      driver: (h, observe) => {
+      driver: async (h, observe) => {
         observe(
           `result`,
-          rates(
+          await rates(
             h,
-            (t, which) => wilcoxonSignedRank(t[which], t.b).p,
+            async (t, which) => (await py.wilcoxon(t[which], t.b)).p,
             (t) => {
-              const ratio = median(t.a.map((v, i) => v / t.b[i]!))
+              const ratio = modelMedian(t.a.map((v, i) => v / t.b[i]!))
               return { lo: ratio, hi: ratio }
             },
           ),
@@ -899,9 +933,19 @@ const twinOf = (h: ArmHistory): RawArm => ({
   batchMs: [...h.batchMs].reverse().map((v) => v * h.twinFactor),
 })
 
-const sig = (v: number): number => Number(v.toPrecision(6))
+const perRunOf = (arm: RawArm): Array<number> =>
+  arm.batchMs.map((v) => v / arm.inner)
 
-function predictArm(h: ArmHistory) {
+/** The component calls compareArms composes, observed separately (laws 1 and 2). */
+interface ArmParts {
+  readonly p: number
+  readonly lo: number
+  readonly hi: number
+}
+
+function predictArm(h: ArmHistory, trace: ReadonlyArray<Observation>) {
+  const parts = trace.find((e) => e.checkpoint === `parts`)?.value as
+    ArmParts | undefined
   const perRun = h.batchMs.map((v) => v / h.inner)
   const sorted = [...perRun].sort((a, z) => a - z)
   const mean = (xs: ReadonlyArray<number>) =>
@@ -910,22 +954,25 @@ function predictArm(h: ArmHistory) {
   const twin = twinOf(h).batchMs.map((v) => v / h.inner)
   return {
     summary: {
-      medianMs: sig(m),
-      p95Ms: sig(sorted[Math.floor(0.95 * sorted.length)]!),
-      sampleMs: sig(modelMedian(h.batchMs)),
+      medianMs: m,
+      // numpy.quantile, method inverted_cdf: the smallest value whose
+      // empirical CDF reaches 0.95.
+      p95Ms: sorted[Math.ceil(0.95 * sorted.length) - 1]!,
+      sampleMs: modelMedian(h.batchMs),
       innerRepeats: h.inner,
       awaited: h.awaited,
       warmup: {
-        headMs: sig(mean(perRun.slice(0, 3))),
-        tailMs: sig(mean(perRun.slice(-3))),
+        headMs: mean(perRun.slice(0, 3)),
+        tailMs: mean(perRun.slice(-3)),
       },
-      allocKB: Number((modelMedian(h.allocBytes) / 1024).toFixed(1)),
+      allocKB: modelMedian(h.allocBytes) / 1024,
       warmupRegime: classifyWarmupRegime(perRun).regime,
     },
     relation: {
       ratio: modelMedian(perRun.map((v, i) => v / twin[i]!)),
-      p: wilcoxonSignedRank(perRun, twin).p,
-      interval: pairedRatioCi(perRun, twin, { seed: 1 }),
+      p: parts?.p ?? Number.NaN,
+      lo: parts?.lo ?? Number.NaN,
+      hi: parts?.hi ?? Number.NaN,
     },
   }
 }
@@ -934,7 +981,7 @@ oracleProperty({
   id: `perf-samples.summarize-raw-arms`,
   owns: [`src/perf-samples.ts#summarizeArm`, `src/perf-samples.ts#compareArms`],
   law: {
-    statement: `For every raw arm (batch wall times in order, runs per batch, allocation samples), summarizeArm reports, to 6 significant digits, the per-run median (batch ms / inner), the per-run p95 (sorted index floor(0.95 n)), the median batch, the means of the first and last three per-run values, the runs per batch, whether any run was awaited, the median allocation in KB (1 decimal), and classifyWarmupRegime of the per-run series; for every two raw arms, compareArms reports, over the per-run series paired by round, the median pair ratio, the Wilcoxon signed-rank p, and the paired bootstrap interval.`,
+    statement: `For every raw arm (batch wall times in order, runs per batch, allocation samples), summarizeArm reports, unrounded, the per-run median (batch ms / inner), the per-run p95 (numpy quantile, inverted_cdf: the smallest value whose empirical CDF reaches 0.95), the median batch, the means of the first and last three per-run values, the runs per batch, whether any run was awaited, the median allocation in KB, and classifyWarmupRegime of the per-run series; for every two raw arms, compareArms reports, over the per-run series paired by round, the median pair ratio, the Wilcoxon signed-rank p, and the paired bootstrap interval.`,
     authority: AUTHORITY,
     limits: `The warmup regime and the statistics are judged by their own laws; this law judges what each summary field is computed from.`,
   },
@@ -963,9 +1010,17 @@ oracleProperty({
     ...(h.twinFactor > 1 ? [`twin-slower`] : []),
   ],
   model: predictArm,
-  driver: (h, observe) => {
-    observe(`summary`, summarizeArm(armOf(h)))
-    observe(`relation`, compareArms(armOf(h), twinOf(h), { seed: 1 }))
+  driver: async (h, observe) => {
+    observe(`summary`, await py.summarizeArm(armOf(h)))
+    observe(`relation`, await py.compareArms(armOf(h), twinOf(h), 1))
+    const x = perRunOf(armOf(h))
+    const y = perRunOf(twinOf(h))
+    const interval = await py.ci(x, y, 1, 2000)
+    observe(`parts`, {
+      p: (await py.wilcoxon(x, y)).p,
+      lo: interval.lo,
+      hi: interval.hi,
+    })
   },
   check: (_h, trace, expected) => {
     const read = (c: string): unknown =>
@@ -982,12 +1037,7 @@ oracleProperty({
         `relation`,
         `compare-arms`,
         { ratio: rel.ratio, p: rel.p, lo: rel.lo, hi: rel.hi },
-        {
-          ratio: expected.relation.ratio,
-          p: expected.relation.p,
-          lo: expected.relation.interval.lo,
-          hi: expected.relation.interval.hi,
-        },
+        expected.relation,
       ) ??
       pass
     )
@@ -1004,7 +1054,7 @@ oracleProperty({
                 ...entry,
                 value: {
                   ...(entry.value as object),
-                  medianMs: sig(modelMedian(h.batchMs)),
+                  medianMs: modelMedian(h.batchMs),
                 },
               }
             : entry,
@@ -1055,48 +1105,82 @@ function modelSlope(
       slopes.push((ys[j]! - ys[i]!) / (xs[j]! - xs[i]!))
     }
   }
-  return Number(modelMedian(slopes).toFixed(2))
+  return modelMedian(slopes)
 }
 
-function predictLadder(h: LadderHistory) {
+/** Each point's summarizeArm and compareArms calls, observed separately (law 4). */
+type LadderParts = ReadonlyArray<{
+  readonly subject: Record<string, unknown> & {
+    readonly medianMs: number
+    readonly allocKB: number
+    readonly warmupRegime: string
+  }
+  readonly twin:
+    (Record<string, unknown> & { readonly medianMs: number }) | null
+  readonly relation: Record<string, unknown> | null
+}>
+
+function predictLadder(h: LadderHistory, trace: ReadonlyArray<Observation>) {
+  const parts = trace.find((e) => e.checkpoint === `parts`)?.value as
+    LadderParts | undefined
+  if (parts === undefined) return null
   const xs = h.points.map((_, i) => Math.log(sizeOf(i)))
-  const summaries = h.points.map((p) => predictArm(p))
   return {
     desc: `ladder`,
     cold: h.cold,
     bWall: modelSlope(
       xs,
-      summaries.map((s) => Math.log(Math.max(s.summary.medianMs, 1e-6))),
+      parts.map((p) => Math.log(Math.max(p.subject.medianMs, 1e-6))),
     ),
     bAlloc: modelSlope(
       xs,
-      summaries.map((s) => Math.log(Math.max(s.summary.allocKB, 1))),
+      parts.map((p) => Math.log(Math.max(p.subject.allocKB, 1))),
     ),
     bTwin: h.withTwin
       ? modelSlope(
           xs,
-          h.points.map((p) =>
-            Math.log(Math.max(summarizeArm(twinOf(p)).medianMs, 1e-6)),
-          ),
+          parts.map((p) => Math.log(Math.max(p.twin!.medianMs, 1e-6))),
         )
       : null,
-    warmupRegime: summaries.at(-1)!.summary.warmupRegime,
-    points: h.points.map((p, i) => ({
+    warmupRegime: parts.at(-1)!.subject.warmupRegime,
+    points: parts.map((p, i) => ({
       n: sizeOf(i),
-      ...summarizeArm(armOf(p)),
-      twin: h.withTwin ? summarizeArm(twinOf(p)) : null,
-      relation: h.withTwin
-        ? compareArms(armOf(p), twinOf(p), { seed: sizeOf(i) })
-        : null,
+      ...p.subject,
+      twin: p.twin,
+      relation: p.relation,
     })),
   }
+}
+
+/** np.log and V8's Math.log may differ in the last bit; slopes agree to 1e-9. */
+const SLOPE_TOLERANCE = 1e-9
+
+function sameLadder(actual: unknown, expected: unknown): boolean {
+  const slopes = [`bWall`, `bAlloc`, `bTwin`] as const
+  if (actual === null || expected === null) return actual === expected
+  const a = actual as Record<string, unknown>
+  const e = expected as Record<string, unknown>
+  const close = (x: unknown, y: unknown): boolean =>
+    x === y ||
+    (typeof x === `number` &&
+      typeof y === `number` &&
+      Math.abs(x - y) <= SLOPE_TOLERANCE * Math.max(1, Math.abs(y)))
+  const rest = (r: Record<string, unknown>) =>
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(r)
+          .filter(([k]) => !(slopes as ReadonlyArray<string>).includes(k))
+          .sort(([x], [y]) => x.localeCompare(y)),
+      ),
+    )
+  return slopes.every((k) => close(a[k], e[k])) && rest(a) === rest(e)
 }
 
 oracleProperty({
   id: `perf-samples.summarize-ladder`,
   owns: [`src/perf-samples.ts#summarizeLadder`],
   law: {
-    statement: `For every raw ladder, summarizeLadder reports each point as n plus its subject's summarizeArm, the twin's summarizeArm and compareArms(subject, twin, seed n), or null for both without a twin, and the Theil-Sen log-log slopes to 2 decimals of the subject's medians (floored at 1e-6 ms), its allocations (floored at 1 KB) and the twin's medians (null without a twin), the last point's warmup regime, and the ladder's description and cold flag.`,
+    statement: `For every raw ladder, summarizeLadder reports each point as n plus its subject's summarizeArm, the twin's summarizeArm and compareArms(subject, twin, seed n), or null for both without a twin, and the unrounded Theil-Sen log-log slopes of the subject's medians (floored at 1e-6 ms), its allocations (floored at 1 KB) and the twin's medians (null without a twin), the last point's warmup regime, and the ladder's description and cold flag.`,
     authority: AUTHORITY,
     limits: `Point summaries are judged by law 4; this law judges the ladder's slopes and assembly.`,
   },
@@ -1145,16 +1229,29 @@ oracleProperty({
       : []),
   ],
   model: predictLadder,
-  driver: (h, observe) => {
-    observe(`result`, summarizeLadder(ladderOf(h)))
+  driver: async (h, observe) => {
+    const raw = ladderOf(h)
+    observe(`result`, await py.summarizeLadder(raw))
+    const parts = []
+    for (const point of raw.points) {
+      const { subject, twin } = point.arms
+      parts.push({
+        subject: await py.summarizeArm(subject),
+        twin: twin ? await py.summarizeArm(twin) : null,
+        relation: twin ? await py.compareArms(subject, twin, point.n) : null,
+      })
+    }
+    observe(`parts`, parts)
   },
-  check: (_h, trace, expected) =>
-    differs(
-      `result`,
-      `summarize-ladder`,
-      JSON.parse(JSON.stringify(readResult(trace))),
-      JSON.parse(JSON.stringify(expected)),
-    ) ?? pass,
+  check: (_h, trace, expected) => {
+    const actual = readResult(trace)
+    return sameLadder(actual, expected)
+      ? pass
+      : violation(`result`, `the ladder report differs`, `summarize-ladder`, {
+          actual,
+          expected,
+        })
+  },
   calibrations: [
     {
       name: `alloc-slope-unfloored`,
@@ -1163,13 +1260,13 @@ oracleProperty({
       corrupt: (trace, h) => {
         const cur = readResult<Record<string, unknown>>(trace)
         const xs = h.points.map((_, i) => Math.log(sizeOf(i)))
-        return replaceResult({
-          ...cur,
-          bAlloc: modelSlope(
-            xs,
-            h.points.map((p) => Math.log(modelMedian(p.allocBytes) / 1024)),
-          ),
-        })
+        const bAlloc = modelSlope(
+          xs,
+          h.points.map((p) => Math.log(modelMedian(p.allocBytes) / 1024)),
+        )
+        return trace.map((e) =>
+          e.checkpoint === `result` ? { ...e, value: { ...cur, bAlloc } } : e,
+        )
       },
     },
   ],
@@ -1200,12 +1297,27 @@ function rawReportOf(h: ReportHistory): Record<string, RawLadder> {
   return Object.fromEntries(h.ladders.map((l, i) => [`w${i}`, ladderOf(l)]))
 }
 
-function predictReport(h: ReportHistory) {
-  const ladders = h.ladders.map((l) => summarizeLadder(ladderOf(l)))
-  const ps = ladders.flatMap((l) =>
-    l.points.flatMap((p) => (p.relation ? [p.relation.p] : [])),
+/** Holm's step-down adjustment (Holm 1979): sorted p_(k) times (m - k), running maximum, capped at 1. */
+function modelHolm(ps: ReadonlyArray<number>): Array<number> {
+  const order = ps.map((p, i) => [p, i] as const).sort((x, y) => x[0] - y[0])
+  const out = new Array<number>(ps.length)
+  let running = 0
+  order.forEach(([p, i], k) => {
+    running = Math.max(running, Math.min(1, (ps.length - k) * p))
+    out[i] = running
+  })
+  return out
+}
+
+function predictReport(h: ReportHistory, trace: ReadonlyArray<Observation>) {
+  const ladders = trace.find((e) => e.checkpoint === `ladders`)?.value as
+    ReadonlyArray<LadderReport> | undefined
+  if (ladders === undefined) return null
+  const adjusted = modelHolm(
+    ladders.flatMap((l) =>
+      l.points.flatMap((p) => (p.relation ? [p.relation.p] : [])),
+    ),
   )
-  const adjusted = holmBonferroni(ps)
   let k = 0
   return Object.fromEntries(
     ladders.map((l, i) => [
@@ -1287,8 +1399,14 @@ oracleProperty({
     ]
   },
   model: predictReport,
-  driver: (h, observe) => {
-    observe(`result`, summarizeLadders(rawReportOf(h)))
+  driver: async (h, observe) => {
+    const raw = rawReportOf(h)
+    observe(`result`, await py.summarizeLadders(raw))
+    const ladders = []
+    for (const ladder of Object.values(raw)) {
+      ladders.push(await py.summarizeLadder(ladder))
+    }
+    observe(`ladders`, ladders)
   },
   check: (_h, trace, expected) =>
     differs(
@@ -1311,21 +1429,24 @@ oracleProperty({
             }
           >
         >(trace)
-        return replaceResult(
-          Object.fromEntries(
-            Object.entries(cur).map(([id, l]) => [
-              id,
-              {
-                ...l,
-                points: l.points.map((p) => ({
-                  ...p,
-                  relation: p.relation
-                    ? { ...p.relation, pHolm: p.relation.p }
-                    : null,
-                })),
-              },
-            ]),
-          ),
+        const unadjusted = Object.fromEntries(
+          Object.entries(cur).map(([id, l]) => [
+            id,
+            {
+              ...l,
+              points: l.points.map((p) => ({
+                ...p,
+                relation: p.relation
+                  ? { ...p.relation, pHolm: p.relation.p }
+                  : null,
+              })),
+            },
+          ]),
+        )
+        // Only the report changes; the observed ladders stay, so the model
+        // still predicts the adjusted p the corruption lacks.
+        return trace.map((e) =>
+          e.checkpoint === `result` ? { ...e, value: unadjusted } : e,
         )
       },
     },

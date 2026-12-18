@@ -97,9 +97,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@stdlib/random-sample": "^0.2.2",
     "@stdlib/stats-padjust": "^0.2.3",
-    "@stdlib/stats-wilcoxon": "^0.2.3",
     "regression": "^2.0.1"
   }
 }

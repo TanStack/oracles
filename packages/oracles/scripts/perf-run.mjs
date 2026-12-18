@@ -287,9 +287,15 @@ const {
   formatMappedPosition,
 } = await import(`../src/perf-run-pass0.ts`)
 const { buildAtlasPhase2 } = await import(`../src/perf-run-phase2.ts`)
-const { summarizeArm, summarizeLadders } = await import(
-  `../src/perf-samples.ts`
-)
+const { startAnalysis } = await import(`../src/analysis-bridge.ts`)
+// Statistics run in the Python analysis package (decision A); one process
+// per runner process, started on first use.
+let analysisBridge = null
+const analyze = (fn, ...args) => {
+  analysisBridge ??= startAnalysis(join(dirname(SELF), `..`, `analysis`))
+  return analysisBridge.call(fn, ...args)
+}
+const closeAnalysis = () => analysisBridge?.close()
 const {
   findDivergences,
   findLowActivity,
@@ -609,7 +615,7 @@ if (mode === `node`) {
   // Specs measure through the samples module's summary of a raw arm.
   async function timeNodeOp(source, warmup, reps) {
     const [arm] = await sampleArms([source], warmup, reps)
-    return summarizeArm({ ...arm, allocBytes: [0] })
+    return analyze(`summarizeArm`, { ...arm, allocBytes: [0] })
   }
 
   // A throwing section is recorded and the stage goes on: what was measured
@@ -1479,7 +1485,7 @@ const node1Raw = JSON.parse(
 )
 const node1 = {
   ...node1Raw,
-  nodeLadders: summarizeLadders(node1Raw.nodeLadders ?? {}),
+  nodeLadders: await analyze(`summarizeLadders`, node1Raw.nodeLadders ?? {}),
 }
 
 // Optional Guided Active Search (Siegmund surrogate + active acquisition over candidatePool)
@@ -1888,3 +1894,6 @@ if (coverageLedger && !coverageLedger.ok) {
   )
   process.exitCode = 1
 }
+
+// The analysis process ends when its input closes.
+closeAnalysis()

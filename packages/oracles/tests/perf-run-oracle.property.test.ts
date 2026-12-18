@@ -44,8 +44,8 @@ import {
 import { diffPairedArms } from '../src/perf-run-pass0'
 import { buildAtlasPhase2 } from '../src/perf-run-phase2'
 import { buildPerfDigest } from '../src/perf-run-digest'
-import { summarizeLadders } from '../src/perf-samples'
-import type { RawArm, RawLadder } from '../src/perf-samples'
+import { startAnalysis } from '../src/analysis-bridge'
+import type { RawArm, RawLadder } from '../src/perf-raw'
 import type { Observation } from '../src/oracle-property'
 
 /** Equal as the runner writes them: JSON drops undefined fields. */
@@ -377,7 +377,7 @@ oracleProperty({
       digestCarries: true,
     },
   }),
-  driver: (c, observe) => {
+  driver: async (c, observe) => {
     const dir = mkdtempSync(join(tmpdir(), `perf-run-oracle-`))
     try {
       const targetPath = join(dir, `target.mjs`)
@@ -736,6 +736,19 @@ oracleProperty({
       )
       // The main run's raw Node stage, read before later runs reuse outDir.
       const rawNodeText = readFileSync(join(outDir, `phase1-node.json`), `utf8`)
+      // The samples analysis (Python, judged by its own oracle) applied to
+      // the raw file: the report must carry exactly this.
+      const analysis = startAnalysis(resolve(process.cwd(), `analysis`))
+      const expectedLadders = await analysis
+        .call(
+          `summarizeLadders`,
+          (
+            JSON.parse(rawNodeText) as {
+              nodeLadders: Record<string, RawLadder>
+            }
+          ).nodeLadders,
+        )
+        .finally(() => analysis.close())
       const lin = rep.pass0.pass0Results.find(
         (r: { id: string }) => r.id === `linear`,
       )
@@ -1250,16 +1263,7 @@ oracleProperty({
               }),
             // The report's ladders are summarizeLadders of the raw file:
             // summaries, paired relations and their Holm-adjusted p.
-            summariesWired: sameJson(
-              rep.node1.nodeLadders,
-              summarizeLadders(
-                (
-                  JSON.parse(rawNodeText) as {
-                    nodeLadders: Record<string, RawLadder>
-                  }
-                ).nodeLadders,
-              ),
-            ),
+            summariesWired: sameJson(rep.node1.nodeLadders, expectedLadders),
             // The twin does four times the subject's work: the interval of
             // subject / twin lies below 1 and the test separates them.
             pairedSeparated: (() => {
