@@ -60,10 +60,12 @@ import {
   judgeSequence,
   judgedSources,
   judgingFiles,
+  leftAfterCut,
   leftOf,
   sourceOwnersOf,
   spentBy,
   storedFits,
+  testLimitMs,
 } from './plan.mjs'
 
 const OWNERS_ONLY = `owners only`
@@ -1434,6 +1436,141 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === `left` ? { ...row, value: -2000 } : row,
+        ),
+    },
+  ],
+})
+
+// Law `test limit`: a test in a mutant's copies may run for the larger of
+// 2 s and 5 times its unmutated time; a copy that one test ran past its
+// limit is followed by one that runs the rest of its selection.
+const TEST_LIMITED = `test limit`
+const KEYS = [`f > a`, `f > b`, `f > c`, `f > d`, `f > e`]
+const testLimitArbitrary = fc.record({
+  // An unmutated time, or none when the first pass has no row for it.
+  ms: fc.constantFrom(undefined, 0, 1, 399, 400, 401, 1000, 30_000),
+  select: fc.subarray(KEYS, { minLength: 1 }),
+  // How many of the selection's tests finished before the cut one.
+  at: fc.nat({ max: 4 }),
+})
+// The copy ran its selection in order: the tests before the cut one
+// finished.
+const cutOf = (h) => {
+  const at = Math.min(h.at, h.select.length - 1)
+  return { finished: h.select.slice(0, at), cut: h.select[at] }
+}
+const testLimitModel = (h) => {
+  const { finished, cut } = cutOf(h)
+  return {
+    limit: Math.max(2000, 5 * (h.ms ?? 0)),
+    left: h.select.filter((key) => key !== cut && !finished.includes(key)),
+  }
+}
+const testLimitReach = (h) => {
+  const { limit, left } = testLimitModel(h)
+  const states = []
+  if (h.ms === undefined) states.push(`no unmutated time`)
+  if (limit === 2000) states.push(`a limit at the floor`)
+  if (limit > 2000) states.push(`a limit past the floor`)
+  if (h.ms === 400) states.push(`a time on the floor's edge`)
+  states.push(
+    left.length === 0
+      ? `nothing left after the cut`
+      : `tests left after the cut`,
+  )
+  if (cutOf(h).finished.length > 0)
+    states.push(`tests that finished before the cut`)
+  return states
+}
+oracleProperty({
+  id: `oracle-gaps.plan.test-limit`,
+  owns: [
+    `oracle-gaps/plan.mjs#testLimitMs`,
+    `oracle-gaps/plan.mjs#leftAfterCut`,
+  ],
+  law: {
+    statement: `For every unmutated test time and every copy that a test ran past its limit, the test may run for the larger of 2 s and 5 times its unmutated time (2 s with no time), and the copy that runs next runs the cut copy's other tests in their order, less the ones that finished before the cut.`,
+    authority: `The per-test limit, decided by Kyle Mathews (GitHub KyleAMathews), 2026-12-18 ("let's do the max as well"), after evidence run 4: a test that hangs under a mutant used up the mutant's 10 s, so a later test that kills it never ran.`,
+    limits: `Times from a fixed set around the floor's edge; up to five keys. When the watchdog cuts a test, and what a mutant with a cut test and no kill is, are the check's (check.mjs) and the end-to-end oracle's.`,
+  },
+  histories: {
+    arbitrary: testLimitArbitrary,
+    fixedSeeds: [20261218],
+    runs: 200,
+    states: [
+      `no unmutated time`,
+      `a limit at the floor`,
+      `a limit past the floor`,
+      `a time on the floor's edge`,
+      `nothing left after the cut`,
+      `tests left after the cut`,
+      `tests that finished before the cut`,
+    ],
+    measured: [],
+    constructed: [
+      {
+        name: `a time on the floor's edge`,
+        enters: [
+          `a time on the floor's edge`,
+          `a limit at the floor`,
+          `tests left after the cut`,
+        ],
+        build: () => ({ ms: 400, select: [`f > a`, `f > c`], at: 0 }),
+      },
+      {
+        name: `a slow test cut after others finished`,
+        enters: [
+          `a limit past the floor`,
+          `tests that finished before the cut`,
+          `tests left after the cut`,
+        ],
+        build: () => ({ ms: 1000, select: [`f > a`, `f > b`, `f > d`], at: 1 }),
+      },
+      {
+        name: `the last test cut`,
+        enters: [`no unmutated time`, `nothing left after the cut`],
+        build: () => ({ ms: undefined, select: [`f > e`], at: 0 }),
+      },
+    ],
+  },
+  model: testLimitModel,
+  driver: guarded((h, observe) => {
+    observe(`limit`, testLimitMs(h.ms))
+    const { finished, cut } = cutOf(h)
+    observe(`left`, leftAfterCut(h.select, finished, cut))
+    for (const state of testLimitReach(h)) observe(`reach`, state)
+  }),
+  check: (_h, trace, expected) =>
+    threw(TEST_LIMITED, trace) ??
+    differs(`limit`, TEST_LIMITED, seenOf(trace)(`limit`), expected.limit) ??
+    differs(`left`, TEST_LIMITED, seenOf(trace)(`left`), expected.left) ??
+    pass,
+  calibrations: [
+    {
+      // No floor: a fast test cut at once.
+      name: `no floor`,
+      history: { constructed: `the last test cut` },
+      law: TEST_LIMITED,
+      corrupt: (trace, h) =>
+        trace.map((row) =>
+          row.checkpoint === `limit` ? { ...row, value: 5 * (h.ms ?? 0) } : row,
+        ),
+    },
+    {
+      // The cut test runs again.
+      name: `the cut test again`,
+      history: { constructed: `a slow test cut after others finished` },
+      law: TEST_LIMITED,
+      corrupt: (trace, h) =>
+        trace.map((row) =>
+          row.checkpoint === `left`
+            ? {
+                ...row,
+                value: h.select.filter(
+                  (key) => !cutOf(h).finished.includes(key),
+                ),
+              }
+            : row,
         ),
     },
   ],

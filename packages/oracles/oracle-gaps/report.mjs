@@ -159,7 +159,11 @@ const directive = {
   timeout: (g) =>
     g.detail === `out of time`
       ? `Its copies ran for ${MUTANT_LIMIT_MS / 1000} s without a kill${g.cut ? `, after ${g.cut.ran} of ${g.cut.of} reaching tests; the next was \`${escapeControls(g.cut.next)}\`` : ``}. Give the property a named history that reaches this code sooner, change its generator so its histories reach it, or add a check that rejects this change.`
-      : `Bound the run of the owner tests so that they end, and let a law reject a run that does not.`,
+      : g.detail === `a test ran too long`
+        ? // A test that ran past its own limit (decided by Kyle Mathews,
+          // 2026-12-18), with no other test killing the mutant.
+          `${g.testCut ? `\`${escapeControls(g.testCut.test)}\` ran for over ${g.testCut.limitMs / 1000} s under this mutant, against ${g.testCut.ms} ms with no mutant` : `A test ran for too long under this mutant`}, and no other test killed it. Bound its run so that it ends, and let a law reject a run that does not.`
+        : `Bound the run of the owner tests so that they end, and let a law reject a run that does not.`,
   'setup-error': () =>
     `Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant.`,
   'does-not-apply': () =>

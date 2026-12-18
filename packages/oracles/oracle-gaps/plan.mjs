@@ -365,3 +365,26 @@ export const storedFits = (unit, leftMs) => {
  */
 export const spentBy = (unit) =>
   unit.skipped ? 0 : Math.round((unit.seconds ?? 0) * 1000)
+
+// The per-test limit inside a mutant's copies (decision by Kyle Mathews,
+// 2026-12-18, after evidence run 4): a test that hangs under a mutant would
+// spend the mutant's whole limit, so a later test that kills it never ran.
+export const TEST_FLOOR_MS = 2_000
+export const TEST_RATIO = 5
+
+/**
+ * How long one test may run in a mutant's copy, in ms: the larger of 2 s and
+ * 5 times its unmutated time (`ms`), the floor alone with no time.
+ */
+export const testLimitMs = (ms) =>
+  Math.max(TEST_FLOOR_MS, TEST_RATIO * (ms ?? 0))
+
+/**
+ * The tests that run after a copy whose test `cut` ran past its limit: the
+ * copy's selection, in order, less the tests that `finished` before the cut
+ * and the cut test.
+ */
+export const leftAfterCut = (select, finished, cut) => {
+  const done = new Set([...finished, cut])
+  return select.filter((key) => !done.has(key))
+}

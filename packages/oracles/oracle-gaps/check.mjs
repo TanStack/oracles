@@ -113,11 +113,13 @@ import {
   judgeSequence,
   judgingFiles,
   lawCut,
+  leftAfterCut,
   leftOf,
   mostCallsOf,
   sourceOwnersOf,
   spentBy,
   storedFits,
+  testLimitMs,
   valueChangesOf,
   workBudget,
 } from './plan.mjs'
@@ -1692,6 +1694,8 @@ export default async (env) => {
           idleMs: items[i].idleMs ?? null,
           callBudget: items[i].callBudget ?? null,
           idleHorizonMs: items[i].idleHorizonMs ?? null,
+          // A copy with per-test limits writes a row as each test begins.
+          testBegins: items[i].testMs !== undefined,
         },
       ]),
     )
@@ -1742,6 +1746,10 @@ export default async (env) => {
     // which each copy's run time spends once it closes.
     const leftAt = new Map()
     const budgetOf = (copy) => items[copies.indexOf(copy)]?.budget
+    // The test each copy with per-test limits is running, as its begin row
+    // named it, and when the poll that read that row saw it (the per-test
+    // limit, decided by Kyle Mathews, 2026-12-18).
+    const testAt = new Map()
     // The copies Vitest reports finished: passed, failed (a load failure too)
     // or skipped. A copy that never started is not in its state yet.
     const vitestDone = () =>
@@ -1770,6 +1778,10 @@ export default async (env) => {
           if (budget && startedAt.has(row.file))
             budget.spentMs += Date.now() - startedAt.get(row.file)
         }
+        if (row.begin) testAt.set(row.file, { key: row.begin, at: Date.now() })
+        else if (row.key)
+          for (const [copy, test] of testAt)
+            if (test.key === row.key) testAt.delete(copy)
         if (row.idle) {
           idle.add(row.file)
           cutRows.set(row.file, row)
@@ -1793,6 +1805,8 @@ export default async (env) => {
     // The limit the cut copy ran under: its backstop, or what was left of
     // its mutant's limit, the smaller.
     let cutLimitMs
+    // The test a per-test limit cut, by its original key, and how long it ran.
+    let cutTest
     const beat = heartbeat()
     // Each poll counts itself, after it has read the capture (the hold in
     // capture-setup.mjs waits for two of these). The count is raised by
@@ -1834,6 +1848,15 @@ export default async (env) => {
               (leftAt.get(copy) ?? Infinity) < items[i].limitMs
                 ? `out of time`
                 : `backstop`
+          else if (items[i].testMs && testAt.has(copy)) {
+            const test = testAt.get(copy)
+            const key = keyFor(copy, items[i].file)(test.key)
+            const ran = Date.now() - test.at
+            if (ran > testLimitMs(items[i].testMs.get(key))) {
+              cutCause = `a test ran too long`
+              cutTest = { key, ms: ran }
+            }
+          }
           if (cutCause !== undefined) {
             current = i
             cutMs = Date.now() - since
@@ -1893,6 +1916,7 @@ export default async (env) => {
               !row.idle &&
               !row.spin &&
               !row.started &&
+              !row.begin &&
               !row.early
             )
               rows.get(copy).push(row)
@@ -2016,6 +2040,19 @@ export default async (env) => {
             : {}),
           cutMs,
           cutLimitMs,
+          // A test past its own limit, and the tests of its copy that
+          // finished before it.
+          ...(cutTest
+            ? {
+                cutTest,
+                cutFinished: rows
+                  .get(copies[current])
+                  .filter((row) => !row.background && row.key)
+                  .map((row) =>
+                    keyFor(copies[current], items[current].file)(row.key),
+                  ),
+              }
+            : {}),
         }
       }
       // Errors outside any test cannot be attributed to one copy, so the
@@ -2811,6 +2848,9 @@ export default async (env) => {
           if (u.skipped) return
           if (u.cause === `spin`) evidence.spin += 1
           remember(rest[k].id, u, batch.inputs[k])
+          // A copy that ran after a test of its chunk was cut carries the cut.
+          if (rest[k].testCuts)
+            got[rest[k].i] = { ...u, testCuts: rest[k].testCuts }
           evidence.computed += 1
           // A copy that spun past its call budget is timed out, as `unit`
           // counts it: it did not end without a cut.
@@ -2837,6 +2877,53 @@ export default async (env) => {
         if (batch.cause === `no progress`) evidence.idle += 1
         if (batch.cause === `spin`) evidence.spin += 1
         await replace(slot)
+        // A test past its own limit is cut alone: the copy's other tests,
+        // less those that finished, run in a copy of their own (plan.mjs
+        // `leftAfterCut`), and the cut goes with that copy's unit.
+        if (batch.cutTest) {
+          const testCuts = [
+            ...(hung.testCuts ?? []),
+            {
+              key: batch.cutTest.key,
+              ms: batch.cutTest.ms,
+              unmutatedMs: hung.testMs.get(batch.cutTest.key),
+            },
+          ]
+          const left = leftAfterCut(
+            hung.select ?? (testsIn.get(hung.file) ?? []).map((t) => t.key),
+            batch.cutFinished,
+            batch.cutTest.key,
+          )
+          const before = rest
+            .slice(0, batch.timedOutAt)
+            .filter((_, k) => !batch.units[k])
+          const after = rest.slice(batch.timedOutAt + 1)
+          if (left.length === 0) {
+            got[hung.i] = {
+              file: hung.file,
+              timedOut: false,
+              seconds: batch.cutMs / 1000,
+              setupErrors: [],
+              tests: [],
+              unhandled: [],
+              rows: [],
+              testCuts,
+            }
+            rest = [...before, ...after]
+          } else
+            rest = [
+              ...before,
+              {
+                ...hung,
+                select: left,
+                id: idOf(hung.file, hung.spec, left, hung.ignore),
+                testCuts,
+              },
+              ...after,
+            ]
+          evidence.rerun += rest.length
+          continue
+        }
         // A count or state cut (a spin, or no progress) is a built-in kill for its
         // copy alone; only a wall-clock cut ends the mutant's copies (cutByTime).
         settle(
@@ -2854,6 +2941,8 @@ export default async (env) => {
           },
           batch.inputs[batch.timedOutAt],
         )
+        if (hung.testCuts && got[hung.i])
+          got[hung.i] = { ...got[hung.i], testCuts: hung.testCuts }
         rest = [
           ...rest.slice(0, batch.timedOutAt).filter((_, k) => !batch.units[k]),
           ...rest.slice(batch.timedOutAt + 1),
@@ -3307,6 +3396,14 @@ export default async (env) => {
       ? { ...first, seconds: 0 }
       : await runAcross(files, 2)
     endPhase(`unmutated pass 2`, { files: files.length })
+    // Each test's unmutated time, the longer of its two passes: it sets the
+    // test's own limit in a mutant's copies (plan.mjs `testLimitMs`), and
+    // judges nothing.
+    const unmutatedMs = new Map()
+    for (const rows of [first.rows, second.rows])
+      for (const [key, row] of rows)
+        if (!row.background && row.ms !== undefined)
+          unmutatedMs.set(key, Math.max(unmutatedMs.get(key) ?? 0, row.ms))
     const baseline = baselineOf(
       first.rows,
       second.rows,
@@ -3428,6 +3525,9 @@ export default async (env) => {
             stopOnKill: true,
             ignore: ignoredIn(file),
             fresh: st.fresh === true,
+            // Each test's unmutated time, for its own limit (plan.mjs
+            // `testLimitMs`).
+            testMs: unmutatedMs,
           })
         }
       // A request is needed until one of its mutant's earlier copies kills
@@ -3509,6 +3609,29 @@ export default async (env) => {
           }
         }
         st.units.push(...counted.units)
+        // A test past its own limit: a timeout unless a kill decides
+        // (classify.mjs `outcomeOf`), and the first such test the gap names.
+        const testCuts = counted.units.flatMap((unit, k) =>
+          (unit.testCuts ?? []).map((cut) => ({
+            ...cut,
+            file: requests[mine[k]].file,
+          })),
+        )
+        for (const file of new Set(testCuts.map((cut) => cut.file)))
+          st.units.push({
+            file,
+            timedOut: true,
+            seconds: 0,
+            cause: `a test ran too long`,
+          })
+        if (testCuts.length > 0 && !st.testCut) {
+          const [cut] = testCuts
+          st.testCut = {
+            test: `${relative(fileOf(cut.key))} > ${cut.key.split(` > `).slice(1).join(` > `)}`,
+            limitMs: testLimitMs(cut.unmutatedMs),
+            ms: Math.round(cut.unmutatedMs ?? 0),
+          }
+        }
         st.done = true
       }
       if (again.length > 0) await runOwners(slot, again, filesOf, keysOf)
@@ -3555,6 +3678,8 @@ export default async (env) => {
         ordinaryFiles: st.targets.testTargets,
         // A mutant its limit cut (L15): how far its copies got.
         ...(st.cut ? { cut: st.cut } : {}),
+        // A test past its own limit: which, and its times.
+        ...(st.testCut ? { testCut: st.testCut } : {}),
         ...blockedOr(
           judgeMutant(st.mutant, {
             owners: st.owners,
@@ -3591,6 +3716,7 @@ export default async (env) => {
           budget: undefined,
           legacy: false,
           cut: undefined,
+          testCut: undefined,
         }))
         await runOwners(
           slot,
@@ -3622,6 +3748,7 @@ export default async (env) => {
             budget: undefined,
             legacy: false,
             cut: undefined,
+            testCut: undefined,
           })
       await runOwners(
         slot,

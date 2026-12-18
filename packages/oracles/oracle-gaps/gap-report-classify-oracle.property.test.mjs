@@ -552,6 +552,10 @@ const effect = fc.record({
     // A copy its mutant's limit cut (L15, decided by Kyle Mathews,
     // 2026-12-15 and 2026-12-17), appended last.
     `runCut`,
+    // This test ran past its own limit in an operator mutant's copy, which
+    // ended it; the file's other tests run (the per-test limit, decided by
+    // Kyle Mathews, 2026-12-18), appended last.
+    `testCut`,
   ),
   law: fc.constantFrom(`L`, `M`, `reach agreement`),
   // The route active when a verdict fired, when it differs from the test's.
@@ -865,8 +869,21 @@ function cutOf(h, fi, slot) {
       : { law: CUT_LAW[first.under[slot].kind], t: first }
   if (kinds.includes(`timeoutMessage`) && !kinds.includes(`setupError`))
     return { gap: `backstop` }
+  if (cutTests(h, fi, slot).length > 0) return { gap: `a test ran too long` }
   return {}
 }
+// The tests of file `fi` that ran past their own limit under the mutant in
+// `slot`, in a file that loaded. Only an operator mutant's copies have a
+// per-test limit (check.mjs `runOwners`); an authored copy's test runs on.
+function cutTests(h, fi, slot) {
+  const tests = h.files[fi].tests
+  if (slot >= MUTANTS || tests.some((t) => t.under[slot].kind === `setupError`))
+    return []
+  return tests.filter((t) => t.under[slot].kind === `testCut`)
+}
+// Whether test `t` of a file ran past its own limit under `slot`: it left no
+// record, and its file's other tests ran.
+const isCutTest = (h, x, slot) => cutTests(h, x.fi, slot).includes(x.t)
 
 // Laws 2 to 4 over the tests that judge a mutant, read from each test's
 // effect in the mutant's slot: the failure's outcome, if a failure decides,
@@ -882,7 +899,8 @@ function failureOf(h, slot, tests, work = false) {
   const setup = tests.some((x) => under(x) === `setupError`)
   const ran = tests.filter(
     (x) =>
-      !h.files[x.fi].tests.some((t) => ENDS_RUN.includes(t.under[slot].kind)),
+      !h.files[x.fi].tests.some((t) => ENDS_RUN.includes(t.under[slot].kind)) &&
+      !isCutTest(h, x, slot),
   )
   // The test whose copy a cut by count or by state ended, one per file (the
   // first), in a file whose run no backstop ended, when it kills.
@@ -1368,7 +1386,8 @@ function ordinaryOutcome(h, mi, files) {
   const timedOut = files.some((fi) => cutOf(h, fi, mi).gap)
   const ran = tests.filter(
     (x) =>
-      !h.files[x.fi].tests.some((t) => ENDS_RUN.includes(t.under[mi].kind)),
+      !h.files[x.fi].tests.some((t) => ENDS_RUN.includes(t.under[mi].kind)) &&
+      !isCutTest(h, x, mi),
   )
   const cut = tests.filter((x) => cutOf(h, x.fi, mi).t === x.t)
   const failing = [
@@ -1639,6 +1658,11 @@ const directives = {
   // does not model.
   'timeout (mutant limit)':
     /^Its copies ran for 10 s without a kill(, after \d+ of \d+ reaching tests; the next was `[^`]+`)?\. Give the property a named history that reaches this code sooner, change its generator so its histories reach it, or add a check that rejects this change\.$/,
+  // A test that ran past its own limit (decided by Kyle Mathews,
+  // 2026-12-18): the check names the test and its times, which this oracle
+  // does not model.
+  'timeout (test limit)':
+    /^(`[^`]+` ran for over \d+(\.\d+)? s under this mutant, against \d+ ms with no mutant|A test ran for too long under this mutant), and no other test killed it\. Bound its run so that it ends, and let a law reject a run that does not\.$/,
   'setup-error':
     /^Run an owner test that loads this module and asserts on its exports, so a failed load rejects the mutant\.$/,
   'does-not-apply':
@@ -1907,6 +1931,23 @@ function baselineUnitsOf(h, pass) {
 // A file's units under the mutant in effect slot `slot`. Its tests are in
 // the order the file declares them, as the reporter lists them, and its
 // records in the order of the tests' `runOrder`.
+// File `fi`'s units under `slot`, as check.mjs's `runOwners` gives them: its
+// copy's unit, then, when a test of it ran past its own limit, a unit cut by
+// that limit (cause `a test ran too long`), which is a timeout unless a kill decides.
+function unitsOf(h, fi, slot) {
+  const unit = unitOf(h, fi, slot)
+  return cutTests(h, fi, slot).length > 0
+    ? [
+        unit,
+        {
+          file: fileName(h, fi),
+          timedOut: true,
+          cause: `a test ran too long`,
+          seconds: 1,
+        },
+      ]
+    : [unit]
+}
 function unitOf(h, fi, slot) {
   const f = h.files[fi]
   const under = (t) => t.under[slot]
@@ -1947,7 +1988,9 @@ function unitOf(h, fi, slot) {
           }),
     }
   const loadFailed = f.tests.some((t) => under(t).kind === `setupError`)
-  const tests = loadFailed ? [] : f.tests
+  // A test the per-test limit ended left no record (`unitsOf`).
+  const cut = cutTests(h, fi, slot)
+  const tests = loadFailed ? [] : f.tests.filter((t) => !cut.includes(t))
   return {
     file: fileName(h, fi),
     timedOut: false,
@@ -2266,9 +2309,10 @@ async function classifyRecords(h, observe) {
     // and stops at the first file that kills (check.mjs `runOwners`).
     const units = []
     for (const file of targets.oracleTargets) {
-      units.push(unitOf(h, fileIndex(file), mi))
+      const [unit, ...cut] = unitsOf(h, fileIndex(file), mi)
+      units.push(unit, ...cut)
       if (
-        outcomeOf([units.at(-1)], baseline.leftOut ?? baseline.nondeterministic)
+        outcomeOf([unit], baseline.leftOut ?? baseline.nondeterministic)
           .outcome === `killed`
       )
         break
@@ -2387,6 +2431,13 @@ async function classifyRecords(h, observe) {
       states.add(`killed beside a timeout`)
     if (result.outcome === `timeout` && result.detail === `out of time`)
       states.add(`a mutant its limit cut`)
+    if (result.outcome === `timeout` && result.detail === `a test ran too long`)
+      states.add(`a mutant a test's limit cut`)
+    if (
+      result.outcome === `killed` &&
+      units.some((u) => u.timedOut && u.cause === `a test ran too long`)
+    )
+      states.add(`killed beside a test its limit cut`)
     // A kill by a built-in law, from a copy cut by its call count or by no
     // progress, and the same cut on the random campaign.
     for (const law of [`bounded work`, `no progress`])
@@ -2521,7 +2572,7 @@ async function classifyRecords(h, observe) {
       )
     if (needsOrdinary(result, targets))
       result.testOutcome = judgeOrdinary(
-        targets.testTargets.map((file) => unitOf(h, fileIndex(file), mi)),
+        targets.testTargets.flatMap((file) => unitsOf(h, fileIndex(file), mi)),
       )
     return result
   })
@@ -2813,7 +2864,9 @@ function check(h, observations, expected) {
     const form =
       kind === `timeout` && owed.detail === `out of time`
         ? `timeout (mutant limit)`
-        : kind
+        : kind === `timeout` && owed.detail === `a test ran too long`
+          ? `timeout (test limit)`
+          : kind
     if (core === undefined || !directives[form]?.test(core))
       return violation(
         `classified`,
@@ -3878,8 +3931,10 @@ const required = [
   `a mutant that only a failing law reached was blocked by it`,
   `timeout`,
   `a mutant its limit cut`,
+  `a mutant a test's limit cut`,
   `killed`,
   `killed beside a timeout`,
+  `killed beside a test its limit cut`,
   `killed by bounded work`,
   `killed by no progress`,
   `a random-only kill by a built-in law`,
@@ -4160,6 +4215,9 @@ const constructed = [
       effect: { kind: `runCut` },
     },
   ),
+  single(`a test its limit cut`, [`timeout`, `a mutant a test's limit cut`], {
+    effect: { kind: `testCut` },
+  }),
   single(`a verdict on a fixed seed`, [`killed`], {
     effect: { kind: `verdict` },
   }),
@@ -4268,6 +4326,37 @@ const constructed = [
           base.files[0],
         ],
         mutants: [{ ...base.mutants[0], owners: [0, 1] }],
+      }
+    },
+  },
+  {
+    // One test of the owner file runs past its own limit; the file's next
+    // test kills. The kill decides.
+    name: `a kill after a test its limit cut`,
+    enters: [`killed`, `killed beside a test its limit cut`],
+    build: () => {
+      const base = single(`x`, [], { effect: { kind: `verdict` } }).build()
+      const [test] = base.files[0].tests
+      return {
+        ...base,
+        files: [
+          {
+            ...base.files[0],
+            tests: [
+              {
+                ...test,
+                under: slots({
+                  kind: `testCut`,
+                  law: `L`,
+                  firedAt: undefined,
+                  work: 0,
+                  ms: 0,
+                }),
+              },
+              test,
+            ],
+          },
+        ],
       }
     },
   },
