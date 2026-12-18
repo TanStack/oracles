@@ -535,7 +535,7 @@ async function cacheDriver(history, observe) {
       join(dir, `owner.test.mjs`),
       `
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { oracleProperty, differs, pass } from ${JSON.stringify(join(packageRoot, `dist/esm/index.js`))}
 const source = new URL('./source.mjs', import.meta.url).href
 oracleProperty({
@@ -549,7 +549,8 @@ oracleProperty({
     writeFileSync(made + '/own.mjs', 'export const own = 1')
     symlinkSync(made, made + '.link', 'dir')
     readFileSync(made + '.link/own.mjs', 'utf8')
-    const linked = spawnSync(process.execPath, ['--input-type=module', '-e', 'import('+JSON.stringify(made + '.link/own.mjs')+')'], { encoding: 'utf8' })
+    mkdirSync(made + '/a/b', { recursive: true })
+    const linked = spawnSync(process.execPath, ['--input-type=module', '-e', 'import(\\'node:fs\\').then(fs=>fs.statSync('+JSON.stringify(made + '/a')+')).then(()=>import('+JSON.stringify(made + '.link/own.mjs')+'))'], { encoding: 'utf8' })
     rmSync(made + '.link'); rmSync(made, { recursive: true })
     if (linked.status !== 0) throw new Error(linked.stderr)`
         : ``
