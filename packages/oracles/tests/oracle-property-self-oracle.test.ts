@@ -171,7 +171,11 @@
  * - `determinism`: every fixed, constructed, and sampled generated history
  *   has its own determinism unit, which runs it twice and fails if its trace changes,
  *   compared by their data encoding: `-0` is not `0`, and key order and
- *   Map and Set order count, which a check that iterates them can see.
+ *   Map and Set order count, which a check that iterates them can see. It
+ *   compares the probe records of the probes that the property's declared
+ *   states bind, and no others: a probe no state binds may reach and enter
+ *   differently in each run (Decision by Kyle Mathews (GitHub KyleAMathews),
+ *   2026-12-18, TanStack/oracles#475).
  * - `campaign budget`: each passing constructed unit runs one example per base (its property's
  *   `bases`, 5 by default, plus its `drawnBases`), and
  *   each passing generated unit runs its authored sample count. A wholly
@@ -197,10 +201,13 @@
  *   property's own reach reports. The property registers two forced-entry
  *   calibrations, which pass exactly when a candidate whose clean trace passes
  *   disagrees with the forced entry. A probe-bound state without `predict`, or
- *   `predict` without one, fails to load. A call after its history ended is an
- *   unhandled error of the run, one for each such call, also after a driver
- *   that threw, and a driver whose probe records differ between
- *   two runs fails the determinism test.
+ *   `predict` without one, fails to load. A call of a bound probe after its
+ *   history ended is an unhandled error of the run, one for each such call,
+ *   also after a driver that threw, and also when the work that makes the
+ *   call catches what it throws. A driver whose bound probe records differ
+ *   between two runs fails the determinism test. A probe that no declared
+ *   state binds is judged nowhere: its calls change no determinism test, and
+ *   its late calls report nothing.
  * - `clock`: a driver on `useOracleClock` whose clock passes its bound fails
  *   that history under law `bounded clock` at checkpoint `clock`, ranked as
  *   a driver error is: a violation recorded before the spin still decides,
@@ -509,6 +516,8 @@ type Draft = {
   probe: `none` | `agree` | `always` | `never` | `unreached` | `late`
   overReport: boolean
   noisyProbe: boolean
+  boundNoise: boolean
+  lateCaught: boolean
   predictMode: `match` | `missing` | `extra`
   /** The `owns` option: absent, a literal list, a string, or a list with a non-string entry. */
   ownsMode: `none` | `list` | `empty` | `string` | `bad entry`
@@ -900,6 +909,11 @@ const draft: fc.Arbitrary<Draft> = fc.record({
     { weight: 9, arbitrary: fc.constant(false) },
     { weight: 1, arbitrary: fc.constant(true) },
   ),
+  boundNoise: fc.oneof(
+    { weight: 9, arbitrary: fc.constant(false) },
+    { weight: 1, arbitrary: fc.constant(true) },
+  ),
+  lateCaught: fc.boolean(),
   predictMode: fc.oneof(
     { weight: 12, arbitrary: fc.constant(`match` as const) },
     {
@@ -1333,6 +1347,8 @@ function resolveSuite({
         ...(generated && d.probe !== `none` ? { probe: d.probe } : {}),
         ...(d.overReport ? { overReport: true } : {}),
         ...(d.noisyProbe ? { noisyProbe: true } : {}),
+        ...(d.boundNoise ? { boundNoise: true } : {}),
+        ...(d.lateCaught ? { lateCaught: true } : {}),
         ...(d.predictMode !== `match` ? { predictMode: d.predictMode } : {}),
         ...(d.ownsMode !== `none` ? { ownsMode: d.ownsMode } : {}),
         ...(d.workMode !== `none` ? { workMode: d.workMode } : {}),
@@ -2286,6 +2302,25 @@ type SpecExpectation =
       rerun?: string
     }
 
+// What two runs of one history record differently, apart from probes: an
+// observation that differs between runs.
+const tracesVary = (spec: SyntheticSpec) =>
+  spec.nondeterministic === true ||
+  spec.zeroNoise === true ||
+  spec.orderNoise === true ||
+  spec.errorNoise === true ||
+  spec.liveNoise === true
+// The determinism test compares the probe records of the probes the
+// property's declared states bind, and only those (Decision by Kyle Mathews
+// (GitHub KyleAMathews), 2026-12-18, TanStack/oracles#475): they are the
+// records a law reads. A noisy probe no state binds changes nothing it
+// compares. A bound noise call that enters `saw-0` on every other run flips
+// its entry where the history's own call does not already enter it.
+const boundEntryFlips = (spec: SyntheticSpec, history: SyntheticHistory) =>
+  spec.boundNoise === true &&
+  spec.probe !== undefined &&
+  callFor(spec, history) !== true
+
 function predictSpec(
   spec: SyntheticSpec,
   logged: ReadonlyArray<LogEntry>,
@@ -2689,15 +2724,7 @@ function predictSpec(
   const determinism = (
     histories = ran(`determinism`).filter((_, at) => at % 2 === 0),
   ): Outcome => {
-    // An unbound probe that enters on every other run changes only the probe
-    // records a run keeps, which the determinism test also compares.
-    const varies =
-      spec.nondeterministic ||
-      spec.noisyProbe === true ||
-      spec.zeroNoise === true ||
-      spec.orderNoise === true ||
-      spec.errorNoise === true ||
-      spec.liveNoise === true
+    const varies = tracesVary(spec)
     // A driver error ends the determinism test: at a 6, or right after a
     // spin in a throwOnSpin spec.
     const throwsIn = (history: SyntheticHistory) =>
@@ -2705,7 +2732,8 @@ function predictSpec(
       (spec.clock === true && spec.throwOnSpin === true && history.includes(7))
     for (const history of histories) {
       if (throwsIn(history)) return { kind: `setup` }
-      if (varies) return { kind: `determinism` }
+      if (varies || boundEntryFlips(spec, history))
+        return { kind: `determinism` }
     }
     if (varies && generated) return { kind: `determinism` }
     return { kind: `pass` }
@@ -3038,6 +3066,15 @@ const appendedStates = [
   `constructed-own-drawn-bases`,
   `seedless-drawn-bases-vary`,
 ] as const
+// Laws `determinism` and `agreement`: a probe that no declared state binds
+// is judged nowhere, neither by the determinism test nor when it arrives
+// late; a bound probe's records are compared, and its late call is reported
+// even by work that catches what the call throws.
+const probeScopeStates = [
+  `unbound-probe-unjudged`,
+  `bound-probe-noise-caught`,
+  `late-probe-caught-reported`,
+] as const
 const frameworkStates = [
   ...timeoutReceivingStates,
   ...appendedStates,
@@ -3105,6 +3142,7 @@ const frameworkStates = [
   `bound-constructed-driver`,
   `bound-calibration-registration-error`,
   `determinism-caught`,
+  ...probeScopeStates,
   `observed-reach`,
   `timeout`,
   `random-campaign`,
@@ -3846,6 +3884,29 @@ function frameworkReach(
     const owed = expected.get(spec.id)!
     if (!owed.loads) continue
     const logged = (run?.log ?? []).filter((entry) => entry.id === spec.id)
+    const determinismKinds = [...owed.tests]
+      .filter(([name]) => name.startsWith(`determinism`))
+      .map(([, { kind }]) => kind)
+    if (
+      spec.noisyProbe &&
+      !tracesVary(spec) &&
+      !spec.boundNoise &&
+      determinismKinds.includes(`pass`)
+    )
+      reached.add(`unbound-probe-unjudged`)
+    if (
+      spec.boundNoise &&
+      !tracesVary(spec) &&
+      determinismKinds.includes(`determinism`)
+    )
+      reached.add(`bound-probe-noise-caught`)
+    if (
+      spec.probe === `late` &&
+      spec.lateCaught &&
+      !spec.slow &&
+      logged.some(({ history }) => history.includes(0))
+    )
+      reached.add(`late-probe-caught-reported`)
     if (
       spec.form === `bigint` &&
       [...owed.tests.values()].some((outcome) => outcome.kind === `violation`)
@@ -8313,6 +8374,8 @@ const generatedDraft = (overrides: Partial<Draft>): Draft => ({
   probe: `none`,
   overReport: false,
   noisyProbe: false,
+  boundNoise: false,
+  lateCaught: false,
   predictMode: `match`,
   ownsMode: `list`,
   workMode: `none`,
@@ -9134,10 +9197,12 @@ oracleProperty({
       `bound-calibration-registration-error`,
       `bound-constructed-driver`,
       ...appendedStates,
+      ...probeScopeStates,
     ],
     measured: frameworkStates.filter(
       (state) =>
         !appendedStates.some((required) => required === state) &&
+        !probeScopeStates.some((required) => required === state) &&
         state !== `timeout-presentation-equivalence` &&
         state !== `timeout-continuation-cut` &&
         !timeoutReceivingStates.some((required) => required === state) &&
@@ -9946,6 +10011,30 @@ oracleProperty({
         enters: [`drawn-base-failure-replayed`],
         build: (generated: Suite) =>
           unitWitnessSuite([drawnFailureDraft(generated.drafts[0]!.reachVia)]),
+      },
+      // Probe scope (laws `determinism` and `agreement`): one spec's noisy
+      // probe, which no state binds, beside a late call of its bound probe
+      // made by work that catches the error, and a second spec whose bound
+      // probe's entry flips between the determinism test's two runs. The
+      // base chooses the bound probe's mode and its public name.
+      {
+        name: `probe scope: unbound noise, caught late call, bound noise`,
+        enters: [...probeScopeStates],
+        build: (generated: Suite): Suite =>
+          unitWitnessSuite([
+            generatedDraft({
+              probe: `late`,
+              lateCaught: true,
+              noisyProbe: true,
+              probeName: generated.drafts[0]!.probeName,
+              fixed: [at([0])],
+            }),
+            generatedDraft({
+              probe: generated.drafts[0]!.clock ? `agree` : `unreached`,
+              boundNoise: true,
+              fixed: [at([1])],
+            }),
+          ]),
       },
     ],
     fixed: [
@@ -11318,14 +11407,24 @@ oracleProperty({
         }),
       ),
       fixedHistory(
-        `the determinism test compares the probes a driver records`,
-        [`determinism-caught`],
+        `the determinism test compares the probes the property binds`,
+        [`determinism-caught`, `bound-probe-noise-caught`],
+        generatedDraft({ boundNoise: true, probe: `agree`, fixed: [at([1])] }),
+      ),
+      fixedHistory(
+        `a probe no state binds is judged nowhere, also when it arrives late`,
+        [`unbound-probe-unjudged`],
         generatedDraft({ noisyProbe: true, fixed: [at([1])] }),
       ),
       fixedHistory(
         `a probe called after its history ended is an error`,
         [`late-probe-error`],
         generatedDraft({ probe: `late`, fixed: [at([0])] }),
+      ),
+      fixedHistory(
+        `a late probe call is reported though the work that makes it catches the error`,
+        [`late-probe-error`, `late-probe-caught-reported`],
+        generatedDraft({ probe: `late`, lateCaught: true, fixed: [at([0])] }),
       ),
       fixedHistory(
         `a violation in a history holding a bigint fails under its law`,

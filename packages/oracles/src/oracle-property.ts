@@ -169,9 +169,17 @@
  *   reached only where the prediction and the entry agree, whatever `reached`
  *   or the driver's `reach` records say. Two calibrations per probe force its
  *   entry to be true and to be false; the check must reject both. The
- *   determinism test compares the probe calls each run makes. A call that
- *   arrives after its history's driver settled throws where it happens: the
- *   driver must await the work it starts.
+ *   framework records only the probes that the property's declared states
+ *   bind (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18,
+ *   TanStack/oracles#475): a call of any other probe, such as one in a
+ *   shared package that another oracle binds, is ignored, because no law of
+ *   this property reads it, and the internal path it marks may change from
+ *   run to run, as it does over a network. The determinism test compares
+ *   the bound probes' calls each run makes. A bound probe's call that
+ *   arrives after its history's driver settled fails the run as an uncaught
+ *   error, one for each such call, thrown outside production's call so that
+ *   production's own work neither unwinds nor catches it: the driver must
+ *   await the work it starts.
  * - A **constructed history** is built from a generated history so that it
  *   reaches states that the laws need, and it names those declared states.
  *   Every campaign runs every constructed history in its own unit, over a
@@ -813,26 +821,40 @@ interface ProbeRecord {
   reached: ReadonlySet<string>
   entered: ReadonlySet<string>
 }
-/** A history's probe record, open until its driver settles. */
+/**
+ * A history's probe record, open until its driver settles. It records only
+ * the probes that the running property's declared states bind.
+ */
 interface ProbeWindow {
+  bound: ReadonlySet<string>
   reached: Set<string>
   entered: Set<string>
   open: boolean
 }
 const probeWindows = new AsyncLocalStorage<ProbeWindow>()
-// Outside any history, such as in an ordinary test, a probe does nothing. A
-// call that arrives after its history's driver settled throws where it
-// arrives: the driver did not await work that production started.
+// Outside any history, such as in an ordinary test, a probe does nothing, and
+// so does a probe that no declared state of the running property binds: no
+// law reads it, so it can neither break determinism nor arrive late. A bound
+// probe's call that arrives after its history's driver settled means the
+// driver did not await work that production started. It fails the run as an
+// uncaught error, thrown from a microtask so production never sees it: a
+// throw at the call would unwind production's own work, which another
+// history may share, and a catch in production would hide it.
 // Installed when this module loads, so a production probe always finds it.
 // The package marks itself side-effect free: a consumer that imports anything
 // from the main entry evaluates this module, which is what the probe needs.
 globalThis.__oracleProbe = (name, condition) => {
   const window = probeWindows.getStore()
-  if (!window) return
-  if (!window.open)
-    throw new Error(
+  if (!window?.bound.has(name)) return
+  if (!window.open) {
+    const late = new Error(
       `probe ${name} was called after its history ended. The driver must await the work it starts, so every probe call belongs to one history.`,
     )
+    queueMicrotask(() => {
+      throw late
+    })
+    return
+  }
   window.reached.add(name)
   if (condition) window.entered.add(name)
 }
@@ -1207,12 +1229,14 @@ async function repeatedRecord<TPlan>(
     observe: (checkpoint: string, value: unknown) => void,
   ) => Promise<void> | void,
   plan: TPlan,
+  bound: ReadonlyMap<string, string> | undefined,
 ): Promise<Array<{ checkpoint: string; text: string }>> {
   // What each observe call saw, encoded when it was observed.
   const texts: Array<string> = []
   const { observations, driverError, probes, spin } = await recordGuarded(
     driver,
     plan,
+    bound,
     undefined,
     texts,
   )
@@ -1569,8 +1593,8 @@ function determinismTest<THistory, TExpected, TPlan>(
       for (const { name, history } of histories()) {
         const plan = planOf(options, history)
         const [first, second] = [
-          await repeatedRecord(options.driver, plan),
-          await repeatedRecord(options.driver, plan),
+          await repeatedRecord(options.driver, plan, options.probes),
+          await repeatedRecord(options.driver, plan, options.probes),
         ]
         const length = Math.max(first.length, second.length)
         for (let index = 0; index < length; index += 1) {
@@ -1618,6 +1642,7 @@ async function runOne<THistory, TExpected, TPlan>(
   const { observations, driverError, probes, spin } = await recordGuarded(
     driver,
     plan,
+    options.probes,
     forced,
   )
   // A spin ranks as a driver error does, by where it happens: the trace is
@@ -1672,6 +1697,8 @@ async function recordGuarded<TPlan>(
     observe: (checkpoint: string, value: unknown) => void,
   ) => Promise<void> | void,
   plan: TPlan,
+  // The probes the property's declared states bind, by state.
+  bound: ReadonlyMap<string, string> | undefined,
   forced?: ForcedProbe,
   // When given, each observation's encoding as it was observed.
   texts?: Array<string>,
@@ -1686,6 +1713,7 @@ async function recordGuarded<TPlan>(
   // when the driver catches the error its observe call throws.
   let dataError: unknown
   const window: ProbeWindow = {
+    bound: new Set(bound?.values()),
     reached: new Set(),
     entered: new Set(),
     open: true,
@@ -2018,7 +2046,7 @@ async function runBoundCalibration<THistory, TExpected, TPlan>(
   let clean: Awaited<ReturnType<typeof recordGuarded<TPlan>>>
   let actual: ReturnType<typeof judge<THistory, TExpected, TPlan>>
   try {
-    clean = await recordGuarded(options.driver, plan)
+    clean = await recordGuarded(options.driver, plan, options.probes)
   } catch (error) {
     return failed(`selected clean run failed`, error)
   }
@@ -2216,7 +2244,7 @@ function calibrationTests<THistory, TExpected, TPlan>(
           const plan = planOf(options, history)
           if (`corrupt` in calibration) {
             const { observations, driverError, probes, spin } =
-              await recordGuarded(options.driver, plan)
+              await recordGuarded(options.driver, plan, options.probes)
             const corrupted = calibration.corrupt(observations, plan)
             if (corrupted === undefined) continue
             // A calibration is meaningful only where the true trace passes, so
@@ -2243,7 +2271,11 @@ function calibrationTests<THistory, TExpected, TPlan>(
             )
           }
           // The real driver's trace of the candidate must pass first.
-          const clean = await recordGuarded(options.driver, plan)
+          const clean = await recordGuarded(
+            options.driver,
+            plan,
+            options.probes,
+          )
           if (
             clean.driverError ||
             clean.spin ||

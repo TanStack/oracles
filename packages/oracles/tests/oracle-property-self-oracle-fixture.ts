@@ -43,9 +43,15 @@
  * every history, `never` calls it with `false` in every history, `unreached`
  * never calls it, and `late` calls it as `agree` does and once more, with
  * `true`, from a timer that it starts as it returns or throws and does not
- * await, so the call always comes after the history ended. A `late` spec's
+ * await, so the call always comes after the history ended. With
+ * `lateCaught`, the work that makes that late call catches what the call
+ * throws, as production that handles its own errors does. A `late` spec's
  * file waits after its last test, so the last history's call still lands
- * inside the run. With `overReport`, the spec also reports `saw-0`
+ * inside the run. A `noisyProbe` spec calls `synthetic#noise`, which no
+ * state binds, on every run, entering it on every other one, and once more
+ * from a timer after its history ended. A `boundNoise` spec calls
+ * `synthetic#saw-0` once more on every run of a determinism test, entering
+ * it on every other one; only the determinism test runs it. With `overReport`, the spec also reports `saw-0`
  * as reached in every history, so only the agreement can keep its count
  * right. `predict` is passed when the spec binds a probe, unless
  * `predictMode` is `missing`; with `extra` it is passed although no state is
@@ -372,8 +378,12 @@ export type SyntheticSpec = {
   /** Registers the same property repeatedly in named enclosing suites. */
   warningProbe?: boolean
   calibrationNames?: `indexed` | `varied` | `astral`
-  /** Calls an unbound probe on every run, entering it on every other one, so only determinism sees it. */
+  /** Calls a probe no state binds on every run, entering it on every other one, and once more after its history ended. */
   noisyProbe?: boolean
+  /** In a determinism test, calls the probe bound to `saw-0` once more on every run, entering it on every other one. */
+  boundNoise?: boolean
+  /** A `late` spec's late probe call is made by work that catches what the call throws. */
+  lateCaught?: boolean
   /** `missing` omits `predict` for a bound probe; `extra` passes it unbound. */
   predictMode?: `missing` | `extra`
   /** The `owns` option as the gap report reads it: a list, an empty list, a string, or a list with a non-string entry. */
@@ -502,6 +512,7 @@ const itemOf = (failure: unknown): number => {
   return code ?? 0
 }
 let noise = 0
+let boundNoise = 0
 // The public aroundEach boundary supplies an immutable owning test context.
 // Continuations retain it after their timeout, although Vitest's global
 // currentTestName may then name the next test. This is input provenance only:
@@ -816,13 +827,22 @@ function oddValue(kind: OddKind): unknown {
   }
 }
 
-/** A `late` spec's probe call, which arrives after its history ended. */
-function lateProbe() {
+/**
+ * A probe call that arrives after its history ended: a `late` spec's call of
+ * the probe bound to `saw-0`, which `lateCaught` work wraps in a catch that
+ * swallows what it throws, or a `noisyProbe` spec's call of a probe no state
+ * binds.
+ */
+function lateProbe(probe: string, caught: boolean) {
   const probing =
     typeof process === `undefined`
       ? false
       : process.env.NODE_ENV !== `production`
-  probing && globalThis.__oracleProbe?.(`synthetic#saw-0`, true)
+  try {
+    probing && globalThis.__oracleProbe?.(probe, true)
+  } catch (error) {
+    if (!caught) throw error
+  }
 }
 
 /**
@@ -875,6 +895,12 @@ function syntheticDriver(
     if (spec.noisyProbe)
       probing &&
         globalThis.__oracleProbe?.(`synthetic#noise`, noise++ % 2 === 0)
+    if (
+      spec.boundNoise &&
+      owningTestName()?.startsWith(`${spec.id} > determinism`)
+    )
+      probing &&
+        globalThis.__oracleProbe?.(`synthetic#saw-0`, boundNoise++ % 2 === 0)
     if (spec.reachVia === `observe`)
       for (const state of reachedStates(spec)(history)) observe(`reach`, state)
     // A real timer first: a clock that an earlier history released must have
@@ -930,7 +956,9 @@ function syntheticDriver(
       clock?.release()
       // Production work the driver does not await, calling its probe after
       // its history, whether the driver returns or throws.
-      if (spec.probe === `late` && history.includes(0)) setTimeout(lateProbe, 0)
+      if (spec.probe === `late` && history.includes(0))
+        setTimeout(lateProbe, 0, `synthetic#saw-0`, spec.lateCaught === true)
+      if (spec.noisyProbe) setTimeout(lateProbe, 0, `synthetic#noise`, false)
     }
     // Last, so a comparison of only the first observations misses it.
     if (spec.nondeterministic) observe(`nonce`, nonce++)
@@ -1443,7 +1471,7 @@ export function syntheticProperty(spec: SyntheticSpec): void {
   }
   // The last history's late probe call comes after its test; the file waits
   // for it, so the run still reports it.
-  if (spec.probe === `late`)
+  if (spec.probe === `late` || spec.noisyProbe)
     afterAll(() => new Promise((settle) => setTimeout(settle, 50)))
   const register = () => {
     if (spec.source.kind === `enumerated`) {
