@@ -48,12 +48,10 @@ no mutant active shrinks as before.
 ## Time limits
 
 Each mutant has 10 s of its copies' run time. A mutant whose copies spend it
-without a kill is a gap (`timeout`, cause `out of time`): its directive names
-how many of its reaching tests ran and the test that ran when time ran out.
-In a mutant's copy, each test may run for the larger of 2 s and 5 times its
-unmutated time. The check stops a test past that, and its chunk's other tests run.
-A mutant that a stopped test held and no other test killed is a gap
-(`timeout`, cause `a test ran too long`) whose directive names the test.
+without a kill is a gap (`timeout`, cause `out of time`). Its directive tells
+how many of its reaching tests ran, and names the first test of the copy that
+the limit stopped. In `summary.md`, the gap also gives the `oracle-replay`
+command that runs that test with no mutant, so you can time it.
 
 A mutant copy also runs under a wall-clock backstop: `--hang-limit` (60 s by default)
 plus 300 times the file's unmutated time. A copy cut by the backstop is reported
