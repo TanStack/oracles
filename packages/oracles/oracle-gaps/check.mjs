@@ -3250,13 +3250,13 @@ export default async (env) => {
         )
       )
     }
-    const selectionChecks = new Map()
-    // Whether a selection of a file reproduces its first-pass records, run
-    // once with no mutant active, however many mutants ask.
-    const checkedSelection = (slot, file, selection) => {
+    const selectionRuns = new Map()
+    // A selection of a file run once with no mutant active, however many
+    // mutants ask.
+    const selectionRun = (slot, file, selection) => {
       const id = selectionId(file, selection)
-      if (!selectionChecks.has(id))
-        selectionChecks.set(
+      if (!selectionRuns.has(id))
+        selectionRuns.set(
           id,
           (async () => {
             const run = await unit(slot.context, file, `selected`, true, {
@@ -3264,10 +3264,27 @@ export default async (env) => {
               limitMs: limitFor(file),
             })
             if (run.timedOut) await replace(slot)
-            return reproduces(selection, run)
+            return run
           })(),
         )
-      return selectionChecks.get(id)
+      return selectionRuns.get(id)
+    }
+    // Whether the earlier rule's selection reproduces its first-pass records:
+    // it judges survivors too, whose work and observations it compares.
+    const checkedSelection = async (slot, file, selection) =>
+      reproduces(selection, await selectionRun(slot, file, selection))
+    // Whether a chunk's kill stands: the chunk's tests pass, run alone with
+    // no mutant active, so the kill is the mutant's and not a left-out
+    // test's missing setup (decision by Kyle Mathews, 2026-12-17). Their
+    // work may differ from the full run's (a cache that an earlier test warmed),
+    // which judges no kill here.
+    const confirmsKill = async (slot, file, selection) => {
+      const run = await selectionRun(slot, file, selection)
+      return (
+        !run.timedOut &&
+        outcomeOf([run], new Set([...first.failing.values()].flat()))
+          .outcome === `survived`
+      )
     }
     // Each file's tests in file order, with their unmutated times.
     const testsIn = new Map()
@@ -3460,7 +3477,7 @@ export default async (env) => {
           ending?.select &&
           !st.legacy &&
           kills(counted.units[last]) &&
-          !(await checkedSelection(slot, ending.file, ending.select))
+          !(await confirmsKill(slot, ending.file, ending.select))
         ) {
           st.legacy = true
           again.push(st)
