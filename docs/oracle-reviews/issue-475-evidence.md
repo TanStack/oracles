@@ -1,6 +1,6 @@
 # Probe scope: record only the probes a property binds (#475)
 
-Reviewed base: `442421d` (origin/main, after #473). The branch is `fix/475-unbound-probe-determinism`: `f453311` (the fix) and a review follow-up commit.
+Reviewed base: `442421d` (origin/main, after #473). The branch is `fix/475-unbound-probe-determinism`: `f453311` (the fix) and `d92a99a` (the review follow-up).
 
 ## What changed
 
@@ -41,7 +41,7 @@ npx vitest --run --config vitest.oracle-framework.config.mjs --maxWorkers=2 -t '
 - **RED, `f453311`'s oracle on `442421d` production:** 4 of 11 selected tests failed. Example: "child reported 0 late probe calls, owed 14 to 14" for `a late probe call is reported though the work that makes it catches the error`.
 - **GREEN, `f453311`:** 11 of 11 passed. The neighboring framework units (152 tests) and the four other owner files (90 tests) passed.
 - **RED, the follow-up's oracle on `f453311` production:** 3 of 12 failed: both campaigns of `probe scope: unbound noise, caught and faked late calls` and `fixed history: a late probe call is reported though its work fakes queueMicrotask`, each with "child reported 0 late probe calls, owed 4 to 4" (or "owed 14 to 14"). The faked `queueMicrotask` held the reports, and restoring the real timers dropped them.
-- **GREEN, follow-up:** 12 of 12 passed. The framework's generated campaigns (`fixed seed …: generated`, `random seed: generated`) passed with the widened draft grammar.
+- **GREEN, follow-up (`d92a99a`):** 12 of 12 focused tests passed. The whole self-oracle (`npx vitest --run --config vitest.oracle-framework.config.mjs`) passed 894 of 894 tests. The framework's generated campaigns (`fixed seed …: generated`, `random seed: generated`) passed with the widened draft grammar.
 
 ## Mutants
 
