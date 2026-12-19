@@ -45,14 +45,19 @@
  * `true`, from a timer that it starts as it returns or throws and does not
  * await, so the call always comes after the history ended. With
  * `lateCaught`, the work that makes that late call catches what the call
- * throws, as production that handles its own errors does. A `late` spec's
- * file waits after its last test, so the last history's call still lands
- * inside the run. A `noisyProbe` spec calls `synthetic#noise`, which no
- * state binds, on every run, entering it on every other one, and once more
- * from a timer after its history ended. A `boundNoise` spec calls
- * `synthetic#saw-0` once more on every run of a determinism test, entering
- * it on every other one; only the determinism test runs it. With `overReport`, the spec also reports `saw-0`
- * as reached in every history, so only the agreement can keep its count
+ * throws, as production that handles its own errors does. With `lateFaked`,
+ * that work makes the call while Vitest fakes `queueMicrotask`, and restores
+ * the real one before the fake queue runs, as a test that fakes its clock
+ * around the late delivery does. A `late` spec's file waits after its last
+ * test, so the last history's call still lands inside the run. A
+ * `noisyProbe` spec calls two probes that no state binds: `synthetic#noise`
+ * on every run, entering it on every other one, and once more from a timer
+ * after its history ended, and `synthetic#noise-reach` on every other run
+ * only. A `boundNoise` spec calls `synthetic#saw-0` once more on runs of a
+ * determinism test, and only there: with `entry` on every run, entering it on
+ * every other one, and with `presence` on every other run, with a false
+ * condition. With `overReport`, the spec also reports `saw-0` as reached in
+ * every history, so only the agreement can keep its count
  * right. `predict` is passed when the spec binds a probe, unless
  * `predictMode` is `missing`; with `extra` it is passed although no state is
  * bound.
@@ -378,12 +383,14 @@ export type SyntheticSpec = {
   /** Registers the same property repeatedly in named enclosing suites. */
   warningProbe?: boolean
   calibrationNames?: `indexed` | `varied` | `astral`
-  /** Calls a probe no state binds on every run, entering it on every other one, and once more after its history ended. */
+  /** Calls a probe no state binds on every run, entering it on every other one, and once more after its history ended, and a second one on every other run only. */
   noisyProbe?: boolean
-  /** In a determinism test, calls the probe bound to `saw-0` once more on every run, entering it on every other one. */
-  boundNoise?: boolean
+  /** In a determinism test, calls the probe bound to `saw-0` once more: `entry` on every run, entering it on every other one; `presence` on every other run, not entering it. */
+  boundNoise?: `entry` | `presence`
   /** A `late` spec's late probe call is made by work that catches what the call throws. */
   lateCaught?: boolean
+  /** A `late` spec's late probe call is made while `queueMicrotask` is faked, and the real one is restored before the fake queue runs. */
+  lateFaked?: boolean
   /** `missing` omits `predict` for a bound probe; `extra` passes it unbound. */
   predictMode?: `missing` | `extra`
   /** The `owns` option as the gap report reads it: a list, an empty list, a string, or a list with a non-string entry. */
@@ -830,18 +837,23 @@ function oddValue(kind: OddKind): unknown {
 /**
  * A probe call that arrives after its history ended: a `late` spec's call of
  * the probe bound to `saw-0`, which `lateCaught` work wraps in a catch that
- * swallows what it throws, or a `noisyProbe` spec's call of a probe no state
- * binds.
+ * swallows what it throws and `lateFaked` work makes under a faked
+ * `queueMicrotask`, or a `noisyProbe` spec's call of a probe no state binds.
+ * A clock that a later history already faked is left alone.
  */
-function lateProbe(probe: string, caught: boolean) {
+function lateProbe(probe: string, caught: boolean, faked: boolean) {
   const probing =
     typeof process === `undefined`
       ? false
       : process.env.NODE_ENV !== `production`
+  const faking = faked && !vi.isFakeTimers()
+  if (faking) vi.useFakeTimers({ toFake: [`queueMicrotask`] })
   try {
     probing && globalThis.__oracleProbe?.(probe, true)
   } catch (error) {
     if (!caught) throw error
+  } finally {
+    if (faking) vi.useRealTimers()
   }
 }
 
@@ -891,16 +903,24 @@ function syntheticDriver(
         : process.env.NODE_ENV !== `production`
     const condition = probeCondition(spec, history)
     if (condition !== undefined)
-      probing && globalThis.__oracleProbe?.(`synthetic#saw-0`, condition)
-    if (spec.noisyProbe)
-      probing &&
-        globalThis.__oracleProbe?.(`synthetic#noise`, noise++ % 2 === 0)
+      probing && globalThis.__oracleProbe?.(syntheticProbe, condition)
+    if (spec.noisyProbe) {
+      const turn = noise++ % 2 === 0
+      probing && globalThis.__oracleProbe?.(`synthetic#noise`, turn)
+      if (turn)
+        probing && globalThis.__oracleProbe?.(`synthetic#noise-reach`, false)
+    }
+    // A determinism test of the spec, also inside an enclosing suite.
     if (
       spec.boundNoise &&
-      owningTestName()?.startsWith(`${spec.id} > determinism`)
-    )
-      probing &&
-        globalThis.__oracleProbe?.(`synthetic#saw-0`, boundNoise++ % 2 === 0)
+      owningTestName()?.includes(`${spec.id} > determinism`)
+    ) {
+      const turn = boundNoise++ % 2 === 0
+      if (spec.boundNoise === `entry`)
+        probing && globalThis.__oracleProbe?.(syntheticProbe, turn)
+      else if (turn)
+        probing && globalThis.__oracleProbe?.(syntheticProbe, false)
+    }
     if (spec.reachVia === `observe`)
       for (const state of reachedStates(spec)(history)) observe(`reach`, state)
     // A real timer first: a clock that an earlier history released must have
@@ -957,8 +977,15 @@ function syntheticDriver(
       // Production work the driver does not await, calling its probe after
       // its history, whether the driver returns or throws.
       if (spec.probe === `late` && history.includes(0))
-        setTimeout(lateProbe, 0, `synthetic#saw-0`, spec.lateCaught === true)
-      if (spec.noisyProbe) setTimeout(lateProbe, 0, `synthetic#noise`, false)
+        setTimeout(
+          lateProbe,
+          0,
+          syntheticProbe,
+          spec.lateCaught === true,
+          spec.lateFaked === true,
+        )
+      if (spec.noisyProbe)
+        setTimeout(lateProbe, 0, `synthetic#noise`, false, false)
     }
     // Last, so a comparison of only the first observations misses it.
     if (spec.nondeterministic) observe(`nonce`, nonce++)

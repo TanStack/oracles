@@ -169,17 +169,20 @@
  *   reached only where the prediction and the entry agree, whatever `reached`
  *   or the driver's `reach` records say. Two calibrations per probe force its
  *   entry to be true and to be false; the check must reject both. The
- *   framework records only the probes that the property's declared states
- *   bind (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18,
- *   TanStack/oracles#475): a call of any other probe, such as one in a
- *   shared package that another oracle binds, is ignored, because no law of
- *   this property reads it, and the internal path it marks may change from
- *   run to run, as it does over a network. The determinism test compares
- *   the bound probes' calls each run makes. A bound probe's call that
- *   arrives after its history's driver settled fails the run as an uncaught
- *   error, one for each such call, thrown outside production's call so that
- *   production's own work neither unwinds nor catches it: the driver must
- *   await the work it starts.
+ *   framework records only the probes that the property's declared or
+ *   measured states bind (Decision by Kyle Mathews (GitHub KyleAMathews),
+ *   2026-12-18, TanStack/oracles#475): a call of any other probe, such as
+ *   one in a shared package that another oracle binds, is ignored, because
+ *   no law of this property reads it, and the internal path it marks may
+ *   change from run to run, as it does over a network. The determinism test
+ *   compares the bound probes' calls each run makes. A bound probe's call
+ *   that arrives after its history's driver settled fails the run as an
+ *   uncaught error, one for each such call, thrown from the real microtask
+ *   queue, outside production's call, so that production's own work neither
+ *   unwinds nor catches it, and a faked clock does not hold it: the driver
+ *   must await the work it starts. So only a bound probe shows work that the
+ *   driver did not await: a property that binds none, such as one with an
+ *   enumerated source, reports no late call.
  * - A **constructed history** is built from a generated history so that it
  *   reaches states that the laws need, and it names those declared states.
  *   Every campaign runs every constructed history in its own unit, over a
@@ -823,7 +826,7 @@ interface ProbeRecord {
 }
 /**
  * A history's probe record, open until its driver settles. It records only
- * the probes that the running property's declared states bind.
+ * the probes that the running property's declared or measured states bind.
  */
 interface ProbeWindow {
   bound: ReadonlySet<string>
@@ -832,13 +835,17 @@ interface ProbeWindow {
   open: boolean
 }
 const probeWindows = new AsyncLocalStorage<ProbeWindow>()
+// The real queue, taken when this module loads: a test that fakes
+// `queueMicrotask` when a late call arrives would otherwise drop the report,
+// or throw it inside another history.
+const reportLate = globalThis.queueMicrotask
 // Outside any history, such as in an ordinary test, a probe does nothing, and
-// so does a probe that no declared state of the running property binds: no
-// law reads it, so it can neither break determinism nor arrive late. A bound
-// probe's call that arrives after its history's driver settled means the
-// driver did not await work that production started. It fails the run as an
-// uncaught error, thrown from a microtask so production never sees it: a
-// throw at the call would unwind production's own work, which another
+// so does a probe that no declared or measured state of the running property
+// binds: no law reads it, so it can neither break determinism nor arrive
+// late. A bound probe's call that arrives after its history's driver settled
+// means the driver did not await work that production started. It fails the
+// run as an uncaught error, thrown from a microtask so production never sees
+// it: a throw at the call would unwind production's own work, which another
 // history may share, and a catch in production would hide it.
 // Installed when this module loads, so a production probe always finds it.
 // The package marks itself side-effect free: a consumer that imports anything
@@ -850,7 +857,7 @@ globalThis.__oracleProbe = (name, condition) => {
     const late = new Error(
       `probe ${name} was called after its history ended. The driver must await the work it starts, so every probe call belongs to one history.`,
     )
-    queueMicrotask(() => {
+    reportLate(() => {
       throw late
     })
     return
@@ -866,7 +873,7 @@ interface ForcedProbe {
 }
 const agreementLaw = `reach agreement`
 
-/** A property's options with the probes its declared states bind, by state. */
+/** A property's options with the probes its declared or measured states bind, by state. */
 type BoundOptions<THistory, TExpected, TPlan> = OraclePropertyOptions<
   THistory,
   TExpected,
@@ -1697,7 +1704,7 @@ async function recordGuarded<TPlan>(
     observe: (checkpoint: string, value: unknown) => void,
   ) => Promise<void> | void,
   plan: TPlan,
-  // The probes the property's declared states bind, by state.
+  // The probes the property's declared or measured states bind, by state.
   bound: ReadonlyMap<string, string> | undefined,
   forced?: ForcedProbe,
   // When given, each observation's encoding as it was observed.
