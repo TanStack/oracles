@@ -274,16 +274,23 @@ async function collect(plan) {
   const recorded = capture.finish(meta)
   const aborted = new AbortController()
   aborted.abort()
-  await capture.history(
-    { ...meta, property: 'late', index: 99 },
-    async () => {
-      capture.phase('driver', () => capture.site(17))
-    },
-    aborted.signal,
+  const refusedResults = []
+  refusedResults.push(
+    await capture.history(
+      { ...meta, property: 'late', index: 99 },
+      async () => {
+        capture.phase('driver', () => capture.site(17))
+        return 99
+      },
+      aborted.signal,
+    ),
   )
-  await capture.history({ ...meta, index: 100 }, async () => {
-    capture.phase('driver', () => capture.site(17))
-  })
+  refusedResults.push(
+    await capture.history({ ...meta, index: 100 }, async () => {
+      capture.phase('driver', () => capture.site(17))
+      return 100
+    }),
+  )
   const following = { ...meta, property: 'following' }
   await capture.history({ ...following, index: 0 }, async () => {
     await capture.phase('driver', async () => {
@@ -293,10 +300,15 @@ async function collect(plan) {
         [{ ...meta, index: 101 }, undefined],
         [{ ...meta, property: 'late', index: 99 }, aborted.signal],
       ])
-        await capture.history(
-          location,
-          () => capture.phase('action', () => capture.site(17)),
-          signal,
+        refusedResults.push(
+          await capture.history(
+            location,
+            () => {
+              capture.phase('action', () => capture.site(17))
+              return location.index
+            },
+            signal,
+          ),
         )
     })
   })
@@ -307,6 +319,7 @@ async function collect(plan) {
     next: capture.finish(meta),
     aborted: capture.finish({ ...meta, property: 'late' }),
     following: capture.finish(following),
+    refusedResults,
   }
 }
 
@@ -397,6 +410,7 @@ function model(plan) {
         },
       ],
     },
+    refusedResults: [99, 100, 101, 99],
   }
 }
 

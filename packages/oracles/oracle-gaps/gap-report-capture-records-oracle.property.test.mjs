@@ -831,7 +831,17 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
         },
       )
     }
-    throw error
+    observe('children', {
+      error: error.name,
+      message: error.message,
+      files: context.state
+        .getFiles()
+        .map((f) => ({
+          name: f.name,
+          state: f.result?.state,
+          errors: f.result?.errors?.map((e) => e.message),
+        })),
+    })
   } finally {
     // Only a successful run keeps this lab. A retired lab owns no wrapper
     // for the next history to restore, even if closing it also failed.
