@@ -649,10 +649,13 @@ function argumentFault(bad, dir, sources) {
 /** How the real CLI ends on a history's bad arguments, run in its package. */
 function argumentsRunOf(dir, plan) {
   const bad = plan.history.badArguments
+  // The history's sources without its declaration fault's outside source:
+  // each bad argument is judged alone, and the CLI reads --source before
+  // --gaps-of, so that source would refuse first (args.mjs).
   const { argv, mutantsDir, mutantFiles } = argumentFault(
     bad,
     dir,
-    sourceArgument(plan, `${dir}.link`),
+    sourceArgument({ ...plan, fault: `none` }, `${dir}.link`),
   )
   if (mutantFiles) {
     mkdirSync(mutantsDir, { recursive: true })
