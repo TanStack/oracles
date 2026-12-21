@@ -176,8 +176,9 @@
  *   the probes that the property's declared or measured states bind, and no
  *   others: a probe no state binds may be reached and entered differently in
  *   each run (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18,
- *   TanStack/oracles#475). This holds also for a property inside an
- *   enclosing suite.
+ *   TanStack/oracles#475). It compares them as sets, so two runs that call
+ *   the same bound probes in a different order agree. This holds also for a
+ *   property inside an enclosing suite.
  * - `campaign budget`: each passing constructed unit runs one example per base (its property's
  *   `bases`, 5 by default, plus its `drawnBases`), and
  *   each passing generated unit runs its authored sample count. A wholly
@@ -201,13 +202,18 @@
  *   never reached, or it was reached with a false condition. The state counts
  *   as reached only where the prediction and the entry agree, whatever the
  *   property's own reach reports. The property registers two forced-entry
- *   calibrations, which pass exactly when a candidate whose clean trace passes
- *   disagrees with the forced entry. A probe-bound state without `predict`, or
- *   `predict` without one, fails to load. A call of a bound probe after its
- *   history ended is an unhandled error of the run, one for each such call,
- *   also after a driver that threw, also when the work that makes the call
- *   catches what it throws, and also when that work fakes `queueMicrotask`
- *   around the call and restores it before the fake queue runs. A driver
+ *   calibrations for each probe-bound state, which pass exactly when a
+ *   candidate whose clean trace passes disagrees with the forced entry. A
+ *   probe-bound state without `predict`, or `predict` without one, fails to
+ *   load. A bound probe called after its history ended is reported by an
+ *   error thrown from a microtask, outside production's call, once per call
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18: a bound
+ *   probe called after its history ended is reported by an error thrown from
+ *   a microtask, outside production's call, once per call). So it is an
+ *   unhandled error of the run, one for each such call, also after a driver
+ *   that threw, also when the work that makes the call catches what it
+ *   throws, and also when that work fakes `queueMicrotask` around the call
+ *   and restores it before the fake queue runs. A driver
  *   whose bound probe records differ between two runs fails the determinism
  *   test. A probe that no declared or measured state binds is judged
  *   nowhere: its calls change no determinism test, whether they differ in
@@ -523,6 +529,7 @@ type Draft = {
   boundNoise: `none` | `entry` | `presence`
   lateCaught: boolean
   lateFaked: boolean
+  pairedProbe: boolean
   predictMode: `match` | `missing` | `extra`
   /** The `owns` option: absent, a literal list, a string, or a list with a non-string entry. */
   ownsMode: `none` | `list` | `empty` | `string` | `bad entry`
@@ -921,6 +928,10 @@ const draft: fc.Arbitrary<Draft> = fc.record({
   ),
   lateCaught: fc.boolean(),
   lateFaked: fc.boolean(),
+  pairedProbe: fc.oneof(
+    { weight: 9, arbitrary: fc.constant(false) },
+    { weight: 1, arbitrary: fc.constant(true) },
+  ),
   predictMode: fc.oneof(
     { weight: 12, arbitrary: fc.constant(`match` as const) },
     {
@@ -1357,6 +1368,14 @@ function resolveSuite({
         ...(d.boundNoise !== `none` ? { boundNoise: d.boundNoise } : {}),
         ...(d.lateCaught ? { lateCaught: true } : {}),
         ...(d.lateFaked ? { lateFaked: true } : {}),
+        // A second bound probe needs the first one's `predict`, which also
+        // predicts it.
+        ...(generated &&
+        d.pairedProbe &&
+        d.probe !== `none` &&
+        d.predictMode === `match`
+          ? { pairedProbe: true }
+          : {}),
         ...(d.predictMode !== `match` ? { predictMode: d.predictMode } : {}),
         ...(d.ownsMode !== `none` ? { ownsMode: d.ownsMode } : {}),
         ...(d.workMode !== `none` ? { workMode: d.workMode } : {}),
@@ -1688,6 +1707,12 @@ const reaches = (
 const agreementLaw = `reach agreement`
 const syntheticProbe = `synthetic#saw-0`
 const predictsZero = (history: SyntheticHistory) => history.includes(0)
+// A paired spec's second bound probe, of `saw-1`, is called in every history
+// with whether it holds a 1, which is what `predict` says, so it always
+// agrees: it changes no verdict and no reach count. Only the order of the two
+// probes' calls changes between runs, and the determinism test compares sets.
+const pairedProbe = `synthetic#saw-1`
+const predictsOne = (history: SyntheticHistory) => history.includes(1)
 // The condition of the driver's call in this history, or undefined when it
 // makes no call.
 const callFor = (spec: SyntheticSpec, history: SyntheticHistory) => {
@@ -1761,6 +1786,15 @@ const forcedCalibrationNames = (spec: SyntheticSpec) =>
     ? [true, false].map(
         (entered) =>
           `calibration: probe ${syntheticProbe} ${entered ? `forced entered` : `forced not entered`} (state "${spec.probeName ?? `saw-0`}")`,
+      )
+    : []
+// A paired spec's `saw-1` also gets two forced controls, which no selector
+// binds, so they search the histories.
+const pairedCalibrationNames = (spec: SyntheticSpec) =>
+  spec.pairedProbe
+    ? [true, false].map(
+        (entered) =>
+          `calibration: probe ${pairedProbe} ${entered ? `forced entered` : `forced not entered`} (state "saw-1")`,
       )
     : []
 // An enumerated history's test name. An unlabelled one is named by the
@@ -1992,10 +2026,12 @@ const unboundCalibrationNames = (spec: SyntheticSpec) => [
     .filter((calibration) => !bindingOf(spec, calibration))
     .map(({ name }) => name),
   ...(!spec.probeBinding || spec.probeBinding === `empty`
-    ? forcedCalibrationNames(spec).map((name) =>
-        name.slice(`calibration: `.length),
-      )
-    : []),
+    ? forcedCalibrationNames(spec)
+    : []
+  ).map((name) => name.slice(`calibration: `.length)),
+  ...pairedCalibrationNames(spec).map((name) =>
+    name.slice(`calibration: `.length),
+  ),
 ]
 const registeredSpec = (spec: SyntheticSpec, context: ChildContext) =>
   context.kind === `binding-reordered`
@@ -2616,6 +2652,7 @@ function predictSpec(
     ...(declaredOf(spec) ? [`reach`] : []),
     ...spec.calibrations.map(({ name }) => `calibration: ${name}`),
     ...forcedCalibrationNames(spec),
+    ...pairedCalibrationNames(spec),
     ...(generated ? determinismOf.keys() : [`determinism`]),
   ]
   const loaded = { determinism: determinismOf, streams }
@@ -2819,7 +2856,19 @@ function predictSpec(
     tests.set(`calibration: ${calibration.name}`, calibrate(calibration))
   // A forced-probe calibration needs a candidate whose clean trace passes and
   // whose prediction differs from the forced probe; the check must then report
-  // reach agreement.
+  // reach agreement. Without a selector, it searches the histories it ran.
+  const searchedControl = (
+    name: string,
+    forced: boolean,
+    predicts: (history: SyntheticHistory) => boolean,
+  ): Outcome =>
+    ran(name).some(
+      (history) =>
+        judged({ ...spec, extraReach: false }, history).kind === `pass` &&
+        predicts(history) !== forced,
+    )
+      ? { kind: `pass` }
+      : { kind: `calibration-none` }
   for (const [at, name] of forcedCalibrationNames(spec).entries()) {
     const forced = at === 0
     if (spec.probeBinding && spec.probeBinding !== `empty`) {
@@ -2843,17 +2892,10 @@ function predictSpec(
       )
       continue
     }
-    tests.set(
-      name,
-      ran(name).some(
-        (history) =>
-          judged({ ...spec, extraReach: false }, history).kind === `pass` &&
-          predictsZero(history) !== forced,
-      )
-        ? { kind: `pass` }
-        : { kind: `calibration-none` },
-    )
+    tests.set(name, searchedControl(name, forced, predictsZero))
   }
+  for (const [at, name] of pairedCalibrationNames(spec).entries())
+    tests.set(name, searchedControl(name, at === 0, predictsOne))
   if (generated)
     for (const [name, history] of determinismOf)
       tests.set(name, determinism([history]))
@@ -3081,14 +3123,16 @@ const appendedStates = [
 // Laws `determinism` and `agreement`: a probe that no declared state binds
 // is judged nowhere, neither by the determinism test nor when it arrives
 // late; a bound probe's records, its entry and its reach, are compared, also
-// in a property inside an enclosing suite, and its late call is reported
-// even by work that catches what the call throws or fakes the queue that
-// would report it.
+// in a property inside an enclosing suite, as sets, so two bound probes
+// called in a different order agree; and its late call is reported even by
+// work that catches what the call throws or fakes the queue that would
+// report it.
 const probeScopeStates = [
   `unbound-probe-unjudged`,
   `bound-probe-noise-caught`,
   `bound-probe-noise-nested-caught`,
   `bound-probe-reach-caught`,
+  `bound-probe-order-unjudged`,
   `late-probe-caught-reported`,
   `late-probe-faked-clock-reported`,
 ] as const
@@ -3826,7 +3870,10 @@ function frameworkReach(
       if (outcome.diagnosis === `false-condition`)
         reached.add(`agreement-false-condition`)
       if (
-        forcedCalibrationNames(spec).includes(name) &&
+        [
+          ...forcedCalibrationNames(spec),
+          ...pairedCalibrationNames(spec),
+        ].includes(name) &&
         outcome.kind === `pass`
       )
         reached.add(`forced-probe-calibration-applied`)
@@ -3923,6 +3970,20 @@ function frameworkReach(
             ? `bound-probe-noise-nested-caught`
             : `bound-probe-noise-caught`,
       )
+    // Two runs that reach and enter both bound probes, in a different order,
+    // pass their determinism unit.
+    if (
+      spec.pairedProbe &&
+      !tracesVary(spec) &&
+      !spec.boundNoise &&
+      [...owed.determinism].some(
+        ([name, history]) =>
+          owed.tests.get(name)?.kind === `pass` &&
+          predictsOne(history) &&
+          callFor(spec, history) === true,
+      )
+    )
+      reached.add(`bound-probe-order-unjudged`)
     const lateLogged =
       spec.probe === `late` &&
       !spec.slow &&
@@ -4736,8 +4797,8 @@ const callbackCandidateUniverse = (
   for (const spec of plan.specs) {
     const calibrations = [
       ...spec.calibrations.map(({ name }) => name),
-      ...forcedCalibrationNames(spec).map((name) =>
-        name.slice(`calibration: `.length),
+      ...[...forcedCalibrationNames(spec), ...pairedCalibrationNames(spec)].map(
+        (name) => name.slice(`calibration: `.length),
       ),
     ]
     const histories = [
@@ -8400,6 +8461,7 @@ const generatedDraft = (overrides: Partial<Draft>): Draft => ({
   boundNoise: `none`,
   lateCaught: false,
   lateFaked: false,
+  pairedProbe: false,
   predictMode: `match`,
   ownsMode: `list`,
   workMode: `none`,
@@ -9180,7 +9242,7 @@ oracleProperty({
   id: `self-oracle.framework`,
   law: {
     statement: `oracleProperty registers, fails, shrinks, replays, reruns, calibrates, times out, and checks determinism, membership, and reach as its contract states.`,
-    authority: `packages/oracles/src/oracle-property.ts header; maintainer decisions of 2026-11-03; oracle rubric ORC-006, ORC-007, ORC-015`,
+    authority: `packages/oracles/src/oracle-property.ts header; maintainer decisions of 2026-11-03; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18, TanStack/oracles#475: the framework records only the probes that the property's declared or measured states bind; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18: a bound probe called after its history ended is reported by an error thrown from a microtask, outside production's call, once per call; oracle rubric ORC-006, ORC-007, ORC-015`,
     limits: `Synthetic properties with histories of one to three integers, one or two per run; real Vitest child processes; one rerun probe per property.`,
   },
   histories: {
@@ -10098,6 +10160,24 @@ oracleProperty({
               }),
             ),
           ),
+      },
+      // Fourth, a spec with two bound probes, whose driver calls them in a
+      // different order on each of a determinism test's two runs, and whose
+      // fixed history reaches and enters both. The base chooses how the spec
+      // reports reach and whether it sits inside an enclosing suite.
+      {
+        name: `probe scope: bound probe order`,
+        enters: [`bound-probe-order-unjudged`],
+        build: (generated: Suite): Suite =>
+          unitWitnessSuite([
+            generatedDraft({
+              probe: `agree`,
+              pairedProbe: true,
+              reachVia: generated.drafts[0]!.reachVia,
+              nested: generated.drafts[0]!.clock,
+              fixed: [at([0, 1])],
+            }),
+          ]),
       },
     ],
     fixed: [
@@ -11479,6 +11559,15 @@ oracleProperty({
         }),
       ),
       fixedHistory(
+        `the determinism test compares bound probes as sets, whatever their call order`,
+        [`bound-probe-order-unjudged`],
+        generatedDraft({
+          probe: `agree`,
+          pairedProbe: true,
+          fixed: [at([0, 1])],
+        }),
+      ),
+      fixedHistory(
         `a probe no state binds is judged nowhere, also when it arrives late`,
         [`unbound-probe-unjudged`],
         generatedDraft({ noisyProbe: true, fixed: [at([1])] }),
@@ -12504,6 +12593,24 @@ oracleProperty({
         return altered
       },
     })),
+    // Two runs that call the same bound probes in a different order agree,
+    // so a determinism failure there is wrong.
+    {
+      name: `reject a determinism failure on reordered bound probes`,
+      history: { constructed: `probe scope: bound probe order` },
+      law: `determinism`,
+      corrupt: (trace, plan) => {
+        const altered = structuredClone([...trace])
+        const run = altered.find(({ checkpoint }) => checkpoint === `run`)!
+          .value as SuiteRun
+        const test = run.files[plan.specs[0]!.id]!.tests.find(({ name }) =>
+          name.startsWith(`determinism: fixed history:`),
+        )!
+        test.state = `failed`
+        test.failure = { kind: `determinism` }
+        return altered
+      },
+    },
     {
       name: `reject seedless first primary error`,
       history: {

@@ -56,9 +56,13 @@
  * only. A `boundNoise` spec calls `synthetic#saw-0` once more on runs of a
  * determinism test, and only there: with `entry` on every run, entering it on
  * every other one, and with `presence` on every other run, with a false
- * condition. With `overReport`, the spec also reports `saw-0` as reached in
- * every history, so only the agreement can keep its count
- * right. `predict` is passed when the spec binds a probe, unless
+ * condition. A `pairedProbe` spec also binds `saw-1` to the production probe
+ * `synthetic#saw-1`, predicts that a history enters it when it holds a 1,
+ * and calls it with that condition in every history, after the call of
+ * `synthetic#saw-0` on one run and before it on the next, so two runs of a
+ * history call the same bound probes in a different order. With
+ * `overReport`, the spec also reports `saw-0` as reached in every history,
+ * so only the agreement can keep its count right. `predict` is passed when the spec binds a probe, unless
  * `predictMode` is `missing`; with `extra` it is passed although no state is
  * bound.
  *
@@ -391,6 +395,8 @@ export type SyntheticSpec = {
   lateCaught?: boolean
   /** A `late` spec's late probe call is made while `queueMicrotask` is faked, and the real one is restored before the fake queue runs. */
   lateFaked?: boolean
+  /** Also binds `saw-1` to `synthetic#saw-1`, called with whether the history holds a 1, before the `saw-0` probe's call on every other run. */
+  pairedProbe?: boolean
   /** `missing` omits `predict` for a bound probe; `extra` passes it unbound. */
   predictMode?: `missing` | `extra`
   /** The `owns` option as the gap report reads it: a list, an empty list, a string, or a list with a non-string entry. */
@@ -480,6 +486,7 @@ const allStates = [`saw-0`, `saw-1`, `saw-2`]
 // thousand timers in its second.
 const controlledClock = () => useOracleClock({ maxTimers: 100 })
 const syntheticProbe = `synthetic#saw-0`
+const pairedProbe = `synthetic#saw-1`
 let nonce = 0
 let zeroes = 0
 let orders = 0
@@ -520,6 +527,7 @@ const itemOf = (failure: unknown): number => {
 }
 let noise = 0
 let boundNoise = 0
+let pairs = 0
 // The public aroundEach boundary supplies an immutable owning test context.
 // Continuations retain it after their timeout, although Vitest's global
 // currentTestName may then name the next test. This is input provenance only:
@@ -902,8 +910,14 @@ function syntheticDriver(
         ? false
         : process.env.NODE_ENV !== `production`
     const condition = probeCondition(spec, history)
+    // A paired spec's second bound probe comes first on every other run.
+    const pairedFirst = spec.pairedProbe === true && pairs++ % 2 === 0
+    if (pairedFirst)
+      probing && globalThis.__oracleProbe?.(pairedProbe, history.includes(1))
     if (condition !== undefined)
       probing && globalThis.__oracleProbe?.(syntheticProbe, condition)
+    if (spec.pairedProbe && !pairedFirst)
+      probing && globalThis.__oracleProbe?.(pairedProbe, history.includes(1))
     if (spec.noisyProbe) {
       const turn = noise++ % 2 === 0
       probing && globalThis.__oracleProbe?.(`synthetic#noise`, turn)
@@ -1423,6 +1437,9 @@ export function syntheticProperty(spec: SyntheticSpec): void {
       ? {
           predict: (history: Formed) => ({
             [publicState(`saw-0`)]: items(history).includes(0),
+            ...(spec.pairedProbe
+              ? { [`saw-1`]: items(history).includes(1) }
+              : {}),
           }),
         }
       : {}),
@@ -1536,11 +1553,14 @@ export function syntheticProperty(spec: SyntheticSpec): void {
       })
       return
     }
-    // With a probe, `saw-0` is a probe-bound state wherever it is declared.
+    // With a probe, `saw-0` is a probe-bound state wherever it is declared,
+    // and with a paired probe, so is `saw-1`.
     const declare = (state: string) =>
       spec.probe && state === `saw-0`
         ? { name: publicState(state), probe: syntheticProbe }
-        : publicState(state)
+        : spec.pairedProbe && state === `saw-1`
+          ? { name: state, probe: pairedProbe }
+          : publicState(state)
     const baseArbitrary = arbitraryOf(spec)
     const arbitrary = spec.identityHistories
       ? baseArbitrary.map(remember, (value) => value)

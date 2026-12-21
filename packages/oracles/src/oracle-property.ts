@@ -175,14 +175,18 @@
  *   one in a shared package that another oracle binds, is ignored, because
  *   no law of this property reads it, and the internal path it marks may
  *   change from run to run, as it does over a network. The determinism test
- *   compares the bound probes' calls each run makes. A bound probe's call
- *   that arrives after its history's driver settled fails the run as an
- *   uncaught error, one for each such call, thrown from the real microtask
- *   queue, outside production's call, so that production's own work neither
- *   unwinds nor catches it, and a faked clock does not hold it: the driver
- *   must await the work it starts. So only a bound probe shows work that the
- *   driver did not await: a property that binds none, such as one with an
- *   enumerated source, reports no late call.
+ *   compares which bound probes each run reached and which it entered, as
+ *   sets: the order of their calls does not count. A bound probe called
+ *   after its history ended is reported by an error thrown from a microtask,
+ *   outside production's call, once per call (Decision by Kyle Mathews
+ *   (GitHub KyleAMathews), 2026-12-18: a bound probe called after its
+ *   history ended is reported by an error thrown from a microtask, outside
+ *   production's call, once per call). So production's own work neither
+ *   unwinds nor catches it, and the queue is the real one, taken when this
+ *   module loads, so a faked clock does not hold it. The driver must await
+ *   the work it starts. Only a bound probe shows work that the driver did
+ *   not await: a property that binds none, such as one with an enumerated
+ *   source, reports no late call.
  * - A **constructed history** is built from a generated history so that it
  *   reaches states that the laws need, and it names those declared states.
  *   Every campaign runs every constructed history in its own unit, over a
@@ -843,10 +847,11 @@ const reportLate = globalThis.queueMicrotask
 // so does a probe that no declared or measured state of the running property
 // binds: no law reads it, so it can neither break determinism nor arrive
 // late. A bound probe's call that arrives after its history's driver settled
-// means the driver did not await work that production started. It fails the
-// run as an uncaught error, thrown from a microtask so production never sees
-// it: a throw at the call would unwind production's own work, which another
-// history may share, and a catch in production would hide it.
+// means the driver did not await work that production started. It is reported
+// by an error thrown from a microtask, outside production's call, once per
+// call (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18): a throw
+// at the call would unwind production's own work, which another history may
+// share, and a catch in production would hide it.
 // Installed when this module loads, so a production probe always finds it.
 // The package marks itself side-effect free: a consumer that imports anything
 // from the main entry evaluates this module, which is what the probe needs.
