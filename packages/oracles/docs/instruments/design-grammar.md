@@ -93,10 +93,12 @@ of range.
    model's representation or the production structure is an implementation
    choice: make it within the developer's authorized task. A form that
    changes an allowed set or how the laws are split changes what the oracles
-   enforce, so the developer picks it. Use the
-   [law conversation](law-conversation.md) card to show the smallest
-   caller-visible difference, and test the alternatives on that case within
-   the task. Distinguish measured results from predictions. Preserve the
+   enforce, so the developer picks it. When the forms differ for a caller,
+   use the [law conversation](law-conversation.md) card to show the
+   smallest caller-visible difference, and test the alternatives on that
+   case within the task. When they accept the same outcomes, such as one
+   law set split across different oracle files, show the structural
+   trade-off instead. Distinguish measured results from predictions. Preserve the
    design approval required by the calling workflow.
 
 9. **Optionally check a formal model.** For a consequential claim about state,
