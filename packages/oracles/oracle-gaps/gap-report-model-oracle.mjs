@@ -2901,8 +2901,9 @@ const witness = [
   // as well as its observations. Its `drop-not` mutant writes again in the
   // whole file, and writes nothing in such a selection. A mutant's copies
   // run only its reaching tests (L3), and `w_unseen`'s test reaches no
-  // site of it, so its copy runs cold: the extra work is not seen, and the
-  // mutant is `not-observed`.
+  // site of it, so its copies run cold, compared with the warm whole file:
+  // the `drop-not` mutant's extra work is not seen there (`not-observed`),
+  // and the forced `if`'s still is (`extra-work`).
   // It is the last test of its file, so its selection holds no
   // nondeterministic test, which would fail any selection to reproduce.
   {
@@ -5064,9 +5065,12 @@ function interpret(plan, fnId, x, sites, active) {
   // Module state as a freshly loaded module has it: an empty cache, and
   // the labels `w_load` wrote at load, under the same mutant.
   // A function that runs after an earlier test of its file cached its
-  // input (`w_cold`) finds the entry there.
+  // input (`w_cold`) finds the entry there, except in a mutant's copy that
+  // runs without that test (`active.cold`, L3).
   const memo = new Map(
-    plan.functions.find((f) => f.id === fnId)?.warm ? [[x, `warm`]] : [],
+    plan.functions.find((f) => f.id === fnId)?.warm && !active?.cold
+      ? [[x, `warm`]]
+      : [],
   )
   const loaded = () => {
     // The module loaded outside any test, so its load counts no work.
@@ -6833,13 +6837,12 @@ function model(plan) {
     // 2026-11-12), which only a work bound sees.
     // A function whose input an earlier test of its file cached (`warm`,
     // `w_cold`) runs cold in its copies, which run only its reaching tests
-    // (L3, decisions by Kyle Mathews, 2026-12-17): the work its mutant adds
-    // after the warm-up is never seen there.
-    const warmedByAnother =
-      !atLoad && plan.functions.find((f) => f.id === site.fnId)?.warm
+    // (L3, decisions by Kyle Mathews, 2026-12-17), against the work of the
+    // whole file's run, where it ran warm.
+    const cold =
+      !atLoad && Boolean(plan.functions.find((f) => f.id === site.fnId)?.warm)
     if (
-      !warmedByAnother &&
-      runsOf(plan, reaching, sites, { site: site.id }).some((r) => r.rose)
+      runsOf(plan, reaching, sites, { site: site.id, cold }).some((r) => r.rose)
     )
       return `extra-work`
     // The survivor classes (classify.mjs): an `if` whose line one outcome
