@@ -30,6 +30,9 @@
  * A final fixture checks unresolved entries, including a re-export with
  * no matching declaration, against the package's missing file list.
  * Signature details belong to the separate type inventory oracle.
+ * Kyle Mathews (GitHub KyleAMathews), 2026-12-21, also approved
+ * "no extra counted mapper work (`work.ratio: 1`)". The gap check compares
+ * instrumented work with the unchanged implementation on the same test.
  *
  * Limits include finite file trees without symlinks, one star per subpath
  * and no claim that Node can load the listed build in a particular runtime.
@@ -42,7 +45,7 @@ import { differs, oracleProperty, pass } from '../src/oracle-property.ts'
 import { manifestEntries, mapPackage } from './map.mjs'
 
 const authority =
-  'Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: the public inventory preserves separate entry routes and conditions, including unresolved targets, without importing production.'
+  'Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: the public inventory preserves separate entry routes and conditions, including unresolved targets, without importing production; no extra counted mapper work (`work.ratio: 1`).'
 
 // Generate the table itself, including invalid export targets beside a
 // legacy main path. Export targets require ./; main paths do not. Conditions
@@ -59,6 +62,7 @@ const targetRows = fc.array(
 oracleProperty({
   id: 'oracle-gaps.map.target-syntax',
   owns: ['oracle-gaps/map.mjs#manifestEntries'],
+  work: { ratio: 1 },
   law: {
     statement:
       'For every finite export table with nested conditions and overlapping wildcards, the inventory lists every distinct public target and identifies unresolved targets.',
@@ -201,6 +205,7 @@ const calibration = (history) => ({
 oracleProperty({
   id: 'oracle-gaps.map.routes',
   owns: ['oracle-gaps/map.mjs#manifestEntries'],
+  work: { ratio: 1 },
   law: {
     statement:
       'For every finite export table with nested conditions and overlapping wildcards, the inventory lists every distinct public target and omits blocked subpaths.',
@@ -359,6 +364,7 @@ const variants = [
 oracleProperty({
   id: 'oracle-gaps.map.package',
   owns: ['oracle-gaps/map.mjs#mapPackage'],
+  work: { ratio: 1 },
   law: {
     statement:
       'For every finite fixture, scanning the chosen package entries reports source locations under the current project configuration and preserves missing targets as diagnostics without executing the package.',
@@ -451,6 +457,7 @@ const withoutBody = (subpath, file) => ({
 oracleProperty({
   id: 'oracle-gaps.map.omissions',
   owns: ['oracle-gaps/map.mjs#mapPackage'],
+  work: { ratio: 1 },
   law: {
     statement:
       'For every scanned fixture, missing, invalid and unsupported package entries or re-exports remain visible without fabricating callable operations.',
@@ -463,6 +470,8 @@ oracleProperty({
   model: (ext) => ({
     entries: [
       withoutBody('./invalid', '../outside.ts'),
+      withoutBody('./escape', '../outside.ts'),
+      withoutBody('./empty', ''),
       withoutBody('./noncode', 'data.json'),
       withoutBody('./unknown', 'unloadable.mjsx'),
       withoutBody('./alias', 'api.' + ext),
@@ -475,6 +484,8 @@ oracleProperty({
         'Invalid package.json. Select a source file with --entry.',
       ),
       './invalid: invalid package target ../outside.ts',
+      './escape: invalid package target ../outside.ts',
+      './empty: invalid package target ',
       './noncode: unsupported data.json',
       'Cannot resolve unloadable.mjsx',
       'api.' + ext + ': unresolved export ./absent.js',
@@ -507,6 +518,8 @@ oracleProperty({
         JSON.stringify({
           exports: {
             './invalid': '../outside.ts',
+            './escape': './../outside.ts',
+            './empty': './',
             './noncode': './data.json',
             './unknown': './unloadable.mjsx',
             './alias': './api.' + ext,
@@ -542,4 +555,45 @@ oracleProperty({
   },
   check: compare,
   calibrations: [calibration({ enumerated: 0 })],
+})
+
+// Invalid wildcard targets remain one unresolved route. A valid neighboring
+// target enumerates the same finite file table into concrete public routes.
+oracleProperty({
+  id: 'oracle-gaps.map.wildcard-target-syntax',
+  owns: ['oracle-gaps/map.mjs#manifestEntries'],
+  work: { ratio: 1 },
+  law: {
+    statement:
+      'For every finite export table with nested conditions and overlapping wildcards, the inventory lists every distinct public target and identifies unresolved targets.',
+    authority,
+    limits:
+      'One wildcard route with valid relative targets or a missing ./ prefix, and two available files.',
+  },
+  histories: { enumerated: [false, true] },
+  model: (valid) => ({
+    entries: valid
+      ? ['one', 'two'].map((name) =>
+          route('./public/' + name, [], 'src/' + name + '.js'),
+        )
+      : [route('./public/*', [], 'src/*.js')],
+    diagnostics: valid ? [] : ['./public/*: invalid package target src/*.js'],
+  }),
+  driver(valid, observe) {
+    const { entries, diagnostics } = manifestEntries(
+      { exports: { './public/*': (valid ? './' : '') + 'src/*.js' } },
+      () => ['src/one.js', 'src/two.js'],
+    )
+    observe('targets', { entries, diagnostics })
+  },
+  check: (_, trace, expected) =>
+    differs('targets', 'public targets', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'erase unresolved wildcard',
+      law: 'public targets',
+      history: { enumerated: 0 },
+      corrupt: ([row]) => [{ ...row, value: { ...row.value, entries: [] } }],
+    },
+  ],
 })

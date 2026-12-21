@@ -103,7 +103,6 @@ export function manifestEntries(manifest, files) {
         add(subpath, {
           conditions,
           file: file.replaceAll('*', () => match),
-          invalid: false,
         })
     }
   }
@@ -217,7 +216,7 @@ export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
     const text = host.readFile(path)
     return text === undefined
       ? undefined
-      : ts.createSourceFile(path, text, language, true)
+      : ts.createSourceFile(path, text, language)
   }
   const program = ts.createProgram([...roots], options, host)
   const operations = new Map()

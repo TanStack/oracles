@@ -256,13 +256,13 @@ async function collect(plan) {
             })
           }
           capture.checkpoint(`end`)
+          if (index === 0) {
+            control.abort()
+            capture.phase('action', () => capture.site(17))
+          }
         })
         capture.entry(`a.ts`, 71, []) // judge
         capture.phase('action', () => capture.entry('outside.ts', 2, []))
-        if (index === 0) {
-          control.abort()
-          capture.phase('action', () => capture.site(17))
-        }
         return { verdict: pass }
       },
       index === 0 ? control.signal : undefined,
@@ -312,6 +312,15 @@ async function collect(plan) {
         )
     })
   })
+  const closing = { ...meta, property: 'closing' }
+  let closedRow
+  await capture.history({ ...closing, index: 0 }, () => {
+    capture.phase('driver', () => {
+      capture.site(2)
+      closedRow = capture.finish(closing)
+      capture.site(2)
+    })
+  })
   return {
     outside,
     outcomes,
@@ -320,6 +329,7 @@ async function collect(plan) {
     aborted: capture.finish({ ...meta, property: 'late' }),
     following: capture.finish(following),
     refusedResults,
+    closedRow,
   }
 }
 
@@ -411,6 +421,23 @@ function model(plan) {
       ],
     },
     refusedResults: [99, 100, 101, 99],
+    closedRow: {
+      ...meta,
+      property: 'closing',
+      histories: 1,
+      loaded: ['a.ts'],
+      events: [
+        {
+          kind: 'site',
+          site: 2,
+          phase: 'driver',
+          hits: 1,
+          histories: 1,
+          witness: 0,
+          witnessSeed: meta.seed,
+        },
+      ],
+    },
   }
 }
 

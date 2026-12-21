@@ -22,6 +22,10 @@
  * mapper positions with those marks and feeds actual instrumented sites
  * into the report. Aliases share a body; declaration-only return methods
  * remain unbound. Compiler display text is checked for these finite types.
+ * Static initializer wrappers, local/imported value edges, cycles without
+ * a body, and shared union members vary separately from public type aliases.
+ * Finite choices are sets; the comparison sorts them without constraining
+ * the order contributed by separate overloads.
  * Recursive return expansion and runtime export selection are not judged.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -34,7 +38,21 @@ import { coverageFields, coverageReport } from './coverage-report.mjs'
 import { mapPackage } from './map.mjs'
 import { instrument } from './schemata.mjs'
 
-const forms = ['function', 'inferred', 'inline', 'alias', 'declared']
+const forms = [
+  'function',
+  'inferred',
+  'inline',
+  'alias',
+  'declared',
+  'paren',
+  'as',
+  'satisfies',
+  'non-null',
+  'identifier',
+  'imported',
+  'cycle',
+  'constructor',
+]
 const arbitrary = fc.record({
   names: fc.uniqueArray(fc.constantFrom('read', 'open', 'close'), {
     minLength: 1,
@@ -49,14 +67,43 @@ const arbitrary = fc.record({
 function render({ names, form, bom, aliases, union }) {
   let text = bom ? '\uFEFF' : ''
   const marks = new Map()
+  let inner = ''
   const append = (prefix, label, body) => {
     text += prefix
-    marks.set(text.length, label)
+    marks.set('entry.ts:' + text.length, label)
     text += body + '\n'
   }
   text += 'type Handler = (value: boolean) => boolean;\n'
   for (const name of names) {
-    if (form === 'function' || form === 'declared')
+    if (form === 'constructor') {
+      text += `export class ${name} { constructor(value: true); constructor(value: false); `
+      append('', name, 'constructor(value: boolean) {} }')
+    } else if (form === 'cycle') {
+      text += `const ${name}Left: Handler = ${name}Right; const ${name}Right: Handler = ${name}Left; const ${name}: Handler = ${name}Left; export {${name}};\n`
+    } else if (form === 'identifier' || form === 'imported') {
+      const prefix = `const ${name}Local = `
+      const body = '(value: boolean) => value;\n'
+      if (form === 'identifier') append(prefix, name, body)
+      else {
+        inner += 'export ' + prefix
+        marks.set('inner.ts:' + inner.length, name)
+        inner += body
+        text += `import {${name}Local} from './inner';\n`
+      }
+      text += `export const ${name}: Handler = ${name}Local;\n`
+    } else if (['paren', 'as', 'satisfies', 'non-null'].includes(form)) {
+      append(
+        `export const ${name}: Handler = (`,
+        name,
+        '(value: boolean) => value' +
+          {
+            paren: ');',
+            as: ') as Handler;',
+            satisfies: ') satisfies Handler;',
+            'non-null': ')!;',
+          }[form],
+      )
+    } else if (form === 'function' || form === 'declared')
       append(
         '',
         name,
@@ -74,24 +121,42 @@ function render({ names, form, bom, aliases, union }) {
     append('', 'choose', 'export declare function choose(): { kind: "a";')
     append('', 'choose.a', 'a(): void; } | { kind: "b";')
     append('', 'choose.b', 'b(): void; };')
+    text +=
+      'interface Shared { same(): void }\nexport declare function shared(): Shared | (Shared & { tag: "b" });\n'
   }
-  return { text, marks }
+  return { text, inner, marks }
 }
 
 const model = ({ names, form, aliases, union }) => {
-  const implementation = form !== 'declared'
-  const rows = names.flatMap((name) =>
-    [name, ...(aliases ? [name + 'Alias'] : [])].map((publicName) => [
-      publicName,
-      implementation ? name : null,
-      implementation,
-      '(value: boolean): boolean',
-      ['boolean'],
-      'boolean',
-      implementation ? ['false', 'true'] : [],
-      implementation ? 1 : null,
-    ]),
-  )
+  const implementation = form !== 'declared' && form !== 'cycle'
+  const rows =
+    form === 'constructor'
+      ? names.flatMap((name) =>
+          [name, ...(aliases ? [name + 'Alias'] : [])].flatMap((publicName) =>
+            ['true', 'false'].map((type) => [
+              publicName,
+              name,
+              true,
+              `(value: ${type}): ${name}`,
+              [type],
+              name,
+              ['false', 'true'],
+              1,
+            ]),
+          ),
+        )
+      : names.flatMap((name) =>
+          [name, ...(aliases ? [name + 'Alias'] : [])].map((publicName) => [
+            publicName,
+            implementation ? name : null,
+            implementation,
+            '(value: boolean): boolean',
+            ['boolean'],
+            'boolean',
+            implementation ? ['false', 'true'] : [],
+            implementation ? 1 : null,
+          ]),
+        )
   if (union)
     rows.push(
       [
@@ -106,6 +171,17 @@ const model = ({ names, form, aliases, union }) => {
       ],
       ['choose().a', null, false, '(): void', [], 'void', [], null],
       ['choose().b', null, false, '(): void', [], 'void', [], null],
+      [
+        'shared',
+        null,
+        false,
+        '(): Shared | (Shared & { tag: "b"; })',
+        [],
+        'Shared | (Shared & { tag: "b"; })',
+        [],
+        null,
+      ],
+      ['shared().same', null, false, '(): void', [], 'void', [], null],
     )
   return rows.sort()
 }
@@ -113,7 +189,7 @@ const model = ({ names, form, aliases, union }) => {
 function driver(plan, observe) {
   const pkg = mkdtempSync(join(tmpdir(), 'oracle-public-body-'))
   try {
-    const { text, marks } = render(plan)
+    const { text, inner, marks } = render(plan)
     writeFileSync(join(pkg, 'package.json'), '{"exports":"./entry.ts"}')
     writeFileSync(
       join(pkg, 'tsconfig.json'),
@@ -121,9 +197,12 @@ function driver(plan, observe) {
     )
     const file = join(pkg, 'entry.ts')
     writeFileSync(file, text)
+    if (inner) writeFileSync(join(pkg, 'inner.ts'), inner)
     const inventory = mapPackage(pkg)
     const sites = []
     instrument(ts, file, readFileSync(file, 'utf8'), 'entry.ts', 0, sites)
+    if (inner)
+      instrument(ts, join(pkg, 'inner.ts'), inner, 'inner.ts', 0, sites)
     const fields = coverageFields(inventory, sites)
     const rows = new Map([
       [
@@ -131,10 +210,10 @@ function driver(plan, observe) {
         {
           coverage: {
             histories: 1,
-            loaded: ['entry.ts'],
+            loaded: ['entry.ts', ...(inner ? ['inner.ts'] : [])],
             events: sites.map((s) => ({
               kind: 'entry',
-              body: `entry.ts:${s.start}`,
+              body: `${s.file}:${s.start}`,
               phase: 'action',
               hits: 1,
             })),
@@ -156,12 +235,12 @@ function driver(plan, observe) {
           const body = report.bodies.find((b) => b.id === op.body)
           return [
             op.name,
-            op.body ? (marks.get(body.start) ?? 'wrong offset') : null,
+            op.body ? (marks.get(body.id) ?? 'wrong offset') : null,
             op.implementation,
             op.signature,
             op.parameters.map((p) => p.type),
             op.returns,
-            body?.fields[0]?.values ?? [],
+            body?.fields[0]?.values.toSorted() ?? [],
             body?.phases.action ?? null,
           ]
         })

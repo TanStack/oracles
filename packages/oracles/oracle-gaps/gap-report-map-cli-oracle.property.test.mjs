@@ -15,7 +15,9 @@
  *
  * A child preload delivers the actual Node signal event after the CLI's
  * started marker. The CLI's controlled loading hold keeps that event before
- * dispatch on every platform. The model knows only the requested mode and
+ * dispatch on every platform. A second schedule delivers the event when
+ * the terminating listener is registered, after the early-stop checkpoint.
+ * The model knows only the requested mode and
  * signal. Native OS signal delivery and stopping synchronous compiler work
  * before it yields are separate receiving boundaries.
  */
@@ -28,7 +30,9 @@ import { differs, oracleProperty, pass } from '../src/index.js'
 
 const cli = fileURLToPath(new URL('./index.mjs', import.meta.url))
 const histories = [null, 'SIGINT', 'SIGTERM'].flatMap((signal) =>
-  [false, true].map((json) => ({ signal, json })),
+  (signal ? [false, true] : [false]).flatMap((late) =>
+    [false, true].map((json) => ({ signal, json, late })),
+  ),
 )
 const model = ({ signal, json }) => ({
   code: signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 0,
@@ -37,7 +41,7 @@ const model = ({ signal, json }) => ({
   timeout: false,
 })
 
-async function driver({ signal, json }, observe) {
+async function driver({ signal, json, late }, observe) {
   const pkg = mkdtempSync(join(tmpdir(), 'oracle-map-cli-'))
   let child, timer
   try {
@@ -57,7 +61,9 @@ async function driver({ signal, json }, observe) {
     const preload = join(pkg, 'signal.mjs')
     writeFileSync(
       preload,
-      `import {watch,existsSync} from 'node:fs';const watcher=watch(${JSON.stringify(pkg)},()=>{if(existsSync(${JSON.stringify(marker)})){watcher.close();process.emit(${JSON.stringify(signal)},${JSON.stringify(signal)})}});`,
+      late
+        ? `const on=process.on;process.on=function(name,listener){const result=Reflect.apply(on,this,[name,listener]);if(name===${JSON.stringify(signal)}&&this.listenerCount(name)>1)queueMicrotask(()=>process.emit(name,name));return result}`
+        : `import {watch,existsSync} from 'node:fs';const watcher=watch(${JSON.stringify(pkg)},()=>{if(existsSync(${JSON.stringify(marker)})){watcher.close();process.emit(${JSON.stringify(signal)},${JSON.stringify(signal)})}});`,
     )
     child = spawn(
       process.execPath,
@@ -73,7 +79,8 @@ async function driver({ signal, json }, observe) {
         env: {
           ...process.env,
           ORACLE_GAPS_TEST_STARTED: signal ? marker : undefined,
-          ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED: signal ? '1' : undefined,
+          ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED:
+            signal && !late ? '1' : undefined,
           ORACLE_GAPS_TEST_STOP: undefined,
         },
         stdio: ['ignore', 'pipe', 'pipe'],

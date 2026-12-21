@@ -28,7 +28,6 @@ export function createCoverage(fields) {
   const loaded = new Set()
   const tests = new Map()
   const state = () => ({
-    unit: undefined,
     histories: 0,
     events: new Map(),
     closed: false,

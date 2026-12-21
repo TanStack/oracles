@@ -19,6 +19,9 @@
  * Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21, public
  * inventory for oracle construction. Choices belonging to different arms
  * of a union stay together with the discriminator that admits them.
+ * Kyle Mathews (GitHub KyleAMathews), 2026-12-21, also approved
+ * "no extra counted mapper work (`work.ratio: 1`)". The gap check compares
+ * instrumented work with the unchanged implementation on the same test.
  *
  * The complete signature, parameter types and return type of every
  * operation are compared as type tokens; whitespace is presentation.
@@ -372,10 +375,12 @@ const compact = (text) => text.replace(/\s+/g, '')
 const law = `public input occurrences`
 oracleProperty({
   owns: [`oracle-gaps/map-types.mjs`],
+  work: { ratio: 1 },
   id: `oracle-gaps.map-types`,
   law: {
     statement: `For every generated module, its callable inventory preserves the public paths, overloads and the shallow choices belonging to each input, with a body location only for an implementation.`,
-    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21, independent public inventory for oracle construction.`,
+    authority:
+      'Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21, independent public inventory for oracle construction; no extra counted mapper work (`work.ratio: 1`).',
     limits: `In-memory source modules with one level of options, constructors, inherited and returned methods, overloads, aliases, callbacks and plain CommonJS. No runtime imports or package lookup.`,
   },
   histories: {
