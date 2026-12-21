@@ -24,6 +24,9 @@
  *
  * Limits are synchronous calls. Destructuring exposes no original argument.
  * Probe timing is entry to a body, after parameters have been bound.
+ * Nested callbacks and a function inside a logical operand retain their
+ * own entries. Module-scope bindings are varied without calling a body,
+ * because the module-load probe must work before lexical initialization.
  */
 import {
   existsSync,
@@ -34,6 +37,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { analyze } from './analysis.mjs'
 import { parseArgs } from './args.mjs'
 import ts from 'typescript-for-tanstack-oracles'
@@ -89,36 +93,98 @@ const declarations = [
     ['globalThis'],
     ['v'],
   ],
+  ['const plus = ', 'x => x + 1', '', 'plus(v)', ['x'], ['v']],
+  [
+    '',
+    'function outer(x) { return () => x }',
+    '',
+    'outer(v)()',
+    ['x'],
+    ['v'],
+    '() => x',
+  ],
+  [
+    'const logical = ',
+    'x => x && (() => x)()',
+    '',
+    'logical(v)',
+    ['x'],
+    ['v'],
+    '() => x',
+    true,
+  ],
 ]
 // The renderer records span boundaries as it concatenates the program.
 // Even identical declarations receive distinct positions.
 const sites = []
+const declarationSites = []
+const nestedSites = new Map()
 const prologue = '"use client"'
 let source = prologue + '\n'
-for (const [prefix, body, suffix, , parameters] of declarations) {
+for (const [prefix, body, suffix, , parameters, , nested] of declarations) {
   source += prefix
   const start = source.length
   const line = source.split('\n').length
   source += body
-  sites.push({ file, start, end: source.length, line, parameters })
+  const site = { file, start, end: source.length, line, parameters }
+  declarationSites.push(site)
+  sites.push(site)
+  if (nested) {
+    const at = start + body.indexOf(nested)
+    const child = {
+      file,
+      start: at,
+      end: at + nested.length,
+      line,
+      parameters: [],
+    }
+    nestedSites.set(declarationSites.length - 1, child)
+    sites.push(child)
+  }
   source += suffix + '\n'
 }
 const sequences = [[], [0, 0], [0, 1], [1, 0], declarations.map((_, i) => i)]
 const enumerated = sequences.flatMap((calls) =>
-  [true, false].map((v) => ({ calls, v })),
+  [true, false].map((v) => ({ calls, v, shadow: 'none' })),
 )
 
-function model({ calls, v }) {
+enumerated.push(
+  ...['const', 'let', 'function'].map((shadow) => ({
+    calls: [],
+    v: true,
+    shadow,
+  })),
+)
+
+function model({ calls, v, shadow }) {
   return {
     entries: [
       [file, -1, []],
-      ...calls.map((i) => [
-        file,
-        sites[i].start,
-        declarations[i][5].map((x) => (x === 'v' ? v : x)),
+      ...calls.flatMap((i) => [
+        [
+          file,
+          declarationSites[i].start,
+          declarations[i][5].map((x) => (x === 'v' ? v : x)),
+        ],
+        ...(nestedSites.has(i) && (!declarations[i][7] || v)
+          ? [[file, nestedSites.get(i).start, []]]
+          : []),
       ]),
     ],
-    sites,
+    sites: [
+      ...sites,
+      ...(shadow === 'function'
+        ? [
+            {
+              file,
+              start: source.length,
+              end: source.length + 'function globalThis() {}'.length,
+              line: source.split('\n').length,
+              parameters: [],
+            },
+          ]
+        : []),
+    ].sort((a, b) => a.start - b.start),
     original: [],
     prologue,
     childPrologue: prologue,
@@ -127,10 +193,17 @@ function model({ calls, v }) {
 
 // Use an isolated global for the instrumented source. A diagnostic must
 // not add switch hits or change an existing child's rewritten source.
-function execute({ calls, v }, observe) {
-  const plain = instrument(ts, file, source, file, 17)
+function execute({ calls, v, shadow }, observe) {
+  const program =
+    source +
+    (shadow === 'none'
+      ? ''
+      : shadow === 'function'
+        ? 'function globalThis() {}'
+        : `${shadow} globalThis = {}`)
+  const plain = instrument(ts, file, program, file, 17)
   const recorded = []
-  const active = instrument(ts, file, source, file, 17, recorded)
+  const active = instrument(ts, file, program, file, 17, recorded)
   const run = (result, entries) => {
     const hits = []
     const hooks = {
@@ -144,10 +217,14 @@ function execute({ calls, v }, observe) {
     const js = ts.transpileModule(result.code, {
       compilerOptions: { target: ts.ScriptTarget.ESNext },
     }).outputText
-    const invoke = new Function(
-      'globalThis',
-      js + '\nreturn [' + declarations.map((d) => 'v=>' + d[3]).join(',') + ']',
-    )(hooks)
+    const invoke = runInNewContext(
+      '(function(){' +
+        js +
+        '\n;return [' +
+        declarations.map((d) => 'v=>' + d[3]).join(',') +
+        ']})()',
+      hooks,
+    )
     const outcomes = calls.map((i) => {
       try {
         return { returned: invoke[i](v) }
@@ -169,7 +246,7 @@ function execute({ calls, v }, observe) {
   const after = run(active, entries)
   observe('entries', {
     entries,
-    sites: recorded,
+    sites: recorded.sort((a, b) => a.start - b.start),
     original,
     prologue: active.code.slice(0, prologue.length),
     childPrologue: active.childSource?.code.slice(0, prologue.length),
@@ -210,7 +287,7 @@ oracleProperty({
       corrupt: (trace) => {
         const entry = trace[0].value.entries[1]
         if (!entry) return undefined
-        entry[1] = sites[1].start
+        entry[1] = declarationSites[1].start
         return trace
       },
     },

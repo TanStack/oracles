@@ -42,6 +42,25 @@ const plainFields = (error) =>
     ),
   )
 
+// These decisions stay separate from worker delivery so their contracts can
+// be judged directly, and by the real worker's receiving witness.
+export function analysisRequest(
+  {
+    pkg,
+    sources,
+    testFiles,
+    asked = [],
+    explainCoverage = false,
+    tsconfig = undefined,
+  },
+  id,
+) {
+  return { id, pkg, sources, testFiles, asked, explainCoverage, tsconfig }
+}
+export function analysisInventory(pkg, { explainCoverage, sources, tsconfig }) {
+  return explainCoverage ? mapPackage(pkg, { sources, tsconfig }) : undefined
+}
+
 if (workerData?.role === role) {
   const ts = cliTypeScript()
   parentPort.on(`message`, (message) => {
@@ -69,9 +88,11 @@ if (workerData?.role === role) {
       parentPort.postMessage({
         id,
         result: {
-          inventory: explainCoverage
-            ? mapPackage(pkg, { sources: judged, tsconfig })
-            : undefined,
+          inventory: analysisInventory(pkg, {
+            explainCoverage,
+            sources: judged,
+            tsconfig,
+          }),
           sources: judged,
           instrumented,
           childInstrumented,
@@ -185,31 +206,13 @@ export function analysisThread({
     return started
   }
   return {
-    async analyze(
-      {
-        pkg,
-        sources,
-        testFiles,
-        tsconfig = undefined,
-        explainCoverage = false,
-        asked = /** @type {string[]} */ ([]),
-      },
-      beat,
-    ) {
+    async analyze(input, beat) {
       worker ??= start()
       const id = (next += 1)
       worker.ref()
       const result = await new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject, beat })
-        worker.postMessage({
-          id,
-          pkg,
-          sources,
-          testFiles,
-          asked,
-          tsconfig,
-          explainCoverage,
-        })
+        worker.postMessage(analysisRequest(input, id))
       })
       // The snapshot stays as data too: plan.mjs `sourceOwnersOf` reads it.
       return {

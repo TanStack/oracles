@@ -20,6 +20,8 @@
  * inventory for oracle construction. Choices belonging to different arms
  * of a union stay together with the discriminator that admits them.
  *
+ * The complete signature, parameter types and return type of every
+ * operation are compared as type tokens; whitespace is presentation.
  * The input table specifies the routes. A renderer builds TypeScript
  * sources with position markers for the driver. The model needs only the
  * names, option policy and expected public interface. The driver replaces
@@ -90,7 +92,9 @@ function sources({ exact, flag }) {
     `,
     '/standard.d.ts': `/// <reference no-default-lib="true"/>
       interface String { trim(): string }
-      interface Number { toFixed(): string }`,
+      interface Number { toFixed(): string }
+      interface Array<T> { [index: number]: T; length: number }
+      interface IArguments { [index: number]: any; length: number }`,
     '/lib.ts': `export * as self from './lib'
       /*read*/export function read() {}`,
     '/variadic.cjs': `exports.readAll = /*arguments*/function () { return arguments }`,
@@ -216,8 +220,62 @@ const model = ({ exact, flag }) => {
       [[`args`, false, true, [], []]],
     ],
   ].sort()
+  // These type descriptions come from the fixture's declared public surface,
+  // not the mapper. Whitespace is presentation; every type token is checked.
+  const option = `{ ${flag}?: boolean${exact ? '' : ' | undefined'}; }`
+  const union = `{ mode: "on"; ${flag}: true; } | { mode: "off"; ${flag}: false; }`
+  const ready = `{ ready?: ${exact ? '(x: string) => void' : '((x: string) => void) | undefined'}; }`
+  const typeRow = (name, signature, types, returns) => [
+    name,
+    compact(signature),
+    types.map(compact),
+    compact(returns),
+  ]
+  const metadata = rows
+    .map(([name, kind, marker, , overload]) => {
+      if (kind === `constructor`) {
+        const type = name === `Alias` ? `A` : name
+        return typeRow(name, `(): ${type}`, [], type)
+      }
+      if (marker === `A.get` || marker === `B.get`)
+        return typeRow(name, `(o: ${option}): void`, [option], `void`)
+      const specs = {
+        static: [`(): void`, [], `void`],
+        toggle: [
+          `(toggle: Toggle, side: Side, defaulted?: number): void`,
+          [`Toggle`, `Side`, `number`],
+          `void`,
+        ],
+        launch: [`(o: ${union}): void`, [union], `void`],
+        make: [
+          `(done?: ((x: number) => void) | undefined): { stop(): void; }`,
+          [`((x: number) => void) | undefined`],
+          `{ stop(): void; }`,
+        ],
+        stop: [`(): void`, [], `void`],
+        declared: [`(...args: string[]): void`, [`string[]`], `void`],
+        legacy: [`(): number`, [], `number`],
+        arguments: [`(...args: any[]): IArguments`, [`any[]`], `IArguments`],
+        listen: [`(o: ${ready}): () => void`, [ready], `() => void`],
+        dispose: [`(): void`, [], `void`],
+        mapping: [
+          `(x: { mode: boolean; }): void`,
+          [`{ mode: boolean; }`],
+          `void`,
+        ],
+        open: [`(): void`, [], `void`],
+        read: [`(): void`, [], `void`],
+        pick:
+          overload === 0
+            ? [`(x: 1 | 2): string`, [`1 | 2`], `string`]
+            : [`(x: false): number`, [`false`], `number`],
+      }
+      return typeRow(name, ...specs[marker])
+    })
+    .sort()
   return {
     rows,
+    metadata,
     issues: [
       `First.self: circular namespace`,
       `No static module exports`,
@@ -252,7 +310,8 @@ function driver(history, observe) {
   })
   const rows = [],
     issues = [],
-    picks = []
+    picks = [],
+    metadata = []
   try {
     for (const file of program.getSourceFiles()) {
       if (file.fileName === `/lib.ts` || file.fileName === `/standard.d.ts`)
@@ -263,6 +322,12 @@ function driver(history, observe) {
         if (item.name === `pick`)
           picks.push([item.signature, item.parameters[0].type, item.returns])
         const { name, kind, start, implementation, overload, parameters } = item
+        metadata.push([
+          name,
+          compact(item.signature),
+          parameters.map((p) => compact(p.type)),
+          compact(item.returns),
+        ])
         const marker = files[`/${basename(item.file)}`]
           .slice(0, start)
           .match(/\/\*([^*]+)\*\/$/u)?.[1]
@@ -295,9 +360,15 @@ function driver(history, observe) {
     observe(`operations`, { error: error.name })
     return
   }
-  observe(`operations`, { rows: rows.sort(), issues: issues.sort(), picks })
+  observe(`operations`, {
+    rows: rows.sort(),
+    metadata: metadata.sort(),
+    issues: issues.sort(),
+    picks,
+  })
 }
 
+const compact = (text) => text.replace(/\s+/g, '')
 const law = `public input occurrences`
 oracleProperty({
   owns: [`oracle-gaps/map-types.mjs`],
@@ -324,6 +395,27 @@ oracleProperty({
   check: (_, trace, expected) =>
     differs(`operations`, law, trace.at(-1)?.value, expected) ?? pass,
   calibrations: [
+    {
+      name: `wrong returned-callable type`,
+      history: { enumerated: 0 },
+      law,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `operations`
+            ? {
+                ...row,
+                value: {
+                  ...row.value,
+                  metadata: row.value.metadata.map((entry) =>
+                    entry[0] === `listen()`
+                      ? [...entry.slice(0, 3), `number`]
+                      : entry,
+                  ),
+                },
+              }
+            : row,
+        ),
+    },
     {
       name: `loses the second receiver`,
       history: { enumerated: 0 },

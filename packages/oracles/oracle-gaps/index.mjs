@@ -934,19 +934,29 @@ async function run() {
   }
 }
 
+/** The map command, independent of the check/supervisor protocol. */
+export async function mapCommand(argv) {
+  const onStop = (signal) => process.exit(128 + constants.signals[signal])
+  process.on('SIGINT', onStop)
+  process.on('SIGTERM', onStop)
+  watchTestStop(onStop)
+  if (early !== undefined) return onStop(early)
+  const { runMap } = await import('./map-cli.mjs')
+  try {
+    runMap(argv)
+  } catch (error) {
+    console.error(`oracle-gaps map: ${error.message}`)
+    process.exitCode = 2
+  }
+}
+
 if (main) {
   // The background subcommands (watch.mjs) take no part in a check's own
   // path: no supervisor, no stream log, no daemon. They are dispatched after
   // the stop handlers, like every module load (review of #57, P1).
   const subcommand = process.argv[2]
   if (subcommand === `map`) {
-    const { runMap } = await import('./map-cli.mjs')
-    try {
-      runMap(process.argv.slice(3))
-    } catch (error) {
-      console.error(`oracle-gaps map: ${error.message}`)
-      process.exitCode = 2
-    }
+    await mapCommand(process.argv.slice(3))
   } else if (
     subcommand === `start` ||
     subcommand === `watch` ||

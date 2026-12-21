@@ -44,6 +44,142 @@ import { manifestEntries, mapPackage } from './map.mjs'
 const authority =
   'Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: the public inventory preserves separate entry routes and conditions, including unresolved targets, without importing production.'
 
+// Generate the table itself, including invalid export targets beside a
+// legacy main path. Export targets require ./; main paths do not. Conditions
+// and array alternatives are independent axes of the route identity.
+const targetRows = fc.array(
+  fc.record({
+    valid: fc.boolean(),
+    file: fc.integer({ min: 0, max: 2 }),
+    nested: fc.boolean(),
+    condition: fc.constantFrom('import', 'require', 'types'),
+  }),
+  { minLength: 1, maxLength: 4 },
+)
+oracleProperty({
+  id: 'oracle-gaps.map.target-syntax',
+  owns: ['oracle-gaps/map.mjs#manifestEntries'],
+  law: {
+    statement:
+      'For every finite export table with nested conditions and overlapping wildcards, the inventory lists every distinct public target and identifies unresolved targets.',
+    authority,
+    limits:
+      'Finite export alternatives with valid relative targets or missing ./ prefixes, and bare legacy main paths.',
+  },
+  histories: {
+    arbitrary: targetRows,
+    runs: 50,
+    fixedSeeds: [20261221],
+    bases: 1,
+    states: ['invalid target', 'legacy main', 'shared invalid target'],
+    constructed: [
+      {
+        name: 'shared invalid target',
+        enters: ['shared invalid target'],
+        build: () => [
+          { valid: true, file: 0, nested: false, condition: 'import' },
+          { valid: false, file: 0, nested: true, condition: 'require' },
+        ],
+      },
+      {
+        name: 'invalid target',
+        enters: ['invalid target', 'legacy main'],
+        build: () => [
+          { valid: false, file: 0, nested: true, condition: 'import' },
+        ],
+      },
+    ],
+  },
+  reached: (rows) => [
+    'legacy main',
+    ...(rows.some(
+      (r) => !r.valid && rows.some((v) => v.valid && v.file === r.file),
+    )
+      ? ['shared invalid target']
+      : []),
+    ...(rows.some((r) => !r.valid) ? ['invalid target'] : []),
+  ],
+  model: (rows) => ({
+    entries: rows
+      .map((r, i) =>
+        JSON.stringify([
+          `./p${i}`,
+          r.nested ? [r.condition, '0'] : [],
+          `src/f${r.file}.js`,
+        ]),
+      )
+      .sort(),
+    callables: rows.flatMap((r) => (r.valid ? [`read${r.file}`] : [])).sort(),
+    unresolved: rows.flatMap((r, i) => (r.valid ? [] : [`./p${i}`])),
+    legacy: [JSON.stringify(['.', ['main'], 'src/legacy.js'])],
+  }),
+  driver(rows, observe) {
+    const exports = Object.fromEntries(
+      rows.map((r, i) => {
+        const target = `${r.valid ? './' : ''}src/f${r.file}.js`
+        return [`./p${i}`, r.nested ? { [r.condition]: [target] } : target]
+      }),
+    )
+    try {
+      const result = manifestEntries({ exports }, () => [])
+      const legacy = manifestEntries({ main: 'src/legacy.js' }, () => [])
+      const pkg = mkdtempSync(join(tmpdir(), 'oracle-target-syntax-'))
+      let callables
+      try {
+        mkdirSync(join(pkg, 'src'))
+        writeFileSync(join(pkg, 'package.json'), JSON.stringify({ exports }))
+        writeFileSync(
+          join(pkg, 'tsconfig.json'),
+          '{"compilerOptions":{"noLib":true}}',
+        )
+        rows.forEach((r) =>
+          writeFileSync(
+            join(pkg, `src/f${r.file}.js`),
+            `export const read${r.file}=()=>true`,
+          ),
+        )
+        callables = mapPackage(pkg)
+          .entries.flatMap((entry) => entry.operations.map((op) => op.name))
+          .sort()
+      } finally {
+        rmSync(pkg, { recursive: true, force: true })
+      }
+
+      observe('targets', {
+        callables,
+        entries: result.entries
+          .map((r) => JSON.stringify([r.subpath, r.conditions, r.file]))
+          .sort(),
+        unresolved: rows.flatMap((r, i) =>
+          result.diagnostics.some(
+            (d) => d.includes(`./p${i}`) && d.includes(`src/f${r.file}.js`),
+          )
+            ? [`./p${i}`]
+            : [],
+        ),
+        legacy: legacy.entries.map((r) =>
+          JSON.stringify([r.subpath, r.conditions, r.file]),
+        ),
+      })
+    } catch (error) {
+      observe('targets', {
+        callables,
+        error: error.name,
+      })
+    }
+  },
+  check: (_, trace, expected) =>
+    differs('targets', 'public targets', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'accept invalid route',
+      law: 'public targets',
+      history: { constructed: 'invalid target' },
+      corrupt: ([row]) => [{ ...row, value: { ...row.value, unresolved: [] } }],
+    },
+  ],
+})
+
 // A public name can contain slashes and regular expression punctuation.
 const names = ['aa', 'a.b', 'x/y', 'plus+', 'x/y/z', 'zip']
 const route = (subpath, conditions, file) => ({ subpath, conditions, file })

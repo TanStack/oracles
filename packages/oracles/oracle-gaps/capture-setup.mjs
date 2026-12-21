@@ -1218,7 +1218,10 @@ function finishTest(context) {
       count,
       observed: observations > 0 ? observed.digest(`hex`) : undefined,
       hits: [...hits],
-      coverage: coverage?.finish(),
+      coverage: coverage?.finish({
+        property: context.task.suite?.name,
+        unit: context.task.name,
+      }),
       calls,
       infected: [...infected],
       operands: [...operands],

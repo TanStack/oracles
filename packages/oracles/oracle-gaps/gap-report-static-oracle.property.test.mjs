@@ -652,7 +652,9 @@ function argumentsRunOf(dir, plan) {
   const { argv, mutantsDir, mutantFiles } = argumentFault(
     bad,
     dir,
-    sourceArgument(plan, `${dir}.link`),
+    // This invocation tests its named argument fault. The separate static
+    // analysis invocation still tests plan.fault with the original source.
+    sourceArgument({ ...plan, fault: `none` }, `${dir}.link`),
   )
   if (mutantFiles) {
     mkdirSync(mutantsDir, { recursive: true })
@@ -2226,6 +2228,24 @@ oracleProperty({
           ownerless: true,
           wholeFile: `none`,
           steps: null,
+        }),
+      },
+      // The argument-refusal invocation has one fault of its own, even
+      // when the separate analysis invocation has an invalid source.
+      {
+        name: `argument refusal beside an outside source`,
+        enters: [`refused arguments: gapsOfNoMutants`],
+        build: (generated) => ({
+          ...generated,
+          fault: `outsideSource`,
+          steps: null,
+          badArguments: {
+            ...generated.badArguments,
+            kind: `gapsOfNoMutants`,
+            daemon: false,
+            long: false,
+            out: false,
+          },
         }),
       },
       // Each argument fault, every other one through --daemon.

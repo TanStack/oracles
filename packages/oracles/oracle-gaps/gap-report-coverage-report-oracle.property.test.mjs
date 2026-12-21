@@ -7,26 +7,117 @@
  * coverageReport(twoGetters) // → A.get ran, B.get is still unseen
  * coverageReport(twoAliases) // → both reference one body, counted once
  * coverageReport(onlyObservers) // → no action witnesses
+ * coverageForPass(2, fields) // → no history recorder
+ * coverageProvisional(singlePass) // → provisional evidence
  * ```
  *
  * For every combination of export aliases, observation and action traffic,
  * and excluded baseline rows, each implementation receives exactly its own
  * direct hits, as promised in docs/reference/gap-check-and-replay.md.
+ * Only the first ordinary pass supplies history evidence. A single-pass,
+ * failing or nondeterministic baseline is provisional, as that reference
+ * states. These decisions have their own finite models below.
  * The model describes two receivers and independent call counts before
  * rendering the routes and capture records. It knows which label aliases
  * the first, which receiver shares its name and which has only a declaration.
- * It projects away file presentation, diagnostic wording and run identity.
+ * Alias and test counts vary independently. The report retains each test's
+ * complete original evidence, including witness coordinates. The comparison
+ * projects away only file presentation and diagnostic wording.
  */
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
-import { coverageFields, coverageReport } from './coverage-report.mjs'
+import {
+  coverageFields,
+  coverageReport,
+  coverageForPass,
+  coverageProvisional,
+} from './coverage-report.mjs'
 
 const arbitrary = fc.record({
   start: fc.integer({ min: 0, max: 50 }),
+  aliases: fc.integer({ min: 0, max: 3 }),
+  copies: fc.integer({ min: 1, max: 3 }),
   n: fc.integer({ min: 1, max: 20 }),
   loaded: fc.boolean(),
   excluded: fc.boolean(),
   phase: fc.constantFrom('action', 'driver', 'observation'),
+})
+
+// Counts of independent reasons are enough; their order has no meaning.
+// In particular one failure, rather than two, already prevents final evidence.
+oracleProperty({
+  id: 'oracle-gaps.coverage-provisional',
+  owns: ['oracle-gaps/coverage-report.mjs#coverageProvisional'],
+  law: {
+    statement:
+      'For every baseline, single-pass evidence and evidence with a failed or nondeterministic test is provisional.',
+    authority: 'docs/reference/gap-check-and-replay.md, History coverage.',
+    limits:
+      'Single-pass mode and zero to two failed files or nondeterministic tests.',
+  },
+  histories: {
+    enumerated: [false, true].flatMap((noMutants) =>
+      [0, 1, 2].flatMap((failed) =>
+        [0, 1, 2].map((nondeterministic) => ({
+          noMutants,
+          failed,
+          nondeterministic,
+        })),
+      ),
+    ),
+  },
+  model: (p) => Number(p.noMutants) + p.failed + p.nondeterministic !== 0,
+  driver: (p, observe) => observe('status', coverageProvisional(p)),
+  check: (_, trace, expected) =>
+    differs('status', 'provisional evidence', trace[0]?.value, expected) ??
+    pass,
+  calibrations: [
+    {
+      name: 'final single pass',
+      history: { enumerated: 9 },
+      law: 'provisional evidence',
+      corrupt: () => [{ checkpoint: 'status', value: false }],
+    },
+  ],
+})
+
+// The schedule supplies the capture table only at its first clean pass.
+// Retain the original input table, rather than reconstructing a new one.
+const passes = [1, 2].flatMap((pass) =>
+  [false, true].map((present) => ({ pass, present })),
+)
+oracleProperty({
+  id: 'oracle-gaps.coverage-pass',
+  owns: ['oracle-gaps/coverage-report.mjs#coverageForPass'],
+  law: {
+    statement:
+      'For every ordinary pass, only the first receives history fields when coverage was requested.',
+    authority:
+      'docs/reference/gap-check-and-replay.md, History coverage: the first unmutated pass supplies the evidence.',
+    limits:
+      'The first and second ordinary passes, with and without a requested field table.',
+  },
+  histories: { enumerated: passes },
+  model: ({ pass, present }) =>
+    [
+      [null, ['fields']],
+      [null, null],
+    ][pass - 1][Number(present)],
+  driver: ({ pass, present }, observe) =>
+    observe(
+      'fields',
+      coverageForPass(pass, present ? ['fields'] : undefined) ?? null,
+    ),
+  check: (_, trace, expected) =>
+    differs('fields', 'first-pass evidence', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'record second pass',
+      history: { enumerated: 3 },
+      law: 'first-pass evidence',
+      corrupt: () => [{ checkpoint: 'fields', value: ['fields'] }],
+    },
+  ],
 })
 const id = (file, start) => file + ':' + start
 const field = {
@@ -37,11 +128,12 @@ const field = {
 const direct = { index: 1, path: [], values: ['1'] }
 const sibling = { index: 0, path: ['mode'], values: ['"cold"'] }
 const same = { index: 1, path: ['enabled'], values: ['false'] }
-const model = ({ start, n, excluded, phase, loaded }) => {
+const model = (plan) => {
+  const { start, n, excluded, phase, loaded, aliases, copies } = plan
   const a = id('one.ts', start)
   const b = id('two.ts', start)
   return {
-    links: [a, a, b, null, null],
+    links: [a, ...Array.from({ length: aliases }, () => a), b, null, null],
     fields: {
       [a]: [field, sibling, direct, same],
       [b]: [field, sibling, direct, same],
@@ -50,14 +142,18 @@ const model = ({ start, n, excluded, phase, loaded }) => {
       [
         a,
         true,
-        excluded ? {} : { [phase]: n },
+        excluded ? {} : { [phase]: n * copies },
         !excluded && phase === 'action' ? ['false', 'absent'] : field.values,
         !excluded && phase === 'action' ? [] : same.values,
         excluded ? field.values : ['false', 'absent'],
       ],
       [b, loaded, {}, field.values, same.values, field.values],
     ],
-    tests: [['p', excluded]],
+    tests: Array.from({ length: copies }, (_, i) => ({
+      key: `p${i}`,
+      ...inputEvidence(plan),
+      excluded,
+    })),
   }
 }
 
@@ -68,7 +164,8 @@ function driver(plan, observe) {
     observe('coverage', { error: error.name })
   }
 }
-function run({ start, n, excluded, phase, loaded }) {
+function run(plan) {
+  const { start, excluded, phase, loaded, aliases, copies } = plan
   const parameters = [
     {
       cases: [
@@ -89,7 +186,10 @@ function run({ start, n, excluded, phase, loaded }) {
   }
   const operations = [
     op,
-    { ...op, name: 'Alias.get' },
+    ...Array.from({ length: aliases }, (_, i) => ({
+      ...op,
+      name: `Alias${i}.get`,
+    })),
     { ...op, file: 'two.ts' },
     {
       ...op,
@@ -105,13 +205,53 @@ function run({ start, n, excluded, phase, loaded }) {
     parameters: ['o', 'second', null],
   }))
   const fields = coverageFields(inventory, sites)
+  const coverage = inputEvidence(plan)
+  const rows = new Map([
+    ...Array.from({ length: copies }, (_, i) => [`p${i}`, { coverage }]),
+    ['setup', {}],
+    ['control', { coverage: { ...coverage, histories: 0 } }],
+  ])
+  const leftOut = new Set(
+    excluded ? Array.from({ length: copies }, (_, i) => `p${i}`) : [],
+  )
+  const report = coverageReport({ inventory, sites, fields, rows, leftOut })
+  return {
+    links: report.entries[0].operations.map((x) => x.body ?? null),
+    fields,
+    bodies: report.bodies.map((x) => [
+      x.id,
+      x.loaded,
+      x.phases,
+      x.fields[0].unseenInActions,
+      x.fields[3].unseenInActions,
+      x.fields[0].unseen,
+    ]),
+    tests: report.tests,
+  }
+}
+
+// A report retains its input evidence verbatim. Sharing this data renderer
+// supplies the original input; it does not compute body credit or exclusions.
+function inputEvidence({ start, n, phase, loaded }) {
   const body = id('one.ts', start)
-  const coverage = {
+  return {
     property: 'p',
+    source: 'generated',
+    unit: 'random',
+    seed: 41,
+    replayUnit: 'random',
     loaded: loaded ? ['one.ts', 'two.ts'] : ['one.ts'],
     histories: 1,
     events: [
-      { kind: 'site', site: 17, phase, hits: 1 },
+      {
+        kind: 'site',
+        site: 17,
+        phase,
+        hits: 1,
+        histories: 1,
+        witness: 0,
+        witnessSeed: 41,
+      },
       { kind: 'entry', phase, body, hits: n },
       {
         kind: 'argument',
@@ -132,26 +272,6 @@ function run({ start, n, excluded, phase, loaded }) {
         hits: n,
       },
     ],
-  }
-  const rows = new Map([
-    ['p', { coverage }],
-    ['setup', {}],
-    ['control', { coverage: { ...coverage, histories: 0 } }],
-  ])
-  const leftOut = new Set(excluded ? ['p'] : [])
-  const report = coverageReport({ inventory, sites, fields, rows, leftOut })
-  return {
-    links: report.entries[0].operations.map((x) => x.body ?? null),
-    fields,
-    bodies: report.bodies.map((x) => [
-      x.id,
-      x.loaded,
-      x.phases,
-      x.fields[0].unseenInActions,
-      x.fields[3].unseenInActions,
-      x.fields[0].unseen,
-    ]),
-    tests: report.tests.map((t) => [t.key, t.excluded]),
   }
 }
 
@@ -190,6 +310,23 @@ oracleProperty({
   check: (_, trace, expected) =>
     differs('coverage', 'identity', trace[0].value, expected) ?? pass,
   calibrations: [
+    {
+      name: 'erase test evidence',
+      history: { constructed: 'action' },
+      law: 'identity',
+      corrupt: ([row]) => [
+        {
+          ...row,
+          value: {
+            ...row.value,
+            tests: row.value.tests.map(({ key, excluded }) => ({
+              key,
+              excluded,
+            })),
+          },
+        },
+      ],
+    },
     {
       name: 'erase receivers',
       history: { constructed: 'action' },

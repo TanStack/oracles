@@ -27,6 +27,8 @@ export default [
         implementationModules: [
           `packages/oracles/src/oracle-config.ts`,
           `packages/oracles/src/oracle-property.ts`,
+          // A stable judge for oracles that mutate the source framework.
+          `packages/oracles/dist/esm/oracle-property.js`,
         ],
         replayWitnessModules: [`packages/oracles/src/oracle-replay-witness.ts`],
       },

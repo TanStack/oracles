@@ -1,0 +1,145 @@
+/**
+ * This oracle owns map command output and cancellation at mapCommand and
+ * runMap. A kept stop must prevent the scan from publishing success.
+ *
+ * ```js
+ * mapCommand(['--help']) // → map usage, exit 0
+ * mapCommand(['--json']) // → the package inventory, exit 0
+ * mapCommand(['--json']) // → exit 130 when SIGINT arrives during loading
+ * ```
+ *
+ * For every map invocation, a stop captured while its modules load ends
+ * the command before it publishes an inventory. Without a stop, help and
+ * JSON describe the requested command. The CLI's documented stop protocol
+ * in index.mjs and the Map a package reference supply these promises.
+ *
+ * A child preload delivers the actual Node signal event after the CLI's
+ * started marker. The CLI's controlled loading hold keeps that event before
+ * dispatch on every platform. The model knows only the requested mode and
+ * signal. Native OS signal delivery and stopping synchronous compiler work
+ * before it yields are separate receiving boundaries.
+ */
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { differs, oracleProperty, pass } from '../src/index.js'
+
+const cli = fileURLToPath(new URL('./index.mjs', import.meta.url))
+const histories = [null, 'SIGINT', 'SIGTERM'].flatMap((signal) =>
+  [false, true].map((json) => ({ signal, json })),
+)
+const model = ({ signal, json }) => ({
+  code: signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 0,
+  payload: signal ? '' : json ? 'read' : 'usage',
+  stderr: '',
+  timeout: false,
+})
+
+async function driver({ signal, json }, observe) {
+  const pkg = mkdtempSync(join(tmpdir(), 'oracle-map-cli-'))
+  let child, timer
+  try {
+    writeFileSync(
+      join(pkg, 'package.json'),
+      '{"type":"module","exports":"./entry.ts"}',
+    )
+    writeFileSync(
+      join(pkg, 'tsconfig.json'),
+      '{"compilerOptions":{"noLib":true}}',
+    )
+    writeFileSync(
+      join(pkg, 'entry.ts'),
+      'export const read = (value: boolean) => value; throw Error("never import")',
+    )
+    const marker = join(pkg, 'started')
+    const preload = join(pkg, 'signal.mjs')
+    writeFileSync(
+      preload,
+      `import {watch,existsSync} from 'node:fs';const watcher=watch(${JSON.stringify(pkg)},()=>{if(existsSync(${JSON.stringify(marker)})){watcher.close();process.emit(${JSON.stringify(signal)},${JSON.stringify(signal)})}});`,
+    )
+    child = spawn(
+      process.execPath,
+      [
+        ...(signal ? ['--import', preload] : []),
+        cli,
+        'map',
+        '--package',
+        pkg,
+        json ? '--json' : '--help',
+      ],
+      {
+        env: {
+          ...process.env,
+          ORACLE_GAPS_TEST_STARTED: signal ? marker : undefined,
+          ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED: signal ? '1' : undefined,
+          ORACLE_GAPS_TEST_STOP: undefined,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+    let stdout = '',
+      stderr = '',
+      timeout = false
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+    })
+    timer = setTimeout(() => {
+      timeout = true
+      child.kill('SIGKILL')
+    }, 10000)
+    const code = await new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', resolve)
+    })
+    let payload = stdout.trim()
+    if (payload.startsWith('Usage: oracle-gaps map')) payload = 'usage'
+    else if (payload) {
+      const report = JSON.parse(payload)
+      payload = report.entries
+        .flatMap((e) => e.operations.map((op) => op.name))
+        .join(',')
+    }
+    observe('command', { code, payload, stderr, timeout })
+  } catch (error) {
+    observe('command', { error: error.name, message: error.message })
+  } finally {
+    clearTimeout(timer)
+    if (child?.exitCode === null) child.kill('SIGKILL')
+    rmSync(pkg, { recursive: true, force: true })
+  }
+}
+
+oracleProperty({
+  id: 'oracle-gaps.map.cli',
+  owns: ['oracle-gaps/index.mjs#mapCommand', 'oracle-gaps/map-cli.mjs#runMap'],
+  law: {
+    statement:
+      'For every map invocation, a captured stop ends with its signal status before publishing success; otherwise the command publishes its requested help or inventory.',
+    authority:
+      'index.mjs stop protocol; docs/reference/gap-check-and-replay.md, Map a package.',
+    limits:
+      'Help and a source package with one Boolean callable; Node signal events delivered at the controlled loading boundary. OS delivery and synchronous preemption are not judged.',
+  },
+  histories: {
+    enumerated: histories,
+    states: ['complete', 'SIGINT', 'SIGTERM'],
+  },
+  model,
+  driver,
+  reached: (h) => [h.signal ?? 'complete'],
+  check: (_, trace, expected) =>
+    differs('command', 'map command', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'successful cancellation',
+      history: { enumerated: 2 },
+      law: 'map command',
+      corrupt: ([row]) => [{ ...row, value: { ...row.value, code: 0 } }],
+    },
+  ],
+})

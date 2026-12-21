@@ -87,14 +87,40 @@ export function describeEntry(ts, program, sourceFile) {
     }
   }
 
-  function record(name, kind, signature, overload, declaration) {
+  // Public types can name a function type rather than the value's body.
+  // Follow only static initializers; a declaration alone stays unbound.
+  function implementationOf(node, seen = new Set()) {
+    if (!node || seen.has(node)) return undefined
+    seen.add(node)
+    if (ts.isFunctionLike(node) && node.body) return node
+    const declared = node.symbol?.declarations?.find(
+      (d) => ts.isFunctionLike(d) && d.body,
+    )
+    if (declared) return declared
+    if (node.initializer) return implementationOf(node.initializer, seen)
+    if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node)
+    )
+      return implementationOf(node.expression, seen)
+    if (ts.isIdentifier(node)) {
+      const symbol = checker.getSymbolAtLocation(node)
+      const value =
+        symbol?.flags & SymbolFlags.Alias
+          ? checker.getAliasedSymbol(symbol)
+          : symbol
+      return implementationOf(value?.valueDeclaration, seen)
+    }
+  }
+
+  function record(name, kind, signature, overload, declaration, value) {
     // Public signatures can refer to an overload. Use only an
     // implementation with the same declaration symbol. A class with no
     // explicit constructor has no body to attest.
     const node =
-      declaration.symbol.declarations.find(
-        (d) => ts.isFunctionLike(d) && d.body,
-      ) ?? declaration
+      implementationOf(value) ?? implementationOf(declaration) ?? declaration
     operations.push({
       name,
       kind,
@@ -121,7 +147,10 @@ export function describeEntry(ts, program, sourceFile) {
   // Expand one receiver level. Recursive returns and parameter types are
   // represented by their checker text, never by recursively copying them.
   function methods(type, owner, kind) {
-    for (const member of members(type))
+    const seen = new Set()
+    for (const member of arms(type).flatMap(members)) {
+      if (seen.has(member)) continue
+      seen.add(member)
       signatures(typeOf(member)).forEach((sig, index) =>
         record(
           `${owner}.${member.name}`,
@@ -129,8 +158,10 @@ export function describeEntry(ts, program, sourceFile) {
           sig,
           index,
           sig.getDeclaration(),
+          member.valueDeclaration,
         ),
       )
+    }
   }
 
   // The checker binds the source file symbol for ES and CommonJS modules.
@@ -179,7 +210,7 @@ export function describeEntry(ts, program, sourceFile) {
       methods(constructors[0].getReturnType(), name, `method`)
     methods(type, name, `static`)
     signatures(type).forEach((sig, index) => {
-      record(name, `function`, sig, index, sig.getDeclaration())
+      record(name, `function`, sig, index, sig.getDeclaration(), node)
       const result = sig.getReturnType()
       methods(result, `${name}()`, `returned`)
       signatures(result).forEach((returned, i) =>

@@ -1374,9 +1374,10 @@ export function instrument(ts, path, text, source, offset = 0, coverageSites) {
   if (slots) {
     // The native renderer already chose a binding that cannot shadow a
     // user name, and the insertion point after shebang and directives.
-    // Put the global lookup here so a parameter named globalThis is safe.
+    // The accessor is compiled in the realm's global scope. Neither a
+    // parameter nor a module binding named globalThis can capture its lookup.
     const { binding, at } = childSource
-    const helper = `;function ${binding}(){return globalThis.__oracleEntry;}`
+    const helper = `;const ${binding}=(function(){}).constructor("return globalThis.__oracleEntry");`
     const loaded = `${binding}()?.(${JSON.stringify(source)},-1,[]);`
     local = emitted
       .replace(slots, (_, index) => entries[index].replace('BINDING', binding))

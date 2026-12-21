@@ -1,5 +1,6 @@
 // The public surface is independent of owns and of the test runner. Do not
 // import the package: even its entry point can require a live environment.
+import { readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { cliTypeScript } from './declarations.mjs'
 import { isWithin, posix } from './paths.mjs'
@@ -16,7 +17,7 @@ function targets(value, conditions = []) {
   return [
     {
       conditions,
-      file: typeof value === 'string' ? value.replace(/^\.\//, '') : '',
+      file: typeof value === 'string' ? value : '',
     },
   ]
 }
@@ -56,14 +57,30 @@ export function manifestEntries(manifest, files) {
     .sort((a, b) => b.indexOf('*') - a.indexOf('*') || b.length - a.length)
   const entries = []
   const diagnostics = []
+  const invalidTargets = new Set()
+  const add = (subpath, { conditions, file, invalid }) => {
+    const row = { subpath, conditions, file }
+    entries.push(row)
+    if (invalid) invalidTargets.add(row)
+  }
   for (const [key, value] of Object.entries(table)) {
-    const leaves = targets(value)
+    const leaves = targets(value).map(({ conditions, file }) => {
+      const invalid = manifest.exports !== undefined && !file.startsWith('./')
+      if (invalid) diagnostics.push(`${key}: invalid package target ${file}`)
+      return {
+        conditions,
+        file: invalid ? file : file.replace(/^\.\//, ''),
+        invalid,
+      }
+    })
     if (!patterns.includes(key)) {
-      for (const leaf of leaves) entries.push({ subpath: key, ...leaf })
+      for (const leaf of leaves) add(key, leaf)
       continue
     }
+    for (const leaf of leaves) if (leaf.invalid) add(key, leaf)
+    const valid = leaves.filter((leaf) => !leaf.invalid)
     const matches = new Set()
-    for (const { file } of leaves) {
+    for (const { file } of valid) {
       if (!file.includes('*')) {
         diagnostics.push(`${key}: ${file} does not enumerate subpaths`)
         continue
@@ -73,7 +90,7 @@ export function manifestEntries(manifest, files) {
         if (match !== undefined) matches.add(match)
       }
     }
-    if (!matches.size && leaves.some((l) => l.file.includes('*')))
+    if (!matches.size && valid.some((l) => l.file.includes('*')))
       diagnostics.push(`${key}: no matching package files`)
     for (const match of matches) {
       const subpath = key.replace('*', () => match)
@@ -82,15 +99,15 @@ export function manifestEntries(manifest, files) {
         patterns.find((p) => capture(p, subpath) !== undefined) !== key
       )
         continue
-      for (const { conditions, file } of leaves)
-        entries.push({
-          subpath,
+      for (const { conditions, file } of valid)
+        add(subpath, {
           conditions,
           file: file.replaceAll('*', () => match),
+          invalid: false,
         })
     }
   }
-  return { entries, diagnostics }
+  return { entries, diagnostics, invalidTargets }
 }
 
 function discover(ts, pkg, entry) {
@@ -133,7 +150,11 @@ export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
   const ts = cliTypeScript()
   const relativeFile = (file) => posix(relative(pkg, file))
   const local = (file) => relativeFile(resolve(pkg, file))
-  const { entries, diagnostics } = discover(ts, pkg, entry && local(entry))
+  const {
+    entries,
+    diagnostics,
+    invalidTargets = new Set(),
+  } = discover(ts, pkg, entry && local(entry))
   const roots = new Set()
   for (const source of sources) {
     const file = local(source)
@@ -141,6 +162,7 @@ export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
       entries.push({ subpath: './' + file, conditions: ['source'], file })
   }
   for (const row of entries) {
+    if (invalidTargets.has(row)) continue
     const path = posix(resolve(pkg, row.file))
     if (!isWithin(pkg, path) || !row.file)
       diagnostics.push(`${row.subpath}: invalid package target ${row.file}`)
@@ -181,7 +203,23 @@ export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
     ...parsed?.options,
     allowJs: true,
   }
-  const program = ts.createProgram([...roots], options)
+  // Keep original source offsets, including a byte-order mark. The default
+  // TypeScript system reader strips it, unlike the instrumenter's reader.
+  const host = ts.createCompilerHost(options)
+  host.readFile = (path) => {
+    try {
+      return readFileSync(path, 'utf8')
+    } catch {
+      return undefined
+    }
+  }
+  host.getSourceFile = (path, language) => {
+    const text = host.readFile(path)
+    return text === undefined
+      ? undefined
+      : ts.createSourceFile(path, text, language, true)
+  }
+  const program = ts.createProgram([...roots], options, host)
   const operations = new Map()
   for (const path of roots) {
     const file = program.getSourceFile(path)
@@ -214,7 +252,10 @@ export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
       result.operations.map((op) => ({ ...op, file: relativeFile(op.file) })),
     )
   }
-  for (const row of entries) row.operations = operations.get(row.file) ?? []
+  for (const row of entries)
+    row.operations = invalidTargets.has(row)
+      ? []
+      : (operations.get(row.file) ?? [])
   const compiler = {
     target: ts.ScriptTarget[options.target],
     module: ts.ModuleKind[options.module],

@@ -92,3 +92,12 @@ export function coverageReport({ inventory, sites, fields, rows, leftOut }) {
   for (const body of bodies.values()) body.loaded = loaded.has(body.file)
   return { ...inventory, entries, bodies: [...bodies.values()], tests }
 }
+
+// Only the first ordinary pass supplies reach evidence. A second pass and
+// mutant copies must not add driver runs or overwrite that evidence.
+export const coverageForPass = (pass, fields) =>
+  pass === 1 ? fields : undefined
+
+// One clean pass is provisional; a failed or unstable baseline is too.
+export const coverageProvisional = ({ noMutants, failed, nondeterministic }) =>
+  noMutants || failed > 0 || nondeterministic > 0

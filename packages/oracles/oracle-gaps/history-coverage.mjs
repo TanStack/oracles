@@ -26,16 +26,29 @@ function valueOf(value, { path, values }) {
 export function createCoverage(fields) {
   const scope = new AsyncLocalStorage()
   const loaded = new Set()
-  const events = new Map()
-  let unit
-  let histories = 0
+  const tests = new Map()
+  const state = () => ({
+    unit: undefined,
+    histories: 0,
+    events: new Map(),
+    closed: false,
+  })
+  const closed = new Set()
+  const keyOf = ({ property, unit }) => JSON.stringify([property, unit])
 
   // Sum repeats within a draw but count that draw just once. A test row
   // represents a single registered unit. Keep one witness per distinct fact.
   function add(key, fact) {
     const ctx = scope.getStore()
-    if (!ctx?.phase || !ctx.frame.live || ctx.frame.signal?.aborted) return
+    if (
+      !ctx?.phase ||
+      !ctx.frame.live ||
+      ctx.frame.signal?.aborted ||
+      ctx.frame.owner.closed
+    )
+      return
     const { phase, frame } = ctx
+    const { events } = frame.owner
     const id = phase + ':' + key
     let event = events.get(id)
     if (!event) {
@@ -58,10 +71,15 @@ export function createCoverage(fields) {
 
   return {
     async history(meta, run, signal) {
+      const key = keyOf(meta)
+      if (signal?.aborted || closed.has(key)) return run()
+      const owner = tests.get(key) ?? state()
+      tests.set(key, owner)
       const { index, ...location } = meta
-      unit ??= location
-      histories++
+      owner.unit ??= location
+      owner.histories++
       const frame = {
+        owner,
         index,
         seed: meta.seed,
         signal,
@@ -76,7 +94,9 @@ export function createCoverage(fields) {
     },
     phase(phase, run) {
       const current = scope.getStore()
-      return current ? scope.run({ frame: current.frame, phase }, run) : run()
+      return current && (phase === 'driver' || current.phase)
+        ? scope.run({ frame: current.frame, phase }, run)
+        : run()
     },
     entry(file, start, args) {
       if (start === -1) {
@@ -107,16 +127,18 @@ export function createCoverage(fields) {
     checkpoint(checkpoint) {
       add('c:' + checkpoint, { kind: 'checkpoint', checkpoint })
     },
-    finish() {
+    finish(location) {
+      const key = keyOf(location)
+      const owner = tests.get(key) ?? state()
       const row = {
-        ...unit,
-        histories,
+        ...owner.unit,
+        histories: owner.histories,
         loaded: [...loaded],
-        events: [...events.values()],
+        events: [...owner.events.values()],
       }
-      unit = undefined
-      histories = 0
-      events.clear()
+      owner.closed = true
+      closed.add(key)
+      tests.delete(key)
       return row
     },
   }

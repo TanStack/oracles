@@ -6,7 +6,7 @@
  * ```js
  * capture.entry('a.ts', 7, []) // → no credit outside a history
  * capture.phase('action', run) // → only entries during this action
- * capture.finish() // → counts and first reaching draw, split by phase
+ * capture.finish(meta) // → counts and first reaching draw, split by phase
  * ```
  *
  * Two methods can share a name. An observation can read one method after an
@@ -21,7 +21,10 @@
  * The model enumerates the events owed by each planned call, then groups
  * equal facts after the run. The driver interleaves phases across an await,
  * keeps a late task and offers objects that would throw on inspection.
- * Child processes and the source transform have separate boundaries.
+ * Labeled resolver and check calls remain outside the driver. An aborted
+ * draw cannot initialize the following test's row. Each supported phase is
+ * required by construction. Child processes and source transforms have
+ * separate boundaries.
  */
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
@@ -54,6 +57,122 @@ const call = fc.record({
   phase: fc.constantFrom(...phases),
   value: fc.constantFrom(...values),
   repeats: fc.integer({ min: 1, max: 3 }),
+})
+
+// Two tests can await one another in a worker. A test's row belongs to its
+// async scope, rather than whichever test happened to finish first. A
+// controlled barrier makes every history live before either one finishes.
+const overlapping = fc.array(
+  fc.record({
+    phase: fc.constantFrom(...phases),
+    repeats: fc.integer({ min: 1, max: 3 }),
+  }),
+  { minLength: 2, maxLength: 4 },
+)
+const unitOf = (index) => ({
+  property: `p${index % 2}`,
+  source: 'generated',
+  unit: `unit ${Math.floor(index / 2)}`,
+  seed: 300 + index,
+})
+const overlapModel = (plan) =>
+  plan.map(({ phase, repeats }, index) => ({
+    ...unitOf(index),
+    histories: 1,
+    loaded: [],
+    events: [
+      {
+        kind: 'entry',
+        body: `a.ts:${index}`,
+        phase,
+        hits: repeats,
+        histories: 1,
+        witness: index,
+        witnessSeed: 300 + index,
+      },
+    ],
+  }))
+
+oracleProperty({
+  id: 'oracle-gaps.history-coverage-overlap',
+  owns: ['oracle-gaps/history-coverage.mjs#createCoverage'],
+  law: {
+    statement:
+      'For every sequence of scoped calls, only events in the active driver contribute to that test and history, even when tests overlap.',
+    authority:
+      'docs/reference/gap-check-and-replay.md, History coverage: a history belongs to one property, source, unit and draw.',
+    limits:
+      'Two to four in-process test scopes with a controlled barrier and one ordinary history each.',
+  },
+  histories: {
+    arbitrary: overlapping,
+    runs: 25,
+    fixedSeeds: [20261221],
+    bases: 1,
+    states: ['overlap', 'shared property'],
+    constructed: [
+      {
+        name: 'shared property',
+        enters: ['overlap', 'shared property'],
+        build: () =>
+          Array.from({ length: 4 }, () => ({ phase: 'action', repeats: 1 })),
+      },
+      {
+        name: 'overlap',
+        enters: ['overlap'],
+        build: () => [
+          { phase: 'action', repeats: 2 },
+          { phase: 'observation', repeats: 1 },
+        ],
+      },
+    ],
+  },
+  reached: (plan) => [
+    'overlap',
+    ...(plan.length >= 3 ? ['shared property'] : []),
+  ],
+  model: overlapModel,
+  async driver(plan, observe) {
+    const capture = createCoverage({})
+    let arrived = 0
+    let release
+    const barrier = new Promise((resolve) => {
+      release = resolve
+    })
+    try {
+      const rows = await Promise.all(
+        plan.map(({ phase, repeats }, index) => {
+          const run = async () => {
+            await capture.history({ ...unitOf(index), index }, async () => {
+              await capture.phase('driver', async () => {
+                if (++arrived === plan.length) release()
+                await barrier
+                capture.phase(phase, () => {
+                  for (let n = 0; n < repeats; n++)
+                    capture.entry('a.ts', index, [])
+                })
+              })
+            })
+            return capture.finish(unitOf(index))
+          }
+          return run()
+        }),
+      )
+      observe('overlap', rows)
+    } catch (error) {
+      observe('overlap', { error: error.name, message: error.message })
+    }
+  },
+  check: (_, trace, expected) =>
+    differs('overlap', 'test attribution', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'exchange test rows',
+      law: 'test attribution',
+      history: { constructed: 'overlap' },
+      corrupt: ([row]) => [{ ...row, value: [...row.value].reverse() }],
+    },
+  ],
 })
 const arbitrary = fc.array(fc.array(call, { maxLength: 5 }), {
   minLength: 1,
@@ -122,6 +241,7 @@ async function collect(plan) {
       { ...meta, index, seed: meta.seed + index },
       async () => {
         capture.entry(`a.ts`, 7, []) // resolver
+        capture.phase('action', () => capture.entry('outside.ts', 1, []))
         await capture.phase(`driver`, async () => {
           for (const release of late.splice(0)) release()
           for (const { start, phase, value, repeats } of calls) {
@@ -138,6 +258,7 @@ async function collect(plan) {
           capture.checkpoint(`end`)
         })
         capture.entry(`a.ts`, 71, []) // judge
+        capture.phase('action', () => capture.entry('outside.ts', 2, []))
         if (index === 0) {
           control.abort()
           capture.phase('action', () => capture.site(17))
@@ -150,7 +271,26 @@ async function collect(plan) {
   }
   for (const release of late) release()
   await Promise.resolve()
-  return { outside, outcomes, ...capture.finish(), next: capture.finish() }
+  const recorded = capture.finish(meta)
+  const aborted = new AbortController()
+  aborted.abort()
+  await capture.history(
+    { ...meta, property: 'late', index: 99 },
+    async () => {
+      capture.phase('driver', () => capture.site(17))
+    },
+    aborted.signal,
+  )
+  await capture.history({ ...meta, index: 100 }, async () => {
+    capture.phase('driver', () => capture.site(17))
+  })
+  return {
+    outside,
+    outcomes,
+    ...recorded,
+    next: capture.finish(meta),
+    aborted: capture.finish({ ...meta, property: 'late' }),
+  }
 }
 
 // The callback runs with the async context where it was created, even
@@ -222,6 +362,7 @@ function model(plan) {
     loaded: [`a.ts`],
     events,
     next: { histories: 0, loaded: ['a.ts'], events: [] },
+    aborted: { histories: 0, loaded: ['a.ts'], events: [] },
   }
 }
 
@@ -240,17 +381,24 @@ oracleProperty({
     runs: 50,
     fixedSeeds: [7342],
     bases: 1,
-    states: values,
-    constructed: values.map((value) => ({
-      name: value,
-      enters: [value],
-      build: () => [
-        [{ phase: `action`, start: 7, value, repeats: 2 }],
-        [{ phase: `observation`, start: 71, value, repeats: 1 }],
-      ],
-    })),
+    states: [...values, ...phases.map((p) => `phase ${p}`)],
+    constructed: [
+      ...values.map((value) => ({
+        name: value,
+        enters: [value],
+        build: () => [
+          [{ phase: `action`, start: 7, value, repeats: 2 }],
+          [{ phase: `observation`, start: 71, value, repeats: 1 }],
+        ],
+      })),
+      ...phases.map((phase) => ({
+        name: `phase ${phase}`,
+        enters: [`phase ${phase}`],
+        build: () => [[{ phase, start: 7, value: 'true', repeats: 2 }]],
+      })),
+    ],
   },
-  reached: (plan) => plan.flat().map((c) => c.value),
+  reached: (plan) => plan.flat().flatMap((c) => [c.value, `phase ${c.phase}`]),
   model,
   driver,
   check: (_, trace, expected) =>

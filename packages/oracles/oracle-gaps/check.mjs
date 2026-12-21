@@ -97,7 +97,12 @@ import {
 import { cliTypeScript, isRunnerCopy } from './analysis.mjs'
 import { codeKey, isCodePath } from './code-key.mjs'
 import { analysisThread } from './analysis-thread.mjs'
-import { coverageFields, coverageReport } from './coverage-report.mjs'
+import {
+  coverageFields,
+  coverageReport,
+  coverageForPass,
+  coverageProvisional,
+} from './coverage-report.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
 import { typecheckOracleFiles } from './typecheck.mjs'
@@ -2939,7 +2944,7 @@ export default async (env) => {
           return item.checks
             ? checkSelections(item.checks, index)
             : unit(contexts[index], item.file, `unmutated:${pass}`, true, {
-                historyFields: pass === 1 ? historyFields : undefined,
+                historyFields: coverageForPass(pass, historyFields),
               })
         },
         expectedSeconds(pass),
@@ -3280,10 +3285,11 @@ export default async (env) => {
       })
       const data = {
         version: 1,
-        provisional:
-          options.noMutants ||
-          first.failed.size > 0 ||
-          nondeterministic.size > 0,
+        provisional: coverageProvisional({
+          noMutants: options.noMutants,
+          failed: first.failed.size,
+          nondeterministic: nondeterministic.size,
+        }),
         partial:
           !!judgedOnly ||
           options.sources !== undefined ||
