@@ -6015,14 +6015,12 @@ function judge(
       break
     }
     // A hang that only a clock ends is cut by the smaller of its backstop and
-    // what is left of the limit: a backstop past what is left is the limit's
-    // cut (L15; check.mjs cuts by the limit when what is left is less than
-    // the copy's backstop, which is the history's plus its legal copies' time).
+    // what is left of the limit (L15). A copy's backstop is the history's
+    // plus 300 s for each second its file ran unmutated (plan.mjs
+    // `backstopMs`), which passes the 10 s for any file that runs, so a hang in
+    // a mutant's copy is always the limit's cut.
     if (wallCut) {
-      gapCause ??=
-        COPIES_LIMIT_MS - elapsed <= backstopOf(plan.history)
-          ? `out of time`
-          : `backstop`
+      gapCause ??= `out of time`
       break
     }
     if (timeCut) {
