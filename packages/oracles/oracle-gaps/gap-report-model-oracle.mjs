@@ -2899,7 +2899,10 @@ const witness = [
   // warmed the cache, observes the same and does one call more, so the
   // runner owes a selection only where it reproduces the whole file's work
   // as well as its observations. Its `drop-not` mutant writes again in the
-  // whole file (`extra-work`), and writes nothing in such a selection.
+  // whole file, and writes nothing in such a selection. A mutant's copies
+  // run only its reaching tests (L3), and `w_unseen`'s test reaches no
+  // site of it, so its copy runs cold: the extra work is not seen, and the
+  // mutant is `not-observed`.
   // It is the last test of its file, so its selection holds no
   // nondeterministic test, which would fail any selection to reproduce.
   {
@@ -6828,7 +6831,16 @@ function model(plan) {
     // A test that reached it did more work, though nothing it observed
     // changed: the mutant deleted a shortcut for speed (maintainer decision,
     // 2026-11-12), which only a work bound sees.
-    if (runsOf(plan, reaching, sites, { site: site.id }).some((r) => r.rose))
+    // A function whose input an earlier test of its file cached (`warm`,
+    // `w_cold`) runs cold in its copies, which run only its reaching tests
+    // (L3, decisions by Kyle Mathews, 2026-12-17): the work its mutant adds
+    // after the warm-up is never seen there.
+    const warmedByAnother =
+      !atLoad && plan.functions.find((f) => f.id === site.fnId)?.warm
+    if (
+      !warmedByAnother &&
+      runsOf(plan, reaching, sites, { site: site.id }).some((r) => r.rose)
+    )
       return `extra-work`
     // The survivor classes (classify.mjs): an `if` whose line one outcome
     // never took, a comparison no owner test infected, and otherwise an
