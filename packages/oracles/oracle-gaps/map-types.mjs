@@ -96,7 +96,7 @@ export function describeEntry(ts, program, sourceFile) {
       if (node.body) return node
       // Overload declarations share a bound symbol. TypeScript installs its
       // declaration list when it binds that symbol to a source declaration.
-      return node.symbol?.declarations.find(
+      return node.symbol.declarations.find(
         (d) => ts.isFunctionLike(d) && d.body,
       )
     }

@@ -874,6 +874,7 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
 oracleProperty({
   id: `oracle-gaps.capture-child-ownership`,
   owns: [
+    `oracle-gaps/capture-setup.mjs#inTest`,
     `oracle-gaps/capture-setup.mjs#childContext`,
     `oracle-gaps/capture-setup.mjs#beginTest`,
     `oracle-gaps/capture-setup.mjs#finishTest`,
