@@ -174,6 +174,7 @@ async function driver(
     route: globalThis.__oracleRoute,
     verdict: globalThis.__oracleVerdict,
     observe: globalThis.__oracleObserve,
+    firstFailure: globalThis.__oracleFirstFailure,
   }
   p = {
     ...p,
@@ -188,6 +189,9 @@ async function driver(
   let ordinary = false
   let current: Array<Capture> = records
   try {
+    // The subject exercises ordinary campaigns, including shrinking. Keep
+    // the enclosing mutant copy's first-failure policy out of that premise.
+    globalThis.__oracleFirstFailure = false
     installOracleSettings(
       { ...settings, registry: undefined },
       {
@@ -330,6 +334,7 @@ async function driver(
     globalThis.__oracleRoute = hooks.route
     globalThis.__oracleVerdict = hooks.verdict
     globalThis.__oracleObserve = hooks.observe
+    globalThis.__oracleFirstFailure = hooks.firstFailure
   }
   observe('dispatch', { records, controlCaptures, unexpected, outcomes })
 }
