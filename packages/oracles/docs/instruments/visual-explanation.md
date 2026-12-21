@@ -1,6 +1,6 @@
-# Make a disputed behavior visible
+# Visual explanation
 
-Use this during [a law conversation](law-conversation.md) when a concrete
+Use this during a [law conversation](law-conversation.md) when a concrete
 contrast would explain more than another question. Start small. The reader's
 response determines whether a second view is useful.
 
@@ -12,7 +12,7 @@ response determines whether a second view is useful.
    alternatives. For ordering, use a time strip of values under each action.
    For ownership, show who can supply a change and who can store it. For
    interaction, cross two changes in four cells. For a large corpus, let one
-   selected case explain a region. If the seed is abstract, give the reader
+   selected case explain a region. If the example is abstract, give the reader
    a tiny runnable example or clearly labeled simulation in familiar terms.
 3. **Expose the mechanism.** Show the state that determines what can happen
    next, what each participant knows then, and the downstream effect. Let
@@ -27,8 +27,8 @@ response determines whether a second view is useful.
 5. **Return to the reader.** Show the smallest useful view immediately.
    Use a larger interactive artifact only when it helps them test a premise.
    If they challenge the premise, try the new case and change the view.
-   If they understand it, stop. Leave a replay and the unresolved
-   consequence with the lead. This work cannot approve or change a law.
+   If they understand it, stop. Give a replay and the unresolved
+   consequence to the lead, the agent that talks with the developer. This work cannot approve or change a law.
 
 ## Example of why the last value can mislead
 

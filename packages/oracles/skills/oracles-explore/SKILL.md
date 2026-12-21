@@ -135,7 +135,7 @@ credibility. So every finding needs a probe that the developer can run again.
   line (for example, a lone surrogate is half of a character that takes two
   UTF-16 units).
 - Start from the developer's account. When an example surprises them or a
-  law is unclear, use [the conversation guide](../../docs/instruments/law-conversation.md).
+  law is unclear, use the [law conversation](../../docs/instruments/law-conversation.md) card.
   Give the example before the question. An optional question can help you
   locate what to explain. An approval question asks them to adopt a promise.
   Keep these separate. Ask one thing at a time and follow their reply.
@@ -296,7 +296,7 @@ picked and why, and go on to probe it.
 
 Start with what the developer already said they expected or found
 surprising. Probe that example and an ordinary case early. Use
-[the conversation guide](../../docs/instruments/law-conversation.md) when
+the [law conversation](../../docs/instruments/law-conversation.md) card when
 their expectation differs or a promise is unclear. Return to the probes
 when their response points to something checkable.
 
@@ -343,8 +343,9 @@ design question, not a bug.
 
 An explicit decision by a maintainer can supply missing authority.
 Check exactly which behavior they chose before using it. Record their
-name, GitHub login and date when citing the decision. Verify attribution
-separately if necessary. A CLI login only identifies the current account.
+name, GitHub login and date when citing the decision. `gh api user --jq .login`
+gives only the current account's login: confirm that it is the decision
+maker's, and ask them for it when it may not be.
 
 **Present each finding as a class of bugs**, not as one bad input: the
 rule the code breaks, and every input that breaks it. One failing case is
@@ -356,10 +357,10 @@ design the oracle enforces says why it counts.
 Say each class in terms of what a caller of the public API does and sees,
 not in terms of internal functions or variables. Before you present one,
 reproduce it through the public API, the way a user would call it: a
-finding that only an internal call shows may be unreachable.
-Keep this evidence available for each class. In a live exchange, lead
-with the contrast that answers the developer's question. Give the replay
-and supporting counts separately if they would bury the answer.
+finding that only an internal call shows may be unreachable, and says so.
+Give each class this shape. In a live exchange, lead with the contrast
+that answers the developer's question, and give the replay (item 3) and
+the count (item 7) after it if they would bury the answer:
 
 1. A title that names the class: "Retry delay: every wait after the first
    is too short".
@@ -445,8 +446,8 @@ own instead, and recommend one.
 
 - Each potential law, as one "For every …" sentence, with its authority
   quoted, and what the probes showed about it. Nothing else from your
-  worksheet. For an unresolved distinction show the smallest case on
-  which the readings give different results.
+  worksheet, with one exception: for an unresolved distinction, show the
+  smallest case on which the readings give different results.
 - These two laws, when they apply, listed with the others and not as a
   separate group; for each one that does not apply, one line on why:
   - **No throw on valid input.** When the contract says a call returns a
@@ -514,8 +515,9 @@ How to fill in the fields:
   does it but nothing states it, `open` if it is a question. A `stated` law
   is what you ask the developer to approve. It becomes adopted only when they
   do, and only adopted laws become expected results. An `observed` or `open`
-  rule stays a limit until resolved. Investigate first. Bring forward only
-  consequential choices in the current work.
+  rule stays a limit until resolved. Investigate it first, and list it with
+  the open design questions in the proposal. Ask for a decision now only
+  when it matters to the current work.
 - **Production output is evidence, never authority.** A rule that you write
   only because production does it is model hacking. Mark that rule
   `observed` and look for authority. An analogy to another documented rule is not
@@ -663,7 +665,7 @@ approved, and run the oracle again on the unchanged code:
 - If the oracle now fails, it found a bug. Present it, and fix it as above
   once the developer confirms it.
 - If closing the gap needs a rule that no approved law states, that is a
-  design question. Use [the conversation guide](../../docs/instruments/law-conversation.md)
+  design question. Use the [law conversation](../../docs/instruments/law-conversation.md) card
   before asking. Group gaps that depend on the same choice.
 - If the oracle passes and the gap is closed, go on to the next one.
 - If no input can make the change behave differently, because another

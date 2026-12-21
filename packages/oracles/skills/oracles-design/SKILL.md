@@ -34,7 +34,7 @@ written with its law block and its code together.
 **Before proposing a law or a change**, start from the developer's
 example and the nearest ordinary case. Check what a caller sees and which
 promise already governs it. At a surprise or an unresolved choice, use
-[the conversation guide](../../docs/instruments/law-conversation.md).
+the [law conversation](../../docs/instruments/law-conversation.md) card.
 Reuse earlier examples, corrections and decisions. Return here when a
 gap, a review or a new experiment changes the question.
 
@@ -152,7 +152,8 @@ reader.
 6. **How the oracle knows:** what the model reads to predict each law,
    which histories reach the edges, what the driver observes and does not
    observe and why, and where the check compares.
-7. **Limits**, last, each with its reason. Keep unresolved questions in the conversation.
+7. **Limits**, last, each with its reason. An undecided point appears here
+   as a limit. The question itself stays in the conversation.
 
 Avoid the two generic openings: a summary that says the code does what
 its documentation promises, and a law that restates the implementation. A
@@ -167,9 +168,9 @@ a limit's reason is about the code ("`slugify` drops every character
 outside ASCII"), not about who has not decided yet. When a developer's decision is
 the authority for a law, write it as "Decision by <name> (GitHub
 <login>), <date>: <the rule>", the same way in the `law` option's
-`authority`. On a team, a reader needs to know whom to ask. Verify the login
-belongs to the decision maker before attributing the rule. Ask separately
-if necessary. Write the login without an
+`authority`. On a team, a reader needs to know whom to ask. `gh api user --jq .login` gives
+only the current account's login: confirm that it is the decision maker's,
+and ask them for it when it may not be. Write the login without an
 `@`, so that a copy into a pull request does not notify anyone.
 
 **Then write the code under it.** Each boundary condition from the probes
@@ -570,9 +571,12 @@ Techniques: [guide § Evidence](../../docs/guide.md#evidence).
 ## 8. Close every gap
 
 Before bringing a gap to the developer, separate a missing observation,
-a permitted alternative and a genuine new obligation. Use
-[the conversation guide](../../docs/instruments/law-conversation.md)
-for the last one. Preserve each gap and its evidence even when several
+an allowed alternative and a genuine new obligation. Use
+the [law conversation](../../docs/instruments/law-conversation.md) card
+for the last one. None of the three closes a gap. A missing observation or
+a new obligation closes only by a kill or by removing the code. An allowed
+alternative is reported and stays open, as this step says below. Preserve
+each gap and its evidence even when several
 gaps turn on one decision.
 
 Run the gap check on affected owned code and every changed source file,

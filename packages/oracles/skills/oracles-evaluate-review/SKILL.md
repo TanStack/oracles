@@ -58,7 +58,7 @@ For each confirmed behavioral finding, decide which kind it is.
   what each choice changes for callers, and your recommendation.
 
 Before asking, group findings that turn on the same choice without losing
-their individual evidence. Use [the conversation guide](../../docs/instruments/law-conversation.md)
+their individual evidence. Use the [law conversation](../../docs/instruments/law-conversation.md) card
 to investigate and show what each reading means in the same case. Reuse
 the developer's earlier corrections. A request for an experiment leaves
 the decision open. Continue the independent fixes.

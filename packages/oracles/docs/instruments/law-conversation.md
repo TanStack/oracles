@@ -1,4 +1,4 @@
-# Before asking about a law
+# Law conversation
 
 Use this when a developer's account, the test and the behavior don't line up,
 or before asking someone to settle an unclear promise. Start as soon as you
@@ -34,7 +34,7 @@ the next comparison that could change your mind. Keep it short. For example,
 that tab after its delayed delete to see whether the row comes back.”
 Continue with authorized probes without waiting for a reply.
 
-If the developer changes the case, follow that lead. Say which assumption
+If the developer changes the case, follow their example. Say which assumption
 changed and what you will try instead. Keep the useful control. Drop work
 that no longer answers their question.
 
@@ -50,7 +50,7 @@ that no longer answers their question.
    reopened it?” Only ask if their experience could supply that missing fact.
    Do not quiz them about how the code works. Stop asking when the next
    observation is clear.
-3. Follow their move. A remembered incident is a lead. A proposed shortcut
+3. Follow their move. A remembered incident is a clue to probe. A proposed shortcut
    suggests a probe and a nearby case that might break it. A vocabulary
    question calls for a simpler example. Say what you learned. Reuse the
    same example in the next view, changing the part that matters. Let a
@@ -62,19 +62,22 @@ that no longer answers their question.
    already decided. Check the contract again. If it settles the result,
    explain it and follow the owning workflow. If a relevant next action
    still shows no difference to the caller, check for a missing observation
-   or an implementation choice. Do not manufacture a vote. A sample cannot establish equivalence.
+   first. Readings that agree for every caller are one promise, and the
+   choice between them is an implementation choice. A gap still closes
+   only by a kill or by removing the code. Do not manufacture a vote. A
+   sample cannot establish equivalence.
 5. For an open choice in scope, show both outcomes at the same instant.
    Give the cost of each and your recommendation with its strongest caveat.
    Ask **one** question in the caller's language. Allow another
    answer or deferral. Keep other decisions for later. A single approval can
    cover a clearly stated coherent set of promises.
 
-Keep one lead in the conversation. Carry forward the example, evidence,
+One agent, the lead, talks with the developer. It carries forward the example, evidence,
 their exact correction, what is settled, and the next unknown. Share those
 with the next workflow so it needn't start the interview over. A prediction,
 an analogy, a request to investigate, or agreement with an explanation
 grants no approval. Count an explicit decision on a specific proposed
-promise as review once. Record its scope and authority as usual.
+promise as that promise's review. Record its scope and authority as usual.
 
 ## Example of a turn
 
