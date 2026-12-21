@@ -25,6 +25,17 @@
  * Limits are synchronous calls. Destructuring exposes no original argument.
  * Probe timing is entry to a body, after parameters have been bound.
  */
+import {
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { analyze } from './analysis.mjs'
+import { parseArgs } from './args.mjs'
 import ts from 'typescript-for-tanstack-oracles'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import mutationSwitch from './mutation-switch.cjs'
@@ -200,6 +211,99 @@ oracleProperty({
         const entry = trace[0].value.entries[1]
         if (!entry) return undefined
         entry[1] = sites[1].start
+        return trace
+      },
+    },
+  ],
+})
+
+// Exercise the public switch with and without --no-mutants. A direct
+// analysis never enters the daemon's hold, even with its test hook armed.
+// Its release file exists throughout, so a wrong turn is visible without
+// waiting on a timer. No daemon or package code runs in this fixture.
+oracleProperty({
+  id: 'oracle-gaps.coverage-mode',
+  owns: ['oracle-gaps/analysis.mjs#analyze', 'oracle-gaps/args.mjs#parseArgs'],
+  law: {
+    statement:
+      'For every combination of coverage and a single pass, only an explicit coverage request produces the entry table and direct analysis stays local.',
+    authority:
+      'docs/reference/gap-check-and-replay.md, History coverage. The direct analysis boundary is documented in analysis.mjs.',
+    limits:
+      'One package with one named function and an owner. The hold is armed and already released.',
+  },
+  histories: {
+    enumerated: [false, true].flatMap((explain) =>
+      [false, true].map((single) => ({ explain, single })),
+    ),
+  },
+  model: ({ explain, single }) => ({
+    explain,
+    single,
+    paused: false,
+    sites: explain ? [['file.ts', 0, ['value']]] : null,
+  }),
+  driver({ explain, single }, observe) {
+    const pkg = realpathSync(mkdtempSync(join(tmpdir(), 'oracle-entry-mode-')))
+    const owner = join(pkg, 'read.test.ts')
+    const hook = {
+      ORACLE_GAPS_TEST_PAUSE_AT: 'daemon-analysis',
+      ORACLE_GAPS_TEST_PAUSE_MARK: join(pkg, 'mark'),
+      ORACLE_GAPS_TEST_PAUSE_RELEASE: owner,
+      ORACLE_GAPS_TEST_PAUSE_ARM: owner,
+    }
+    const previous = Object.keys(hook).map((key) => [key, process.env[key]])
+    try {
+      writeFileSync(join(pkg, 'package.json'), '{}')
+      writeFileSync(
+        join(pkg, 'file.ts'),
+        'export function read(value: boolean) { return value }',
+      )
+      writeFileSync(owner, "oracleProperty({ owns: ['file.ts#read'] })")
+      const args = parseArgs(
+        [
+          '--package',
+          pkg,
+          ...(explain ? ['--explain-coverage'] : []),
+          ...(single ? ['--no-mutants'] : []),
+        ],
+        pkg,
+      )
+      Object.assign(process.env, hook)
+      const { coverageSites } = analyze(
+        ts,
+        pkg,
+        args.sources,
+        [owner],
+        undefined,
+        args.explainCoverage ? { explainCoverage: true } : undefined,
+      )
+      observe('mode', {
+        explain: args.explainCoverage,
+        single: args.noMutants,
+        paused: existsSync(hook.ORACLE_GAPS_TEST_PAUSE_MARK),
+        sites:
+          coverageSites?.map((s) => [s.file, s.start, s.parameters]) ?? null,
+      })
+    } catch (error) {
+      observe('mode', { error: error.name })
+    } finally {
+      for (const [key, value] of previous) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      rmSync(pkg, { recursive: true, force: true })
+    }
+  },
+  check: (_history, trace, expected) =>
+    differs('mode', 'coverage mode', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'missing entry table',
+      law: 'coverage mode',
+      history: { enumerated: 2 },
+      corrupt(trace) {
+        trace[0].value.sites = null
         return trace
       },
     },
