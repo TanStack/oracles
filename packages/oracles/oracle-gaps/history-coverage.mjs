@@ -30,7 +30,6 @@ export function createCoverage(fields) {
   const state = () => ({
     histories: 0,
     events: new Map(),
-    closed: false,
   })
   const closed = new Set()
   const keyOf = ({ property, unit }) => JSON.stringify([property, unit])
