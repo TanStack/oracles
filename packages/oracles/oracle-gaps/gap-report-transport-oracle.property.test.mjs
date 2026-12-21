@@ -461,7 +461,12 @@ const baselineState = (report) => {
   return baseline.failure?.includes(`OracleViolation:`) &&
     baseline.failure?.includes(`native cache value`)
     ? `violation`
-    : `broken`
+    : // A broken setup carries its failure's first lines, so the difference
+      // says what broke.
+      `broken: ${String(baseline.failure ?? `no failure text`)
+        .split(`\n`)
+        .slice(0, 6)
+        .join(` | `)}`
 }
 const cacheState = (value) => (value ? `pass` : `violation`)
 // Each phase's baseline outcome, and whether its check reused a stored run:
