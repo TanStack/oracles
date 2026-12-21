@@ -23,7 +23,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { differs, oracleProperty, pass } from '../src/index.js'
 
 const cli = fileURLToPath(new URL('./index.mjs', import.meta.url))
@@ -62,7 +62,7 @@ async function driver({ signal, json }, observe) {
     child = spawn(
       process.execPath,
       [
-        ...(signal ? ['--import', preload] : []),
+        ...(signal ? ['--import', pathToFileURL(preload).href] : []),
         cli,
         'map',
         '--package',

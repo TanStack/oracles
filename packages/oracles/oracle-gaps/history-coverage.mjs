@@ -72,7 +72,7 @@ export function createCoverage(fields) {
   return {
     async history(meta, run, signal) {
       const key = keyOf(meta)
-      if (signal?.aborted || closed.has(key)) return run()
+      if (signal?.aborted || closed.has(key)) return scope.run(undefined, run)
       const owner = tests.get(key) ?? state()
       tests.set(key, owner)
       const { index, ...location } = meta

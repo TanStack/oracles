@@ -284,12 +284,29 @@ async function collect(plan) {
   await capture.history({ ...meta, index: 100 }, async () => {
     capture.phase('driver', () => capture.site(17))
   })
+  const following = { ...meta, property: 'following' }
+  await capture.history({ ...following, index: 0 }, async () => {
+    await capture.phase('driver', async () => {
+      capture.site(1)
+      // Refused scopes must not borrow the caller's live driver frame.
+      for (const [location, signal] of [
+        [{ ...meta, index: 101 }, undefined],
+        [{ ...meta, property: 'late', index: 99 }, aborted.signal],
+      ])
+        await capture.history(
+          location,
+          () => capture.phase('action', () => capture.site(17)),
+          signal,
+        )
+    })
+  })
   return {
     outside,
     outcomes,
     ...recorded,
     next: capture.finish(meta),
     aborted: capture.finish({ ...meta, property: 'late' }),
+    following: capture.finish(following),
   }
 }
 
@@ -363,6 +380,23 @@ function model(plan) {
     events,
     next: { histories: 0, loaded: ['a.ts'], events: [] },
     aborted: { histories: 0, loaded: ['a.ts'], events: [] },
+    following: {
+      ...meta,
+      property: 'following',
+      histories: 1,
+      loaded: ['a.ts'],
+      events: [
+        {
+          kind: 'site',
+          site: 1,
+          phase: 'driver',
+          hits: 1,
+          histories: 1,
+          witness: 0,
+          witnessSeed: meta.seed,
+        },
+      ],
+    },
   }
 }
 
