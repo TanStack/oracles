@@ -36,7 +36,7 @@ import { createChildLog } from './paths.mjs'
 const arbitrary = fc.record({
   count: fc.integer({ min: 2, max: 5 }),
   missing: fc.boolean(),
-  bytes: fc.string({ maxLength: 16 }),
+  bytes: fc.array(fc.integer({ min: 0, max: 255 }), { maxLength: 16 }),
 })
 oracleProperty({
   id: 'oracle-gaps.child-log',
@@ -83,7 +83,7 @@ oracleProperty({
     const home = mkdtempSync(join(tmpdir(), 'oracle-child-log-'))
     try {
       const old = join(home, `child-writes-${process.pid}-0-1.log`)
-      writeFileSync(old, h.bytes)
+      writeFileSync(old, Uint8Array.from(h.bytes))
       const logs = []
       let inside = true,
         ready = true
@@ -92,15 +92,15 @@ oracleProperty({
         const rel = relative(home, log)
         inside &&= !isAbsolute(rel) && !rel.startsWith('..')
         ready &&= existsSync(dirname(log))
-        writeFileSync(log, h.bytes)
+        writeFileSync(log, Uint8Array.from(h.bytes))
         logs.push(log)
       }
       observe('logs', {
         distinct: new Set(logs).size,
         inside,
         ready,
-        bytes: logs.map((log) => readFileSync(log, 'utf8')),
-        stale: readFileSync(old, 'utf8'),
+        bytes: logs.map((log) => [...readFileSync(log)]),
+        stale: [...readFileSync(old)],
       })
     } catch (error) {
       observe('logs', { error: error.code })
