@@ -54,6 +54,12 @@ inputs. If the path can request the replacement rows, and the provider
 supplies them before publication, the path has the information. Judge it at
 its own checkpoint.
 
+**When a person needs to interpret the result**, use
+[the conversation guide](law-conversation.md) with the ordinary case and
+the distinguishing case. If their reply suggests a new source, different
+checkpoint or simpler path, repeat the relevant checks before asking
+for a decision. Keep their prediction separate from approval.
+
 **Return:** the candidate law and status, its source, rival predictions, a
 concrete distinguishing witness, and the next experiment or unresolved decision.
 For an information gap, include the indistinguishable histories and the

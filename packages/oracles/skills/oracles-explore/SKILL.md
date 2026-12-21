@@ -134,29 +134,28 @@ credibility. So every finding needs a probe that the developer can run again.
 - Ask in plain words. Explain any term the developer may not know in one
   line (for example, a lone surrogate is half of a character that takes two
   UTF-16 units).
-- Ask questions only where you stop for a decision (see "Where you stop").
-  Everything else you write is narration, in statements, so the developer
-  never wonders whether they must answer. A message that needs no answer
-  contains no question mark, and does not call anything "my questions". When
-  you show what you will find out next, write it as statements and say that
-  no answer is needed (see step 3).
-- When you need a decision, ask one clear question. For a possible bug, ask
-  "Is this a bug, or is it intended?" When several decisions are waiting,
-  end with a short numbered list of them, most important first, so the
-  developer can answer by number.
-- Show the developer only what they decide on. Your private notes, their
+- Start from the developer's account. When an example surprises them or a
+  law is unclear, use [the conversation guide](../../docs/instruments/law-conversation.md).
+  Give the example before the question. An optional question can help you
+  locate what to explain. An approval question asks them to adopt a promise.
+  Keep these separate. Ask one thing at a time and follow their reply.
+- Keep progress messages short and free of questions. Carry forward what
+  they already know. Keep unrelated decisions for later.
+- Show what helps the developer understand or decide. Your private notes, their
   labels, and their statuses ("adopted", "open") stay private. Until the
   developer approves it, a potential law is only a potential law.
 
 ## Where you stop
 
-Stop and wait only when the developer must decide:
+Pause for a reply only when it changes the explanation or the developer
+must decide. Continue independent work. Reasons to pause include the following.
 
 - (first session) after your first message: whether there is something
   specific to try, or, if they named an area, anything to know about it
   first
 - which of the spots you present to dig into
-- whether a finding is a bug, or intended
+- a missing detail of their experience that changes which case to show
+- confirmation of a specific finding before a production fix
 - a design question
 - whether to approve the potential laws
 - whether to approve a more complex design (see below)
@@ -188,8 +187,8 @@ needs cleaning up. If you delete or replace any file, name it, and say why.
 ## A feedback log, while this is a preview
 
 `@tanstack/oracles` is in preview, and its maintainers want to know where
-this session was rough. With your first decision question after your first
-message, ask in one line whether you may keep a short log of rough spots in
+this session was rough. At a natural pause after the first decision,
+ask separately in one line whether you may keep a short log of rough spots in
 `oracles-feedback.md`, at the root of the repository, uncommitted, for them
 to send to the maintainers. If they say no, keep none. If they agree, append
 a short entry whenever a skill or doc was unclear, wrong, or contradicted
@@ -201,6 +200,11 @@ Keep entries short, and keep working: the log is for later, not a reason to
 stop.
 
 ## 1. Open
+
+Before asking for context, use the developer's own account. If it suggests
+a testable contrast, name what you will compare. If only they could tell
+you which experience matters, ask about that in the opening turn. Keep
+predictions separate from decisions throughout the session.
 
 (first session) Your first message ends your first turn, whether or not the
 developer named an area. Send it as soon as you have read this skill and
@@ -222,11 +226,11 @@ paragraph and a short list:
 - that it all runs on their machine, and nothing is published or committed
   unless they ask
 
-End it with one question. If they named an area, say that you will start
-there, and ask whether there is anything they want you to know about it
-first. Otherwise, ask whether there is something specific they want you to
-try first; if not, you will look around and suggest a few places to start.
-Then wait for their reply. Mention nothing about this skill or its steps.
+When the area is clear, use their own example. Invite any incident or
+constraint they want to add. No need to restate context they already gave.
+Otherwise ask which area they want to try, offering to choose. Keep this
+initial setup pause separate from any decision on behavior. Wait for their
+reply. Mention nothing about this skill or its steps.
 
 In a later session, say in one line which area you will explore, and start.
 
@@ -290,16 +294,20 @@ picked and why, and go on to probe it.
 
 ## 3. Probe
 
+Start with what the developer already said they expected or found
+surprising. Probe that example and an ordinary case early. Use
+[the conversation guide](../../docs/instruments/law-conversation.md) when
+their expectation differs or a promise is unclear. Return to the probes
+when their response points to something checkable.
+
 Read the spot's docs, code, tests, and fix history. Then ask yourself: what
 do I not know about this code that I need to know to build its oracle? How
 does the state change with each call? Where are the boundaries? What holds
-whatever happens? Before you probe, show the developer what you will find
-out, as a short list under a heading such as "What I'll find out next (no
-answer needed)": it shows them how an oracle gets built. Write each item as
-a statement about their code ("whether the wait after a second failed try
-is longer than after the first"), not as a category ("timing",
-"lifecycle"), and not as a question to them. Then build a probe for each
-item, and report what each probe showed.
+whatever happens? Before a longer investigation, give the developer a
+chance to redirect it. Show the first observation and the next comparison
+in their terms. For example, “The first retry waited 100 ms. I'll check
+whether the second wait doubles or starts over.” Continue with the probes
+without requiring a reply. If they offer a better example, use it.
 
 **A probe** is a small script that calls the real public API with chosen
 inputs and prints what happens. Import the code the way the repository's own
@@ -333,16 +341,10 @@ line. The authority is what makes a finding credible, and it becomes the
 documentation in the oracle file. When nothing decides a behavior, it is a
 design question, not a bug.
 
-The developer's answer to a design question is an authority too. Once they
-decide it, it becomes a potential law, and the oracle can find where the
-code breaks it, just as with a law from the docs. In a repository with few
-docs, this is the usual way to a bug: ask the question, and let the oracle
-check the answer. The oracle file records the decision with the
-developer's name, their GitHub login, and the date, so that their team knows
-whom to ask.
-Find the login with `gh api user --jq .login`. If that fails, ask for it
-with the first finding or design question you bring them, not with the
-question of where to look.
+An explicit decision by a maintainer can supply missing authority.
+Check exactly which behavior they chose before using it. Record their
+name, GitHub login and date when citing the decision. Verify attribution
+separately if necessary. A CLI login only identifies the current account.
 
 **Present each finding as a class of bugs**, not as one bad input: the
 rule the code breaks, and every input that breaks it. One failing case is
@@ -354,8 +356,10 @@ design the oracle enforces says why it counts.
 Say each class in terms of what a caller of the public API does and sees,
 not in terms of internal functions or variables. Before you present one,
 reproduce it through the public API, the way a user would call it: a
-finding that only an internal call shows may be unreachable, and says so.
-Use this shape:
+finding that only an internal call shows may be unreachable.
+Keep this evidence available for each class. In a live exchange, lead
+with the contrast that answers the developer's question. Give the replay
+and supporting counts separately if they would bury the answer.
 
 1. A title that names the class: "Retry delay: every wait after the first
    is too short".
@@ -370,10 +374,9 @@ Use this shape:
    how many.
 
 Put the findings in order of their potential impact on users, the worst
-first. Show every class you found. After them, say in a line that probes
-only sample the design: once the oracle runs, it generates inputs and
-sequences across the whole space, and that often turns up more bugs, or
-design questions the probes did not reach.
+first. Cover every class in the report. Keep the conversation on the
+case the developer is trying to understand. Explain that the probes
+sample behavior and that generated histories can expose more cases.
 
 Give each finding its kind:
 
@@ -401,7 +404,11 @@ For example:
 > they check only the first delay. **How often:** 412 of the 2,000 schedules
 > I tried.
 
-For a possible bug, ask: "Is this a bug, or is it intended?"
+Show the ordinary case next to the failure. When a source already
+decides the result, name it. If a production fix is in scope, confirm it
+before changing production. If the task is explanation, stop when clear.
+When it does not, show the different consequences first. Ask only about
+the promise that remains open. Keep an explanation separate from approval.
 
 **Oracle first.** When a probe finds a bug, do not fix production yet, even
 when the fix is obvious. The bug goes into the oracle: a law that it breaks,
@@ -438,8 +445,8 @@ own instead, and recommend one.
 
 - Each potential law, as one "For every …" sentence, with its authority
   quoted, and what the probes showed about it. Nothing else from your
-  worksheet: no backing word (`stated`, `observed`, `open`), no rival, no
-  witness.
+  worksheet. For an unresolved distinction show the smallest case on
+  which the readings give different results.
 - These two laws, when they apply, listed with the others and not as a
   separate group; for each one that does not apply, one line on why:
   - **No throw on valid input.** When the contract says a call returns a
@@ -507,10 +514,11 @@ How to fill in the fields:
   does it but nothing states it, `open` if it is a question. A `stated` law
   is what you ask the developer to approve. It becomes adopted only when they
   do, and only adopted laws become expected results. An `observed` or `open`
-  law goes to the developer as a question.
+  rule stays a limit until resolved. Investigate first. Bring forward only
+  consequential choices in the current work.
 - **Production output is evidence, never authority.** A rule that you write
   only because production does it is model hacking. Mark that rule
-  `observed`, and ask the developer. An analogy to another documented rule is not
+  `observed` and look for authority. An analogy to another documented rule is not
   authority either: mark that law `open`.
 
 Settle these privately too:
@@ -538,25 +546,20 @@ the implementation, look for the public promise that the code serves.
 **A more complex design needs sign-off.** Before you propose, read the
 trigger list in `oracles-design` step 1. When a trigger for the
 [design grammar](../../docs/instruments/design-grammar.md) card fires (for
-example, more than five laws, or a
-law with no new case that it predicts), work through the card. Then show
-the developer the design it produced, in a few plain lines. Name the step,
-and say in a line what it is and why it ran, in terms of their design, not
-the trigger: "These seven laws share a lot of state, so I ran a design
-grammar: a check that finds the few building blocks the laws share, so the
-model stays small and each law reads off the same parts." Then say what
-the model keeps, how the laws share it, and any choice between two designs,
-with your recommendation. Leave out the card's own terms (preservation
-relation, primitives, ablation). Ask them to approve it with the laws. When the
-developer adds or splits a law, check the triggers again before you write
-the oracle: a sixth law fires one.
+example, more than five laws or a law with no new case that it predicts),
+work through the card. Show
+what the design preserves in terms of a caller's example. Explain any
+choice that changes an outcome. Recommend a design and include it in
+the same approval as the laws. Resolve choices that are solely about
+implementation yourself. When the developer adds or splits a law, check
+the triggers again before writing the oracle. A sixth law fires one.
 
-Then ask the developer to approve the potential laws that the authority
-decides. When the developer approves a potential law, it becomes an adopted
-law, and the oracle file records their decision. If they do not maintain the
-repository, its maintainers confirm the laws when they review the pull
-request. Potential laws have no default: with no developer present, propose
-them and stop.
+Ask once for approval of the proposed laws the authority supports.
+Include the design when required. Skip promises already approved. An
+approved potential law becomes an adopted law. Record the decision in the
+oracle file. If the developer does not maintain the repository, its
+maintainers confirm the laws when they review the pull request. Without
+a developer, leave proposals open and stop work that depends on approval.
 
 ## 5. Build and run
 
@@ -631,9 +634,9 @@ watch` (never polling on a tight timer), as `oracles-setup` step 7
    the difference and shrank it. Show a few lines of the file at each part,
    not a description of it. Then go on.
 
-5. **As the developer settles questions, change the law** and rewrite the law
-   block's prose in the same step. Before you show results, check that the
-   prose still says what the code does.
+5. **Apply an explicitly approved law change** and update the law block in
+   the same step. Check that the prose still says what the code does before
+   you show results.
 
 **When the oracle passes, close gaps at once, without stopping.** The goal
 is to enforce the design fully: every change to the owned code that
@@ -660,7 +663,8 @@ approved, and run the oracle again on the unchanged code:
 - If the oracle now fails, it found a bug. Present it, and fix it as above
   once the developer confirms it.
 - If closing the gap needs a rule that no approved law states, that is a
-  design question. Bring it to the developer.
+  design question. Use [the conversation guide](../../docs/instruments/law-conversation.md)
+  before asking. Group gaps that depend on the same choice.
 - If the oracle passes and the gap is closed, go on to the next one.
 - If no input can make the change behave differently, because another
   condition already decides the result (`x && x > 0` becoming
@@ -691,10 +695,11 @@ oracle opened a new gap, and the gap count you show the developer comes
 from it.
 
 Group the gaps by function, and tell the developer what you are doing as
-you go. After each answer, keep closing gaps: stop only for the developer's
-decisions. A gap is never "outside the oracle's scope": the oracle owns
-that code, and the gap is behavior in it that no law holds yet. For each
-group that no approved law covers, propose the law that would hold it,
+you go. After a reply, return to investigation when it supplies
+a new lead. Continue closing independent gaps. A gap is never "outside
+the oracle's scope": the oracle owns that code, and the gap is behavior
+in it that no law holds yet. For each group that no approved law covers,
+propose the law that would hold it,
 with its authority, as a design question, or say that it belongs to
 another spot, and name the spot. When the gaps under the approved laws are
 closed, present.

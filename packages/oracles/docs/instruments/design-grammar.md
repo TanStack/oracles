@@ -89,9 +89,13 @@ of range.
    way: another representation, another allowed-set choice, another split of
    laws across oracles, or another production structure that the same oracle
    accepts. Give each form's route, what it keeps, what it changes, and its
-   cost. Merge forms that differ only in naming or detail. Do not rank them
-   unless asked. When the choice is the developer's, present the forms and let the
-   developer pick.
+   cost. Merge forms that differ only in naming or detail. If the forms
+   differ only in implementation, choose within the authority delegated to
+   you. If the choice belongs to the developer, use
+   [the conversation guide](law-conversation.md) to show the smallest
+   caller-visible difference. Test the alternatives on that case when
+   authorized. Distinguish measured results from predictions. Preserve the
+   design approval required by the calling workflow.
 
 9. **Optionally check a formal model.** For a consequential claim about state,
    concurrency, retries, or ownership, translate the reduced model into TLA+

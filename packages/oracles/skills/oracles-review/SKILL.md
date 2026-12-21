@@ -154,6 +154,11 @@ Techniques: [guide](../../docs/guide.md), especially [§ Evidence](../../docs/gu
 
 ## 5. Report findings
 
+For a disputed promise, supply the smallest pair a maintainer can compare
+and name which fact or choice remains open. If the order of events matters,
+[show it](../../docs/instruments/visual-explanation.md). Pass the evidence
+to the lead. An independent reviewer should not start a second interview.
+
 For each finding, give:
 
 1. The claim you challenge.
