@@ -32,7 +32,7 @@ import ts from 'typescript-for-tanstack-oracles'
 import fc from 'fast-check'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import mutationSwitch from './mutation-switch.cjs'
@@ -774,13 +774,22 @@ oracleProperty({
     const dir = loaderFs.realpathSync(
       mkdtempSync(join(tmpdir(), `gap-resolve-`)),
     )
-    // The driver's directory as the model names it, in a URL (which on
-    // Windows has a drive and percent-encodes a short name's `~`) and in a
-    // logged path, whose separators are the platform's.
+    // The driver's directory and the file import's `/virtual`, as the model
+    // names them, in a URL (which on Windows has a drive and percent-encodes
+    // a short name's `~`) and in a logged path, whose separators and root
+    // (on Windows, the current drive's) are the platform's.
     const dirURL = pathToFileURL(dir).href
-    const named = (text) => text.replaceAll(dirURL, `file://<dir>`)
+    const virtualURL = pathToFileURL(`/virtual`).href
+    const named = (text) =>
+      text
+        .replaceAll(dirURL, `file://<dir>`)
+        .replaceAll(virtualURL, `file:///virtual`)
+    const root = resolve(`/`)
     const namedPath = (path) =>
-      path.replaceAll(dir, `<dir>`).replaceAll(sep, `/`)
+      path
+        .replaceAll(dir, `<dir>`)
+        .replaceAll(`:${root}`, `:/`)
+        .replaceAll(sep, `/`)
     try {
       const manifest = join(dir, `sources.json`),
         log = join(dir, `events.jsonl`)
@@ -817,11 +826,7 @@ oracleProperty({
             code: `ERR_MODULE_NOT_FOUND`,
           })
         return {
-          // A file import resolves to its own URL, with no drive on Windows.
-          url:
-            h.kind === `file`
-              ? specifier
-              : pathToFileURL(resolvedOf(h).replace(`<dir>`, dir)).href,
+          url: pathToFileURL(resolvedOf(h).replace(`<dir>`, dir)).href,
           format: `module`,
           shortCircuit: false,
         }
