@@ -20,6 +20,8 @@
  * command or complete project runs inside this driver. Direct hook calls
  * control ordinary-history premises. The framework dispatch oracle checks
  * that oracleProperty supplies them, and the consumer witness connects both.
+ * Unsupported containers, getters and proxies give unknown input evidence.
+ * An absent own field stays absent and an out-of-domain literal stays other.
  * Native child processes and concurrent matcher hashing are separate boundaries.
  */
 import { createRequire } from 'node:module'
@@ -117,16 +119,35 @@ async function fixture() {
 }
 
 const phases = ['driver', 'action', 'observation']
+const inputs = [
+  'data',
+  'null',
+  'proxy',
+  'absent',
+  'accessor',
+  'scalar',
+  'other',
+]
 const arbitrary = fc.record({
   enabled: fc.boolean(),
   named: fc.boolean(),
+  input: fc.constantFrom(...inputs),
   coverage: fc.boolean(),
   phase: fc.constantFrom(...phases),
   draws: fc.integer({ min: 1, max: 3 }),
   repeats: fc.integer({ min: 1, max: 3 }),
   site: fc.integer({ min: 10, max: 20 }),
 })
-function model({ coverage, enabled, named, phase, draws, repeats, site }) {
+function model({
+  coverage,
+  enabled,
+  named,
+  input,
+  phase,
+  draws,
+  repeats,
+  site,
+}) {
   if (!coverage) return { state: 'pass', coverage: null }
   const fact = (kind, details, hits) => ({
     kind,
@@ -152,7 +173,12 @@ function model({ coverage, enabled, named, phase, draws, repeats, site }) {
             body: 'subject.ts:1',
             index: 0,
             path: ['enabled'],
-            value: String(enabled),
+            value:
+              input === 'data'
+                ? String(enabled)
+                : input === 'absent' || input === 'other'
+                  ? input
+                  : 'unknown',
           },
           draws,
         ),
@@ -173,8 +199,15 @@ async function driver(p, observe) {
     rmSync(capture, { force: true })
     for (const name of runtime) {
       const target = join(dir, 'harness', name)
+      const before = readFileSync(target, 'utf8')
       delivery.copyRuntimeSource(join(here, name), target)
-      context.invalidateFile(posix(target))
+      // Setup reads fresh injected state every run. Other runtime modules
+      // need a new transform only when their owning binding or code changed.
+      if (
+        name === 'capture-setup.mjs' ||
+        readFileSync(target, 'utf8') !== before
+      )
+        context.invalidateFile(posix(target))
     }
     context.getRootProject().provide('oracleGaps', {
       mutant: null,
@@ -191,9 +224,18 @@ async function driver(p, observe) {
           }
         : undefined,
     })
+    const argument = {
+      data: `{enabled:${p.enabled}}`,
+      null: 'null',
+      scalar: '0',
+      absent: '{}',
+      proxy: `new Proxy({}, {getOwnPropertyDescriptor(){throw Error('do not inspect a proxy')}})`,
+      accessor: `{get enabled(){throw Error('do not read a getter')}}`,
+      other: `{enabled:'outside the finite domain'}`,
+    }[p.input]
     writeFileSync(
       file,
-      `import {describe,test} from 'vitest';${p.named ? "describe('subject',()=>{" : ''}test('record',async({task,signal})=>{for(let index=0;index<${p.draws};index++){const run=()=>{globalThis.__oracleEntry?.('subject.ts',1,[{enabled:${p.enabled}}]);for(let n=0;n<${p.repeats};n++){globalThis.__oracleGaps.m(${p.site});globalThis.__oracleGaps.cond(${p.site + 1},${p.site + 2},${p.enabled})}globalThis.__oracleObserve('point',index)};const drive=()=>globalThis.__oraclePhase?.('driver',()=>globalThis.__oraclePhase(${JSON.stringify(p.phase)},run));if(globalThis.__oracleHistory)await globalThis.__oracleHistory({property:task.suite?.name,source:'generated',unit:task.name,index,seed:100+index},drive,signal);else run()}});${p.named ? '});' : ''}`,
+      `import {describe,test} from 'vitest';${p.named ? "describe('subject',()=>{" : ''}test('record',async({task,signal})=>{for(let index=0;index<${p.draws};index++){const run=()=>{globalThis.__oracleEntry?.('subject.ts',1,[${argument}]);for(let n=0;n<${p.repeats};n++){globalThis.__oracleGaps.m(${p.site});globalThis.__oracleGaps.cond(${p.site + 1},${p.site + 2},${p.enabled})}globalThis.__oracleObserve('point',index)};const drive=()=>globalThis.__oraclePhase?.('driver',()=>globalThis.__oraclePhase(${JSON.stringify(p.phase)},run));if(globalThis.__oracleHistory)await globalThis.__oracleHistory({property:task.suite?.name,source:'generated',unit:task.name,index,seed:100+index},drive,signal);else run()}});${p.named ? '});' : ''}`,
     )
     context.invalidateFile(posix(file))
     await context.runTestSpecifications(specs, false)
@@ -233,15 +275,27 @@ oracleProperty({
       "For every ordinary test history, the real worker retains its entry, argument, site, branch and checkpoint evidence in that test's phase with the first witness.",
     authority: 'docs/reference/gap-check-and-replay.md, History coverage.',
     limits:
-      'One real warm Vitest worker, one test, one Boolean own field and one to three manually scoped ordinary histories. Native children and concurrent matcher hashing are not judged.',
+      'One real warm Vitest worker, one test, one Boolean field request with ordinary or unsupported runtime inputs, and one to three manually scoped ordinary histories. Native children and concurrent matcher hashing are not judged.',
   },
   histories: {
     arbitrary,
     runs: 5,
     fixedSeeds: [20261221],
     bases: 1,
-    states: ['off', 'root test', ...phases],
+    states: [
+      'off',
+      'root test',
+      ...phases,
+      ...inputs.filter((i) => i !== 'data').map((i) => 'input ' + i),
+    ],
     constructed: [
+      ...inputs
+        .filter((input) => input !== 'data')
+        .map((input) => ({
+          name: 'input ' + input,
+          enters: ['input ' + input],
+          build: (h) => ({ ...h, input, coverage: true, draws: 1, repeats: 1 }),
+        })),
       {
         name: 'root test',
         enters: ['root test'],
@@ -262,6 +316,7 @@ oracleProperty({
   reached: (p) => [
     p.coverage ? p.phase : 'off',
     ...(!p.named && p.coverage ? ['root test'] : []),
+    ...(p.coverage && p.input !== 'data' ? ['input ' + p.input] : []),
   ],
   model,
   driver,
