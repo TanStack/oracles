@@ -741,6 +741,7 @@ oracleProperty({
 // Decoys for all six child fields distinguish lexical local capture context
 // from a later shared environment, including absent and configured options.
 const childHistories = fc.record({
+  startup: fc.constantFrom('none', 'retired', 'background'),
   duplicate: fc.boolean(),
   late: fc.boolean(),
   cut: fc.boolean(),
@@ -775,7 +776,7 @@ async function childDriver(h, observe) {
   const wrapper = join(dir, `harness`, `wrapper.mjs`)
   writeFileSync(
     wrapper,
-    `import {beforeEach} from 'vitest';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});await import('./capture-setup.mjs');`,
+    `import {beforeEach} from 'vitest';import {appendFileSync} from 'node:fs';import {threadId} from 'node:worker_threads';import {fileURLToPath} from 'node:url';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});${h.startup === 'none' ? '' : `const next=(globalThis.__oracleGapsCopies??0)+1;const log=fileURLToPath(new URL('./child-writes-'+process.pid+'-'+threadId+'-'+next+'.log',import.meta.url));for(const [kind,id,value]of [['hit',${h.id + 400}],['infect',${h.id + 401}],['outcome',${h.id + 402},true]])appendFileSync(log,JSON.stringify(['M',${h.startup === 'retired' ? "'retired execution'" : 'null'},kind,id,value])+'\\n');`}await import('./capture-setup.mjs');`,
   )
   context.invalidateFile(posix(wrapper))
   const childSources = h.manifest ? join(dir, `child-sources.json`) : undefined
@@ -825,6 +826,13 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
       .map(JSON.parse)
     record(`children`, {
       hits: rows.filter((r) => r.state).map((r) => sorted(r.hits)),
+      background: rows
+        .filter((r) => r.background)
+        .map((r) => ({
+          hits: sorted(r.hits),
+          infected: sorted(r.infected),
+          outcomes: r.outcomes,
+        })),
       ...JSON.parse(readFileSync(output, `utf8`)),
       cuts: rows.filter((r) => r.spin).length,
     })
@@ -874,7 +882,7 @@ oracleProperty({
   law: {
     statement: `For every pair of test executions, native events belong only to the execution that launched them, even with equal display names; test completion clears ownership even when its final fold reports a cut.`,
     authority: `README.md native telemetry returns to the test that started the process; capture-setup.mjs foldChildren documents that late events cannot become evidence for a different test. Its inTest lifetime ends at finishTest.`,
-    limits: `Two sequential real Vitest tests, controlled native-log events, integer site IDs, and final-fold cuts. Native process startup is covered separately.`,
+    limits: `Two sequential real Vitest tests, controlled native-log events before setup or during tests, integer site IDs, and final-fold cuts. Native process startup is covered separately.`,
   },
   histories: {
     arbitrary: childHistories,
@@ -882,6 +890,11 @@ oracleProperty({
     bases: 1,
     fixedSeeds: [20261210],
     constructed: [
+      ...['retired', 'background'].map((startup) => ({
+        name: 'startup ' + startup,
+        enters: ['startup ' + startup],
+        build: (h) => ({ ...h, startup, cut: false }),
+      })),
       {
         name: `same name late completion`,
         enters: [`same-name late`],
@@ -926,6 +939,8 @@ oracleProperty({
       },
     ],
     states: [
+      'startup retired',
+      'startup background',
       `same-name late`,
       `different-name late`,
       `final cut`,
@@ -936,6 +951,14 @@ oracleProperty({
   },
   model: (h) => ({
     hits: [...(h.cut ? [] : [[h.id]]), [h.id + 200]],
+    background: [
+      {
+        hits: h.startup === 'background' ? [h.id + 400] : [],
+        infected: h.startup === 'background' ? [h.id + 401] : [],
+        outcomes:
+          h.startup === 'background' ? [[h.id + 402, [true, false]]] : [],
+      },
+    ],
     before: [false, false],
     contexts: Array.from({ length: 2 }, () => ({
       ORACLE_GAPS_CHILD_SCHEMATA: true,
@@ -949,6 +972,7 @@ oracleProperty({
   }),
   driver: childDriver,
   reached: (h) => [
+    ...(h.startup === 'none' ? [] : ['startup ' + h.startup]),
     ...(h.late && !h.cut
       ? [h.duplicate ? `same-name late` : `different-name late`]
       : []),

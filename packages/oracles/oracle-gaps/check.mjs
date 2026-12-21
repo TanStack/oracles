@@ -116,6 +116,7 @@ import {
   cutByTime,
   firstPassFiles,
   firstPassOwners,
+  judgeSchedule,
   judgeSequence,
   judgingFiles,
   lawCut,
@@ -3439,10 +3440,10 @@ export default async (env) => {
       return (await checkedSelection(slot, file, selection)) ? selection : null
     }
     // Mutants run in groups per context, all in one batch: each undecided
-    // mutant's owner files, file by file, so every mutant's first file runs
-    // before any mutant's second. A copy whose mutant an earlier copy killed
+    // mutant's ready owner chunks, cheapest first, retaining each file's
+    // sequence. A copy whose mutant an earlier copy killed
     // skips its tests, and a file after a kill is not run at all. A mutant's
-    // units are those of its files in order, up to and including the first
+    // units are those of its schedule in order, up to and including the first
     // that kills it, however they were found (run, reused, or rerun after a
     // hang), so a result never depends on how its evidence was produced. The
     // ordinary tier, when asked for, runs the same way afterwards.
@@ -3459,8 +3460,8 @@ export default async (env) => {
         `killed`
     const runOwners = async (slot, states, filesOf, keysOf) => {
       const active = states.filter((st) => !st.done)
-      // Each mutant's copies in order: for each of its files, its chunks
-      // (`sequenceOf`), or after a kill its chunk did not confirm, one copy
+      // Each mutant's ready chunks (`judgeSchedule`), preserving each file's
+      // sequence (`sequenceOf`), or after a kill its chunk did not confirm, one copy
       // of each file by the earlier rule (`selectionFor`). A mutant's copies
       // share its limit (L15), one for each tier.
       const steps = new Map()
@@ -3472,9 +3473,12 @@ export default async (env) => {
           if (st.legacy)
             mine.push({ file, select: await selectionFor(slot, file, keys) })
           else
-            for (const select of sequenceOf(file, keys))
-              mine.push({ file, select })
-        steps.set(st, mine)
+            mine.push({
+              file,
+              chunks: sequenceOf(file, keys),
+              tests: testsIn.get(file) ?? [],
+            })
+        steps.set(st, st.legacy ? mine : judgeSchedule(mine))
       }
       const requests = []
       const depth = Math.max(0, ...active.map((st) => steps.get(st).length))

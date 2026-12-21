@@ -17,6 +17,8 @@
  * started marker. The CLI's controlled loading hold keeps that event before
  * dispatch on every platform. A second schedule delivers the event when
  * the terminating listener is registered, after the early-stop checkpoint.
+ * The stop-file schedule runs the registered timer callback before module
+ * loading completes; it does not depend on a fifty-millisecond race.
  * The model knows only the requested mode and
  * signal. Native OS signal delivery and stopping synchronous compiler work
  * before it yields are separate receiving boundaries.
@@ -29,11 +31,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { differs, oracleProperty, pass } from '../src/index.js'
 
 const cli = fileURLToPath(new URL('./index.mjs', import.meta.url))
-const histories = [null, 'SIGINT', 'SIGTERM'].flatMap((signal) =>
-  (signal ? [false, true] : [false]).flatMap((late) =>
-    [false, true].map((json) => ({ signal, json, late })),
+const histories = [
+  ...[null, 'SIGINT', 'SIGTERM'].flatMap((signal) =>
+    (signal ? [false, true] : [false]).flatMap((late) =>
+      [false, true].map((json) => ({ signal, json, late })),
+    ),
   ),
-)
+  ...[false, true].map((json) => ({
+    signal: 'SIGINT',
+    json,
+    late: false,
+    fileStop: true,
+  })),
+]
 const model = ({ signal, json }) => ({
   code: signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 0,
   payload: signal ? '' : json ? 'read' : 'usage',
@@ -41,7 +51,7 @@ const model = ({ signal, json }) => ({
   timeout: false,
 })
 
-async function driver({ signal, json, late }, observe) {
+async function driver({ signal, json, late, fileStop }, observe) {
   const pkg = mkdtempSync(join(tmpdir(), 'oracle-map-cli-'))
   let child, timer
   try {
@@ -58,12 +68,16 @@ async function driver({ signal, json, late }, observe) {
       'export const read = (value: boolean) => value; throw Error("never import")',
     )
     const marker = join(pkg, 'started')
+    const stop = join(pkg, 'stop')
+    if (fileStop) writeFileSync(stop, '')
     const preload = join(pkg, 'signal.mjs')
     writeFileSync(
       preload,
-      late
-        ? `const on=process.on;process.on=function(name,listener){const result=Reflect.apply(on,this,[name,listener]);if(name===${JSON.stringify(signal)}&&this.listenerCount(name)>1)queueMicrotask(()=>process.emit(name,name));return result}`
-        : `import {watch,existsSync} from 'node:fs';const watcher=watch(${JSON.stringify(pkg)},()=>{if(existsSync(${JSON.stringify(marker)})){watcher.close();process.emit(${JSON.stringify(signal)},${JSON.stringify(signal)})}});`,
+      fileStop
+        ? `const interval=globalThis.setInterval;globalThis.setInterval=function(callback,ms,...args){const timer=Reflect.apply(interval,this,[callback,ms,...args]);if(ms===50)queueMicrotask(()=>callback(...args));return timer}`
+        : late
+          ? `const on=process.on;process.on=function(name,listener){const result=Reflect.apply(on,this,[name,listener]);if(name===${JSON.stringify(signal)}&&this.listenerCount(name)>1)queueMicrotask(()=>process.emit(name,name));return result}`
+          : `import {watch,existsSync} from 'node:fs';const watcher=watch(${JSON.stringify(pkg)},()=>{if(existsSync(${JSON.stringify(marker)})){watcher.close();process.emit(${JSON.stringify(signal)},${JSON.stringify(signal)})}});`,
     )
     child = spawn(
       process.execPath,
@@ -78,10 +92,10 @@ async function driver({ signal, json, late }, observe) {
       {
         env: {
           ...process.env,
-          ORACLE_GAPS_TEST_STARTED: signal ? marker : undefined,
+          ORACLE_GAPS_TEST_STARTED: signal && !fileStop ? marker : undefined,
           ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED:
-            signal && !late ? '1' : undefined,
-          ORACLE_GAPS_TEST_STOP: undefined,
+            signal && !late && !fileStop ? '1' : undefined,
+          ORACLE_GAPS_TEST_STOP: fileStop ? stop : undefined,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -130,15 +144,18 @@ oracleProperty({
     authority:
       'index.mjs stop protocol; docs/reference/gap-check-and-replay.md, Map a package.',
     limits:
-      'Help and a source package with one Boolean callable; Node signal events delivered at the controlled loading boundary. OS delivery and synchronous preemption are not judged.',
+      'Help and a source package with one Boolean callable; Node signal events and a registered stop-file callback at controlled loading boundaries. OS delivery and synchronous preemption are not judged.',
   },
   histories: {
     enumerated: histories,
-    states: ['complete', 'SIGINT', 'SIGTERM'],
+    states: ['complete', 'SIGINT', 'SIGTERM', 'stop file'],
   },
   model,
   driver,
-  reached: (h) => [h.signal ?? 'complete'],
+  reached: (h) => [
+    h.signal ?? 'complete',
+    ...(h.fileStop ? ['stop file'] : []),
+  ],
   check: (_, trace, expected) =>
     differs('command', 'map command', trace[0]?.value, expected) ?? pass,
   calibrations: [

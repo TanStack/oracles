@@ -940,7 +940,7 @@ export async function mapCommand(argv) {
   process.on('SIGINT', onStop)
   process.on('SIGTERM', onStop)
   watchTestStop(onStop)
-  if (early !== undefined) return onStop(early)
+  if (early !== undefined) onStop(early)
   const { runMap } = await import('./map-cli.mjs')
   try {
     runMap(argv)

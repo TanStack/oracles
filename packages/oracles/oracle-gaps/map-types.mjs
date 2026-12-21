@@ -92,11 +92,14 @@ export function describeEntry(ts, program, sourceFile) {
   function implementationOf(node, seen = new Set()) {
     if (!node || seen.has(node)) return undefined
     seen.add(node)
-    if (ts.isFunctionLike(node) && node.body) return node
-    const declared = node.symbol?.declarations?.find(
-      (d) => ts.isFunctionLike(d) && d.body,
-    )
-    if (declared) return declared
+    if (ts.isFunctionLike(node)) {
+      if (node.body) return node
+      // Overload declarations share a bound symbol. TypeScript installs its
+      // declaration list when it binds that symbol to a source declaration.
+      return node.symbol?.declarations.find(
+        (d) => ts.isFunctionLike(d) && d.body,
+      )
+    }
     if (node.initializer) return implementationOf(node.initializer, seen)
     if (
       ts.isParenthesizedExpression(node) ||

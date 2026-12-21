@@ -334,6 +334,33 @@ export function judgeSequence({ tests, reaching, background }) {
   )
 }
 
+/**
+ * Merge owner-file sequences by the cost of their next ready chunk. Each
+ * file keeps judgeSequence's order. Costs use the existing coarse baseline
+ * steps; equal costs keep the original owner order. A null selection runs
+ * the whole file and includes every test's cost.
+ */
+export function judgeSchedule(files) {
+  const queues = files.map(({ file, chunks, tests }) =>
+    chunks.map((select) => ({
+      file,
+      select,
+      ms: tests
+        .filter((test) => select === null || select.includes(test.key))
+        .reduce((sum, test) => sum + stepOf(test.ms), 0),
+    })),
+  )
+  const result = []
+  for (;;) {
+    let next
+    for (const queue of queues)
+      if (queue.length && (!next || queue[0].ms < next[0].ms)) next = queue
+    if (!next) return result
+    const { file, select } = next.shift()
+    result.push({ file, select })
+  }
+}
+
 // A mutant's limit, in ms of its copies' run time (L15, decided by Kyle
 // Mathews, 2026-12-15 and 2026-12-17).
 export const MUTANT_LIMIT_MS = 10_000

@@ -332,6 +332,16 @@ let nativeUncacheable = false
 // outside this realm's wrappers, so every later test's count could follow
 // the clock (a module-load child can feed later tests).
 let nativeClocked = false
+// Read tracking can fold an incoming child event during this module's own
+// initialization. Establish the no-test state before installing callbacks:
+// retired owners are ignored and module events belong to the background.
+let inTest = false
+let childOwner
+let childExecutions = 0
+let clocked = false
+const background = new Set()
+const backgroundInfected = new Set()
+const backgroundOutcomes = new Map()
 // The processes and workers this copy launched, and how many of them checked
 // in through the preload (child-writes.mjs `S`): a launch that never checks
 // in logged none of its reads, so the copy is not stored.
@@ -712,14 +722,10 @@ let observations = 0
 // the file's background set, which counts for every test in the file.
 let hits = new Set()
 let outcomes = new Map()
-let inTest = false
-let childOwner
-let childExecutions = 0
 // The current test file. `afterAll`'s arguments differ between Vitest 3
 // (the suite) and Vitest 4 (a fixture context, then the suite), so the file
 // is taken from the last test instead.
 let currentFile
-const background = new Set()
 const active = state.mutant
 // Calls to the mutation helpers in the running test. A mutant that makes a
 // loop spin forever on instrumented code calls them without end, and a
@@ -791,11 +797,9 @@ let infected = new Set()
 // mutant active: the unmutated runs classify with them), each as `shown`
 // records it.
 let operands = new Map()
-const backgroundInfected = new Set()
 // The outcomes of the `if`s that ran outside any test, such as at module
 // load: code that runs when a file loads the module reaches every test of
 // that file (maintainer decision, 2026-11-06), so these count as taken there.
-const backgroundOutcomes = new Map()
 const infect = (id) => (inTest ? infected : backgroundInfected).add(id)
 const primitive = (value) =>
   value === null || (typeof value !== `object` && typeof value !== `function`)
@@ -1135,7 +1139,6 @@ globalThis.__oracleWorkBound = (ratio) => {
 // file and the test files), fast-check's, the oracle framework's (its shrink
 // budget), Node's, or this file's does not, while a user's read through a
 // spy (tinyspy's frame first) still does.
-let clocked = false
 // A backslash separates only on win32 (on POSIX it is a name's character).
 const SEP = process.platform === `win32` ? `[\\\\/]` : `/`
 const machinery = new RegExp(

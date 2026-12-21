@@ -51,6 +51,7 @@ const forms = [
   'identifier',
   'imported',
   'cycle',
+  'unresolved',
   'constructor',
 ]
 const arbitrary = fc.record({
@@ -78,6 +79,8 @@ function render({ names, form, bom, aliases, union }) {
     if (form === 'constructor') {
       text += `export class ${name} { constructor(value: true); constructor(value: false); `
       append('', name, 'constructor(value: boolean) {} }')
+    } else if (form === 'unresolved') {
+      text += `export const ${name}: Handler = missing${name};\n`
     } else if (form === 'cycle') {
       text += `const ${name}Left: Handler = ${name}Right; const ${name}Right: Handler = ${name}Left; const ${name}: Handler = ${name}Left; export {${name}};\n`
     } else if (form === 'identifier' || form === 'imported') {
@@ -128,7 +131,7 @@ function render({ names, form, bom, aliases, union }) {
 }
 
 const model = ({ names, form, aliases, union }) => {
-  const implementation = form !== 'declared' && form !== 'cycle'
+  const implementation = !['declared', 'cycle', 'unresolved'].includes(form)
   const rows =
     form === 'constructor'
       ? names.flatMap((name) =>
