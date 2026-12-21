@@ -299,6 +299,9 @@ surprising. Probe that example and an ordinary case early. Use
 the [law conversation](../../docs/instruments/law-conversation.md) card when
 their expectation differs or a promise is unclear. Return to the probes
 when their response points to something checkable.
+If the incident is hard to recognize after shrinking, or you have only
+passes, use [Generating illustrative histories](../../docs/instruments/illustrative-histories.md)
+to find a contrast close to ordinary use.
 
 Read the spot's docs, code, tests, and fix history. Then ask yourself: what
 do I not know about this code that I need to know to build its oracle? How

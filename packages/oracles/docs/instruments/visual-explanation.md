@@ -113,6 +113,10 @@ A count of retained ranges alone tells you neither request count nor latency.
 
 ## Does the explanation hold across histories?
 
+For ways to find the neighbor or discover which edits interact, see
+[Generating illustrative histories](illustrative-histories.md). Check
+that the control actually reaches the comparison before drawing it.
+
 Start with a passing neighbor and the surprising run. Keep the same action,
 object and checkpoint aligned. If two edits might interact, show all four
 combinations. An edit can expose a failure in one row of that table and

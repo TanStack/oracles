@@ -14,6 +14,8 @@ reasoning step or a fixed workflow.
 | Should these laws or concepts be merged, split, replaced, or removed?                     | [Law restructuring](law-restructuring.md) | An alternative organization and a check of what it preserves or loses.                                                                |
 | Is this model the smallest one that keeps the law, and what does a simplification change? | [Design grammar](design-grammar.md)       | Parts with jobs and witnesses, open rule conflicts, a reduced model, and a two-way comparison for each simplification.                |
 
+To find a case that separates predictions or repairs, use
+[Generating illustrative histories](illustrative-histories.md).
 For a conversation with a maintainer, use [Law conversation](law-conversation.md).
 For a difference best understood by changing a premise, use
 [Visual explanation](visual-explanation.md).

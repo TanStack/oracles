@@ -108,6 +108,10 @@ belongs to.
 - **Keep a nearby passing case:** a history close to the bug that must still
   pass, such as the same operations in a legal order. It stops the repair from
   rejecting valid behavior.
+- If repairs pass the same checks, use
+  [Generating illustrative histories](../../docs/instruments/illustrative-histories.md)
+  to find where their behavior differs on previously passing histories.
+  Keep that observation separate from any proposed obligation.
 
 ## 5. Use the right evidence
 

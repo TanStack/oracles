@@ -37,6 +37,8 @@ promise already governs it. At a surprise or an unresolved choice, use
 the [law conversation](../../docs/instruments/law-conversation.md) card.
 Reuse earlier examples, corrections and decisions. Return here when a
 gap, a review or a new experiment changes the question.
+If the readings still agree on every example, try a shared continuation
+or change one premise with [Generating illustrative histories](../../docs/instruments/illustrative-histories.md).
 
 **Decide whether the developer must approve.**
 

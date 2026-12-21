@@ -21,6 +21,10 @@ understanding now.
 | What would help the reader            | Show the ordinary case and the surprise. If two plausible readings would need different explanations and the reader has given no clue, ask one question about the example. |
 | A choice only the maintainer can make | Check authority and show where two legal readings change an outcome someone relies on. Ask about that consequence only if it remains open.                                 |
 
+If the example you need is missing, use
+[Generating illustrative histories](illustrative-histories.md). Bring back
+the smallest comparison that answers the developer's last question.
+
 Skip the interview when the explanation is clear. If you already know the
 next useful experiment, run it. Keep working on independent tasks when a
 decision is pending. In unattended runs record the exact unresolved case
