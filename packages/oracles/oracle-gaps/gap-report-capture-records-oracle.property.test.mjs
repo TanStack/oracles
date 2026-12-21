@@ -25,6 +25,7 @@
  */
 import { afterAll } from 'vitest'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -750,6 +751,16 @@ const childHistories = fc.record({
   budget: fc.constantFrom(null, 0, 12345),
 })
 async function childDriver(h, observe) {
+  // Preserve both receiving traces when diagnosing a host-dependent failure.
+  // This opt-in log does not participate in the law or its observations.
+  const record = (checkpoint, value) => {
+    if (process.env.ORACLE_CAPTURE_DIAGNOSTICS)
+      appendFileSync(
+        process.env.ORACLE_CAPTURE_DIAGNOSTICS,
+        JSON.stringify({ history: h, checkpoint, value }) + '\n',
+      )
+    observe(checkpoint, value)
+  }
   const f = await fixture()
   const { dir, context } = f
   const capture = join(dir, `children.jsonl`)
@@ -812,7 +823,7 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
       .split(`\n`)
       .filter(Boolean)
       .map(JSON.parse)
-    observe(`children`, {
+    record(`children`, {
       hits: rows.filter((r) => r.state).map((r) => sorted(r.hits)),
       ...JSON.parse(readFileSync(output, `utf8`)),
       cuts: rows.filter((r) => r.spin).length,
@@ -831,16 +842,14 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
         },
       )
     }
-    observe('children', {
+    record('children', {
       error: error.name,
       message: error.message,
-      files: context.state
-        .getFiles()
-        .map((f) => ({
-          name: f.name,
-          state: f.result?.state,
-          errors: f.result?.errors?.map((e) => e.message),
-        })),
+      files: context.state.getFiles().map((f) => ({
+        name: f.name,
+        state: f.result?.state,
+        errors: f.result?.errors?.map((e) => e.message),
+      })),
     })
   } finally {
     // Only a successful run keeps this lab. A retired lab owns no wrapper
