@@ -142,6 +142,11 @@ const SLOW_MS = 3000
 // The mutant budget for the runs that confirm cut-off copies (`--mutant-limit`,
 // G1, 2026-11-11), as the CLI's floor.
 const MUTANT_LIMIT_MS = 15000
+// A mutant's limit, in ms of its copies' run time (L15, decided by Kyle
+// Mathews, GitHub KyleAMathews, 2026-12-15 and 2026-12-17; plan.mjs
+// MUTANT_LIMIT_MS): a copy's limit is the smaller of its backstop and what is
+// left, and a copy that the limit cuts is `out of time` and ends the copies.
+const COPIES_LIMIT_MS = 10_000
 // The slow waits a drawn test holds: SLOW_MS and the 16 s wait.
 const SLOW_WAITS = [SLOW_MS, 16_000]
 // The per-history backstop's floor (B2, M 2026-11-23): a copy's start and its
@@ -5920,6 +5925,10 @@ function judge(
   // copy runs (C 2026-11-23, "Count-cut label precedence", step 1).
   let lawCut = false
   let spent = 0
+  // The time the copies have waited, of the mutant's limit (L15). A fixture's
+  // copies spend milliseconds apart from their waits, so only waits count.
+  let elapsed = 0
+  let timeCut = false
   for (const file of files) {
     if (lawCuts(file) && lawSpins.get(file).at === `start`) {
       lawCut = true
@@ -5937,6 +5946,18 @@ function judge(
     const before = []
     for (const r of runs.filter((x) => x.t.file === file)) {
       if (r.slowed) slowed.set(file, r.t.slowMs ?? SLOW_MS)
+      // A run whose wait where its output differs reaches what is left of the
+      // limit is cut there, before it judges (L15): its file's earlier runs
+      // keep their verdicts, and no later copy runs.
+      const wait = r.slowed && !r.hang ? (r.t.slowMs ?? SLOW_MS) : 0
+      if (wait > 0 && wait >= COPIES_LIMIT_MS - elapsed) {
+        timeCut = true
+        hung.add(file)
+        early.push(...before.flatMap((b) => b.verdicts))
+        ended = true
+        break
+      }
+      elapsed += wait
       // A test whose calls pass its call budget is cut by count, where the
       // run goes past it (the CLI's spin row; the budget is per test). An
       // authored mutant's copy counts calls too (issue #167), so it spins as
@@ -5993,8 +6014,19 @@ function judge(
       lawCut = true
       break
     }
+    // A hang that only a clock ends is cut by the smaller of its backstop and
+    // what is left of the limit: a backstop past what is left is the limit's
+    // cut (L15; check.mjs cuts by the limit when what is left is less than
+    // the copy's backstop, which is the history's plus its legal copies' time).
     if (wallCut) {
-      gapCause ??= `backstop`
+      gapCause ??=
+        COPIES_LIMIT_MS - elapsed <= backstopOf(plan.history)
+          ? `out of time`
+          : `backstop`
+      break
+    }
+    if (timeCut) {
+      gapCause ??= `out of time`
       break
     }
     if (countGap) {
@@ -6060,10 +6092,10 @@ function judge(
     [...slowed.values()].reduce((sum, ms) => sum + ms, 0) >= MUTANT_LIMIT_MS
   )
     return `timeout`
-  // No wall-clock budget decides here (maintainer decision, deterministic
-  // cuts, option A, 2026-11-14): a slow copy runs to its end, and the mutant
-  // budget is a work count (above). The wall-clock backstops report a gap no
-  // history here reaches, so a slow owner's wait never makes a timeout.
+  // No other wall-clock budget decides here (maintainer decision,
+  // deterministic cuts, option A, 2026-11-14): a slow copy within the
+  // mutant's limit (L15, above) runs to its end, and the work budget is a
+  // count (above).
   if (reproducible.length > 0) return `agreement-only-kill`
   if (verdicts(`random`).length > 0) return `random-only-kill`
   if (verdicts(`unknown`).length > 0) return `unregistered-kill`
@@ -6737,15 +6769,28 @@ function model(plan) {
               interpret(plan, t.fn, part.input, sites).reached.has(site.id),
             ),
         )
+    // Code that runs at load infects every test of its file, and a
+    // nondeterministic test's infection judges nothing.
+    const infectedIn =
+      tests.some(
+        (t) =>
+          !t.flaky &&
+          partsOf(t).some((part) =>
+            interpret(plan, t.fn, part.input, sites).infected.has(site.id),
+          ),
+      ) ||
+      (tests.length > 0 && loadRuns.some((run) => run.infected.has(site.id)))
     // An operator mutant's copies run only its reaching tests, and never a
     // calibration; a site that ran at load runs its owner files whole (L3
     // and the order, decisions by Kyle Mathews, 2026-12-17; plan.mjs
     // `judgeSequence`). With no deterministic test left to compare, the
-    // mutant is indeterminate (classify.mjs).
+    // mutant is indeterminate (classify.mjs), unless no owner's unmutated
+    // run, a calibration's included, saw it change a value: then it is
+    // judged without a run, as a survivor (law 4).
     const judging = atLoad
       ? tests
       : reaching.filter((t) => t.route !== `calibration`)
-    if (judging.every((t) => t.flaky)) return `indeterminate`
+    if (judging.every((t) => t.flaky) && infectedIn) return `indeterminate`
     const judged = {}
     const kind = judge(
       plan,
@@ -6789,17 +6834,6 @@ function model(plan) {
       site.logical === true
     )
       return `not-distinguished`
-    // Code that runs at load infects every test of its file, and a
-    // nondeterministic test's infection judges nothing.
-    const infectedIn =
-      tests.some(
-        (t) =>
-          !t.flaky &&
-          partsOf(t).some((part) =>
-            interpret(plan, t.fn, part.input, sites).infected.has(site.id),
-          ),
-      ) ||
-      (tests.length > 0 && loadRuns.some((run) => run.infected.has(site.id)))
     if (isIf) return infectedIn ? `not-observed` : `branch-never-taken`
     if (comparison && !infectedIn) return `not-infected`
     return `not-observed`

@@ -128,98 +128,104 @@
  *    MaxListenersExceededWarning, with eleven warm contexts too (F15): each
  *    context is a Vitest instance that listens on the process, and the
  *    runner accounts for each listener it holds.
- * 4. **Classification across owners.** Each mutant is judged only by the
- *    tests of its function's owners. Each test's route is the one the
- *    framework registered for it (`__oracleRoute`), never its name; a test
- *    that runs several campaigns registers each one, and a verdict takes the
- *    route active when it fired, even when a soft assertion lets the test go
- *    on to another campaign; a test that registered none has an unknown
- *    route. A law verdict names its law; an `expect` assertion failure, as
- *    older oracles judge, is a verdict under an unnamed law (transitional,
- *    maintainer decision of 2026-11-05). A test whose observations
- *    vary between two unmutated runs is nondeterministic and judges nothing.
- *    The mutant is `killed` when an owner test on a reproducible route (a
- *    fixed seed, a fixed history, or an enumerated case) reports a law
- *    verdict, unless reach agreement is its only law, which makes it an
- *    `agreement-only-kill`. Failing that, a verdict on the random campaign
- *    makes it a `random-only-kill`, and a verdict on an unknown route an
- *    `unregistered-kill`; an owner test outside the framework's own checks
- *    that fails with no verdict, whatever its message, makes it `crashed`;
- *    and a failing framework check alone (a calibration, a probe
- *    calibration, or the determinism test) makes it a `framework-error`. A
- *    mutant that no owner test reaches is `unreached`; code that runs when
- *    a file loads the module reaches every test of that file (maintainer
- *    decision of 2026-11-06); a mutant that only nondeterministic owner tests
- *    could judge is `indeterminate`. A mutant under which the module throws
- *    while it loads fails every file that imports it before any test runs:
- *    an error outside any test, a `setup-error`. No wall-clock limit decides
- *    an outcome (deterministic cuts, option A, 2026-11-14): a copy runs to its
- *    end, or is cut by its call count (a spin past its call budget), by its
- *    state (no progress: idle, with no timer due in its horizon), or by the
- *    backstop (`--hang-limit`, 60 s by default, plus three times a legal copy's
- *    maximum time, C 2026-11-30), which reports a gap. A spin or no-progress cut
- *    ends only its own copy, charged nothing, and the next owner's copy still
- *    runs; a backstop cut ends the mutant's later copies. A kill in another
- *    owner still decides (a kill outranks a timeout), and failing that the
- *    mutant is a `timeout`, whatever any other owner reported. The copies of
- *    one mutant share a work budget, counted in site evaluations and not in
- *    time: the larger of 100,000 and ten times their owner files' unmutated
- *    work (maintainer disposition G1, 2026-11-11, as a work count). Those
- *    copies are summed in owner order, and once the sum passes the budget,
- *    that copy and every later one is a timeout, so a kill among them does not
- *    count. Every timeout names its cause: `backstop`, `spin`, `no progress`,
- *    or `work budget`, the first cut in owner order (the CLI's `detail`). A
- *    copy
- *    cut off for spinning (its call budget ran out, not its clock) is a
- *    timeout as it stands: its rows are not judged, so a verdict it recorded
- *    before the cut does not kill. (The framework's `bounded work` law, which
- *    would judge such a verdict, is not built.) A copy that a batch skipped
- *    because an earlier copy killed the mutant runs again, through the batch,
- *    only while no kill is in hand, so every mutant gets an outcome and no
- *    other missing unit is rerun. A mutant is judged without a run, from
- *    its owners' unmutated runs, only when no owner's unmutated run reached
- *    its site with a value that the mutant changes (v21.2 P5 and R-equiv: a
- *    mutant changes nothing only when its completion, a value or a thrown
- *    error, equals the original's). So a `?.` whose object was `undefined`
- *    or `null` there runs, since a plain read throws on it, as does a
- *    comparison whose operators disagreed on its operands, an `if` whose
- *    condition took the outcome its mutant forces the other way, and a site
- *    of any other operator that was reached. A test's work is the number of site
- *    evaluations that its instrumented production code made (the capture's
- *    call count, never a time): a call statement, a call whose value is
- *    used, a comparison, an `if`, each pass of a loop's condition. A
- *    passing, deterministic owner test on a reproducible or random route,
- *    that made no timer and held no I/O open, and that registers a work bound beside
- *    its route (`__oracleWorkBound`, which `oracleProperty`'s `work`
- *    option calls) and whose work under the mutant is more than that ratio
- *    of its unmutated work fails the mutant under law `work bound` on its
- *    route, as a law verdict does (maintainer decision, 2026-11-12: a
- *    shortcut for speed is owed a cost law). A mutant that no owner test
- *    fails is a survivor: a `not-judged` when an owner test's observation
- *    or asserted value changed, an `extra-work` when no observation changed
- *    and an owner test that reached it, on a reproducible or random route,
- *    whose count could not follow the clock (no timer made by any path,
- *    `node:timers/promises` included, no clock read, and no I/O held
- *    open; a wait of one turn, `setImmediate`, is no clock), did more work
- *    (a shortcut whose deletion only costs time); a test whose count could
- *    follow the clock, or that registered no route, judges no work, so its
- *    rise leaves the class as it was, and a bound never kills where an idle
- *    replay would not (the PR #48 reviews' F1 and F5; the maintainer's
- *    decision of 2026-11-12 under P3), a
- *    `branch-never-taken` when an `if` on its line never took
- *    one of its outcomes in an owner test, a `not-infected` when a comparison's
- *    operators agreed on every operand an owner test reached, a
- *    `not-distinguished` when its operator changes a value only on some
- *    inputs and no capture shows which (a loop's condition, an undefined call
- *    value, a dropped field, a skipped call, a logical operator, a returned
- *    value made undefined, a plain read in place of `?.`), and
- *    `not-observed` otherwise: the mutant changed a value that no recorded
- *    observation showed. A test in a file that is not an
- *    oracle file never changes any of this, and runs only when the run asks
- *    for it (`--ordinary`, maintainer decision of 2026-11-06): then a
- *    survivor or an unreached mutant that an ordinary test reached reports
- *    the ordinary tests' outcome, for information. Only `killed` closes an owned
- *    mutant; every other class is a gap.
+ * 4. **Classification across owners.** Each mutant is judged only by the tests
+ *    of its function's owners that reached its site in the first unmutated run,
+ *    never by a calibration; a site that runs when a file loads the module is
+ *    judged by its owner files whole (L3, decisions by Kyle Mathews, GitHub
+ *    KyleAMathews, 2026-12-17). A test that only judges what an earlier test
+ *    stored reaches no site, so it never judges (decision by Kyle Mathews,
+ *    GitHub KyleAMathews, 2026-12-18). Each test's route is the one the
+ *    framework registered for it (`__oracleRoute`), never its name; a test that
+ *    runs several campaigns registers each one, and a verdict takes the route
+ *    active when it fired, even when a soft assertion lets the test go on to
+ *    another campaign; a test that registered none has an unknown route. A law
+ *    verdict names its law; an `expect` assertion failure, as older oracles
+ *    judge, is a verdict under an unnamed law (transitional, maintainer
+ *    decision of 2026-11-05). A test whose observations vary between two
+ *    unmutated runs is nondeterministic and judges nothing. The mutant is
+ *    `killed` when an owner test on a reproducible route (a fixed seed, a fixed
+ *    history, or an enumerated case) reports a law verdict, unless reach
+ *    agreement is its only law, which makes it an `agreement-only-kill`.
+ *    Failing that, a verdict on the random campaign makes it a
+ *    `random-only-kill`, and a verdict on an unknown route an
+ *    `unregistered-kill`; an owner test outside the framework's own checks that
+ *    fails with no verdict, whatever its message, makes it `crashed`; and a
+ *    failing framework check alone (a calibration, a probe calibration, or the
+ *    determinism test) makes it a `framework-error`. A mutant that no owner
+ *    test reaches is `unreached`; code that runs when a file loads the module
+ *    reaches every test of that file (maintainer decision of 2026-11-06); a
+ *    mutant that only nondeterministic owner tests could judge is
+ *    `indeterminate`. A mutant under which the module throws while it loads
+ *    fails every file that imports it before any test runs: an error outside
+ *    any test, a `setup-error`. One wall-clock limit decides an outcome: a
+ *    mutant's copies share 10 s of run time, a copy's limit is the smaller of
+ *    its backstop and what is left, and a copy that the limit cuts is a
+ *    `timeout`, cause `out of time`, that ends the mutant's later copies (L15,
+ *    decisions by Kyle Mathews, GitHub KyleAMathews, 2026-12-15 and
+ *    2026-12-17). Within it (deterministic cuts, option A, 2026-11-14), a copy
+ *    runs to its end, or is cut by its call count (a spin past its call
+ *    budget), by its state (no progress: idle, with no timer due in its
+ *    horizon), or by the backstop (`--hang-limit`, 60 s by default, plus three
+ *    times a legal copy's maximum time, C 2026-11-30), which reports a gap. A
+ *    spin or no-progress cut ends only its own copy, charged nothing, and the
+ *    next owner's copy still runs; a backstop cut ends the mutant's later
+ *    copies. A kill in another owner still decides (a kill outranks a timeout),
+ *    and failing that the mutant is a `timeout`, whatever any other owner
+ *    reported. The copies of one mutant share a work budget, counted in site
+ *    evaluations and not in time: the larger of 100,000 and ten times their
+ *    owner files' unmutated work (maintainer disposition G1, 2026-11-11, as a
+ *    work count). Those copies are summed in owner order, and once the sum
+ *    passes the budget, that copy and every later one is a timeout, so a kill
+ *    among them does not count. Every timeout names its cause: `out of time`,
+ *    `backstop`, `spin`, `no progress`, or `work budget`, the first cut in
+ *    owner order (the CLI's `detail`). A copy cut off for spinning (its call
+ *    budget ran out, not its clock) is a timeout as it stands: its rows are not
+ *    judged, so a verdict it recorded before the cut does not kill. (The
+ *    framework's `bounded work` law, which would judge such a verdict, is not
+ *    built.) A copy that a batch skipped because an earlier copy killed the
+ *    mutant runs again, through the batch, only while no kill is in hand, so
+ *    every mutant gets an outcome and no other missing unit is rerun. A mutant
+ *    is judged without a run, from its owners' unmutated runs, only when no
+ *    owner's unmutated run reached its site with a value that the mutant
+ *    changes (v21.2 P5 and R-equiv: a mutant changes nothing only when its
+ *    completion, a value or a thrown error, equals the original's). So a `?.`
+ *    whose object was `undefined` or `null` there runs, since a plain read
+ *    throws on it, as does a comparison whose operators disagreed on its
+ *    operands, an `if` whose condition took the outcome its mutant forces the
+ *    other way, and a site of any other operator that was reached. A test's
+ *    work is the number of site evaluations that its instrumented production
+ *    code made (the capture's call count, never a time): a call statement, a
+ *    call whose value is used, a comparison, an `if`, each pass of a loop's
+ *    condition. A passing, deterministic owner test on a reproducible or random
+ *    route, that made no timer and held no I/O open, and that registers a work
+ *    bound beside its route (`__oracleWorkBound`, which `oracleProperty`'s
+ *    `work` option calls) and whose work under the mutant is more than that
+ *    ratio of its unmutated work fails the mutant under law `work bound` on its
+ *    route, as a law verdict does (maintainer decision, 2026-11-12: a shortcut
+ *    for speed is owed a cost law). A mutant that no owner test fails is a
+ *    survivor: a `not-judged` when an owner test's observation or asserted
+ *    value changed, an `extra-work` when no observation changed and an owner
+ *    test that reached it, on a reproducible or random route, whose count could
+ *    not follow the clock (no timer made by any path, `node:timers/promises`
+ *    included, no clock read, and no I/O held open; a wait of one turn,
+ *    `setImmediate`, is no clock), did more work (a shortcut whose deletion
+ *    only costs time); a test whose count could follow the clock, or that
+ *    registered no route, judges no work, so its rise leaves the class as it
+ *    was, and a bound never kills where an idle replay would not (the PR #48
+ *    reviews' F1 and F5; the maintainer's decision of 2026-11-12 under P3), a
+ *    `branch-never-taken` when an `if` on its line never took one of its
+ *    outcomes in an owner test, a `not-infected` when a comparison's operators
+ *    agreed on every operand an owner test reached, a `not-distinguished` when
+ *    its operator changes a value only on some inputs and no capture shows
+ *    which (a loop's condition, an undefined call value, a dropped field, a
+ *    skipped call, a logical operator, a returned value made undefined, a plain
+ *    read in place of `?.`), and `not-observed` otherwise: the mutant changed a
+ *    value that no recorded observation showed. A test in a file that is not an
+ *    oracle file never changes any of this, and runs only when the run asks for
+ *    it (`--ordinary`, maintainer decision of 2026-11-06): then a survivor or
+ *    an unreached mutant that an ordinary test reached reports the ordinary
+ *    tests' outcome, for information. Only `killed` closes an owned mutant;
+ *    every other class is a gap.
  * 5. **Authored mutants.** An authored mutant whose text occurs exactly once
  *    is judged by law 4 against the owners of the function it edits, without
  *    the branch-never-taken class, and is reported at the line of its edit; one
@@ -539,7 +545,10 @@
  * that never settles, under a 20 s full limit
  * (`--hang-limit`); a slow run
  * that ends is only a witness, a test that waits 3 s where its output
- * changed and then judges, or 10 s in two one-test owners without judging. Not generated: a busy
+ * changed and then judges, or 10 s in two one-test owners without judging.
+ * Only constructed histories reach the mutant's 10 s limit (L15): one wait
+ * of 16 s or 22 s before a kill, and a hang that only a clock ends; waits
+ * that reach it only together, across copies, are not generated. Not generated: a busy
  * loop, a slow run past the full limit that would still end, a hang in an
  * ordinary or nondeterministic test, a setup error other than a throw at
  * module load from a function the module calls with 0, multi-line
@@ -4811,13 +4820,17 @@ async function driver(plan, observe) {
       states.add(`a failing law whose file owns no function prints no replay`)
     if (twinSame)
       states.add(`a slow owner's kill reported as when it did not wait`)
-    // A kill after a 16 s wait, and one whose copy waits on a timer, each
+    // A kill after a 16 s or a 22 s wait, past the mutant's 10 s (L15), is
+    // cut before it judges, out of time; one whose copy waits on a timer is
     // killed as the report says.
     const killed = cli.report?.results?.some((r) => r.outcome === `killed`)
-    if (killed && plan.history.tests.some((t) => t.slowMs === 16_000))
-      states.add(`a slow kill after a 16 s wait killed`)
-    if (killed && plan.history.tests.some((t) => t.slowMs === 22_000))
-      states.add(`a slow kill after a 22 s wait killed`)
+    const outOfTime = cli.report?.results?.some(
+      (r) => r.outcome === `timeout` && r.detail === `out of time`,
+    )
+    if (outOfTime && plan.history.tests.some((t) => t.slowMs === 16_000))
+      states.add(`a slow kill after a 16 s wait out of time`)
+    if (outOfTime && plan.history.tests.some((t) => t.slowMs === 22_000))
+      states.add(`a slow kill after a 22 s wait out of time`)
     if (killed && plan.history.tests.some((t) => t.timerWait))
       states.add(`a copy waiting on a timer killed`)
     if (killed && plan.history.tests.some((t) => t.timerWait?.unref))
@@ -10062,8 +10075,8 @@ const required = [
   `a hang alone killed by no progress`,
   `a hang in one owner and a kill in another killed`,
   `a slow owner's kill reported as when it did not wait`,
-  `a slow kill after a 16 s wait killed`,
-  `a slow kill after a 22 s wait killed`,
+  `a slow kill after a 16 s wait out of time`,
+  `a slow kill after a 22 s wait out of time`,
   `a copy waiting on a timer killed`,
   `a copy waiting on an unref'd timer killed`,
   `a kill past the work budget in a later owner is a bounded-work kill`,
@@ -10327,8 +10340,8 @@ const separate = [
   // backstop history enters it.
   `timeout`,
   `a slow owner's kill reported as when it did not wait`,
-  `a slow kill after a 16 s wait killed`,
-  `a slow kill after a 22 s wait killed`,
+  `a slow kill after a 16 s wait out of time`,
+  `a slow kill after a 22 s wait out of time`,
   `a copy waiting on a timer killed`,
   `a copy waiting on an unref'd timer killed`,
   `a kill past the work budget in a later owner is a bounded-work kill`,
@@ -14498,8 +14511,8 @@ oracleProperty({
       },
       {
         // A check through a warm daemon that works past its CLI's bound (3 s,
-        // `shortWait`): after the test edit, a slow copy waits 10 s where the
-        // output differs, in its batch. The daemon's beats while the copy runs keep the CLI
+        // `shortWait`): after the test edit, a slow copy waits 6 s where the
+        // output differs, in its batch, within its mutant's 10 s (L15). The daemon's beats while the copy runs keep the CLI
         // waiting: it must not fall back (the beat's witness, delta 3).
         name: `a check through the daemon that works past the bound`,
         enters: [`a check through the daemon worked past its CLI's bound`],
@@ -14509,13 +14522,13 @@ oracleProperty({
               {
                 ...judging(`a`, `fixed seed`, 7, {
                   slow: true,
-                  slowMs: 10_000,
+                  slowMs: 6_000,
                 }),
                 fn: 0,
               },
             ],
             // The test edit recomputes file a's runs, the slow one with them;
-            // the slow copy waits 10 s in its batch (no first budget, #99).
+            // the slow copy waits 6 s in its batch (no first budget, #99).
             steps: [`test`],
             laterSteps: NO_LATER_STEPS,
             budget: `two`,
@@ -15538,7 +15551,7 @@ oracleProperty({
       // loop's `<=`) is not judged, and no copy is killed by count.
       {
         name: `a slow kill after a 16 s wait`,
-        enters: [`a slow kill after a 16 s wait killed`],
+        enters: [`a slow kill after a 16 s wait out of time`],
         build: (generated) =>
           soloKill(generated, [
             {
@@ -16661,7 +16674,7 @@ oracleProperty({
       },
       {
         name: `a slow kill after a 22 s wait, past the old backstop`,
-        enters: [`a slow kill after a 22 s wait killed`],
+        enters: [`a slow kill after a 22 s wait out of time`],
         build: (generated) =>
           soloKill(generated, [
             {
