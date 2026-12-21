@@ -6782,13 +6782,33 @@ function model(plan) {
     // calibration; a site that ran at load runs its owner files whole (L3
     // and the order, decisions by Kyle Mathews, 2026-12-17; plan.mjs
     // `judgeSequence`). With no deterministic test left to compare, the
-    // mutant is indeterminate (classify.mjs), unless no owner's unmutated
-    // run, a calibration's included, saw it change a value: then it is
-    // judged without a run, as a survivor (law 4).
+    // mutant is indeterminate (classify.mjs), unless it changes nothing:
+    // no owner test's unmutated run, a calibration's or a nondeterministic
+    // test's included, saw it change a value, and no nondeterministic test
+    // reaches it. Then it is judged without a run, as a survivor (law 4;
+    // plan.mjs `changesNothing`).
     const judging = atLoad
       ? tests
       : reaching.filter((t) => t.route !== `calibration`)
-    if (judging.every((t) => t.flaky) && infectedIn) return `indeterminate`
+    // The runtime records a change where an `if`'s condition took the
+    // outcome its mutant forces away, a comparison's operators disagreed, or
+    // a `?.` read a nullish object, and wherever any other mutant was
+    // reached (mutation-switch.cjs).
+    const measured =
+      site.operator === `if-true` ||
+      site.operator === `if-false` ||
+      site.operator === `optional-chain` ||
+      (site.operator === `binary-swap` && site.role === `swap`)
+    const changesNothing =
+      !atLoad &&
+      !reaching.some((t) => t.flaky) &&
+      !tests.some((t) =>
+        partsOf(t).some((part) => {
+          const run = interpret(plan, t.fn, part.input, sites)
+          return (measured ? run.infected : run.reached).has(site.id)
+        }),
+      )
+    if (judging.every((t) => t.flaky) && !changesNothing) return `indeterminate`
     const judged = {}
     const kind = judge(
       plan,
