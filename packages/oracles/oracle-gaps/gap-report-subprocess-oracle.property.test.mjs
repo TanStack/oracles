@@ -639,7 +639,9 @@ const loaderResolutionRequest = (h) =>
   ({
     builtin: `node:fs`,
     relative: `./dep-${h.tag}.mjs`,
-    file: `file:///virtual/dep-${h.tag}.mjs`,
+    // A file URL as the platform spells an absolute path: on Windows with the
+    // current drive, which the driver names back to /virtual.
+    file: pathToFileURL(`/virtual/dep-${h.tag}.mjs`).href,
     package: `dep-${h.tag}`,
     data: `data:text/javascript,export default ${h.tag}`,
   })[h.kind]
