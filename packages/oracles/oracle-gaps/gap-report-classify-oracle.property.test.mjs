@@ -173,7 +173,9 @@
  *    sooner, a generator whose histories reach it, or a check that rejects
  *    the change (decisions by Kyle Mathews, 2026-12-17: "tweaking the
  *    generator is often the right idea", "missing check is often the issue
- *    too"). A mutant with the
+ *    too"). That directive also tells how many of the mutant's reaching
+ *    tests ran and names the first test of the copy its limit stopped, as
+ *    the runner recorded the cut. A mutant with the
  *    `boundary: -0` hint adds "Add a boundary history with -0 and 0." to its
  *    message. The summary's message is read as an author reads it.
  *    A `not-observed` survivor was infected, and no recorded observation
@@ -2882,6 +2884,20 @@ function check(h, observations, expected) {
         `messages`,
         { actual: message, expected: directives[form] },
       )
+    // A cut mutant's directive tells how far its copies got and names the
+    // first test of the copy its limit stopped, as the runner recorded the
+    // cut (check.mjs `st.cut`; the driver's cut ran 0 of 1 reaching tests).
+    const cut = got.timing?.cuts.find((c) => c.key === owed.key)
+    if (form === `timeout (mutant limit)` && cut) {
+      const told = `, after 0 of 1 reaching tests; the next was \`${shown(`${relativeName(h, cut.fi)} > ${nameOf(h, cut.fi, cut.ti)}`)}\`.`
+      if (!message.includes(told))
+        return violation(
+          `classified`,
+          `gap ${owed.key} (${kind}) has message ${JSON.stringify(message)}, which does not tell its cut: ${JSON.stringify(told)}`,
+          `messages`,
+          { actual: message, expected: told },
+        )
+    }
     if (
       exits.test(
         withoutSpans(
@@ -5182,7 +5198,11 @@ const constructed = [
 ]
 
 oracleProperty({
-  owns: ['oracle-gaps/classify.mjs', 'oracle-gaps/report.mjs'],
+  owns: [
+    'oracle-gaps/classify.mjs',
+    'oracle-gaps/report.mjs',
+    'oracle-gaps/stream.mjs#commandLine',
+  ],
   id: `oracle-gaps.report-classify`,
   law: {
     statement: `From the records of the runs that judged it, each mutant, operator or authored, gets the outcome the law assigns: a law verdict on a reproducible route kills when any listing or call-tree owner produces it; a survivor is a gap only when a property lists its function, and otherwise is uncovered; a reached-only mutant held by a failing law remains uncovered and names that failed detection without counting it as a kill, by its tests' keys in the results and, in the summary, as a blocked gap's directive names its failing laws; agreement-only, random-only, and unregistered kills, timeouts, crashes, framework and setup errors in listed code are gaps; survivors in listed code split into not-judged, indeterminate, extra-work, dead-code, outside-annotation, branch-never-taken, not-infected, not-observed, and not-distinguished; and ordinary tests are information only. A test whose property declares a work bound, whose work judges the mutant, and whose work (site evaluations, never time) passes the bound's ratio of its unmutated work reports a verdict under law work bound on its route, and a survivor whose work rose in such a test, with no changed observation, is extra-work, whose directive names that test, both counts, and the bound to declare that rejects it. Every gap has one directive message from its kind's fixed set, with no exit, except that a mutant out of time is offered three oracle fixes (a named history that reaches the code sooner, a generator whose histories reach it, or a check that rejects the change); a not-observed directive also directs a history where the mutated code computes something different, and a not-infected message never prints two different operand values alike. A message or list that names tests or files (a gap's Owners line, the files that failed with no mutant active, the failing detections retained on uncovered warnings, and the nondeterministic tests included) names them in report order, by test file path compared by code unit and within a file in the baseline's record order, whatever order the runner joined the baseline's files in, a mutant run wrote a file's records in, or the owners were declared in; an operator mutant's owner files run in that order, and a kill names laws of the first that kills. The summary lists every gap and uncovered mutant once with consistent counts; the stdout summary and the streamed gap lines cover every gap once, each on one line with its code or intent cut at 60 characters, and the results keep the full text. Each failing oracle file's baseline replay command, read by a POSIX shell, runs exactly its first failing test under Vitest 4's and Vitest 5's name joins, and the whole file when no test failed. A mutant its limit cut has in the summary one command that times its next test: read by its platform's shell, it is oracle-replay, with the run's config when it named one, the test's file, and one -t pattern that runs exactly that test under either name join.`,
