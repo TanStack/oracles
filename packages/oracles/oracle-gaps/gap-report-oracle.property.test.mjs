@@ -6410,12 +6410,18 @@ async function driver(plan, observe) {
         m.outcome === `crashed`
       )
         states.add(`a workspace dependency's state judged fresh`)
+      // A mutant that only a calibration reaches is not run by it, since a
+      // calibration judges the oracle (L3 and the order, decisions by Kyle
+      // Mathews, GitHub KyleAMathews, 2026-12-17): a mutant that changes a
+      // value there is indeterminate.
       if (
         m.function === `w_shrink` &&
         m.operator === `if-true` &&
-        m.class === `not-judged`
+        m.class === `indeterminate`
       )
-        states.add(`a shrinking calibration passes under a mutant`)
+        states.add(
+          `a mutant that only a calibration reaches is not judged by it`,
+        )
       if (m.function === `w_fcprop` && m.outcome === `killed`)
         states.add(`a test.prop kill whose last run passed`)
       if (m.function === `w_cleanup` && m.outcome === `killed`)
@@ -10069,7 +10075,7 @@ const required = [
   `a copy waiting on I/O killed, not cut for idleness`,
   `a kill whose test's cleanup then threw`,
   `a test.prop kill whose last run passed`,
-  `a shrinking calibration passes under a mutant`,
+  `a mutant that only a calibration reaches is not judged by it`,
   `a workspace dependency's state judged fresh`,
   `each owner's value change killed its own mutant`,
   `a hang alone killed by no progress`,
