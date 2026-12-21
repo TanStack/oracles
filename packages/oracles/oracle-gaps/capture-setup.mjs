@@ -57,7 +57,13 @@ import {
   patchWorkerThreads,
   watchReads,
 } from './inputs.mjs'
-import { raiseCount, realPathOf, waitForCount, writeWhole } from './paths.mjs'
+import {
+  createChildLog,
+  raiseCount,
+  realPathOf,
+  waitForCount,
+  writeWhole,
+} from './paths.mjs'
 
 const run =
   inject(`oracleGaps`) ??
@@ -321,10 +327,7 @@ const wrote = new Set()
 // import.meta.url)`: a client-transform environment (jsdom) rewrites that
 // form to a URL of Vite's dev server.
 const home = dirname(fileURLToPath(import.meta.url))
-const childLog = join(
-  home,
-  `child-writes-${process.pid}-${threadId}-${(globalThis.__oracleGapsCopies = (globalThis.__oracleGapsCopies ?? 0) + 1)}.log`,
-)
+const childLog = createChildLog(home)
 let childRead = 0
 // A run whose child resolutions were not all logged cannot be stored.
 let nativeUncacheable = false

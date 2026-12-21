@@ -8,6 +8,7 @@
 // native call expands, so the two never agree on Windows.
 import {
   appendFileSync,
+  mkdtempSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -15,6 +16,13 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join, relative, posix as pathPosix } from 'node:path'
+
+/**
+ * A fresh directory makes a copy's native log identity unique across process
+ * ID reuse and new worker realms. A counter in one realm cannot do that.
+ */
+export const createChildLog = (home) =>
+  join(mkdtempSync(join(home, 'child-writes-')), 'events.log')
 
 /**
  * The forward-slash spelling of `path`, with a drive letter in capitals: a

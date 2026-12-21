@@ -741,7 +741,7 @@ oracleProperty({
 // Decoys for all six child fields distinguish lexical local capture context
 // from a later shared environment, including absent and configured options.
 const childHistories = fc.record({
-  startup: fc.constantFrom('none', 'retired', 'background'),
+  startup: fc.constantFrom('none', 'retired', 'background', 'reused'),
   duplicate: fc.boolean(),
   late: fc.boolean(),
   cut: fc.boolean(),
@@ -751,6 +751,78 @@ const childHistories = fc.record({
   probes: fc.boolean(),
   budget: fc.constantFrom(null, 0, 12345),
 })
+// This function is rendered into the real worker's setup module. Registration
+// arms a one-shot read provider, so an incoming event arrives after the new
+// log identity is allocated but before its first fold. A separate schedule
+// resets the old PID/counter identity and leaves an earlier copy's log behind.
+function prepareChildStartup(
+  h,
+  { fileURLToPath, threadId, writeFileSync, appendFileSync },
+  url,
+) {
+  if (h.startup === 'none') return () => {}
+  const events = (owner) =>
+    [
+      ['hit', h.id + 400],
+      ['infect', h.id + 401],
+      ['outcome', h.id + 402, true],
+    ]
+      .map(
+        ([kind, id, value]) =>
+          JSON.stringify(['M', owner, kind, id, value]) + '\n',
+      )
+      .join('')
+  if (h.startup === 'reused') {
+    globalThis.__oracleGapsCopies = 0
+    const old = fileURLToPath(
+      new URL(`./child-writes-${process.pid}-${threadId}-1.log`, url),
+    )
+    writeFileSync(old, events(null))
+    return () => {}
+  }
+  const fs = globalThis.__oracleGapsOriginalFs
+  const stat = fs.statSync
+  const previous = Object.getOwnPropertyDescriptor(
+    globalThis,
+    '__oracleGapsRecord',
+  )
+  let armed = false
+  Object.defineProperty(globalThis, '__oracleGapsRecord', {
+    configurable: true,
+    get: () => previous?.value,
+    set(value) {
+      Object.defineProperty(globalThis, '__oracleGapsRecord', {
+        value,
+        configurable: true,
+        writable: true,
+      })
+      armed = true
+    },
+  })
+  fs.statSync = (file, ...args) => {
+    if (
+      armed &&
+      String(file).includes('child-writes-') &&
+      String(file).endsWith('.log')
+    ) {
+      fs.statSync = stat
+      appendFileSync(
+        file,
+        events(h.startup === 'retired' ? 'retired execution' : null),
+      )
+    }
+    return stat(file, ...args)
+  }
+  return () => {
+    fs.statSync = stat
+    if (!armed) {
+      if (previous)
+        Object.defineProperty(globalThis, '__oracleGapsRecord', previous)
+      else delete globalThis.__oracleGapsRecord
+    }
+  }
+}
+
 async function childDriver(h, observe) {
   // Preserve both receiving traces when diagnosing a host-dependent failure.
   // This opt-in log does not participate in the law or its observations.
@@ -776,7 +848,7 @@ async function childDriver(h, observe) {
   const wrapper = join(dir, `harness`, `wrapper.mjs`)
   writeFileSync(
     wrapper,
-    `import {beforeEach} from 'vitest';import {appendFileSync} from 'node:fs';import {threadId} from 'node:worker_threads';import {fileURLToPath} from 'node:url';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});${h.startup === 'none' ? '' : `const next=(globalThis.__oracleGapsCopies??0)+1;const log=fileURLToPath(new URL('./child-writes-'+process.pid+'-'+threadId+'-'+next+'.log',import.meta.url));for(const [kind,id,value]of [['hit',${h.id + 400}],['infect',${h.id + 401}],['outcome',${h.id + 402},true]])appendFileSync(log,JSON.stringify(['M',${h.startup === 'retired' ? "'retired execution'" : 'null'},kind,id,value])+'\\n');`}await import('./capture-setup.mjs');`,
+    `import {beforeEach} from 'vitest';import {appendFileSync,writeFileSync} from 'node:fs';import {threadId} from 'node:worker_threads';import {fileURLToPath} from 'node:url';await import('./inputs.mjs');globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});${prepareChildStartup.toString()};const restore=prepareChildStartup(${JSON.stringify(h)},{fileURLToPath,threadId,writeFileSync,appendFileSync},import.meta.url);try{await import('./capture-setup.mjs')}finally{restore()}`,
   )
   context.invalidateFile(posix(wrapper))
   const childSources = h.manifest ? join(dir, `child-sources.json`) : undefined
@@ -875,6 +947,7 @@ oracleProperty({
   id: `oracle-gaps.capture-child-ownership`,
   owns: [
     `oracle-gaps/capture-setup.mjs#inTest`,
+    `oracle-gaps/capture-setup.mjs#childLog`,
     `oracle-gaps/capture-setup.mjs#childContext`,
     `oracle-gaps/capture-setup.mjs#beginTest`,
     `oracle-gaps/capture-setup.mjs#finishTest`,
@@ -891,7 +964,7 @@ oracleProperty({
     bases: 1,
     fixedSeeds: [20261210],
     constructed: [
-      ...['retired', 'background'].map((startup) => ({
+      ...['retired', 'background', 'reused'].map((startup) => ({
         name: 'startup ' + startup,
         enters: ['startup ' + startup],
         build: (h) => ({ ...h, startup, cut: false }),
@@ -942,6 +1015,7 @@ oracleProperty({
     states: [
       'startup retired',
       'startup background',
+      'startup reused',
       `same-name late`,
       `different-name late`,
       `final cut`,
