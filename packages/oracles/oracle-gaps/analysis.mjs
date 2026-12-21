@@ -275,7 +275,7 @@ export function analyze(
   given,
   testFiles,
   progress = () => {},
-  { holdable = false } = {},
+  { holdable = false, explainCoverage = false } = {},
 ) {
   if (holdable) holdAnalysis(progress)
   const relative = (file) => relativeWithin(pkg, file) ?? posix(file)
@@ -343,6 +343,7 @@ export function analyze(
   )
   const instrumented = new Map()
   const childInstrumented = new Map()
+  const coverageSites = explainCoverage ? [] : undefined
   const mutants = []
   for (const source of sources) {
     const path = realpathSync(join(pkg, source))
@@ -352,6 +353,7 @@ export function analyze(
       readFileSync(path, `utf8`),
       source,
       mutants.length,
+      coverageSites,
     )
     instrumented.set(path, result.code)
     childInstrumented.set(path, result.childSource)
@@ -402,6 +404,7 @@ export function analyze(
     sources,
     instrumented,
     childInstrumented,
+    coverageSites,
     mutants,
     declarations,
     owned,

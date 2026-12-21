@@ -126,7 +126,7 @@ import { posix } from './paths.mjs'
 const placedRune =
   /^\$(state(\.raw)?|derived(\.by)?|effect(\.pre)?|props(\.id)?|bindable|inspect(\.trace)?)$/
 
-export function instrument(ts, path, text, source, offset = 0) {
+export function instrument(ts, path, text, source, offset = 0, coverageSites) {
   // Keep source literals intact while binding native copies to their owner.
   let G = `globalThis.__oracleGapsGenerated`
   while (text.includes(G)) G += `_`
@@ -1041,6 +1041,42 @@ export function instrument(ts, path, text, source, offset = 0) {
         ? swapOutside(node)
         : undefined
 
+  // Coverage observes the bindings at body entry. No reads through a
+  // destructuring pattern, no receiver access before super(), and no
+  // new mutation sites. The emitter duplicates some source expressions
+  // (logical swaps), so use substitution slots rather than output offsets.
+  // The marker G occurs nowhere in the input. The native child receives
+  // the original text with every slot removed.
+  const entries = []
+  const slot = (value) => `${G}@${entries.push(value) - 1}@`
+  const enter = (node, start, out, body) => {
+    const parameters = node.parameters
+      .filter((p) => p.name.getText(file) !== 'this')
+      .map((p) => (ts.isIdentifier(p.name) ? p.name.text : null))
+    coverageSites.push({
+      file: source,
+      start,
+      end: node.end,
+      line: lineOf(start),
+      parameters,
+    })
+    const args = parameters.map((name) => name ?? 'void 0').join(',')
+    const call = `()?.(${JSON.stringify(source)},${start},[${args}])`
+    if (!ts.isBlock(node.body)) {
+      // Concise arrow. Keep the original body as a single expression.
+      return (
+        out.slice(0, body.at) + slot(`(BINDING${call},`) + body.text + slot(')')
+      )
+    }
+    // A directive prologue must stay the first statements in a body.
+    let at = body.at + 1
+    for (const statement of node.body.statements) {
+      if (!ts.isPrologueDirective(statement)) break
+      at = body.at + statement.end - node.body.getStart(file)
+    }
+    return out.slice(0, at) + slot(`;BINDING${call};`) + out.slice(at)
+  }
+
   // Emit `node` with its children's instrumented text spliced in, then wrap
   // the node itself if it is a mutation site. Sites are numbered before their
   // children, matching the order of the earlier per-file runner.
@@ -1222,6 +1258,9 @@ export function instrument(ts, path, text, source, offset = 0) {
     }
     out += text.slice(position, node.end)
 
+    if (coverageSites && ts.isFunctionLike(node) && node.body)
+      return enter(node, start, out, emitted.get(node.body))
+
     if (ids.binary !== undefined) {
       const op = node.operatorToken.getText(file)
       const left = emitted.get(node.left).text
@@ -1326,11 +1365,28 @@ export function instrument(ts, path, text, source, offset = 0) {
     return `${G}.chain(${id}, (${G}.open(${inner}), ${value}), ${inner})`
   }
 
-  const code = emit(file)
+  const emitted = emit(file)
+  const slots =
+    coverageSites && new RegExp(G.replace('.', '\\.') + '@(\\d+)@', 'g')
+  const code = slots ? emitted.replace(slots, '') : emitted
+  const childSource = nativeSourceOf(ts, file, path, code, G)
+  let local = emitted.replaceAll(G, 'globalThis.__oracleGaps')
+  if (slots) {
+    // The native renderer already chose a binding that cannot shadow a
+    // user name, and the insertion point after shebang and directives.
+    // Put the global lookup here so a parameter named globalThis is safe.
+    const { binding, at } = childSource
+    const helper = `;function ${binding}(){return globalThis.__oracleEntry;}`
+    const loaded = `${binding}()?.(${JSON.stringify(source)},-1,[]);`
+    local = emitted
+      .replace(slots, (_, index) => entries[index].replace('BINDING', binding))
+      .replaceAll(G, 'globalThis.__oracleGaps')
+    local = local.slice(0, at) + helper + loaded + local.slice(at)
+  }
   return {
-    code: code.replaceAll(G, `globalThis.__oracleGaps`),
+    code: local,
     childCode: code.replaceAll(G, `globalThis.__oracleGapsChild`),
-    childSource: nativeSourceOf(ts, file, path, code, G),
+    childSource,
     mutants,
   }
 }

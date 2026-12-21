@@ -312,9 +312,14 @@ import {
   withOracleFixedHistories,
 } from './oracle-config.js'
 import { oracleEnvName, replayConfig } from './oracle-environment.js'
+import { runHistory } from './oracle-history.js'
 import { recordOracleReplay } from './oracle-replay-witness.js'
 import { oracleFixedSeed, oracleRoute, oracleRouteOf } from './oracle-route.js'
+import type { HistoryLocation } from './oracle-history.js'
 import type { OracleRoute } from './oracle-route.js'
+
+export { oraclePhase } from './oracle-history.js'
+export type { OraclePhase } from './oracle-history.js'
 
 /** A law and where it comes from. */
 export interface OracleLaw {
@@ -1045,7 +1050,16 @@ function enumeratedTests<THistory, TExpected, TPlan>(
       // A history whose test started is never run again by the reach test,
       // which would overlap a driver still running after a timeout.
       entries.set(index, new Set())
-      const { verdict, reached } = await runOne(options, history)
+      const { verdict, reached } = await ordinaryHistory(
+        options,
+        history,
+        signal,
+        {
+          source: `enumerated`,
+          unit: task.name,
+          index,
+        },
+      )
       // A judgment that arrives after its test timed out is not this run's.
       if (!signal.aborted) entries.set(index, reached)
       assertDeclared(id, declared, reached)
@@ -1601,6 +1615,21 @@ function determinismTest<THistory, TExpected, TPlan>(
       }
     },
   }
+}
+
+// Reach fallback, calibration and determinism run directly through runOne.
+function ordinaryHistory<THistory, TExpected, TPlan>(
+  options: BoundOptions<THistory, TExpected, TPlan>,
+  history: THistory,
+  signal: AbortSignal,
+  location: Omit<HistoryLocation, `property`>,
+) {
+  return runHistory(
+    { property: options.id, ...location },
+    signal,
+    options.driver,
+    (driver) => runOne(options, history, driver),
+  )
 }
 
 /** Runs one history: the driver records, the model predicts, the check judges. */
@@ -2591,14 +2620,24 @@ function generatedTests<THistory, TExpected, TPlan>(
     rerun: Command | undefined,
     // Each violation thrown, with its verdict and history.
     violations: Map<unknown, { verdict: Violation; history: THistory }>,
+    capture?: (history: THistory, draw: number) => ReturnType<typeof runOne>,
   ) => {
+    let draw = 0
+    let next = capture
     let firstKind: string | undefined
     const keeps = (kind: string) => (firstKind ??= kind) === kind
     return async (history: THistory) => {
       if (firstKind !== undefined && performance.now() >= shrinkUntil) return
+      // Only a fully successful trial can be followed by a new draw.
+      // A throw from assertDeclared can start shrinking before firstKind
+      // is set, so do not infer the end of generation from firstKind.
+      const record = next
+      next = undefined
       let outcome: Awaited<ReturnType<typeof runOne>>
       try {
-        outcome = await runOne(options, history)
+        outcome = record
+          ? await record(history, draw++)
+          : await runOne(options, history)
       } catch (error) {
         if (
           keeps(
@@ -2621,7 +2660,11 @@ function generatedTests<THistory, TExpected, TPlan>(
         const construction = constructionOf.get(history)
         const missing =
           construction?.enters.filter((state) => !reached.has(state)) ?? []
-        if (missing.length === 0 || !keeps(`constructed-reach`)) return
+        if (missing.length === 0) {
+          next = record
+          return
+        }
+        if (!keeps(`constructed-reach`)) return
         throw new Error(
           `${id}: constructed history "${construction!.name}" did not enter ${missing.join(`, `)}. A constructed history must reach every state it names.`,
         )
@@ -2746,7 +2789,26 @@ function generatedTests<THistory, TExpected, TPlan>(
     const details = await fc.check(
       fc.asyncProperty(
         source.arbitrary,
-        predicateFor(constructionOf, counts, shrinkUntil, rerun, violations),
+        predicateFor(
+          constructionOf,
+          counts,
+          shrinkUntil,
+          rerun,
+          violations,
+          globalThis.__oracleHistory && run.path === undefined
+            ? (history, draw) =>
+                ordinaryHistory(options, history, signal, {
+                  source: index < 0 ? `generated` : `constructed`,
+                  unit: task.name,
+                  index: draw,
+                  replayUnit: replayed.name,
+                  // Drawn bases of a fixed-seed unit belong to the run's
+                  // random stream. Their path retains the same draw index.
+                  seed:
+                    drawnFrom !== undefined && draw >= bases ? drawnFrom : seed,
+                })
+            : undefined,
+        ),
       ),
       run,
     )
@@ -2844,12 +2906,21 @@ function generatedTests<THistory, TExpected, TPlan>(
       )
     },
   }))
-  const fixedTests = (source.fixed ?? []).map((fixed): PropertyTest => ({
+  const fixedTests = (source.fixed ?? []).map((fixed, index): PropertyTest => ({
     name: `fixed history: ${fixed.name}`,
     route: `fixed history`,
     replays: [],
-    run: async (task) => {
-      const { verdict, reached } = await runOne(options, fixed.history)
+    run: async (task, signal) => {
+      const { verdict, reached } = await ordinaryHistory(
+        options,
+        fixed.history,
+        signal,
+        {
+          source: `fixed`,
+          unit: task.name,
+          index,
+        },
+      )
       assertDeclared(id, declared, reached)
       if (verdict.kind === `violation`)
         throw failure(options, verdict, fixed.history, rerunOf(task))

@@ -939,7 +939,15 @@ if (main) {
   // path: no supervisor, no stream log, no daemon. They are dispatched after
   // the stop handlers, like every module load (review of #57, P1).
   const subcommand = process.argv[2]
-  if (
+  if (subcommand === `map`) {
+    const { runMap } = await import('./map-cli.mjs')
+    try {
+      runMap(process.argv.slice(3))
+    } catch (error) {
+      console.error(`oracle-gaps map: ${error.message}`)
+      process.exitCode = 2
+    }
+  } else if (
     subcommand === `start` ||
     subcommand === `watch` ||
     subcommand === `stop`

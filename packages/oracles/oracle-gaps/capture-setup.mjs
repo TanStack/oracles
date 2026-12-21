@@ -23,6 +23,7 @@
 //
 // In a mutant run, fast-check stops a property at its first failure instead
 // of shrinking it: a kill needs one failing history, not the smallest one.
+import { createCoverage } from './history-coverage.mjs'
 import mutationSwitch from './mutation-switch.cjs'
 import { createHook } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
@@ -682,10 +683,17 @@ const active = state.mutant
 // probe-only site (check.mjs `probeSites`) counts nothing either.
 let calls = 0
 let spun = false
+const coverage = state.historyFields && createCoverage(state.historyFields)
+if (coverage) {
+  globalThis.__oracleHistory = coverage.history
+  globalThis.__oraclePhase = coverage.phase
+  globalThis.__oracleEntry = coverage.entry
+}
 const probeOnly = new Set(state.probeSites)
 const hit = (id) => {
   ;(inTest ? hits : background).add(id)
   historyHits?.add(id)
+  coverage?.site(id)
   if (inTest && !probeOnly.has(id)) calls += 1
   if (spun || (state.callBudget && calls > state.callBudget)) spin()
 }
@@ -816,6 +824,7 @@ globalThis.__oracleGaps = mutationSwitch({
     if (inTest && !operands.has(id)) operands.set(id, [shown(a), shown(b)])
   },
   outcome(id, value) {
+    coverage?.outcome(id, value)
     const into = inTest ? outcomes : backgroundOutcomes
     const seen = into.get(id) ?? [false, false]
     seen[value ? 0 : 1] = true
@@ -1120,6 +1129,7 @@ globalThis.__oracleObserve = (checkpoint, value) => {
   if (!inTest) return
   observed.update(`${checkpoint}(${render(value)})\n`)
   observations += 1
+  coverage?.checkpoint(checkpoint)
 }
 
 // Whether this `beforeEach` call continues the test already running: a
@@ -1208,6 +1218,7 @@ function finishTest(context) {
       count,
       observed: observations > 0 ? observed.digest(`hex`) : undefined,
       hits: [...hits],
+      coverage: coverage?.finish(),
       calls,
       infected: [...infected],
       operands: [...operands],

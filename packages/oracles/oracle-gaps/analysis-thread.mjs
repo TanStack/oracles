@@ -27,6 +27,7 @@ import { writeSync } from 'node:fs'
 import { getHeapStatistics } from 'node:v8'
 import { parentPort, Worker, workerData } from 'node:worker_threads'
 import { analyze, cliTypeScript } from './analysis.mjs'
+import { mapPackage } from './map.mjs'
 import { Refusal } from './ending.mjs'
 import { ownershipView } from './owners.mjs'
 
@@ -43,7 +44,9 @@ const plainFields = (error) =>
 
 if (workerData?.role === role) {
   const ts = cliTypeScript()
-  parentPort.on(`message`, ({ id, pkg, sources, testFiles, asked }) => {
+  parentPort.on(`message`, (message) => {
+    const { id, pkg, sources, testFiles, asked, explainCoverage, tsconfig } =
+      message
     let told = 0
     const progress = () => {
       if (Date.now() - told < BEAT_MS) return
@@ -55,18 +58,24 @@ if (workerData?.role === role) {
         sources: judged,
         instrumented,
         childInstrumented,
+        coverageSites,
         mutants,
         declarations,
         owned,
       } = analyze(ts, pkg, sources, testFiles, progress, {
         holdable: workerData.holdable === true,
+        explainCoverage,
       })
       parentPort.postMessage({
         id,
         result: {
+          inventory: explainCoverage
+            ? mapPackage(pkg, { sources: judged, tsconfig })
+            : undefined,
           sources: judged,
           instrumented,
           childInstrumented,
+          coverageSites,
           mutants,
           declarations,
           owned: owned.snapshot(
@@ -177,7 +186,14 @@ export function analysisThread({
   }
   return {
     async analyze(
-      { pkg, sources, testFiles, asked = /** @type {string[]} */ ([]) },
+      {
+        pkg,
+        sources,
+        testFiles,
+        tsconfig = undefined,
+        explainCoverage = false,
+        asked = /** @type {string[]} */ ([]),
+      },
       beat,
     ) {
       worker ??= start()
@@ -185,7 +201,15 @@ export function analysisThread({
       worker.ref()
       const result = await new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject, beat })
-        worker.postMessage({ id, pkg, sources, testFiles, asked })
+        worker.postMessage({
+          id,
+          pkg,
+          sources,
+          testFiles,
+          asked,
+          tsconfig,
+          explainCoverage,
+        })
       })
       // The snapshot stays as data too: plan.mjs `sourceOwnersOf` reads it.
       return {

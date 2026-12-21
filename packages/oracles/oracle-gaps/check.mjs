@@ -97,6 +97,7 @@ import {
 import { cliTypeScript, isRunnerCopy } from './analysis.mjs'
 import { codeKey, isCodePath } from './code-key.mjs'
 import { analysisThread } from './analysis-thread.mjs'
+import { coverageFields, coverageReport } from './coverage-report.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
 import { typecheckOracleFiles } from './typecheck.mjs'
@@ -264,6 +265,10 @@ const ownFiles = [
   `authored.mjs`,
   `capture-setup.mjs`,
   `capture-lines.mjs`,
+  `history-coverage.mjs`,
+  `coverage-report.mjs`,
+  `map.mjs`,
+  `map-types.mjs`,
   `runtime-sources.cjs`,
   `native-runtime.cjs`,
   `inputs.mjs`,
@@ -280,6 +285,7 @@ const ownFiles = [
   `plan.mjs`,
   `schedule.mjs`,
   `../src/oracle-property.ts`,
+  `../src/oracle-history.ts`,
 ].map((file) => join(here, file))
 
 // Temporary profiling: with ORACLE_GAPS_PROFILE set, each phase and each
@@ -773,6 +779,7 @@ export async function openSession(pkg, pause = noPause) {
     join(home, `child-writes.mjs`),
   )
   for (const file of [
+    `history-coverage.mjs`,
     `child-schemata.cjs`,
     `child-schemata-loader.mjs`,
     `mutation-switch.cjs`,
@@ -1361,6 +1368,7 @@ export default async (env) => {
       ignore = [],
       callBudget = null,
       label = `baseline`,
+      historyFields,
     } = {},
   ) {
     const capture = join(out, `run-${process.pid}-${++runCounter}.jsonl`)
@@ -1374,6 +1382,7 @@ export default async (env) => {
       capture,
       seed,
       seedVariable,
+      historyFields,
       probeSites,
       stopOnKill,
       ignore,
@@ -2257,6 +2266,8 @@ export default async (env) => {
     // An earlier run's internal error; a completed check writes the other
     // files of an ending over the earlier ones (ending.mjs).
     rmSync(join(options.out, `error.log`), { force: true })
+    const coveragePath = join(options.out, 'coverage.json')
+    if (options.explainCoverage) rmSync(coveragePath, { force: true })
     // The tests' own output to the process's streams (capture-setup.mjs).
     const testOutput = join(options.out, `test-output.log`)
     rmSync(testOutput, { force: true })
@@ -2342,6 +2353,8 @@ export default async (env) => {
       sources,
       instrumented,
       childInstrumented: childCode,
+      coverageSites,
+      inventory,
       mutants,
       declarations,
       owned,
@@ -2350,11 +2363,14 @@ export default async (env) => {
       {
         pkg,
         sources: options.sources,
+        explainCoverage: options.explainCoverage,
+        tsconfig: options.tsconfig,
         testFiles: [...contextSpecs.get(contexts[0]).keys()],
         asked: authored.map((mutant) => mutant.source),
       },
       progress,
     )
+    const historyFields = inventory && coverageFields(inventory, coverageSites)
     childInstrumented = childCode
     authoredChildSources.clear()
     childSourceManifests.clear()
@@ -2417,6 +2433,9 @@ export default async (env) => {
         settings,
         // A run cut off under one limit may end under a longer one.
         options.hangLimit,
+        // An inventory change can change the case paths to capture, even
+        // when none of the executable files changed.
+        historyFields,
       ]),
     )
     // How the evidence was produced: units reused and computed, runs cut off
@@ -2919,7 +2938,9 @@ export default async (env) => {
           stopIfGone()
           return item.checks
             ? checkSelections(item.checks, index)
-            : unit(contexts[index], item.file, `unmutated:${pass}`, true)
+            : unit(contexts[index], item.file, `unmutated:${pass}`, true, {
+                historyFields: pass === 1 ? historyFields : undefined,
+              })
         },
         expectedSeconds(pass),
       )
@@ -3249,6 +3270,53 @@ export default async (env) => {
       [...first.failing.values()].flat(),
     )
     const { nondeterministic } = baseline
+    if (inventory) {
+      const report = coverageReport({
+        inventory,
+        sites: coverageSites,
+        fields: historyFields,
+        rows: first.rows,
+        leftOut: baseline.leftOut,
+      })
+      const data = {
+        version: 1,
+        provisional:
+          options.noMutants ||
+          first.failed.size > 0 ||
+          nondeterministic.size > 0,
+        partial:
+          !!judgedOnly ||
+          options.sources !== undefined ||
+          options.only !== undefined ||
+          options.sample !== undefined,
+        sources,
+        build: sha1(
+          JSON.stringify(
+            [globalKey, ...instrumented, ...declarations.keys()].concat(
+              firstFiles.map((file) => hashOf(file)),
+            ),
+          ),
+        ),
+        sites: mutants.map(({ number, source, line, operator }) => ({
+          number,
+          source,
+          line,
+          operator,
+        })),
+        ...report,
+      }
+      writeFileSync(coveragePath, JSON.stringify(data, null, 2) + '\n')
+      const entered = report.bodies.filter(
+        (body) => Object.keys(body.phases).length,
+      ).length
+      const active = report.bodies.filter((body) => body.phases.action).length
+      log(
+        streamLine(
+          'note',
+          `history coverage${data.provisional ? ' (provisional)' : ''}: bodies entered: ${entered}, explicit action bodies: ${active}, history units: ${report.tests.length}, ${coveragePath}`,
+        ),
+      )
+    }
     // A nondeterministic test and a failing law judge nothing, so their
     // verdicts must not stop a run at its first kill: a later test of the
     // file may decide.

@@ -48,6 +48,7 @@ const posix = (value) =>
 const names = [`a`, `b`]
 const runtimeFiles = [
   `capture-setup.mjs`,
+  `history-coverage.mjs`,
   `inputs.mjs`,
   `paths.mjs`,
   `child-writes.mjs`,
