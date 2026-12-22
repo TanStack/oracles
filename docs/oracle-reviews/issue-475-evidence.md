@@ -1,8 +1,110 @@
 # Probe scope: record only the probes a property binds (#475)
 
-Reviewed base: `442421d` (origin/main, after #473). The branch is `fix/475-unbound-probe-determinism`: `f453311` (the fix), `d92a99a` (the review follow-up), and `97df657` (the second bound probe, and the maintainer's decision on the late-call form).
+Historical implementation base: `442421d` (origin/main, after #473). The branch is `fix/475-unbound-probe-determinism`: `f453311` (the fix), `d92a99a` (the review follow-up), and `97df657` (the second bound probe, and the maintainer's decision on the late-call form).
 
-## Framework repair after the 2026-12-22 decisions
+## Current feedback contract and validation
+
+Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: run every authored
+history and calibration exactly once, preserve required-state coverage and
+bound calibration selection, run the existing generated seeds/runs/base
+budgets once across the whole suite, and compile unchanged source once per
+real Vitest session. File count is an implementation choice. The chosen host
+is persistent real Vitest. This replaces the earlier per-share campaign and
+controlled-host proposals below.
+
+The current host uses `createVitest` from the installed `vitest/node` in a
+separate Node worker. Vitest supplies collection, worker isolation, timers,
+filtering and reporting. The custom clock, evaluator and `vi`/`expect` ports
+are deleted. Receiving commands retain their complete parsed argument tail
+and assignment environment. Source mutation context belongs to the current
+request, independently of cached transformed source. RPC replies carry either
+the real run result or the host error; native source-work cutoff 86 propagates.
+
+`partitionFrameworkOptions` and `selectFrameworkPartition` retain authored
+inputs and their calibration selectors and required states. One inventory
+share receives the existing generated sample budget; the others receive zero
+generated samples. Authored seeds and fixed/drawn base budgets are retained.
+The generated determinism units still register in those other shares: this
+removes repeated campaign samples, not all repeated generated operations.
+`frameworkFilePartition` derives each share from the actual wrapper inventory,
+including copied names used by the gap check, rather than hardcoded numbers.
+
+The allocation/options and file-inventory check passes 50 baseline tests and
+rejects **96/96 mutants through registered laws**, zero gaps
+(`one-campaign-options4`, worktree after `7ae34f26`). The direct receiving
+compilation check passes three tests: source versions `[0,0,1,1,0]` spend
+`[1,1,2,2,3]` Vite transforms. Its mutation evidence is pending.
+
+A repeated-request CLI witness exposed a stale transform when the same
+receiving file changed on disk. Two of its three registered tests failed
+before repair (`actor-source-rewrite-red`). The host now invalidates a
+receiving file when its text changes; the same three tests pass afterward
+(`actor-source-rewrite-green`). Unchanged text retains its Vite transforms.
+
+The paired-probe grammar now permits simultaneous disagreements. The model
+accepts a truthful report from any disagreeing bound probe without prescribing
+priority. Eleven focused tests pass, including the earlier selected controls.
+The unrelated-probe calibration passes with those histories (12 focused
+tests). The real-CLI wiring has a separate id and calibration. Its first
+determinism run exposed the new temporary directory names in rerun text;
+normalizing the directory identity makes all three wiring tests pass. An
+isolated wiring-only gap invocation still refuses owner discovery, so that
+separate discovery limitation remains open.
+
+The current runtime/client/worker/reporter/source-compiler mutation run is on
+Arca. Its first baseline passes 69 tests; mutation results and complete current
+framework validation are pending. No complete GREEN, closure or PR-readiness
+claim is made. The experiments below remain evidence only for their named
+historical implementations.
+
+## Log retention and direct source checks
+
+Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: “Retain every
+child console message in test-output.log, including messages outside tests.”
+This replaces the proposed per-task buffer invariant. Buffering remains an
+implementation choice; the raw output file is the observable promise.
+
+A real child probe logs during setup, inside its test and during cleanup.
+Before repair the custom reporter loses raw console messages; the new oracle
+fails three of four tests. The reporter now forwards every message to the
+raw output file separately from JSON test attribution. The API client carries
+the gap runner's destination; real CLI children receive it too. The persistent
+API and real CLI checks pass five tests. Three authored mutants recreate
+missing forwarding, a lost request destination and a lost default gap path;
+all three are registered `log retention` kills, with two reproducible passing
+baselines (`child-log-authored-kills`).
+
+A supplied parent variable omitted from a receiving environment exposed a
+second defect: Vitest assigns `config.env` values into `process.env`, converting
+undefined to the string `"undefined"`. The API oracle fails two of six tests
+before repair. `receivingEnvironment` now deletes absent names in the isolated
+host and returns only defined strings for Vitest. All six API tests pass;
+66 seeded framework tests, including the previously failing seed-sharing
+cases, pass too. The direct environment owner passes 15 tests and rejects
+8/10 mutants in seconds. The two remaining keys delete requested parent names
+before assigning them back; no minimum deletion count is promised, and these
+are not claimed kills or closed gaps.
+
+`createProbeWindow` and `recordProbe` now carry the bound/open/condition
+recording decisions in an internal source module. The AsyncLocalStorage and
+native Promise adapter are retained. The direct oracle predicts reached and
+entered sets after every call and the late-bound obligation; the initial
+record is open, empty and contains exactly the supplied bindings. It passes
+21 tests and rejects **24/24 mutants**, zero gaps, with 0.2/0.1-second baselines
+(`probe-window-factory-gaps`). This is deterministic source feedback, not a
+claim that the full receiving campaign finishes in that time.
+
+The complete earlier real-host snapshot passes **1,094/1,094 tests in 33
+files**, baseline-only (`.prep-pr-486-actor-framework-all`). The gap report
+records 280.8 seconds of unmutated workload, while managed job wall time
+exceeded an hour. That snapshot predates the environment repair and direct
+probe-window extraction, so it is not complete current-tree GREEN evidence.
+The current combined changed-source run includes all ten changed subject and
+host/helper files, direct owners and the seven recording-site authored
+mutants. Its result is pending. No complete gap-closure or readiness claim is
+made.
+
+## Historical controlled-host repair after the 2026-12-22 decisions
 
 The maintainer chose to repair the framework in this PR and merge `origin/main`.
 The merge is `e29cb776`, including main's faster gap fixing and first-failure

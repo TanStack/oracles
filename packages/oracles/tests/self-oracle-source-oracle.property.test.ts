@@ -1,5 +1,5 @@
 /**
- * The controlled self-oracle host reloads each receiving graph without
+ * The persistent self-oracle host reloads each receiving graph without
  * recompiling unchanged source. This oracle owns createSourceCompiler:
  * every requested value comes from that file's current source, and each
  * unchanged repeat spends zero transformer calls.
@@ -147,7 +147,7 @@ for (const field of [`values`, `calls`] as const) {
         field === `calls`
           ? `For every request sequence, compilation spends one transformer call per file's first request or source change, and zero on unchanged requests.`
           : `For every request sequence, each compiled value is the transform of the requested file and its current source.`,
-      authority: `AGENTS.md fast feedback requirement; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: repair the self-oracle framework's mutation routing and feedback budget.`,
+      authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: Run every authored history and calibration exactly once, preserve required-state coverage and bound calibration selection, run the existing generated seeds/runs/base budgets once across the whole suite, and compile unchanged source once per real Vitest session.`,
       limits: `At most 20 requests with 12-character file names and 24-character source text; a total deterministic transformer returning immutable strings. This law counts calls, not elapsed time.`,
     },
     histories,

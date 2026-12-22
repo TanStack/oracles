@@ -317,6 +317,7 @@ import { inspect, isDeepStrictEqual, types } from 'node:util'
 import fc from 'fast-check'
 import * as vitestApi from 'vitest'
 import { describe, expect, it, vi } from 'vitest'
+import { createProbeWindow, recordProbe } from './probe-window.js'
 import {
   assertRegisteredOracleProperty,
   oraclePropertyOptions,
@@ -327,6 +328,7 @@ import {
 import { oracleEnvName, replayConfig } from './oracle-environment.js'
 import { recordOracleReplay } from './oracle-replay-witness.js'
 import { oracleFixedSeed, oracleRoute, oracleRouteOf } from './oracle-route.js'
+import type { ProbeWindow } from './probe-window.js'
 import type { OracleRoute } from './oracle-route.js'
 
 /** A law and where it comes from. */
@@ -831,16 +833,7 @@ interface ProbeRecord {
   reached: ReadonlySet<string>
   entered: ReadonlySet<string>
 }
-/**
- * A history's probe record, open until its driver settles. It records only
- * the probes that the running property's declared or measured states bind.
- */
-interface ProbeWindow {
-  bound: ReadonlySet<string>
-  reached: Set<string>
-  entered: Set<string>
-  open: boolean
-}
+/** Each driver and its continuations retain their own history's probe window. */
 const probeWindows = new AsyncLocalStorage<ProbeWindow>()
 // Outside a history, or for a probe the running property does not bind,
 // calls do nothing. A closed window reports each bound call through a
@@ -850,12 +843,7 @@ const probeWindows = new AsyncLocalStorage<ProbeWindow>()
 // one Unhandled Rejection per late bound call, outside production's call.
 // Installed at module load so development probes always find the handler.
 globalThis.__oracleProbe = (name, condition) => {
-  const window = probeWindows.getStore()
-  if (!window?.bound.has(name)) return
-  if (window.open) {
-    window.reached.add(name)
-    if (condition) window.entered.add(name)
-  } else {
+  if (recordProbe(probeWindows.getStore(), name, condition)) {
     const late = new Error(
       `probe ${name} was called after its history ended. The driver must await the work it starts, so every probe call belongs to one history.`,
     )
@@ -1718,12 +1706,7 @@ async function recordGuarded<TPlan>(
   // The first observation that is not data fails the history at once, also
   // when the driver catches the error its observe call throws.
   let dataError: unknown
-  const window: ProbeWindow = {
-    bound: new Set(bound?.values()),
-    reached: new Set(),
-    entered: new Set(),
-    open: true,
-  }
+  const window = createProbeWindow(bound?.values())
   const close = (): ProbeRecord => {
     window.open = false
     // A forced entry is a call with that condition, so the probe is reached.

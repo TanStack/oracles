@@ -46,5 +46,66 @@ export function selectFrameworkPartition(source, part, parts) {
     throw new Error(
       'framework construction enters an undeclared required state',
     )
-  return { constructed, fixed, calibrations, states, measured }
+  return {
+    constructed,
+    fixed,
+    calibrations,
+    states,
+    measured,
+    runs: part === 0 ? source.runs : 0,
+  }
+}
+
+// Inventory order is not a filesystem promise. Every file independently
+// derives the same assignment from the complete set of actual wrapper names.
+export function frameworkFilePartition(files, file) {
+  if (new Set(files).size !== files.length)
+    throw new Error('duplicate framework file')
+  const ordered = [...files].sort()
+  const direct = ordered.indexOf(file)
+  // The gap runner gives its receiving copy a prefix and retains the
+  // original basename. A copied module keeps its original authored share.
+  const part =
+    direct < 0
+      ? ordered.indexOf(file.replace(/^\.oracle-gaps-[0-9]+-[0-9]+-/, ''))
+      : direct
+  if (part < 0) throw new Error('unlisted framework file')
+  return { part, parts: ordered.length }
+}
+
+// The registration adapter has one policy result: original options with the
+// selected authored inputs and one share of the generated run budget.
+export function partitionFrameworkOptions(options, part, parts) {
+  const source = options.histories
+  const constructed = source.constructed ?? []
+  const fixed = source.fixed ?? []
+  const calibrations = options.calibrations ?? []
+  const names = (states) =>
+    (states ?? []).map((state) =>
+      typeof state === 'string' ? state : state.name,
+    )
+  const selected = selectFrameworkPartition(
+    {
+      constructed,
+      fixed,
+      calibrations,
+      runs: source.runs,
+      states: names(source.states),
+      measured: names(source.measured),
+    },
+    part,
+    parts,
+  )
+  return {
+    ...options,
+    histories: {
+      ...source,
+      runs: selected.runs,
+      constructed: selected.constructed.map((index) => constructed[index]),
+      fixed: selected.fixed.map((index) => fixed[index]),
+      states: selected.states,
+      measured: selected.measured,
+    },
+    calibrations: selected.calibrations.map((index) => calibrations[index]),
+  }
 }

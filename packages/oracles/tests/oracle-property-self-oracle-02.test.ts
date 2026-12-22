@@ -11,13 +11,13 @@
  * The shared suite supplies the complete laws, grammar, independent model,
  * driver and check. This file registers one bounded share; the allocation
  * oracle checks preservation of all histories, calibrations and required
- * states. The same generated grammar, seeds and budgets run in every share.
+ * states. The authored seed and base budgets stay in every share; the generated run budget belongs to one share.
  * The separate real CLI suite witnesses the host premises.
  */
 import { registerFrameworkPartition } from './oracle-property-self-oracle-suite.js'
 
 registerFrameworkPartition({
-  part: 2,
+  file: import.meta.url,
   owns: [
     `src/oracle-property.ts`,
     `tests/oracle-property-self-oracle-fixture.ts#installSyntheticHooks`,

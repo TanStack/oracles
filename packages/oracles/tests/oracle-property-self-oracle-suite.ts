@@ -4,8 +4,8 @@
  * `oracleProperty` makes promises to the people who write oracles with it.
  * This oracle checks them the way every other oracle checks production: it
  * writes synthetic properties, runs their source with the installed Vitest
- * runner in an isolated controlled host, and compares what Vitest reports with what an independent model
- * predicts. The laws, each judged per test or per probe:
+ * runner in a persistent real Vitest host, and compares what Vitest reports
+ * with what an independent model predicts. The laws, each judged per test or per probe:
  *
  * ```ts
  * oracleProperty({ id, owns, law, histories, model, driver, check }) // → its units, fixed histories, calibrations, and determinism tests
@@ -389,22 +389,27 @@ import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import fc from 'fast-check'
 import { afterAll } from 'vitest'
 import { pass, violation } from '../dist/esm/index.js'
 import { oracleProperty } from '../dist/esm/oracle-property.js'
-import { selectFrameworkPartition } from './oracle-property-self-oracle-partition.mjs'
 import {
-  runControlledProcess,
-  stopControlledRunner,
+  frameworkFilePartition,
+  partitionFrameworkOptions,
+} from './oracle-property-self-oracle-partition.mjs'
+import {
+  runPersistentProcess,
+  stopPersistentRunner,
 } from './oracle-property-self-oracle-runtime-client.js'
 import {
   WORK_RATIO,
@@ -414,10 +419,7 @@ import {
   syntheticArbitrary,
   syntheticIds,
 } from './oracle-property-self-oracle-inputs.js'
-import type {
-  GeneratedHistories,
-  OraclePropertyOptions,
-} from '../dist/esm/oracle-property.js'
+import type { OraclePropertyOptions } from '../dist/esm/oracle-property.js'
 import type {
   CalibrationDifference,
   OddKind,
@@ -425,7 +427,7 @@ import type {
   SyntheticSpec,
 } from './oracle-property-self-oracle-inputs.js'
 
-afterAll(stopControlledRunner)
+afterAll(stopPersistentRunner)
 
 // ---------------------------------------------------------------------------
 // History: a suite of one or two synthetic property drafts
@@ -1424,9 +1426,7 @@ function resolveSuite({
         d.predictMode === `match`
           ? {
               pairedProbe: true,
-              ...(d.pairedMode !== `agree`
-                ? { pairedMode: d.pairedMode, probe: `agree` as const }
-                : {}),
+              ...(d.pairedMode !== `agree` ? { pairedMode: d.pairedMode } : {}),
               ...(d.pairedSelected &&
               d.pairedMode === `agree` &&
               d.fixed.length >= 2 &&
@@ -1601,6 +1601,8 @@ type Outcome = {
   checkpoint?: string
   /** For a predicted entry that did not happen: whether the probe was called. */
   diagnosis?: `never-reached` | `false-condition`
+  /** Any disagreeing bound probe may supply the agreement diagnostic. */
+  agreementReports?: Array<{ probe: string; diagnosis?: Outcome[`diagnosis`] }>
   /** For a data error: the value's path and its kind. */
   dataPath?: string
   dataKind?: string
@@ -1781,7 +1783,7 @@ const syntheticProbe = `synthetic#saw-0`
 const predictsZero = (history: SyntheticHistory) => history.includes(0)
 // Item 1 independently predicts the paired state. Its call may agree, force
 // either condition, or be absent; the default agreeing call also varies order.
-// Disagreement histories leave the primary probe agreeing.
+// Either or both bound probes may disagree; diagnostic priority is unspecified.
 const pairedProbe = `synthetic#saw-1`
 const predictsOne = (history: SyntheticHistory) => history.includes(1)
 const pairedCallFor = (spec: SyntheticSpec, history: SyntheticHistory) =>
@@ -1833,40 +1835,42 @@ function judged(
   )
     return { kind: `undeclared-state` }
   if (verdict.kind !== `pass` || !spec.probe) return verdict
-  const predicts = predictsZero(history)
-  if (enteredFor(spec, history, forced) === predicts) {
-    if (
-      !spec.pairedProbe ||
-      (pairedCallFor(spec, history) === true) === predictsOne(history)
-    )
-      return verdict
-    return {
-      kind: `violation`,
-      law: agreementLaw,
-      checkpoint: `states`,
+  const agreementReports: NonNullable<Outcome[`agreementReports`]> = []
+  if (enteredFor(spec, history, forced) !== predictsZero(history))
+    agreementReports.push({
+      probe: syntheticProbe,
+      ...(predictsZero(history)
+        ? {
+            diagnosis: reachedFor(spec, history, forced)
+              ? `false-condition`
+              : `never-reached`,
+          }
+        : {}),
+    })
+  if (
+    spec.pairedProbe &&
+    (pairedCallFor(spec, history) === true) !== predictsOne(history)
+  )
+    agreementReports.push({
+      probe: pairedProbe,
       ...(predictsOne(history)
         ? {
             diagnosis:
               pairedCallFor(spec, history) === undefined
-                ? (`never-reached` as const)
-                : (`false-condition` as const),
+                ? `never-reached`
+                : `false-condition`,
           }
         : {}),
-    }
-  }
-  // A predicted entry that did not happen says whether the probe was called.
-  return {
-    kind: `violation`,
-    law: agreementLaw,
-    checkpoint: `states`,
-    ...(predicts
-      ? {
-          diagnosis: reachedFor(spec, history, forced)
-            ? `false-condition`
-            : `never-reached`,
-        }
-      : {}),
-  }
+    })
+  return agreementReports.length === 0
+    ? verdict
+    : {
+        kind: `violation`,
+        law: agreementLaw,
+        checkpoint: `states`,
+        diagnosis: agreementReports[0]!.diagnosis,
+        agreementReports,
+      }
 }
 // A probe-bound `saw-0` counts only where prediction and entry agree. An
 // over-reporting spec claims `saw-0` in every history; only the agreement can
@@ -4610,6 +4614,7 @@ type Failure = {
   law?: string
   checkpoint?: string
   diagnosis?: `never-reached` | `false-condition`
+  agreementProbe?: string
   cause?: `driver`
   counterexample?: string
   /** The concrete reported candidate, when its finite data form shows its items. */
@@ -5164,6 +5169,9 @@ function classify(
     ...(law ? { law } : {}),
     ...(checkpoint ? { checkpoint } : {}),
     ...(diagnosis ? { diagnosis } : {}),
+    ...(law === agreementLaw
+      ? { agreementProbe: /probe (\S+) was/.exec(text)?.[1] }
+      : {}),
     ...(inner.name === `OracleDataError` && data
       ? { dataPath: data[1], dataKind: data[2] }
       : {}),
@@ -5189,7 +5197,7 @@ function classify(
 // One shell word.
 const shellWord = (word: string) => `'${word.replace(/'/g, `'\\''`)}'`
 
-function runVitest(
+async function runVitest(
   directory: string,
   files: Array<string>,
   {
@@ -5217,7 +5225,7 @@ function runVitest(
     oneProcess?: boolean
     real?: boolean
   },
-): Report {
+): Promise<Report> {
   const report = join(directory, `report-${runCount++}.json`)
   // The child reads the suite's oracle variables, so none of the parent's
   // oracle variables, under either prefix, may leak into it.
@@ -5267,13 +5275,16 @@ function runVitest(
             ...(seeded ? { [`${prefix}_SEED`]: String(childSeed) } : {}),
             ...env,
             SELF_ORACLE_REPORT: report,
+            SELF_ORACLE_OUTPUT: (
+              globalThis as typeof globalThis & { __oracleGapsOutput?: string }
+            ).__oracleGapsOutput,
           },
           encoding: `utf8`,
           timeout: 240_000,
           maxBuffer: 64 * 1024 * 1024,
         },
       )
-    : runControlledProcess({
+    : await runPersistentProcess({
         files,
         env: {
           ...childEnv,
@@ -5287,7 +5298,7 @@ function runVitest(
         shellTail,
         oneProcess,
       })
-  if (run.error) throw run.error
+  if (`error` in run && run.error) throw run.error
   if (!existsSync(report))
     throw new Error(
       `the child Vitest run wrote no report:\n${run.stdout}\n${run.stderr}`,
@@ -5649,6 +5660,7 @@ const diagnosticFacts = ({
   law,
   checkpoint,
   diagnosis,
+  agreementProbe,
   cause,
   causeMessage,
   callbackContext,
@@ -5660,6 +5672,7 @@ const diagnosticFacts = ({
   ...(law === undefined ? {} : { law }),
   ...(checkpoint === undefined ? {} : { checkpoint }),
   ...(diagnosis === undefined ? {} : { diagnosis }),
+  ...(agreementProbe === undefined ? {} : { agreementProbe }),
   ...(cause === undefined ? {} : { cause }),
   ...(causeMessage === undefined ? {} : { causeMessage }),
   ...(callbackContext === undefined ? {} : { callbackContext }),
@@ -5703,7 +5716,10 @@ const specIndexOf = (files: ReadonlyArray<string>, file: string) =>
 
 // Text with each generated directory's name replaced by one placeholder.
 const generatedDirless = (text: string) =>
-  text.replace(/\.self-oracle-\d+-\d+/g, `.self-oracle-<run>`)
+  text.replace(
+    /\.self-oracle-(?:\d+-\d+|[a-zA-Z0-9]{6})(?=[/\\])/g,
+    `.self-oracle-<run>`,
+  )
 
 // The `-t` part of a printed rerun command: what follows
 // the launcher, `oracle-replay` and the file.
@@ -5763,7 +5779,7 @@ function environmentOf(plan: Plan): Record<string, string> {
   )
 }
 
-function driveSuite(
+async function driveSuite(
   plan: Plan,
   observe: (checkpoint: string, value: unknown) => void,
   real = false,
@@ -5855,22 +5871,18 @@ function driveSuite(
   const warningPresentation = plan.permuteWarnings
     ? warningPresentationCount++ % 2 === 0
     : undefined
-  const directory = join(
-    packageDirectory,
-    `.self-oracle-${process.pid}-${runCount++}`,
-  )
+  const directory = mkdtempSync(join(packageDirectory, `.self-oracle-`))
   const { prefix } = plan
-  mkdirSync(directory, { recursive: true })
   try {
-    const receive = (
+    const receive = async (
       context: ChildContext,
       ...args: Parameters<typeof runVitest>
-    ): Report => {
+    ): Promise<Report> => {
       const options = args[2]
       const childLog =
         options.env?.SELF_ORACLE_LOG ??
         join(directory, `child-${runCount}.jsonl`)
-      const report = runVitest(args[0], args[1], {
+      const report = await runVitest(args[0], args[1], {
         ...options,
         env: { ...options.env, SELF_ORACLE_LOG: childLog },
         warningPresentation,
@@ -6080,7 +6092,7 @@ function driveSuite(
       )
       return file
     })
-    const report = receive({ kind: `run` }, directory, files, {
+    const report = await receive({ kind: `run` }, directory, files, {
       env: { SELF_ORACLE_LOG: log },
       prefix,
     })
@@ -6159,11 +6171,16 @@ function driveSuite(
           file,
           `import { syntheticProperty } from ${JSON.stringify(join(here, `oracle-property-self-oracle-fixture.ts`))}\nsyntheticProperty(${JSON.stringify(reordered)})\n`,
         )
-        receive({ kind: `binding-reordered`, id: spec.id }, directory, [file], {
-          env: { SELF_ORACLE_LOG: reorderedLog },
-          shellTail: `-t 'calibration:'`,
-          prefix,
-        })
+        await receive(
+          { kind: `binding-reordered`, id: spec.id },
+          directory,
+          [file],
+          {
+            env: { SELF_ORACLE_LOG: reorderedLog },
+            shellTail: `-t 'calibration:'`,
+            prefix,
+          },
+        )
         observe(`binding-reordered`, {
           id: spec.id,
           log: invocationObservation(
@@ -6205,7 +6222,7 @@ function driveSuite(
           second,
           `import { describe } from 'vitest'\nimport { syntheticProperty } from ${fixture}\ndescribe('second',()=>{${call}})\n`,
         )
-        const repeated = receive(
+        const repeated = await receive(
           {
             kind: `registration-warnings`,
             id: spec.id,
@@ -6228,7 +6245,7 @@ function driveSuite(
           second,
           `import { describe } from 'vitest'\nimport { syntheticProperty } from ${fixture}\ndescribe('ordinary',()=>{${call}})\n`,
         )
-        const collectThenRun = receive(
+        const collectThenRun = await receive(
           {
             kind: `registration-warnings`,
             id: spec.id,
@@ -6251,7 +6268,7 @@ function driveSuite(
           file,
           `import { syntheticProperty } from ${JSON.stringify(join(here, `oracle-property-self-oracle-fixture.ts`))}\n${call}\n`,
         )
-        const collected = receive(
+        const collected = await receive(
           { kind: `registration-warnings`, id: spec.id, phases: [] },
           directory,
           [file],
@@ -6325,7 +6342,7 @@ function driveSuite(
         : []
     for (const [checkpoint, draw] of seedlessRuns) {
       const seedlessLog = join(directory, `${checkpoint}-${runCount}.jsonl`)
-      const seedless = receive({ kind: `seedless` }, directory, files, {
+      const seedless = await receive({ kind: `seedless` }, directory, files, {
         env: {
           SELF_ORACLE_LOG: seedlessLog,
           SELF_ORACLE_RANDOM_DRAW: String(draw),
@@ -6391,7 +6408,7 @@ function driveSuite(
         const probed = randomUnit(unitOf(unit.name)!.name)
         const replayLog = join(directory, `replay-${runCount}.jsonl`)
         const replay = parts
-          ? receive(
+          ? await receive(
               { kind: `replay`, id: spec.id, target: unit.name, probed },
               directory,
               files,
@@ -6440,7 +6457,7 @@ function driveSuite(
       for (const target of targets) {
         if (!target) continue
         const index = plan.specs.indexOf(spec)
-        const rerun = receive(
+        const rerun = await receive(
           {
             kind: `rerun`,
             id: spec.id,
@@ -6473,7 +6490,7 @@ function driveSuite(
     // environment: every file once under the drawn replay environment.
     if (plan.environment) {
       const environmentLog = join(directory, `environment-${runCount}.jsonl`)
-      const under = receive({ kind: `environment` }, directory, files, {
+      const under = await receive({ kind: `environment` }, directory, files, {
         env: { ...environmentOf(plan), SELF_ORACLE_LOG: environmentLog },
         seeded: false,
         prefix,
@@ -6513,10 +6530,10 @@ function driveSuite(
             ? 1
             : 2
           : (plan.hostRngForwarding ?? 0)
-      const hostSeed = (
+      const hostSeed = async (
         mode: `outer` | `child`,
         ordinal: number,
-      ): HostSeed | null => {
+      ): Promise<HostSeed | null> => {
         const file = join(
           directory,
           `host-seed-${mode}-${ordinal}-diagnostic.test.ts`,
@@ -6555,7 +6572,7 @@ test('host seed diagnostic',()=>{
 })
 `,
         )
-        receive(
+        await receive(
           { kind: `host-scope`, mode, ordinal, draw },
           directory,
           [file],
@@ -6580,8 +6597,8 @@ test('host seed diagnostic',()=>{
       }
       observe(`host-scope`, {
         draw,
-        outer: hostSeed(`outer`, 0),
-        children: [hostSeed(`child`, 0), hostSeed(`child`, 1)],
+        outer: await hostSeed(`outer`, 0),
+        children: [await hostSeed(`child`, 0), await hostSeed(`child`, 1)],
       } satisfies HostScopeRun)
     }
     // reach: for each loaded enumerated source that declares states, Vitest
@@ -6594,7 +6611,7 @@ test('host seed diagnostic',()=>{
       const escape = (text: string) =>
         text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
       const pattern = `^${[...(spec.nested ? [outerSuite] : []), spec.id, `reach`].map(escape).join(`(?: | > )`)}$`
-      const alone = receive(
+      const alone = await receive(
         { kind: `reach-alone`, id: spec.id },
         directory,
         [files[index]!],
@@ -6662,6 +6679,17 @@ const lawOfKind = (kind: string, name: string) =>
           ? `reach`
           : lawOfTest(name)
 
+// Agreement promises a truthful report for a disagreeing probe, with no
+// priority among simultaneous disagreements. Keep that freedom in the model.
+const matchesAgreement = (outcome: Outcome, failure: Failure | undefined) =>
+  outcome.agreementReports
+    ? outcome.agreementReports.some(
+        (report) =>
+          report.probe === failure?.agreementProbe &&
+          report.diagnosis === failure.diagnosis,
+      )
+    : failure?.diagnosis === outcome.diagnosis
+
 const matchesOutcome = (
   outcome: Outcome,
   failure: Failure | undefined,
@@ -6672,7 +6700,7 @@ const matchesOutcome = (
   (outcome.law === undefined || failure?.law === outcome.law) &&
   (outcome.checkpoint === undefined ||
     failure?.checkpoint === outcome.checkpoint) &&
-  failure?.diagnosis === outcome.diagnosis &&
+  matchesAgreement(outcome, failure) &&
   failure?.dataPath === outcome.dataPath &&
   failure?.dataKind === outcome.dataKind &&
   (campaign || failure?.cause === outcome.cause) &&
@@ -7976,7 +8004,7 @@ function checkSuite(
         (outcome.law !== undefined && failure?.law !== outcome.law) ||
         (outcome.checkpoint !== undefined &&
           failure?.checkpoint !== outcome.checkpoint) ||
-        failure?.diagnosis !== outcome.diagnosis ||
+        !matchesAgreement(outcome, failure) ||
         failure?.dataPath !== outcome.dataPath ||
         failure?.dataKind !== outcome.dataKind ||
         (!isCampaign(test.name) && failure?.cause !== outcome.cause)
@@ -9529,7 +9557,7 @@ const framework = frameworkOptions({
   law: {
     statement: `oracleProperty registers, fails, shrinks, replays, reruns, calibrates, times out, and checks determinism, membership, and reach as its contract states.`,
     authority: `packages/oracles/src/oracle-property.ts header; maintainer decisions of 2026-11-03; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18, TanStack/oracles#475: the framework records only the probes that the property's declared or measured states bind; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: late bound probes report one Unhandled Rejection through a native Promise job outside production's call, including fakes installed before import, and reached/entered bound probes are compared as sets; oracle rubric ORC-006, ORC-007, ORC-015`,
-    limits: `Synthetic properties with histories of one to three integers, one or two per run; the installed Vitest runner in isolated source graphs with controlled timers; one rerun probe per property. A separate real CLI receiving witness checks the host premises. The complete campaign is partitioned without dropping histories, calibrations or required states; self-oracle.partition enforces its per-file allocation bound and self-oracle.source-work enforces one compilation per unchanged source version. Paired disagreements keep the primary probe agreeing; selected paired controls use two fixed histories with normal timing and no identity/consumption port. A fake queue flushed inside another history and reports arriving after the receiving file finished have no witness here.`,
+    limits: `Synthetic properties with histories of one to three integers, one or two per run; persistent real Vitest sessions with genuine worker isolation and real time; one rerun probe per property. The host oracle compares repeated requests with the real CLI, including real I/O and fake-timer reinstallation, and checks current source-owner context across cached transforms. The complete campaign is partitioned without dropping histories, calibrations or required states; self-oracle.partition enforces its per-file allocation bound and self-oracle.source-work enforces one compilation per unchanged source version. Simultaneous disagreements accept a truthful diagnostic from either bound probe; selected paired controls use two fixed histories with normal timing and no identity/consumption port. A fake queue flushed inside another history and reports arriving after the receiving file finished have no witness here.`,
   },
   histories: {
     arbitrary: suite,
@@ -10495,6 +10523,25 @@ const framework = frameworkOptions({
               pairedProbe: true,
               pairedMode: base.drafts[0]!.clock ? `never` : `unreached`,
               fixed: [at([1])],
+            }),
+          ]),
+      },
+      {
+        name: `probe scope: simultaneous bound disagreements`,
+        enters: [`paired-probe-disagreement`],
+        build: (base: Suite): Suite =>
+          unitWitnessSuite([
+            generatedDraft({
+              probe: base.drafts[0]!.clock ? `never` : `unreached`,
+              pairedProbe: true,
+              pairedMode: `always`,
+              fixed: [at([0])],
+            }),
+            generatedDraft({
+              probe: `unreached`,
+              pairedProbe: true,
+              pairedMode: `never`,
+              fixed: [at([0, 1])],
             }),
           ]),
       },
@@ -11940,6 +11987,16 @@ const framework = frameworkOptions({
         ),
       ),
       fixedHistory(
+        `both bound probes disagree without diagnostic priority`,
+        [`paired-probe-disagreement`],
+        generatedDraft({
+          probe: `unreached`,
+          pairedProbe: true,
+          pairedMode: `never`,
+          fixed: [at([0, 1])],
+        }),
+      ),
+      fixedHistory(
         `a second bound probe uses its selected fixed histories`,
         [`paired-probe-selected-controls`],
         generatedDraft({
@@ -13012,6 +13069,27 @@ const framework = frameworkOptions({
       },
     })),
     {
+      name: `reject an unrelated probe in a simultaneous disagreement`,
+      history: {
+        fixed: `both bound probes disagree without diagnostic priority`,
+      },
+      law: `verdict`,
+      corrupt: (trace) => {
+        const altered = structuredClone([...trace])
+        const run = altered.find(({ checkpoint }) => checkpoint === `run`)!
+          .value as SuiteRun
+        const test = Object.values(run.files)
+          .flatMap(({ tests }) => tests)
+          .find(
+            ({ name, failure }) =>
+              name.startsWith(`fixed history:`) &&
+              failure?.law === agreementLaw,
+          )!
+        test.failure!.agreementProbe = `unrelated#probe`
+        return altered
+      },
+    },
+    {
       name: `reject a late report with the wrong event kind`,
       history: { constructed: `probe scope: fake queue before import` },
       law: `agreement`,
@@ -13283,63 +13361,33 @@ function frameworkOptions(
 
 /** Register one bounded file without copying or changing the oracle's model. */
 export function registerFrameworkPartition({
-  part,
+  file,
   owns,
 }: {
-  part: number
+  file: string
   owns: ReadonlyArray<string>
 }): void {
-  const source = framework.histories as GeneratedHistories<Suite>
-  const constructed = source.constructed ?? []
-  const fixed = source.fixed ?? []
-  const calibrations = framework.calibrations ?? []
-  const names = (states: typeof source.states) =>
-    (states ?? []).map((state) =>
-      typeof state === `string` ? state : state.name,
-    )
-  const selected = selectFrameworkPartition(
-    {
-      constructed,
-      fixed,
-      calibrations,
-      states: names(source.states),
-      measured: names(source.measured),
-    },
-    part,
-    32,
+  const { part, parts } = frameworkFilePartition(
+    readdirSync(here).filter((name) =>
+      /^oracle-property-self-oracle(?:-[0-9]+)?\.test\.ts$/.test(name),
+    ),
+    basename(fileURLToPath(file)),
   )
   oracleProperty({
-    ...framework,
-    histories: {
-      ...source,
-      constructed: selected.constructed.map(
-        (index: number) => constructed[index]!,
-      ),
-      fixed: selected.fixed.map((index: number) => fixed[index]!),
-      states: selected.states,
-      measured: selected.measured,
-    },
-    calibrations: selected.calibrations.map(
-      (index: number) => calibrations[index]!,
-    ),
-    check: checkSuite,
+    ...partitionFrameworkOptions(framework, part, parts),
     owns,
   })
 }
 
-export function registerFrameworkWiring({
-  owns,
-}: {
-  owns: ReadonlyArray<string>
-}): void {
+export function frameworkWiringOptions() {
   // One receiving suite keeps the real CLI boundary in the evidence. The
-  // model and check are the same ones used by the controlled source driver;
-  // only the host port changes. It supplies both native Promise reporting
+  // model and check are the same ones used by the persistent real Vitest driver;
+  // only the host entry point changes. It supplies both native Promise reporting
   // through a pre-import fake and a clock spin, with a passing neighbor.
-  oracleProperty({
-    id: `self-oracle.framework`,
+  return frameworkOptions({
+    id: `self-oracle.framework-wiring`,
     law: {
-      statement: `For the receiving suite, the real Vitest CLI supplies the same registration, probe, error-reporting and clock premises that the framework laws judge in the controlled host.`,
+      statement: `For the receiving suite, the real Vitest CLI supplies the same registration, probe, error-reporting and clock premises that the framework laws judge in the persistent real Vitest host.`,
       authority: `ORC-014 controlled-premise handoff; AGENTS.md: keep one integration run for the wiring; Kyle Mathews (GitHub KyleAMathews), 2026-12-22: repair the self-oracle framework.`,
       limits: `One receiving suite with two generated properties; the complete variation remains in self-oracle.framework. It does not independently judge Vitest's runner implementation.`,
     },
@@ -13363,7 +13411,16 @@ export function registerFrameworkWiring({
     model: suiteModel,
     driver: (plan, observe) => driveSuite(plan, observe, true),
     check: checkSuite,
-    owns,
+    calibrations: [
+      {
+        name: `reject a missing receiving run`,
+        history: { enumerated: 0 },
+        law: `trace`,
+        corrupt: (trace) =>
+          trace.filter(({ checkpoint }) => checkpoint !== `run`),
+      },
+    ],
+    owns: [`src/oracle-property.ts`],
     timeout: 120_000,
   })
 }

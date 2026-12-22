@@ -1,12 +1,16 @@
 /**
  * The shared framework model and check receive one suite through the real
  * Vitest CLI. It supplies native Promise, pre-import fake clock and bounded
- * clock premises for the controlled source host.
+ * clock premises for the persistent real Vitest host.
  *
  * ```ts
  * oracleProperty(options) // → the framework contract under the real CLI
  * ```
  */
-import { registerFrameworkWiring } from './oracle-property-self-oracle-suite.js'
+import { oracleProperty } from '../dist/esm/oracle-property.js'
+import { frameworkWiringOptions } from './oracle-property-self-oracle-suite.js'
 
-registerFrameworkWiring({ owns: [`src/oracle-property.ts`] })
+oracleProperty({
+  ...frameworkWiringOptions(),
+  owns: [`src/oracle-property.ts`],
+})
