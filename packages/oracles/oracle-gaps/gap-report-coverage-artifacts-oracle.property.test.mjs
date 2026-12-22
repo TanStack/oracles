@@ -22,6 +22,8 @@
  * or delete another run's evidence. Limits are successful local filesystem
  * writes; permission failures retain the existing best-effort ending behavior.
  */
+import { once } from 'node:events'
+import { PassThrough } from 'node:stream'
 import fs, {
   existsSync,
   mkdtempSync,
@@ -35,6 +37,7 @@ import { join } from 'node:path'
 import { differs, oracleProperty, pass, violation } from '../src/index.js'
 import { claimForEnding, endRun, Refusal } from './ending.mjs'
 import { reportArtifacts } from './report-artifacts.mjs'
+import { utf8Socket } from './daemon.mjs'
 const cases = [false, true].flatMap((stale) =>
   [false, true].flatMap((out) =>
     [false, true].flatMap((reportless) =>
@@ -640,6 +643,90 @@ oracleProperty({
       law: 'owning publisher',
       history: { enumerated: 2 },
       corrupt: ([row]) => [{ ...row, value: { ...row.value, coverage: null } }],
+    },
+  ],
+})
+
+// Socket chunks are bytes, not character boundaries. The transport must keep
+// the producer's exact JSON text, just as an in-process report does. Enumerate
+// each split of ASCII, accented, astral and combining payloads, including empty
+// chunks at either end. The model needs no decoder: its answer is the input.
+const wireHistories = [
+  '',
+  'plain',
+  'é',
+  '🐙',
+  'e\u0301',
+  'aé🐙e\u0301z',
+].flatMap((value) => {
+  const text = `${JSON.stringify({ value })}\n`
+  return Array.from({ length: Buffer.byteLength(text) + 1 }, (_, split) => ({
+    text,
+    split,
+  }))
+})
+oracleProperty({
+  id: 'oracle-gaps.daemon-text',
+  owns: ['oracle-gaps/daemon.mjs#utf8Socket'],
+  law: {
+    statement:
+      'For every valid JSON request or reply, socket chunk boundaries preserve the exact text and the original connection.',
+    authority:
+      'The adopted incremental-equals-cold contract (oracle-gaps.report law 9) and exact report collection for the owning publisher.',
+    limits:
+      'Finite valid JSON texts with ASCII, accented, astral and combining characters, split at every byte boundary; malformed UTF-8 and multiple request frames are outside this transport.',
+  },
+  histories: {
+    enumerated: wireHistories,
+    states: ['inside scalar', 'between scalars', 'whole message'],
+  },
+  model: ({ text }) => ({ text, same: true }),
+  async driver({ text, split }, observe) {
+    const stream = new PassThrough()
+    let value = '',
+      same
+    try {
+      const socket = utf8Socket(stream)
+      same = socket === stream
+      socket.on('data', (chunk) => {
+        value += chunk
+      })
+      // Wait for flowing mode so writes cannot coalesce before decoding.
+      await once(stream, 'resume')
+      const ended = once(stream, 'end')
+      const bytes = Buffer.from(text)
+      stream.write(bytes.subarray(0, split))
+      stream.end(bytes.subarray(split))
+      await ended
+      observe('received', { text: value, same })
+    } catch (error) {
+      observe('received', { error: error.name, message: error.message })
+    } finally {
+      stream.destroy()
+    }
+  },
+  reached({ text, split }) {
+    const bytes = Buffer.from(text)
+    if (split === 0 || split === bytes.length) return ['whole message']
+    return [
+      (bytes[split] & 0xc0) === 0x80 ? 'inside scalar' : 'between scalars',
+    ]
+  },
+  check: (_, trace, expected) =>
+    differs('received', 'exact text', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'replace a split scalar',
+      law: 'exact text',
+      history: {
+        enumerated: wireHistories.findIndex(({ text }) => text.includes('🐙')),
+      },
+      corrupt: ([row]) => [
+        {
+          ...row,
+          value: { ...row.value, text: row.value.text.replace('🐙', '�') },
+        },
+      ],
     },
   ],
 })

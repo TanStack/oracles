@@ -156,6 +156,11 @@ function endpointIsOurs(endpoint) {
   }
 }
 
+/** Preserve JSON text across socket byte boundaries. */
+export function utf8Socket(socket) {
+  return socket.setEncoding('utf8')
+}
+
 function send(pkg, message, bounded = false) {
   return new Promise((settle, reject) => {
     // Test-only (ORACLE_GAPS_TEST_WAIT_MARK, a path): the bound is a pause
@@ -195,7 +200,7 @@ function send(pkg, message, bounded = false) {
       )
       return
     }
-    const socket = connect(endpoint)
+    const socket = utf8Socket(connect(endpoint))
     let reply = ``
     socket.on(`connect`, () => socket.write(`${JSON.stringify(message)}\n`))
     if (bounded) {
@@ -607,6 +612,7 @@ async function serve(pkg) {
       if (connection.writable) connection.write(`\n`)
   }
   const server = createServer((connection) => {
+    utf8Socket(connection)
     // A CLI that went away hears nothing more; its connection's error (a
     // reset under a beat) is no daemon's failure.
     connection.on(`error`, () => {})
