@@ -1,5 +1,90 @@
 # Public inventory and history coverage
 
+## Artifact ownership and publication, 21 December 2026
+
+CodeRabbit review `6451786237` covered `c3c34204`. The production repair is
+`f1a4600c`; `c2bc3971` adds a faster worker boundary witness without removing
+any existing history. The final claim-selector extraction is `004dfc53`. The sections below retain their original measurements.
+
+A real argument-refusal probe with a live `run.pid` claim deleted the active
+owner's coverage and replaced its results. A second probe delivered a controlled
+SIGTERM at the coverage write: exit 143 left fresh coverage next to an older
+result. Both defects reproduced before repair and after a behavior-preserving
+extraction of the existing writes. The extended owning artifact file then
+failed 14/38 tests, including calibration clean premises.
+
+Unclaimed ending writers now acquire the CLI's existing atomic output claim.
+A failed claim makes that ending reportless. An already claimed writer, including
+a supervised child using its parent's claim, retains the existing path.
+No claim is taken over, and argument refusals still write no stream log.
+The artifact writer clears old coverage at check start and holds a first-pass
+candidate in memory. Completion writes its current results and summary before
+publishing that candidate. Collection still uses the first unmutated pass.
+There is no extra driver run or new file format.
+
+The artifact grammar crosses fresh/reused output, coverage on/off, completed/
+interrupted candidates, explicit/argument-error output paths, reportless endings
+and available/unavailable claims. A separate allowed set checks every observed
+write: results and summary may appear in either order, but published coverage
+requires both current files. Primitive undefined/null/string rejections retain
+the existing internal-error diagnostic and log, including the temporary fallback.
+The first 63 artifact tests pass. All 28 changed-source helper mutations fail their
+laws in run `e35d8daae90e`. Three authored mutations fail in run `c2474b63b3f5`:
+unclaimed output writes, candidate publication, and coverage preceding results.
+
+Real CLI probes on macOS and Windows preserve an active owner's files after
+an argument refusal. A stop at coverage publication now leaves the same run's
+results. Coverage-off and refusal cleanup, both-pass owner exclusions, and
+the installed consumer's eleven histories and seven mutant verdicts still pass.
+
+The first broad review-3 run passed all 720 tests, then found two budget cuts
+in listed capture delivery: removing the optional site or outcome guard did
+not reach coverage-off before the existing per-mutant budget. It was stopped
+by its recorded PID. The worker file now starts with two small enumerated
+coverage selections using its unchanged real driver, complete model and
+observation. The full generated campaign remains. Both mutations fail
+`worker evidence` in 3.16/3.11 seconds, without a cut (run `43fb720f05bb`).
+
+The earlier feature-only startup cut has separate owning evidence. Native-log
+startup controls alone did not reject `inTest=true`; their channel is different.
+The existing inline background-site history does reject it under `capture
+record fidelity` (run `d1ac132c28fd`). No initializer or guard was removed. The final selector is a pure function of
+local and supervised claim presence, with a direct calibrated owner. Empty and
+nonempty supplied identities distinguish presence from truthiness. All 73
+artifact tests and 32 helper mutations pass/reject respectively (run
+`bf4931b2ec15`).
+
+| Checkpoint and selection                                                                | Result                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `c2bc3971`, eighteen changed CLI sources, run `82b824ee6755`                            | All 725 feature tests pass. 1064 mutants: 978 law kills, 86 scoped warnings and zero gaps. Six keys have budget cuts: four already killed and two module warnings.           |
+| `004dfc53`, affected entry/ending sources after selector extraction, run `3fafb3e1577c` | All 181 affected tests pass. 37 mutants: 29 law kills and eight entry-wiring warnings. Zero gaps or cuts. All 25 shared keys previously killed in these files remain killed. |
+| Same source, artifact helpers, run `bf4931b2ec15`                                       | All 73 tests pass and all 32 helper mutations fail their laws.                                                                                                               |
+| Original artifact challenges, run `c2474b63b3f5`                                        | All three fail their intended laws; earlier review-2 run `7866b7aec645` rejects its sixteen challenges.                                                                      |
+| Installed consumer and packaging                                                        | Eleven ordinary histories and the same seven mutant verdicts in both modes. The package file list contains the dispatcher, ending and report-artifact modules.               |
+
+All 938 shared previously killed keys from run `41593b35664f` retain a law kill across the broad run, final extraction and separate background-site owner. The feature-only report still lists `inTest` as cut; the separate owner supplies its rejection. These scoped reports are not summed as distinct mutant keys.
+The broad warning set is 54 check-orchestration, fifteen analysis-worker, ten entry and seven capture module/clock sites. It includes the two cut module keys. The final selector extraction moves the claim decision into an owning law and leaves eight entry-wiring warnings in its two-source selection. These are scoped warnings, not proof of global non-ownership. Complete surrounding orchestration mutation coverage remains unproven.
+
+Windows Node 24.8.0 ARM64 passes the full 720-test feature baseline at
+`f1a4600c` (run `9c411a6892b3`) with CRLF files and an actual 8.3 temp root,
+plus the updated 44-test worker file at `c2bc3971` (run `b92c03ef64da`).
+The updated artifact file also passes all 73 tests at `004dfc53` (run
+`70df47cbcf7a`). The earlier full run includes 39 worker and 63 artifact tests,
+so the reruns replace those files; they do not add 117 distinct tests. The Windows receiving probes also
+preserve claimed artifacts and pair published coverage with current results.
+The workspace typecheck, changed-file lint and build pass.
+
+The final broad reproduction uses the source list below plus
+`oracle-gaps/report-artifacts.mjs`. All oracle evidence uses the gap check.
+The checklist account below is extended at ORC-004/013/015 by the claim and
+publication schedules, and at ORC-005/014 by real CLI and Windows receiving
+probes. ORC-006 separates baseline RED, 28 generated helper kills and three
+authored kills. The lifecycle parts are the output claim, prior artifacts,
+candidate, completion and cancellation. The allowed set preserves either
+result/summary order. A candidate lacks the completed result, so it cannot
+publish a coherent pair at that checkpoint. No new threshold, ownership
+narrowing, removed history or revised public format is part of this repair.
+
 ## Second review and Windows CI repairs, 21 December 2026
 
 CodeRabbit review `6451000129` covered `642ce217a44faf1b44194586785bbf17a7f57378`.
