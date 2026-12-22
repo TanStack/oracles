@@ -21,7 +21,9 @@
  * errors, rather than relying on any failure to reject noise. A changed test
  * result calibrates each law. Observation and driver corruptions only break
  * the value-1 history, so losing its bound entry cannot be hidden by the
- * value-0 candidate. Limits: one bound and one unbound probe, two
+ * value-0 candidate. An enumerated receiving property keeps the absent binding
+ * map path observable while varying calls that have no bound state. Limits:
+ * one bound and one unbound probe, two
  * values, one real receiving run per history; full framework histories retain
  * late-call, replay and richer calibration witnesses.
  */
@@ -32,7 +34,7 @@ import { pass, violation } from '../dist/esm/index.js'
 import { oracleProperty } from '../dist/esm/oracle-property.js'
 import type { stopPersistentRunner } from './oracle-property-self-oracle-runtime-client.js'
 
-type Mode = `agreement` | `bound` | `unbound`
+type Mode = `agreement` | `bound` | `unbound` | `enumerated`
 type Seen = {
   status: number | null
   loads: number
@@ -56,22 +58,32 @@ const names = [
   `determinism: generated 2`,
 ]
 const statements: Record<Mode, string> = {
+  enumerated: `For every receiving enumerated property without probe bindings, unbound calls leave histories and determinism passing.`,
   agreement: `For every receiving property whose bound entry agrees with predict, its histories and forced controls pass.`,
   bound: `For every receiving property with constant observations and varying bound entry, its determinism units reject that variation.`,
   unbound: `For every receiving property with agreeing bound entry and varying unbound entry, all units pass.`,
 }
-for (const mode of [`bound`, `unbound`, `agreement`] as const) {
+for (const mode of [`enumerated`, `bound`, `unbound`, `agreement`] as const) {
   oracleProperty({
     id: `self-oracle.probe-binding-${mode}`,
     law: {
       statement: statements[mode],
       authority: `Decisions by Kyle Mathews (GitHub KyleAMathews), 2026-12-18 and 2026-12-22: compare bound probe reach and entry as sets, and ignore unbound calls.`,
-      limits: `Two values, one bound and one unbound probe, two fixed selectors, zero campaign samples with active generated determinism; the full framework keeps late/replay witnesses.`,
+      limits: `Two values, one bound and one unbound probe, two fixed selectors or a two-value enumeration, zero campaign samples with active generated determinism; the full framework keeps late/replay witnesses.`,
     },
     histories: [{}],
     label: () => mode,
     model: () =>
-      names.map((name) => ({
+      (mode === `enumerated`
+        ? [
+            `value 0`,
+            `value 1`,
+            `calibration: observation corruption`,
+            `calibration: driver corruption`,
+            `determinism`,
+          ]
+        : names
+      ).map((name) => ({
         name,
         failed: mode === `bound` && name.startsWith(`determinism`),
       })),
@@ -90,13 +102,13 @@ import {oracleProperty,pass,violation} from ${JSON.stringify(join(root, `src/ind
 let calls=0;
 oracleProperty({
  id:'receiving',law:{statement:'The observed value equals its input.',authority:'The receiving probe-scope specification.',limits:'Two values.'},
- histories:{arbitrary:fc.constantFrom(0,1),runs:0,fixedSeeds:[1],measured:[{name:'hit',probe:'binding#hit'}],fixed:[{name:'zero',history:0},{name:'one',history:1}]},
- probeHistories:{hit:{entered:{fixed:'one'},notEntered:{fixed:'zero'}}},
- model:value=>value,predict:value=>({hit:value===1}),
+ histories:${mode === `enumerated` ? `[0,1]` : `{arbitrary:fc.constantFrom(0,1),runs:0,fixedSeeds:[1],measured:[{name:'hit',probe:'binding#hit'}],fixed:[{name:'zero',history:0},{name:'one',history:1}]}`},
+ ${mode === `enumerated` ? `label:value=>'value '+value,` : `probeHistories:{hit:{entered:{fixed:'one'},notEntered:{fixed:'zero'}}},predict:value=>({hit:value===1}),`}
+ model:value=>value,
  driver:(value,observe)=>{
   const determinant=expect.getState().currentTestName?.includes('determinism');
   const noise=determinant?(++calls%2===1):false;
-  globalThis.__oracleProbe?.('binding#hit',${JSON.stringify(mode)}==='bound'&&determinant?noise:value===1);
+  globalThis.__oracleProbe?.('binding#hit',(${JSON.stringify(mode)}==='bound'||${JSON.stringify(mode)}==='enumerated')&&determinant?noise:value===1);
   globalThis.__oracleProbe?.('unbound#noise',${JSON.stringify(mode)}==='unbound'?noise:false);
   observe('value',value);
  },

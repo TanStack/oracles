@@ -441,3 +441,23 @@ experiment is retained outside the suite; no hidden registry was altered,
 no existing law or ownership entry narrowed, and no passing oracle disabled.
 These native-context enforcement limitations remain reported separately from
 ordinary standalone probes.
+
+### Combined changed-core mutation result
+
+The short late-call receiving witness waits for actual caller receipts and one
+following event-loop turn. It covers bound calls with normal/pre-import-fake
+setup and unbound calls under the pre-import fake, and compares rejection
+counts, event types, caller catches and continuations. An enumerated public-API
+property adds the absent bound-map path; an empty generated property would
+still supply a Map and could not distinguish that case.
+
+`fast-core-enumerated` selects the late, binding and pure-window owners
+together. **38 tests pass twice** (21.1/18.1 seconds reported workload), with
+zero nondeterminism. **54/54 mutants are registered law kills**, zero gaps:
+45 automatic mutants on changed core lines plus all nine authored adapter,
+binding and recording-site mutants. Mutation judging takes 137.8 seconds.
+The formerly timed-out late-report branch and optional bound-map access are
+both rejected. This strengthens the adopted laws without changing production.
+It is changed-line evidence for `src/oracle-property.ts` and
+`src/probe-window.ts`, not whole-file or whole-package closure. The broader
+host/fixture Arca snapshot predates these last two oracle extensions.
