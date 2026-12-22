@@ -50,12 +50,20 @@ export function createPersistentRunner() {
       delete options.t
       // Directory and name filters change on each receiving history; every
       // other parsed CLI option participates in the session identity.
-      const key = JSON.stringify([oneProcess, options, context?.manifest])
+      // A manifest path can be rewritten. Only identical contents may reuse
+      // a session's source graph; a restored version can reuse its old graph.
+      const manifestText = context
+        ? readFileSync(context.manifest, 'utf8')
+        : undefined
+      const key = JSON.stringify([
+        oneProcess,
+        options,
+        context?.manifest,
+        manifestText,
+      ])
       let session = sessions.get(key)
       if (!session) {
-        const sources = context
-          ? new Map(JSON.parse(readFileSync(context.manifest, 'utf8')))
-          : new Map()
+        const sources = context ? new Map(JSON.parse(manifestText)) : new Map()
         const reporter = new SelfOracleReporter()
         const transforms = new Map()
         const vitest = await createVitest(

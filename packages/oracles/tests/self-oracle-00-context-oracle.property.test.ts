@@ -14,8 +14,9 @@
  * real Vitest preserves source isolation and mutation ownership.
  *
  * The same source file is requested with no active change, an active change,
- * and no manifest, in both change orders. Inputs alone predict its value and
- * the cumulative native hit tasks. The real worker writes the report and
+ * and no manifest, in both change orders, and with rewritten manifest contents.
+ * Inputs alone predict its value and cumulative native hit tasks.
+ * The real worker writes the report and
  * native telemetry; a changed task calibrates the comparison. This short
  * receiving witness complements the genuine CLI comparison without making
  * its six unrelated requests prerequisites for source-forwarding judgment.
@@ -36,18 +37,21 @@ oracleProperty({
   law: {
     statement: `For every receiving request sequence, the real host executes the current manifest and active mutation and attributes native hits to the current task, independent of cached source.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: use persistent real Vitest with source isolation and mutation ownership.`,
-    limits: `One mutation site and a string companion source, three requests in two active-change orders, installed Vitest Node host with normal isolation.`,
+    limits: `One mutation site and a string companion source, three requests in two active-change orders and a manifest rewrite sequence, installed Vitest Node host with normal isolation.`,
   },
   histories: [
-    [null, `selected`, undefined],
-    [`selected`, null, undefined],
-  ].map((active) => ({
+    { active: [null, `selected`, undefined], versions: [0, 0, 0] },
+    { active: [`selected`, null, undefined], versions: [0, 0, 0] },
+    { active: [null, null, null], versions: [0, 1, 0] },
+  ].map(({ active, versions }) => ({
     active,
+    versions,
     site: `selected`,
     manifestValue: `manifest string`,
     diskValue: `wrong disk source`,
   })),
-  label: ({ active }) => `active contexts ${JSON.stringify(active)}`,
+  label: ({ active, versions }) =>
+    `active contexts ${JSON.stringify(active)}, source versions ${versions}`,
   model: (history) =>
     history.active.map((active, index) => ({
       status: 0,
@@ -56,7 +60,9 @@ oracleProperty({
           enabled:
             active === undefined ? history.diskValue : active === history.site,
           companion:
-            active === undefined ? history.diskValue : history.manifestValue,
+            active === undefined
+              ? history.diskValue
+              : `${history.manifestValue}:${history.versions[index]}`,
         }),
       ],
       tasks: history.active
@@ -87,25 +93,25 @@ oracleProperty({
         sourceFile,
         `import {test} from 'vitest';import {enabled} from './selected';import {companion} from './companion';test('source',()=>console.log(JSON.stringify({enabled,companion})))`,
       )
-      writeFileSync(
-        manifest,
-        JSON.stringify([
-          [
-            subject,
-            {
-              code: `export const enabled = __hostBinding().m(${JSON.stringify(history.site)})`,
-              binding: `__hostBinding`,
-              at: 0,
-              format: `module`,
-            },
-          ],
-          [
-            companion,
-            `export const companion = ${JSON.stringify(history.manifestValue)}`,
-          ],
-        ]),
-      )
       for (const [index, active] of history.active.entries()) {
+        writeFileSync(
+          manifest,
+          JSON.stringify([
+            [
+              subject,
+              {
+                code: `export const enabled = __hostBinding().m(${JSON.stringify(history.site)})`,
+                binding: `__hostBinding`,
+                at: 0,
+                format: `module`,
+              },
+            ],
+            [
+              companion,
+              `export const companion = ${JSON.stringify(`${history.manifestValue}:${history.versions[index]}`)}`,
+            ],
+          ]),
+        )
         const sourceReport = join(directory, `source-${index}.json`)
         const result = await runPersistentProcess({
           files: [sourceFile],

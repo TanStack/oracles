@@ -404,8 +404,9 @@ Node subprocess probe confirms the old client catches a generic error and
 exits 0 for a host config `process.exit(86)`, while the repaired client exits 86. This subprocess probe is integration evidence, not a registered kill.
 
 The fast context owner extracts the existing manifest/active/task requests
-from the compound CLI witness and adds the reverse active-change order. Four
-tests pass in its baseline, including stale-task calibration. The genuine CLI
+from the compound CLI witness and adds the reverse active-change order. Its
+initial four-test baseline passes, including stale-task calibration; the
+manifest-version extension below then strengthens it. The genuine CLI
 comparison remains intact. Mutation coverage is pending.
 
 The fast raw-log owner passes five tests and kills all four targeted automatic
@@ -414,3 +415,29 @@ append and dropped standalone output. Its model checks raw text for messages
 with and without task ids; buffering remains free. It observes actual file
 bytes and the synchronous stdout write arguments. Real CLI/API witnesses
 continue to cover forwarding into `test-output.log`.
+
+### Rewritten source manifests
+
+A real request sequence kept the same source-manifest path while supplying
+versions `[0,1,0]`; the host executed `[0,0,0]`. The context oracle now adds a
+constant-active-context rewrite sequence while retaining both unchanged-source
+active-change orders. It fails one of five tests on the old path-only cache.
+Session identity now includes the manifest contents. All five tests pass, and
+the context/compilation check passes eight tests twice (22.0/19.9 seconds),
+preserves unchanged receiving-file transform counts and kills the authored
+path-only cache through `source context`. This is a targeted partial result.
+
+The intermediate targeted `current-gaps3` snapshot closes 16 of 115 selected
+gaps through registered laws and leaves 99 (67 timeout, 21 unreached, 11
+survived). It predates raw-log, exit-code and manifest-version repairs. Five
+of six selected core mutants are killed; the adapter's forced-false branch
+still times out before its late-report witness. It is not a closure claim.
+
+An attempted owner-free receiving driver fails its input precondition:
+Node's immutable Worker environment data still supplies native gap context
+when process environment variables are removed. No registered kill was
+established for optional-owner M68/M69/M70 from `current-check2`. The failed
+experiment is retained outside the suite; no hidden registry was altered,
+no existing law or ownership entry narrowed, and no passing oracle disabled.
+These native-context enforcement limitations remain reported separately from
+ordinary standalone probes.
