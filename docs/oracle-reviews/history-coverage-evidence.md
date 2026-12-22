@@ -1,5 +1,22 @@
 # Public inventory and history coverage
 
+## Scope decision, 22 December 2026
+
+Kyle Mathews (GitHub KyleAMathews) deferred the remaining daemon findings
+because he plans to remove daemon support. PR #482 does not implement framed
+replies or change the daemon queue. The oversized aggregate-reply defect and
+non-draining receiver dependency below remain recorded, not repaired. Their
+risks apply to daemon-backed checks; cold checks do not use that transfer.
+Kyle owns the planned removal. Reopen these findings if daemon support is
+retained or daemon work is requested again. Existing completed repairs remain.
+
+The audit now retains 89 leaves: 64 fixed-now, thirteen duplicates, eight
+accepted-design, one stale, one design-decision and two agreed deferrals.
+The independent native map cancellation proposal remains unapproved. Earlier
+sections retain their original decisions and evidence as historical checkpoints.
+All 38 CI checks passed for published head `443b5497`; later local commits are
+not covered by that result.
+
 ## Follow-up review decisions, 21 December 2026
 
 CodeRabbit review `6452811733` covers `443b5497`. The diagnostic-check repair
