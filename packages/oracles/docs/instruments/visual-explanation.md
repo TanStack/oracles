@@ -28,6 +28,36 @@ Label the marks where they appear. Keep the essential contrast visible
 before any interaction. When the developer notices something unexpected,
 let that observation guide the next experiment or view.
 
+## When the same view has two futures
+
+Can you find two moments that look identical to the reader, yet give
+different answers to the same next action? That pair can be the whole
+explanation. Name the surprise in the headline.
+
+Start with the reader’s vocabulary. Which rows can I see? Can I save?
+Name the action and exactly when you look again. Group the recorded
+histories by what the reader sees just before it. Within each group,
+compare the outcomes. Keep the caller’s observation separate from the
+oracle’s verdict. Sometimes only the verdict changes.
+
+Take a group with two answers. Which fact did the view leave out?
+Try splitting on one recorded fact at a time, then pairs. With a small
+TLA+ model you can do the same over reachable states. Check the paths
+against the real code. A split that works on these runs might be a proxy.
+Change that fact alone if possible. If a path never reached the action,
+it can’t tell you what the action did.
+
+Draw a statechart the reader can follow with a finger. Start at the
+shared view. Fork into the two histories, putting the missing fact in
+the same place on each branch. Label the arrows with the action, then
+show both results side by side or on aligned paths. Let the reader see
+where they converge again, if they do. Use separate marks for a hidden
+distinction and a step forward in time.
+
+If an interactive view helps, let the reader hide the extra fact or move
+one event. Keep the comparison legible at rest. If the data gives you
+no fork, show the evidence you have and leave the question open.
+
 ## When to consult Bret Victor's work
 
 Pick the example that addresses the difficulty you have now. The applications
