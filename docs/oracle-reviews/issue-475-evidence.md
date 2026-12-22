@@ -47,15 +47,19 @@ priority. Eleven focused tests pass, including the earlier selected controls.
 The unrelated-probe calibration passes with those histories (12 focused
 tests). The real-CLI wiring has a separate id and calibration. Its first
 determinism run exposed the new temporary directory names in rerun text;
-normalizing the directory identity makes all three wiring tests pass. An
-isolated wiring-only gap invocation still refuses owner discovery, so that
-separate discovery limitation remains open.
+normalizing the directory identity makes all three wiring tests pass. The
+earlier isolated wiring refusal came from a scratch include pattern relative
+to the wrong test directory. Correct `**/` patterns select it; no discovery
+defect was demonstrated.
 
-The current runtime/client/worker/reporter/source-compiler mutation run is on
-Arca. Its first baseline passes 69 tests; mutation results and complete current
-framework validation are pending. No complete GREEN, closure or PR-readiness
-claim is made. The experiments below remain evidence only for their named
-historical implementations.
+The completed combined `actor-current-check2` snapshot (`f54dccdb`) passes
+285 selected tests twice in 44 owner files with zero nondeterminism. Across
+ten changed source/helper files it judges 531 mutants (seven authored):
+294 reproducible registered kills, 115 gaps, 115 uncovered warnings and seven
+probe exclusions. The mutation phase takes 2085.4 seconds. This predates the
+fast receiving witnesses and transport repair below. No complete current-tree
+GREEN, closure or PR-readiness claim is made. The experiments below remain
+evidence only for their named historical implementations.
 
 ## Log retention and direct source checks
 
@@ -99,10 +103,10 @@ files**, baseline-only (`.prep-pr-486-actor-framework-all`). The gap report
 records 280.8 seconds of unmutated workload, while managed job wall time
 exceeded an hour. That snapshot predates the environment repair and direct
 probe-window extraction, so it is not complete current-tree GREEN evidence.
-The current combined changed-source run includes all ten changed subject and
-host/helper files, direct owners and the seven recording-site authored
-mutants. Its result is pending. No complete gap-closure or readiness claim is
-made.
+The completed combined snapshot is reported above. A targeted follow-up
+includes the fast public-binding and context witnesses but predates the latest
+raw-log witness and transport repair. Complete current-tree validation and
+gap closure remain open.
 
 ## Historical controlled-host repair after the 2026-12-22 decisions
 
@@ -382,3 +386,31 @@ No ownership list, history budget, assertion, or oracle was weakened to obtain t
 `framework-probe-binding-oracle.property.test.ts` exercises the real public source API through isolated real Vitest workers. It predicts every registered test name and result for agreeing bound calls, varying bound entry, and varying unbound entry. Two selected fixed controls and value-dependent observation/driver corruptions exercise the recording sites without allowing an unentered candidate to hide missing bindings.
 
 The targeted `public-probe-binding-authored` gap run passes all nine tests twice (28.3s/27.7s reported workload), with zero nondeterminism, and kills all nine authored mutants through the registered `public probe scope` law: adapter-call deletion, bound-name loss, and all seven review recording-site argument drops. The mutation phase took 40.7s. Production is unchanged from `f54dccdb`; this strengthens enforcement of the adopted scope and determinism laws. It does not establish whole-source closure or seconds-scale bulk feedback. The combined current-check2 snapshot predates this oracle.
+
+### Worker exit fidelity and short receiving owners
+
+The client treated reply-port closure as a failure before receiving its
+worker's exit event. A real failure/recovery probe showed exit 7 becoming a
+generic “closed its request” error, while clone errors, native worker errors
+and clean recoveries worked. The new owning transport oracle fails both exit
+7 and exit 9 on unchanged production (two of seven tests). The client now
+uses the worker's error/exit events: its protocol posts a reply before closing
+the port, and a disappearing worker supplies a native lifecycle event.
+
+The same seven tests pass after repair. An authored restoration of the old
+close listener is killed through `transport fidelity`, with reproducible
+16.1/16.9-second baselines and zero gaps in that partial check. A separate real
+Node subprocess probe confirms the old client catches a generic error and
+exits 0 for a host config `process.exit(86)`, while the repaired client exits 86. This subprocess probe is integration evidence, not a registered kill.
+
+The fast context owner extracts the existing manifest/active/task requests
+from the compound CLI witness and adds the reverse active-change order. Four
+tests pass in its baseline, including stale-task calibration. The genuine CLI
+comparison remains intact. Mutation coverage is pending.
+
+The fast raw-log owner passes five tests and kills all four targeted automatic
+reporter mutants through `log retention`: destination selection, dropped file
+append and dropped standalone output. Its model checks raw text for messages
+with and without task ids; buffering remains free. It observes actual file
+bytes and the synchronous stdout write arguments. Real CLI/API witnesses
+continue to cover forwarding into `test-output.log`.

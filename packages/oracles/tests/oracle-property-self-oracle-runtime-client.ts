@@ -58,9 +58,9 @@ function request(
         )
       else resolve(reply.result)
     })
-    port1.once(`close`, () =>
-      failed(new Error(`the Vitest host closed its request without replying`)),
-    )
+    // The worker replies before closing its port, or reports an error/exit.
+    // Port closure also precedes a normal worker exit, so it cannot identify
+    // that failure without losing the exit code (including native cut 86).
     target.once(`error`, failed)
     target.once(`exit`, exited)
     try {
