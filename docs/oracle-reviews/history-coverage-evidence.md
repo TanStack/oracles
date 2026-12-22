@@ -1,5 +1,89 @@
 # Public inventory and history coverage
 
+## Cooperative map cancellation, 22 December 2026
+
+Kyle Mathews (GitHub KyleAMathews) approved cooperative cancellation after the
+explanation of real event-loop yields and indivisible synchronous work. The
+production checkpoint is `a003ebf9`. The command yields between scan steps and
+before publication. A stop captured at a yield exits with the existing signal
+status and no inventory. A synchronous scan step, including TypeScript program
+creation or analysis of one file, may delay reaching a yield. No elapsed-time
+bound or immediate-preemption guarantee is added.
+
+The extended CLI owner preserves every loading and stop-file history and adds
+six scan histories: normal completion, SIGINT and SIGTERM, each with text or
+JSON output. A preload marks the actual source read and queues the Node signal
+event from that read. On unchanged production, all four scan-stop histories
+publish output: 4/6 of this finite scan source, or 4/18 of the complete command
+source. Run `2117a04b5258` fails exactly those four of 31 test units. Repaired
+run `91dbd35be13a` passes all 31. The authored `microtask-only` change replaces
+the real event-loop yield with `Promise.resolve()` and is rejected by the map
+command law in run `c0200f42f79b`.
+
+One synchronous scan iterator now supplies both the existing `mapPackage`
+callers and the asynchronous CLI. Synchronous callers drain it directly; the
+CLI gives Node a `setImmediate` turn between steps. Compiler work and returned
+inventories remain shared. The moved compiler body has an explicit owner in
+addition to every existing owner. Text and selection drivers await the command
+and retain their complete previous observations. The approved mapper work
+ratio remains 1.
+
+Native receiving probes on macOS and Linux deliver real SIGINT/SIGTERM from
+the actual entry read. They observe exits 130/143 and no inventory. Their
+no-signal neighbors read the same source and publish normally with exit 0.
+The controlled event histories remain the Windows signal evidence; no native
+Windows SIGTERM-delivery claim is made.
+
+The design-grammar trigger fires because this boundary already has more than
+five laws and the CLI observation adds a source-read premise. The parts are
+that read, a queued stop, scan steps, an event-loop opportunity and publication.
+The preservation relation keeps inventory values, source non-execution,
+loading cancellation, text/JSON formats, existing signal codes and synchronous
+callers. The model predicts public results and the source-read premise from
+inputs, without inspecting the iterator. The declared finite source reaches
+complete in four histories, SIGINT in eight, SIGTERM in six, stop-file in two
+and scan in six. All previous histories and calibrations remain.
+
+The existing checklist account extends ORC-001/003 with the approved
+cooperative promise and its synchronous-step limit, ORC-004/013/015 with the
+six scan histories and passing neighbors, and ORC-005/014 with the marked read
+and native receiving probes. ORC-006 separates unchanged-code RED, repaired
+GREEN and the authored microtask defect. ORC-002/008/009 retain the independent
+result model and glossary terms. ORC-007 uses finite enumeration for this
+extension. ORC-010 releases native children and temporary fixtures. ORC-011
+uses native delivery as the receiving formulation, rather than only synthetic
+Node events. ORC-012 records the exact checkpoints and runs here; ORC-016
+retains law-only oracle files.
+
+| Checkpoint and selection                                   | Result                                                                                                                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `a003ebf9`, twenty changed CLI sources, run `c75d494ffbac` | All 915 tests pass. 1115 mutants: 1016 law kills, 99 scoped warnings and zero gaps. Six keys have budget cuts: four already killed and two module warnings. |
+| Same production, Windows run `41e52168d4f6`                | All 915 tests pass under Node 24.8.0 ARM64, CRLF source and an actual 8.3 temp root.                                                                        |
+| Cooperative-yield challenge, run `c0200f42f79b`            | The microtask-only defect fails the map command law.                                                                                                        |
+
+All 887 exact shared previously killed keys remain killed. After explicitly
+mapping the moved compiler body's `mapPackage` function name to
+`mapPackageSteps`, all 109 comparable relocated keys also remain killed.
+Those sets are disjoint. Keys whose expression changed are judged by the
+new check, rather than counted as exact shared keys. The warning set remains
+56 check-orchestration, fifteen analysis-worker, eleven daemon, ten entry and
+seven capture sites. The two module budget warnings remain `inTest` and
+`clocked`; the existing separate background-site owner rejects `inTest` in
+run `d1ac132c28fd`. Full surrounding orchestration mutation coverage remains
+unproven. These scoped reports are not summed as distinct keys.
+
+Build, changed-file lint, configured workspace typecheck, CI path classification
+and the package file list pass. The package contains no task scratch files.
+The installed consumer retains eleven ordinary histories and the same seven
+mutant verdicts with coverage on and off. The Windows VM was shut down after
+its results were collected.
+
+The two daemon findings remain deferred under the recorded maintainer scope
+decision. Cooperative cancellation resolves the separate standalone map choice.
+The final audit retains 89 leaves: 65 fixed-now, thirteen duplicates, eight
+accepted-design, one stale and two agreed deferrals. There is no pending law
+question in this scope. CI is reported separately for the published head.
+
 ## Scope decision, 22 December 2026
 
 Kyle Mathews (GitHub KyleAMathews) deferred the remaining daemon findings

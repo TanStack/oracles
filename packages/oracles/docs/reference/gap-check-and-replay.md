@@ -14,7 +14,7 @@ pnpm exec oracle-gaps map --package . --entry src/index.ts --json > inventory.js
 
 Start here before writing an oracle. The mapper reads package metadata and TypeScript sources without loading the package, starting Vitest or requiring an owner. By default it follows the package's export targets, including wildcard subpaths and separate conditions. Use `--entry` to inspect one file, including source for a missing build. Paths for `--entry` and `--tsconfig` are relative to the package.
 
-The command yields to Node's event loop between scan steps and before printing the inventory. Ctrl-C or SIGTERM handled at a yield cancels without inventory output. A synchronous TypeScript operation can delay cancellation until it returns.
+The command yields to Node's event loop between scan steps and before printing the inventory. Ctrl-C or SIGTERM handled at a yield cancels without inventory output. A synchronous scan step, including TypeScript program creation or analysis of one file, can delay cancellation until it returns.
 
 The version 1 JSON groups operations by subpath, condition path and target file. A route describes a candidate a consumer might use. A single implementation can have multiple public names or overloads. Check `diagnostics` for missing targets, unresolved exports and unsupported files. An empty list of operations can also mean a module has no statically resolvable callables.
 
