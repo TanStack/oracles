@@ -401,6 +401,8 @@ export type SyntheticSpec = {
   preloadFake?: boolean
   /** Also binds `saw-1` to `synthetic#saw-1`, called with whether the history holds a 1, before the `saw-0` probe's call on every other run. */
   pairedProbe?: boolean
+  pairedMode?: `agree` | `always` | `never` | `unreached`
+  pairedSelected?: boolean
   /** `missing` omits `predict` for a bound probe; `extra` passes it unbound. */
   predictMode?: `missing` | `extra`
   /** The `owns` option as the gap report reads it: a list, an empty list, a string, or a list with a non-string entry. */
@@ -555,18 +557,25 @@ aroundEach((runTest, { task }) => {
 })
 const owningTestName = () =>
   owningTest.getStore()?.name ?? expect.getState().currentTestName
-// The route registered for the running test, as the gap report reads it.
+// Local recording forwards the existing observers. The outer owner already
+// has the gap runner's route and work hooks installed when it imports us.
 let route: string | undefined
-globalThis.__oracleRoute = (registered) => {
-  const owner = owningTest.getStore()
-  if (owner) owner.route = registered
-  else route = registered
-}
-// The work bound registered for the running test, as the gap report reads it.
 let work: number | undefined
-globalThis.__oracleWorkBound = (ratio) => {
-  work = ratio
+function installSyntheticHooks(): void {
+  const parentRoute = globalThis.__oracleRoute
+  const parentWork = globalThis.__oracleWorkBound
+  globalThis.__oracleRoute = (registered) => {
+    parentRoute?.(registered)
+    const owner = owningTest.getStore()
+    if (owner) owner.route = registered
+    else route = registered
+  }
+  globalThis.__oracleWorkBound = (ratio) => {
+    parentWork?.(ratio)
+    work = ratio
+  }
 }
+installSyntheticHooks()
 beforeEach(() => {
   route = undefined
   work = undefined
@@ -922,12 +931,18 @@ function syntheticDriver(
     const condition = probeCondition(spec, history)
     // A paired spec's second bound probe comes first on every other run.
     const pairedFirst = spec.pairedProbe === true && pairs++ % 2 === 0
-    if (pairedFirst)
-      probing && globalThis.__oracleProbe?.(pairedProbe, history.includes(1))
+    const pairedCondition =
+      spec.pairedMode === `always`
+        ? true
+        : spec.pairedMode === `never`
+          ? false
+          : history.includes(1)
+    if (pairedFirst && spec.pairedMode !== `unreached`)
+      probing && globalThis.__oracleProbe?.(pairedProbe, pairedCondition)
     if (condition !== undefined)
       probing && globalThis.__oracleProbe?.(syntheticProbe, condition)
-    if (spec.pairedProbe && !pairedFirst)
-      probing && globalThis.__oracleProbe?.(pairedProbe, history.includes(1))
+    if (spec.pairedProbe && !pairedFirst && spec.pairedMode !== `unreached`)
+      probing && globalThis.__oracleProbe?.(pairedProbe, pairedCondition)
     if (spec.noisyProbe) {
       const turn = noise++ % 2 === 0
       probing && globalThis.__oracleProbe?.(`synthetic#noise`, turn)
@@ -1290,6 +1305,9 @@ function declaredEnumerated(
 }
 
 export function syntheticProperty(spec: SyntheticSpec): void {
+  // No history owns registration work, even when this property's driver
+  // later binds the same probe. A development probe here must be silent.
+  if (spec.noisyProbe) lateProbe(syntheticProbe, false, false)
   // An ordinary child still selects its seed without ORACLE_SEED. Control
   // the host draw so observing its inputs/status does not make the outer
   // determinism check compare two different random environments.
@@ -1461,12 +1479,11 @@ export function syntheticProperty(spec: SyntheticSpec): void {
           }),
         }
       : {}),
-    ...(spec.probeBinding
+    ...(spec.probeBinding || spec.pairedSelected
       ? {
-          probeHistories:
-            spec.probeBinding === `empty`
-              ? {}
-              : {
+          probeHistories: {
+            ...(spec.probeBinding && spec.probeBinding !== `empty`
+              ? {
                   [publicState(`saw-0`)]:
                     spec.probeBinding === `null-binding`
                       ? (null as never)
@@ -1494,7 +1511,17 @@ export function syntheticProperty(spec: SyntheticSpec): void {
                                     ? { entered: null as never }
                                     : {}),
                               },
-                },
+                }
+              : {}),
+            ...(spec.pairedSelected
+              ? {
+                  [`saw-1`]: {
+                    notEntered: representedSelector(spec, { fixed: `fixed-0` }),
+                    entered: representedSelector(spec, { fixed: `fixed-1` }),
+                  },
+                }
+              : {}),
+          },
         }
       : {}),
     driver,

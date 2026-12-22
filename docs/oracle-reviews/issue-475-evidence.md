@@ -2,7 +2,68 @@
 
 Reviewed base: `442421d` (origin/main, after #473). The branch is `fix/475-unbound-probe-determinism`: `f453311` (the fix), `d92a99a` (the review follow-up), and `97df657` (the second bound probe, and the maintainer's decision on the late-call form).
 
-## What changed
+## Framework repair after the 2026-12-22 decisions
+
+The maintainer chose to repair the framework in this PR and merge `origin/main`.
+The merge is `e29cb776`, including main's faster gap fixing and first-failure
+support. This section supersedes the earlier routing and feedback limitations;
+the earlier experiments below remain historical evidence at their named heads.
+
+The fixture forwarded neither the host route nor its work observer. The
+extended host-hook histories fail 4/4 on that behavior and pass 4/4 after
+forwarding both observers. The outer oracle now uses the trusted build; the
+source subject runs with the installed Vitest runner in a separate warm worker,
+with an isolated module graph and controlled timers per receiving file. It
+loads the gap check's selected source and explicit owning context. The model
+and check do not use production results to predict a verdict.
+
+Two pure functions carry deterministic feedback laws. `createSourceCompiler`
+spends one transformation on a file's first request or changed source and none
+on an unchanged request. `selectFrameworkPartition` preserves every authored
+history and calibration, co-locates bound selectors, preserves all required
+states, and bounds each file to `ceil(total / partitions)` histories of each
+kind. The compiler oracle passes 34 tests and kills 12/12 mutants, with a
+0.5-second warm baseline. The allocation oracle passes 25 tests and kills
+54/54 mutants, with a 0.3-second warm baseline. No timeout is counted as a kill.
+
+The original file's 909 tests are all retained. Shared definitions hold the
+same grammar, model, driver and checks; 32 files register bounded shares with
+the original ownership, fixed seed, runs, fixed bases and drawn bases. Generated
+campaigns and their determinism units repeat in each share, adding coverage.
+A separate receiving suite runs the same model and check through the real CLI.
+Static collection before and after found no lost original framework test or
+calibration; CI's shard partition check passes. Partitioning changes the outer
+construction stream index, so this is preservation of the laws and grammar,
+not a claim of identical sampled outer bases.
+
+The complete split baseline passes **1,066/1,066 tests in 33 files** on Arca.
+The gap report's unmutated workload is **10.9 seconds**, against the prior
+140.9-second unsplit controlled file and historical 37-minute CLI file. The
+controlled host preserves a native Date: faking it had exposed `ClockDate`
+instead of the real host's `Date` diagnostic; the unchanged witness now passes.
+
+The second bound probe now has agreeing, always-entered, never-entered and
+unreached modes, plus selected fixed-history controls in both polarities.
+Its new eight focused tests pass. Disagreement histories keep the first probe
+agreeing, so they introduce no priority between simultaneous disagreements.
+Selected second-probe controls use normal timing without the identity/consumed
+plan port; those other combinations retain their first-probe witnesses.
+
+The latest completed PR-line mutation check has 27 registered law kills and
+one ten-second copy timeout (a reached-set write deletion); its prior run
+contains a registered determinism kill. The final combined check is pending:
+it includes every changed source file, both feedback helpers, the host hooks,
+and seven authored per-call-site bound-argument mutants from the reviews.
+No final readiness or complete gap-closure claim is made until that run and
+the expanded generated campaigns finish.
+
+Remaining observational limits are stated in the executable law: no history
+flushes a fake queue inside another history, and no receiving checkpoint judges
+a report arriving after its file finishes. These do not exempt a reported gap.
+
+## Original implementation and evidence
+
+### What changed
 
 - A history's probe window holds the probes that the property's declared or measured states bind (`options.probes`), and records only those. A call of any other probe is ignored, also after the history ended (`src/oracle-property.ts#<module>`, `__oracleProbe`).
 - Every path that records a history passes the bound probes: `runOne` (generated, fixed and constructed units, replays, forced controls), `repeatedRecord` (determinism), `runBoundCalibration`, and both `calibrationTests` paths.
