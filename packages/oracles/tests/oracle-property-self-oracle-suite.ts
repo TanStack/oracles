@@ -372,6 +372,9 @@
  * unit's `-t` rerun is probed per property, and only the determinism of a generated source is
  * split into units. An error's raw `stack` is not observed: Vitest reprints a failure's stack
  * header from its message.
+ * An observation corruption may be applicable only when the input contains
+ * a selected item; inapplicable candidates cannot substitute for an eligible
+ * clean candidate whose bound probe must be recorded.
  * A calibration's required difference is drawn only as four texts and
  * four patterns, including the empty ones, judged against the difference a wrong answer
  * reports, `item k is 3`, where k is the first item or a `driver-last` candidate's last item. A
@@ -410,7 +413,7 @@ import {
   shellText,
   syntheticArbitrary,
   syntheticIds,
-} from './oracle-property-self-oracle-fixture.js'
+} from './oracle-property-self-oracle-inputs.js'
 import type {
   GeneratedHistories,
   OraclePropertyOptions,
@@ -420,7 +423,7 @@ import type {
   OddKind,
   SyntheticHistory,
   SyntheticSpec,
-} from './oracle-property-self-oracle-fixture.js'
+} from './oracle-property-self-oracle-inputs.js'
 
 afterAll(stopControlledRunner)
 
@@ -462,6 +465,7 @@ const calibrationDifferences = [
 type CalibrationDraft = {
   kind: (typeof calibrationKinds)[number]
   difference: CalibrationDifference | `none`
+  appliesTo?: 0 | 1
   /** Absent inherits the property default; null explicitly retains search. */
   history?: SyntheticSpec[`calibrationHistory`] | null
 }
@@ -872,6 +876,10 @@ const draft: fc.Arbitrary<Draft> = fc.record({
       fc.record(
         {
           kind: fc.constantFrom(...calibrationKinds),
+          appliesTo: fc.option(fc.constantFrom(0 as const, 1 as const), {
+            nil: undefined,
+            freq: 8,
+          }),
           history: fc.option(fc.option(calibrationSelector, { nil: null }), {
             nil: undefined,
             freq: 4,
@@ -1519,9 +1527,14 @@ function resolveSuite({
               (item) => item !== undefined,
             )
         ).map((entry, at) => {
-          const { kind, difference, history } =
+          const { kind, difference, history, appliesTo } =
             typeof entry === `string`
-              ? { kind: entry, difference: `none` as const, history: undefined }
+              ? {
+                  kind: entry,
+                  difference: `none` as const,
+                  history: undefined,
+                  appliesTo: undefined,
+                }
               : entry
           return {
             name:
@@ -1531,6 +1544,10 @@ function resolveSuite({
                   ? `named calibration ${at}`
                   : `cal-${at}`,
             kind,
+            ...(appliesTo !== undefined &&
+            [`right`, `wrong-law`, `no-op`].includes(kind)
+              ? { appliesTo }
+              : {}),
             ...(difference === `none` ? {} : { difference }),
             ...(history === undefined ? {} : { history }),
           }
@@ -2827,7 +2844,7 @@ function predictSpec(
     const chosen = binding
       ? authoredInput(spec, `calibration: ${name}`, binding, builds)
       : undefined
-    const clean = binding
+    let clean = binding
       ? chosen
         ? [chosen]
         : []
@@ -2844,6 +2861,10 @@ function predictSpec(
           : []
       if (!reaches(spec, chosen, enters)) return { kind: `calibration-reach` }
     }
+    if (calibration.appliesTo !== undefined)
+      clean = clean.filter((history) =>
+        history.includes(calibration.appliesTo!),
+      )
     if (!clean.length || kind === `inapplicable`)
       return { kind: binding ? `calibration-inapplicable` : `calibration-none` }
     if (
@@ -3258,6 +3279,7 @@ const probeScopeStates = [
   `bound-probe-order-unjudged`,
   `paired-probe-disagreement`,
   `paired-probe-selected-controls`,
+  `probe-gated-corruption`,
   `late-probe-caught-reported`,
   `late-probe-faked-clock-reported`,
   `late-probe-preload-clock-reported`,
@@ -4037,6 +4059,17 @@ function frameworkReach(
       )
       if (calibration?.difference && outcome.kind === `pass`)
         reached.add(`calibration-difference-applied`)
+      if (
+        calibration?.appliesTo !== undefined &&
+        outcome.kind === `pass` &&
+        run?.log.some(
+          (entry) =>
+            entry.id === spec.id &&
+            entry.test === `${spec.id} > ${name}` &&
+            entry.history.includes(calibration.appliesTo!),
+        )
+      )
+        reached.add(`probe-gated-corruption`)
       if (outcome.kind === `calibration-odd-difference`)
         reached.add(`calibration-odd-difference`)
       // A mutant driver passed over a clean candidate whose difference did not
@@ -10479,6 +10512,25 @@ const framework = frameworkOptions({
             }),
           ]),
       },
+      {
+        name: `probe scope: corruption requires an entered bound probe`,
+        enters: [`probe-gated-corruption`],
+        build: (base: Suite): Suite =>
+          unitWitnessSuite([
+            generatedDraft({
+              probe: `agree`,
+              pairedProbe: base.drafts[0]!.clock,
+              fixed: [at([0, 1])],
+              calibrations: [
+                {
+                  kind: `right`,
+                  difference: `none`,
+                  appliesTo: base.drafts[0]!.clock ? 1 : 0,
+                },
+              ],
+            }),
+          ]),
+      },
     ],
     fixed: [
       {
@@ -11895,6 +11947,24 @@ const framework = frameworkOptions({
           pairedProbe: true,
           pairedSelected: true,
           fixed: [at([0]), at([1])],
+        }),
+      ),
+      fixedHistory(
+        `a corruption requiring an entered probe keeps its bound recording`,
+        [`probe-gated-corruption`],
+        generatedDraft({
+          probe: `agree`,
+          fixed: [at([0])],
+          calibrations: [{ kind: `right`, difference: `none`, appliesTo: 0 }],
+        }),
+      ),
+      fixedHistory(
+        `a corruption may apply where the bound probe predicts absence`,
+        [`probe-gated-corruption`],
+        generatedDraft({
+          probe: `agree`,
+          fixed: [at([1])],
+          calibrations: [{ kind: `right`, difference: `none`, appliesTo: 1 }],
         }),
       ),
       fixedHistory(

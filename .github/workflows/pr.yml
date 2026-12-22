@@ -108,9 +108,10 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The oracleProperty self-oracle spawns real Vitest runs, so the
-      # default test run leaves it out; it runs here on its own, in nine
-      # shards, packed to about 9 minutes each.
+      # The framework feedback files run separately from the default suite.
+      # The measured name partition distributes their tests over nine jobs.
+      # The judging oracle imports the trusted build.
+      - run: pnpm --filter @tanstack/oracles build
       - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs -t "$(node scripts/pr-shards.mjs pattern oracle-framework "$SHARD")"
         working-directory: packages/oracles
         env:
@@ -175,6 +176,7 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles add --save-dev vitest@^5.0.5
       - run: pnpm --filter @tanstack/oracles exec vitest --version
+      - run: pnpm --filter @tanstack/oracles build
       - run: pnpm run test
         working-directory: packages/oracles
   test-vitest-5-oracle-framework:
@@ -196,6 +198,7 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles add --save-dev vitest@^5.0.5
       - run: pnpm --filter @tanstack/oracles exec vitest --version
+      - run: pnpm --filter @tanstack/oracles build
       - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs -t "$(node scripts/pr-shards.mjs pattern oracle-framework "$SHARD")"
         working-directory: packages/oracles
         env:

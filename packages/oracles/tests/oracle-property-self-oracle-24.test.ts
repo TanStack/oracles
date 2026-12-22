@@ -1,14 +1,18 @@
 /**
- * This file registers one bounded share of the framework's authored
- * histories and their calibrations. The shared suite owns the laws,
- * grammar, independent model, driver and checks; the partition oracle
- * enforces complete allocation and the per-file history budget.
+ * This share judges oracleProperty's test registrations and reported
+ * outcomes: a failing history keeps its law and checkpoint, replay selects
+ * the authored input, and only bound probes determine reach. It owns the
+ * framework and the fixture's forwarding hooks for the histories below.
  *
  * ```ts
- * oracleProperty(options) // → the framework contract on this file's share
+ * oracleProperty({ id, owns, law, histories, model, driver, check }) // → campaigns, fixed histories, calibrations and determinism tests
+ * oracleProperty({ ...options, predict, histories: boundStates }) // → reach agrees with predictions for bound probes
  * ```
- * The same generated grammar, seeds and budgets run in every share.
- * The real CLI premise is witnessed in the separate wiring file.
+ * The shared suite supplies the complete laws, grammar, independent model,
+ * driver and check. This file registers one bounded share; the allocation
+ * oracle checks preservation of all histories, calibrations and required
+ * states. The same generated grammar, seeds and budgets run in every share.
+ * The separate real CLI suite witnesses the host premises.
  */
 import { registerFrameworkPartition } from './oracle-property-self-oracle-suite.js'
 

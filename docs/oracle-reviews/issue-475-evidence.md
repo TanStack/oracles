@@ -29,7 +29,9 @@ kind. The compiler oracle passes 34 tests and kills 12/12 mutants, with a
 The original file's 909 tests are all retained. Shared definitions hold the
 same grammar, model, driver and checks; 32 files register bounded shares with
 the original ownership, fixed seed, runs, fixed bases and drawn bases. Generated
-campaigns and their determinism units repeat in each share, adding coverage.
+campaigns and their determinism units repeat in each share. Their fixed-seed
+streams are identical; no additional input coverage is claimed for those
+repeats. Unseeded campaigns may draw distinct histories across shares.
 A separate receiving suite runs the same model and check through the real CLI.
 Static collection before and after found no lost original framework test or
 calibration; CI's shard partition check passes. Partitioning changes the outer
@@ -54,8 +56,28 @@ one ten-second copy timeout (a reached-set write deletion); its prior run
 contains a registered determinism kill. The final combined check is pending:
 it includes every changed source file, both feedback helpers, the host hooks,
 and seven authored per-call-site bound-argument mutants from the reviews.
-No final readiness or complete gap-closure claim is made until that run and
-the expanded generated campaigns finish.
+The combined run completed provisionally: 221 mutants, 96 registered kills,
+10 gaps and 108 uncovered warnings, with two failing timeout histories. It is
+not a GREEN result. The new host/client/worker also need direct owning laws.
+Their clock fidelity and receiving-premise coverage remain under review.
+
+A follow-up separates immutable input declarations from the subject fixture,
+so the outer no longer installs source hooks or source configuration. The
+route-forwarding deletion now has a registered `host hooks` kill: three clean
+baseline tests pass twice, and the selected mutant is killed with zero gaps in
+that partial check. CI's two framework matrices and Vitest 5 default test job
+now build the trusted package before collecting its oracles.
+
+Six authored recording-site mutants were killed in the combined run; the
+observation-corruption argument drop survived. Adding an applicability axis
+under the existing calibration contract distinguishes it: the wrong answer
+applies only where a selected input item requires a bound entry. Both new
+campaign tests pass twice, and the previously surviving mutant is killed under
+`calibration`, with zero gaps in that partial check. An absence neighbor remains.
+
+The quantitative feedback laws and controlled-host contract are concrete local
+proposals awaiting explicit maintainer approval. No final readiness or complete
+gap-closure claim is made; nothing has been published.
 
 Remaining observational limits are stated in the executable law: no history
 flushes a fake queue inside another history, and no receiving checkpoint judges
