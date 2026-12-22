@@ -1,6 +1,6 @@
 /**
  * This oracle owns map command output and cancellation at mapCommand and
- * runMap. A kept stop must prevent the scan from publishing success.
+ * runMap, and command selection at dispatchCommand. A kept stop must prevent the scan from publishing success.
  *
  * ```js
  * mapCommand(['--help']) // → map usage, exit 0
@@ -10,7 +10,8 @@
  *
  * For every map invocation, a stop captured while its modules load ends
  * the command before it publishes an inventory. Without a stop, help and
- * JSON describe the requested command. The CLI's documented stop protocol
+ * JSON describe the requested command. Command selection sends map and
+ * background arguments to their handlers, and otherwise starts the check. The CLI's documented stop protocol
  * in index.mjs and the Map a package reference supply these promises.
  *
  * A child preload delivers the actual Node signal event after the CLI's
@@ -29,6 +30,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { differs, oracleProperty, pass } from '../src/index.js'
+import { dispatchCommand } from './index.mjs'
 
 const cli = fileURLToPath(new URL('./index.mjs', import.meta.url))
 const histories = [
@@ -164,6 +166,69 @@ oracleProperty({
       history: { enumerated: 2 },
       law: 'map command',
       corrupt: ([row]) => [{ ...row, value: { ...row.value, code: 0 } }],
+    },
+  ],
+})
+
+// A finite command grammar includes flag-first and absent commands, which
+// both belong to the ordinary check. Handlers expose routing as plain data.
+const commands = [
+  undefined,
+  '--help',
+  '--package',
+  'map',
+  'start',
+  'watch',
+  'stop',
+  'mapping',
+]
+oracleProperty({
+  id: 'oracle-gaps.command-dispatch',
+  owns: ['oracle-gaps/index.mjs#dispatchCommand'],
+  law: {
+    statement:
+      'For every CLI argument vector, map selects inventory, start/watch/stop select the background command with its remaining arguments, and every other vector selects the ordinary check.',
+    authority:
+      'docs/reference/gap-check-and-replay.md, Map a package and Run a check; docs/reference/gap-check-and-replay.md, background command examples.',
+    limits:
+      'Documented command names, absent command, flags and an unknown name; handlers are controlled and real map delivery is judged above.',
+  },
+  histories: { enumerated: commands.map((command) => ({ command })) },
+  model: ({ command }) =>
+    command === 'map'
+      ? [['map', ['--package', 'fixture']]]
+      : ['start', 'watch', 'stop'].includes(command)
+        ? [['background', command, ['--package', 'fixture']]]
+        : [['check']],
+  async driver({ command }, observe) {
+    const calls = []
+    await dispatchCommand(
+      command === undefined ? [] : [command, '--package', 'fixture'],
+      {
+        map: async (args) => {
+          await Promise.resolve()
+          calls.push(['map', args])
+        },
+        background: async (name, args) => {
+          await Promise.resolve()
+          calls.push(['background', name, args])
+        },
+        check: async () => {
+          await Promise.resolve()
+          calls.push(['check'])
+        },
+      },
+    )
+    observe('dispatch', calls)
+  },
+  check: (_, trace, expected) =>
+    differs('dispatch', 'command selection', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'map runs a check',
+      history: { enumerated: 3 },
+      law: 'command selection',
+      corrupt: () => [{ checkpoint: 'dispatch', value: [['check']] }],
     },
   ],
 })

@@ -950,19 +950,25 @@ export async function mapCommand(argv) {
   }
 }
 
+// Keep command selection separate from module loading and process signals.
+// Each handler receives only the arguments after its command name.
+export async function dispatchCommand(argv, handlers) {
+  const [command, ...args] = argv
+  if (command === 'map') await handlers.map(args)
+  else if (command === 'start' || command === 'watch' || command === 'stop')
+    await handlers.background(command, args)
+  else await handlers.check()
+}
+
 if (main) {
-  // The background subcommands (watch.mjs) take no part in a check's own
-  // path: no supervisor, no stream log, no daemon. They are dispatched after
-  // the stop handlers, like every module load (review of #57, P1).
-  const subcommand = process.argv[2]
-  if (subcommand === `map`) {
-    await mapCommand(process.argv.slice(3))
-  } else if (
-    subcommand === `start` ||
-    subcommand === `watch` ||
-    subcommand === `stop`
-  ) {
-    const { runSubcommand } = await import(`./watch.mjs`)
-    await runSubcommand(subcommand, process.argv.slice(3))
-  } else await run()
+  // Dispatch after installing the stop handlers, including for background
+  // commands which take no part in the check/supervisor protocol.
+  await dispatchCommand(process.argv.slice(2), {
+    map: mapCommand,
+    async background(command, args) {
+      const { runSubcommand } = await import('./watch.mjs')
+      await runSubcommand(command, args)
+    },
+    check: run,
+  })
 }

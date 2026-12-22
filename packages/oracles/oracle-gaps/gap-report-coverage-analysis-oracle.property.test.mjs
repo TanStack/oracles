@@ -10,7 +10,8 @@
  *
  * For every explicit coverage request, the worker returns the requested
  * source's body and compiler-dependent finite choices. With coverage off it
- * returns neither. This is the History coverage reference's first-pass
+ * returns neither. All returned analysis fields and ownership coordinates
+ * cross the worker boundary unchanged. This is the History coverage reference's first-pass
  * evidence promise. Transport preserves all request fields and defaults.
  *
  * The model reads the requested public name and optional-property policy.
@@ -27,6 +28,7 @@ import { differs, oracleProperty, pass } from '../src/index.js'
 import {
   analysisInventory,
   analysisRequest,
+  analysisResult,
   analysisThread,
 } from './analysis-thread.mjs'
 import { coverageFields } from './coverage-report.mjs'
@@ -96,6 +98,85 @@ oracleProperty({
       history: { enumerated: 3 },
       corrupt: ([row]) => [
         { ...row, value: { ...row.value, tsconfig: undefined } },
+      ],
+    },
+  ],
+})
+
+// The receiving boundary retains analysis data and asks ownership about the
+// union of analyzed and explicitly requested sources, in first-seen order.
+const deliveries = [false, true].flatMap((inventory) =>
+  [0, 1, 2].flatMap((count) =>
+    [false, true].map((asked) => ({ inventory, count, asked })),
+  ),
+)
+oracleProperty({
+  id: 'oracle-gaps.coverage-analysis-result',
+  owns: ['oracle-gaps/analysis-thread.mjs#analysisResult'],
+  law: {
+    statement:
+      'For every analysis result, worker delivery preserves the inventory, sources, instrumentation, coverage sites, mutants and declarations, and snapshots ownership for analyzed and asked sources and all declarations.',
+    authority:
+      'The analysisThread analyze API contract in analysis-thread.mjs; docs/reference/gap-check-and-replay.md, History coverage.',
+    limits:
+      'Plain result payloads with zero to two sources, omitted or overlapping asked sources; real transport is judged by coverage-analysis.',
+  },
+  histories: { enumerated: deliveries },
+  model: ({ inventory, count, asked }) => ({
+    inventory: inventory ? { entries: [count] } : undefined,
+    sources: Array.from({ length: count }, (_, i) => `source-${i}.ts`),
+    instrumented: { code: count },
+    childInstrumented: { child: count },
+    coverageSites: [{ start: count }],
+    mutants: [{ number: count }],
+    declarations: new Map([['owner', count]]),
+    owned: {
+      sources: [
+        ...Array.from({ length: count }, (_, i) => `source-${i}.ts`),
+        ...(asked ? ['extra.ts'] : []),
+      ],
+      declarations: ['owner'],
+    },
+  }),
+  driver: ({ inventory, count, asked }, observe) => {
+    const sources = Array.from({ length: count }, (_, i) => `source-${i}.ts`)
+    const analysis = {
+      sources,
+      instrumented: { code: count },
+      childInstrumented: { child: count },
+      coverageSites: [{ start: count }],
+      mutants: [{ number: count }],
+      declarations: new Map([['owner', count]]),
+      owned: {
+        snapshot: (sources, declarations) => ({ sources, declarations }),
+      },
+    }
+    observe(
+      'result',
+      analysisResult(
+        analysis,
+        inventory ? { entries: [count] } : undefined,
+        asked ? [...sources, 'extra.ts', 'extra.ts'] : undefined,
+      ),
+    )
+  },
+  check: (_, trace, expected) =>
+    differs('result', 'result identity', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'drop coverage sites',
+      law: 'result identity',
+      history: { enumerated: 0 },
+      corrupt: ([row]) => [
+        { ...row, value: { ...row.value, coverageSites: undefined } },
+      ],
+    },
+    {
+      name: 'drop inventory',
+      law: 'result identity',
+      history: { enumerated: 6 },
+      corrupt: ([row]) => [
+        { ...row, value: { ...row.value, inventory: undefined } },
       ],
     },
   ],

@@ -17,6 +17,8 @@
  * Only the first ordinary pass supplies history evidence. A single-pass,
  * failing or nondeterministic baseline is provisional, as that reference
  * states. These decisions have their own finite models below.
+ * The envelope preserves version, scoped/provisional status, sources, build
+ * identity and site coordinates for the same run.
  * The model describes two receivers and independent call counts before
  * rendering the routes and capture records. It knows which label aliases
  * the first, which receiver shares its name and which has only a declaration.
@@ -27,6 +29,7 @@
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
+  coverageDocument,
   coverageFields,
   coverageReport,
   coverageForPass,
@@ -119,6 +122,98 @@ oracleProperty({
     },
   ],
 })
+// The envelope describes the run, independently of the body reduction above.
+// Exhaust every scope flag combination and each reason evidence is provisional.
+const envelopes = Array.from({ length: 32 }, (_, flags) =>
+  [0, 1, 2].map((reason) => ({ flags, reason })),
+).flat()
+oracleProperty({
+  id: 'oracle-gaps.coverage-document',
+  owns: ['oracle-gaps/coverage-report.mjs#coverageDocument'],
+  law: {
+    statement:
+      'For every history coverage report, the version, run scope, provisional status, source/build identity and mutation-site coordinates describe the same run as its retained evidence.',
+    authority: 'docs/reference/gap-check-and-replay.md, History coverage.',
+    limits:
+      'All scope flag combinations and each provisional reason; body and test reduction are judged by coverage-report.',
+  },
+  histories: { enumerated: envelopes },
+  model: ({ flags, reason }) => ({
+    version: 1,
+    provisional: !!(flags & 1) || reason !== 0,
+    partial: flags >= 2,
+    sources: [`source-${flags}.ts`],
+    build: { token: flags },
+    sites: [
+      {
+        number: flags,
+        source: 'source.ts',
+        line: reason + 1,
+        operator: 'delete',
+      },
+    ],
+    entries: [],
+    diagnostics: [],
+    bodies: [],
+    tests: [],
+  }),
+  driver: ({ flags, reason }, observe) => {
+    const options = {
+      noMutants: !!(flags & 1),
+      ...(flags & 4 ? { sources: [] } : {}),
+      ...(flags & 8 ? { only: [] } : {}),
+      ...(flags & 16 ? { sample: 0 } : {}),
+    }
+    observe(
+      'document',
+      coverageDocument(
+        {
+          inventory: { entries: [], diagnostics: [] },
+          sites: [],
+          fields: {},
+          rows: new Map(),
+          leftOut: new Set(),
+        },
+        {
+          options,
+          judgedOnly: flags & 2 ? [] : undefined,
+          failed: reason === 1 ? 1 : 0,
+          nondeterministic: reason === 2 ? 1 : 0,
+          sources: [`source-${flags}.ts`],
+          build: { token: flags },
+          mutants: [
+            {
+              number: flags,
+              source: 'source.ts',
+              line: reason + 1,
+              operator: 'delete',
+              privateField: 'omit',
+            },
+          ],
+        },
+      ),
+    )
+  },
+  check: (_, trace, expected) =>
+    differs('document', 'run identity', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'lose version',
+      law: 'run identity',
+      history: { enumerated: 0 },
+      corrupt: ([row]) => [
+        { ...row, value: { ...row.value, version: undefined } },
+      ],
+    },
+    {
+      name: 'shift site',
+      law: 'run identity',
+      history: { enumerated: 1 },
+      corrupt: ([row]) => [{ ...row, value: { ...row.value, sites: [] } }],
+    },
+  ],
+})
+
 const id = (file, start) => file + ':' + start
 const field = {
   index: 0,

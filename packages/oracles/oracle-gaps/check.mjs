@@ -99,9 +99,8 @@ import { codeKey, isCodePath } from './code-key.mjs'
 import { analysisThread } from './analysis-thread.mjs'
 import {
   coverageFields,
-  coverageReport,
+  coverageDocument,
   coverageForPass,
-  coverageProvisional,
 } from './coverage-report.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
@@ -3341,50 +3340,39 @@ export default async (env) => {
     )
     const { nondeterministic } = baseline
     if (inventory) {
-      const report = coverageReport({
-        inventory,
-        sites: coverageSites,
-        fields: historyFields,
-        rows: first.rows,
-        leftOut: baseline.leftOut,
-      })
-      const data = {
-        version: 1,
-        provisional: coverageProvisional({
-          noMutants: options.noMutants,
+      const data = coverageDocument(
+        {
+          inventory,
+          sites: coverageSites,
+          fields: historyFields,
+          rows: first.rows,
+          leftOut: baseline.leftOut,
+        },
+        {
+          options,
+          judgedOnly,
           failed: first.failed.size,
           nondeterministic: nondeterministic.size,
-        }),
-        partial:
-          !!judgedOnly ||
-          options.sources !== undefined ||
-          options.only !== undefined ||
-          options.sample !== undefined,
-        sources,
-        build: sha1(
-          JSON.stringify(
-            [globalKey, ...instrumented, ...declarations.keys()].concat(
-              firstFiles.map((file) => hashOf(file)),
+          sources,
+          build: sha1(
+            JSON.stringify(
+              [globalKey, ...instrumented, ...declarations.keys()].concat(
+                firstFiles.map((file) => hashOf(file)),
+              ),
             ),
           ),
-        ),
-        sites: mutants.map(({ number, source, line, operator }) => ({
-          number,
-          source,
-          line,
-          operator,
-        })),
-        ...report,
-      }
+          mutants,
+        },
+      )
       writeFileSync(coveragePath, JSON.stringify(data, null, 2) + '\n')
-      const entered = report.bodies.filter(
+      const entered = data.bodies.filter(
         (body) => Object.keys(body.phases).length,
       ).length
-      const active = report.bodies.filter((body) => body.phases.action).length
+      const active = data.bodies.filter((body) => body.phases.action).length
       log(
         streamLine(
           'note',
-          `history coverage${data.provisional ? ' (provisional)' : ''}: bodies entered: ${entered}, explicit action bodies: ${active}, history units: ${report.tests.length}, ${coveragePath}`,
+          `history coverage${data.provisional ? ' (provisional)' : ''}: bodies entered: ${entered}, explicit action bodies: ${active}, history units: ${data.tests.length}, ${coveragePath}`,
         ),
       )
     }

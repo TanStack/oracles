@@ -101,3 +101,39 @@ export const coverageForPass = (pass, fields) =>
 // One clean pass is provisional; a failed or unstable baseline is too.
 export const coverageProvisional = ({ noMutants, failed, nondeterministic }) =>
   noMutants || failed > 0 || nondeterministic > 0
+
+// Keep the report's public metadata beside the body/test reduction. The CLI
+// supplies the build token; its representation is opaque to this boundary.
+export function coverageDocument(report, metadata) {
+  const {
+    options,
+    judgedOnly,
+    failed,
+    nondeterministic,
+    sources,
+    build,
+    mutants,
+  } = metadata
+  return {
+    version: 1,
+    provisional: coverageProvisional({
+      noMutants: options.noMutants,
+      failed,
+      nondeterministic,
+    }),
+    partial:
+      !!judgedOnly ||
+      options.sources !== undefined ||
+      options.only !== undefined ||
+      options.sample !== undefined,
+    sources,
+    build,
+    sites: mutants.map(({ number, source, line, operator }) => ({
+      number,
+      source,
+      line,
+      operator,
+    })),
+    ...coverageReport(report),
+  }
+}

@@ -61,6 +61,31 @@ export function analysisInventory(pkg, { explainCoverage, sources, tsconfig }) {
   return explainCoverage ? mapPackage(pkg, { sources, tsconfig }) : undefined
 }
 
+export function analysisResult(analysis, inventory, asked = []) {
+  const {
+    sources,
+    instrumented,
+    childInstrumented,
+    coverageSites,
+    mutants,
+    declarations,
+    owned,
+  } = analysis
+  return {
+    inventory,
+    sources,
+    instrumented,
+    childInstrumented,
+    coverageSites,
+    mutants,
+    declarations,
+    owned: owned.snapshot(
+      [...new Set([...sources, ...asked])],
+      [...declarations.keys()],
+    ),
+  }
+}
+
 if (workerData?.role === role) {
   const ts = cliTypeScript()
   parentPort.on(`message`, (message) => {
@@ -73,37 +98,21 @@ if (workerData?.role === role) {
       parentPort.postMessage({ id, progress: true, at: told })
     }
     try {
-      const {
-        sources: judged,
-        instrumented,
-        childInstrumented,
-        coverageSites,
-        mutants,
-        declarations,
-        owned,
-      } = analyze(ts, pkg, sources, testFiles, progress, {
+      const result = analyze(ts, pkg, sources, testFiles, progress, {
         holdable: workerData.holdable === true,
         explainCoverage,
       })
       parentPort.postMessage({
         id,
-        result: {
-          inventory: analysisInventory(pkg, {
+        result: analysisResult(
+          result,
+          analysisInventory(pkg, {
             explainCoverage,
-            sources: judged,
+            sources: result.sources,
             tsconfig,
           }),
-          sources: judged,
-          instrumented,
-          childInstrumented,
-          coverageSites,
-          mutants,
-          declarations,
-          owned: owned.snapshot(
-            [...new Set([...judged, ...asked])],
-            [...declarations.keys()],
-          ),
-        },
+          asked,
+        ),
       })
     } catch (error) {
       parentPort.postMessage({
