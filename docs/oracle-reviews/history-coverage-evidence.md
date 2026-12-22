@@ -1,5 +1,52 @@
 # Public inventory and history coverage
 
+## Follow-up review decisions, 21 December 2026
+
+CodeRabbit review `6452811733` covers `443b5497`. The diagnostic-check repair
+is `973c5675`; the daemon protocol is unchanged. The earlier measurements below
+remain tied to their original commits.
+
+An authored defect that erases both conflict-refusal strings survives the
+original artifact check. The repaired driver retains the public cause and
+corrective directive, and the check requires the conflicting entry and an
+alternative path. All 247 artifact tests pass. The defect then fails its
+intended law in run `b91ca0872328`. The affected helper check
+`ad96fd45eba5` retains all 55 previous law kills, eleven scoped daemon warnings
+and zero gaps over 66 mutations. Windows Node 24.8.0 ARM64 also passes all
+247 tests with CRLF source and an actual 8.3 temp root (run
+`966b205a2fdd`). No earlier history or ownership is removed.
+
+A separate Arca probe executes the exact daemon reply function with native
+Promise and JSON primitives. Two actual files of 268436482 and 268436468 bytes
+write successfully. Their combined reply rejects with `RangeError: Invalid
+string length` before calling the connection's `end`, under the native
+536870888-character string bound. This confirms an open representation defect
+at the reply boundary; it is not a full large-package oracle campaign.
+A task-local bounded-frame prototype preserves both complete report strings
+and an astral/combining payload exactly, in 8201 frames with a maximum encoded
+frame of 120176 bytes. The internal wire-protocol change awaits review before
+production changes.
+
+The same production reply function, given a controlled real Writable whose
+callback is held, also holds its queued continuation until that callback is
+released. This proves the component dependency. It does not claim a native
+arbitrary-client receiving run. Releasing the daemon queue at computation
+completion, rather than delivery completion, needs a decision about that
+checkpoint and graceful stop. The existing silent-daemon cold fallback is
+separate and remains unchanged.
+
+A native macOS immutable-file probe reproduces `EPERM` for removal of
+`coverage.json`, while a neighboring path remains writable. Ordinary and
+ending publication leave the earlier report. The artifact law already limits
+its claim to successful filesystem operations and retains best-effort ending
+behavior for permission failures. No new permission fallback or stale-evidence
+rule is adopted. The fixture's flag and files are cleaned after the probe.
+
+The loss audit retains 89 leaves: 64 fixed-now, thirteen duplicates, eight
+accepted-design, one stale, two design-decisions and one confirmed-open.
+The open items are the oversized-reply repair choice, queue completion and
+native synchronous map cancellation. CI status alone cannot close them.
+
 ## Daemon ownership and text fidelity, 21 December 2026
 
 CodeRabbit review `6452161836` covered `06e39487`. The ownership and
