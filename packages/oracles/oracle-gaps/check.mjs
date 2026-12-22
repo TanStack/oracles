@@ -3296,11 +3296,14 @@ export default async (env) => {
       }
     // A mutant's copies of one file: its reaching tests in chunks, or the
     // whole file (a null selection) when the file's load reached its site.
-    const sequenceOf = (file, keys) =>
+    const sequenceOf = (file, keys, mutant) =>
       judgeSequence({
         tests: testsIn.get(file) ?? [],
         reaching: keys.filter((key) => fileOf(key) === file),
         background: keys.includes(`${file} > (background)`),
+        mutant,
+        passes: [first.rows, second.rows],
+        nondeterministic,
       }) ?? [null]
     // With --no-mutants there is nothing to judge, so no second observation.
     const second = options.noMutants
@@ -3398,7 +3401,7 @@ export default async (env) => {
           if (st.legacy)
             mine.push({ file, select: await selectionFor(slot, file, keys) })
           else
-            for (const select of sequenceOf(file, keys))
+            for (const select of sequenceOf(file, keys, st.mutant))
               mine.push({ file, select })
         steps.set(st, mine)
       }

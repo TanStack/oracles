@@ -285,13 +285,36 @@ export const stepOf = (ms) => {
  * file order; calibrations never run. `tests` are the file's tests in file order, each with its
  * key and its unmutated time (`ms`); `reaching` the keys of the tests that
  * reached the mutant's site; `background` whether the file's own load did.
- * Null runs the whole file.
+ * For a forced-condition `mutant`, deterministic tests that either of the
+ * baseline `passes` records as infected run in separate batches before the
+ * other tests of the same kind. Other reaching tests remain fallbacks.
+ * Nondeterministic tests and mutation kinds without this proof retain their
+ * eligibility. Null runs the whole file.
  */
-export function judgeSequence({ tests, reaching, background }) {
+export function judgeSequence({
+  tests,
+  reaching,
+  background,
+  mutant,
+  passes = [],
+  nondeterministic = new Set(),
+}) {
   if (background) return null
   const reached = new Set(reaching)
+  const forced =
+    mutant?.operator === `if-true` || mutant?.operator === `if-false`
   const indexed = tests
-    .map((test, index) => ({ key: test.key, ms: stepOf(test.ms), index }))
+    .map((test, index) => ({
+      key: test.key,
+      ms: stepOf(test.ms),
+      index,
+      preferred:
+        forced &&
+        !nondeterministic.has(test.key) &&
+        passes.some((rows) =>
+          rows.get(test.key)?.infected?.includes(mutant.number),
+        ),
+    }))
     .filter((test) => reached.has(test.key))
   const byTime = (x, y) => x.ms - y.ms || x.index - y.index
   const chunks = []
@@ -308,8 +331,14 @@ export function judgeSequence({ tests, reaching, background }) {
         : isGenerated(key)
           ? `generated`
           : `named`
-  for (const group of [`named`, `generated`, `determinism`].map((kind) =>
-    indexed.filter((test) => kindOf(test.key) === kind),
+  // A separate phase keeps each preferred batch ahead of its fallbacks:
+  // combining them would let Vitest restore the file order inside the batch.
+  for (const group of [`named`, `generated`, `determinism`].flatMap((kind) =>
+    [true, false].map((preferred) =>
+      indexed.filter(
+        (test) => kindOf(test.key) === kind && test.preferred === preferred,
+      ),
+    ),
   )) {
     let chunk = []
     let time = 0
