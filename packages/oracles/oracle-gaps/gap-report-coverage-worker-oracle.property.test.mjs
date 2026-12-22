@@ -260,6 +260,57 @@ async function driver(p, observe) {
   }
 }
 
+// Judge the two request states before the longer generated campaign. These
+// tiny receiving histories use the same full observation and real driver, so
+// a missing off guard is rejected within the existing per-mutant budget.
+oracleProperty({
+  id: 'oracle-gaps.coverage-worker-switch',
+  owns: [
+    'oracle-gaps/capture-setup.mjs#coverage',
+    'oracle-gaps/capture-setup.mjs#hit',
+    'oracle-gaps/capture-setup.mjs#outcome',
+    'oracle-gaps/capture-setup.mjs#finishTest',
+  ],
+  law: {
+    statement:
+      "For every ordinary test history, the real worker retains its entry, argument, site, branch and checkpoint evidence in that test's phase with the first witness.",
+    authority: 'docs/reference/gap-check-and-replay.md, History coverage.',
+    limits:
+      'Both coverage selections, one real warm worker, one ordinary Boolean-input history and the complete recorded evidence. The generated campaign below supplies the remaining runtime inputs and phases.',
+  },
+  histories: {
+    enumerated: [false, true].map((coverage) => ({
+      coverage,
+      enabled: true,
+      named: true,
+      input: 'data',
+      phase: 'driver',
+      draws: 1,
+      repeats: 1,
+      site: 17,
+    })),
+    states: ['off', 'on'],
+  },
+  reached: (p) => [p.coverage ? 'on' : 'off'],
+  model,
+  driver,
+  check: (_, trace, expected) =>
+    differs('worker', 'worker evidence', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'disabled request returned evidence',
+      law: 'worker evidence',
+      history: { enumerated: 0 },
+      corrupt: ([row]) => [
+        {
+          ...row,
+          value: { ...row.value, coverage: { histories: 1, events: [] } },
+        },
+      ],
+    },
+  ],
+})
+
 oracleProperty({
   id: 'oracle-gaps.coverage-worker',
   owns: [
