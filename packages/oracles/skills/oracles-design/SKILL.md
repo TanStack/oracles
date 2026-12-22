@@ -34,6 +34,8 @@ written with its law block and its code together.
 Before asking for a decision, check the existing promise. Probe a case
 where the possible answers change what a caller sees. If the developer
 questions an assumption, test it first.
+If the choice is easier to see by changing that assumption, consider a
+[Bret Victor–style visual explanation](../../docs/instruments/visual-explanation.md).
 
 **Decide whether the developer must approve.**
 
