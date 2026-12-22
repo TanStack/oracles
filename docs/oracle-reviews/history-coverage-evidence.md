@@ -63,6 +63,10 @@ The final broad run has no time cuts.
 ### Final verification
 
 All oracle runs used the gap check. Heavy Linux runs used two allocated cores.
+The final CI partition check also caught the three new refusal-neighbor units
+missing from the Linux and Windows shard lists. Adding each beside its existing
+outside-source neighbor makes all eight partitions exact again. The five e2e
+shards also partition their selected tests exactly.
 
 | Checkpoint and selection                                                     | Result                                                                                                                                                       |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
