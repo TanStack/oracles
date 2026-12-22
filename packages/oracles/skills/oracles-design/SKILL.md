@@ -38,7 +38,8 @@ case, even when it looks clear to you: an ordinary use next to the case
 the law decides, and what changes for the caller. If the choice is easier
 to see by changing that assumption, consider a
 [Bret Victor–style visual explanation](../../docs/instruments/visual-explanation.md).
-Ask for the decision in a later message, after they reply. If they keep
+Ask for the decision in a later message, after they reply, unless an
+earlier reply already showed that they understand this consequence. If they keep
 asking about the promise, or their reply shows that the explanation
 missed, load `oracles-explain` and follow it.
 

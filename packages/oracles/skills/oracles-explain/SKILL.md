@@ -76,13 +76,17 @@ explanation, and before you ask for a decision. It is a conversation, not a
 questionnaire.
 
 - Ask one question at a time. Their next move need not be an answer.
-- Move through what the case needs, in order:
-  1. their **aim**: what they are trying to decide or do;
-  2. a **concrete case** they have in mind, or one you offer;
-  3. the **premise** that links that case to the claim;
-  4. the **experience or evidence** behind it;
-  5. any **commitment of theirs that conflicts**: an adopted law, a doc, an
-     earlier decision.
+- Ask another question only when plausible answers would change your
+  next explanation or experiment. Otherwise, investigate or show
+  something. One sharp question often does most of the work, such as "Why
+  does it read so many more rows than it returns?"
+- Draw the question from what the case is missing:
+  - their **aim**: what they are trying to decide or do;
+  - a **concrete case** they have in mind, or one you offer;
+  - the **premise** that links that case to the claim;
+  - the **experience or evidence** behind it;
+  - any **commitment of theirs that conflicts**: an adopted law, a doc, an
+    earlier decision.
 - Every move counts: a redirect, a source, a request for a comparison, a
   challenge to your framing, a question about how something works. Follow
   it, and say in one line what it changed before you continue.
@@ -90,10 +94,8 @@ questionnaire.
   Label possibilities you generate as probes, not as their testimony.
 - Ask about their experience. Never quiz them about how the code works.
   Check the code and run probes for anything you can find out yourself.
-- Stop when they have confirmed their aim, assumptions, stakes,
-  constraints, and the most important gap, or when the next observation is
-  clear. Give that map back in their words for correction. Do not explain
-  it.
+- Before a decision, give back in a line or two what they told you, in
+  their words, for correction.
 
 ## 2. Show (Observe)
 
@@ -205,14 +207,21 @@ the investigation. It cannot approve a law.
 
 ## 4. Ask (Decide), at most once
 
-Ask only after the developer has seen the case from step 2 and replied to
-it. The first message about a promise explains it. The approval question
-comes in a later message. A message that both introduces a promise and asks
-for its approval asks them to decide before they have oriented.
+Ask only when the developer has had a chance to understand the
+consequence: they have seen this promise's case and replied. For a new
+behavioral commitment, the first message about the promise explains it and
+the approval question comes in a later message. A message that introduces
+a promise and asks for its approval asks them to decide before they have
+oriented. If an earlier reply already showed that they understand this
+consequence, ask now, and name that exchange.
 
 - Ask only about a choice the developer owns: a promise, an allowed set, or
-  how laws are split. An implementation choice is yours only when a probe
-  shows no caller can tell the difference.
+  how laws are split. An implementation choice is yours when it stays
+  within the freedoms the approved laws deliberately leave open, such as an
+  allowed set. Two such choices can differ in what a caller sees and still
+  both keep the contract. A choice the laws do not settle, such as a
+  tie-break or a fallback, is a law change. When you find a consequence a
+  caller could notice, investigate whether it needs a law change.
 - Show both outcomes at the same moment, the cost of each, and your
   recommendation with its strongest caveat. Ask one question, in the
   caller's language. Allow another answer, or a deferral.
@@ -221,7 +230,8 @@ for its approval asks them to decide before they have oriented.
   the cost and the caveat.
 - Only an explicit decision on that promise is approval. A prediction, an
   analogy, a request to investigate, or agreement with an explanation
-  leaves the promise open. One approval can cover a clearly stated, coherent set of promises.
+  leaves the promise open. One approval can cover a clearly stated,
+  coherent set of promises.
 - Ask once. Do not repeat the question in progress messages. Keep working
   on independent tasks while it is pending.
 - With no developer present, record the exact unresolved case, and leave

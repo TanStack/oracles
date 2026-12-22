@@ -144,6 +144,8 @@ credibility. So every finding needs a probe that the developer can run again.
   the caller's terms, and what changes for the caller. Ask what they make
   of it. Ask for approval in a later message, after they reply. Their
   reply, not your sense that the law is clear, shows that they are ready.
+  If an earlier reply already showed that they understand this
+  consequence, ask now, and name that exchange.
 - If they keep asking about a promise after your explanation, or their
   reply shows that it missed, load `oracles-explain` and follow it. Do the
   same when they are surprised or a promise is unclear.

@@ -57,7 +57,8 @@ For each confirmed behavioral finding, decide which kind it is.
   authority. Give the developer the candidate law and its rival, the evidence,
   what each choice changes for callers, and your recommendation. Explain it
   on one caller's example first, and ask for the decision in a later
-  message, after they reply. If they keep asking about it, or their reply
+  message, after they reply, unless an earlier reply already showed that
+  they understand this consequence. If they keep asking about it, or their reply
   shows that the explanation missed, load `oracles-explain` and follow it.
 
 A finding can contain both. Fix the enforcement part, and present the law
