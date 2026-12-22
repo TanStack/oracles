@@ -346,11 +346,13 @@ leave failed loads and reentrant release open.
 
 ## Return to the engineer
 
-Show the nearest familiar example and the smallest change that alters
-the decision. Explain whose list, error or next action changes and why
-they might care. Recommend a design under the supported assumptions and
-state the strongest reason to choose differently. Try predicting a close
-neighbor from your explanation alone. If you need to reopen the trace
-to see which request was pending, put that fact beside the decision. If the developer changes
-an assumption, rerun the comparison it affects. If the contract already
-settles it, explain that and spare them a vote on implementation details.
+Show the smallest change that alters the decision. Put the relevant
+state beside the result. In the marker example, “finish one load” leaves
+out whether the live request for 3 is still pending. If you cannot tell
+from the trace, replay through the last reset and record which request
+finished. If you can already tell, show it.
+
+Explain whose list, error or next action changes. Recommend a design and
+give the strongest reason to choose differently. If the developer changes
+a premise, rerun the comparison it affects. When an existing promise
+settles the choice, point to it and spare them a vote on implementation.
