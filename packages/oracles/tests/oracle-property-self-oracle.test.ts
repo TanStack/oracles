@@ -93,6 +93,10 @@
  *   or less is no timeout, as Vitest reads it, so it sets no budget: a
  *   constructed history's failure then shrinks to the counterexample that
  *   fast-check's shrinking without a limit reaches over the language.
+ * - `first failure` (maintainer decision, 2026-12-18: a mutant copy needs one failing
+ *   history, not the smallest one): when `globalThis.__oracleFirstFailure` is true, as the gap
+ *   report's setup makes it in a mutant copy, a failing unit stops at its first failure. It runs
+ *   no shrink, so its log ends at that history, and its counterexample is that history.
  * - `membership`: a fixed history, or the history a constructed history builds from the first fixed
  *   seed's sample (seed 0's when there is none), that the arbitrary cannot take back (`canShrinkWithoutContext` is false) fails
  *   the property's load, with an error that names the property, the history (a fixed history's
@@ -551,6 +555,7 @@ type Draft = {
   realmCheck: boolean
   snapshotCheck: boolean
   deepCheck: boolean
+  firstFailure: boolean
   domThrow: boolean
   emptyMessage: boolean
   labelStyle:
@@ -1077,6 +1082,10 @@ const draft: fc.Arbitrary<Draft> = fc.record({
     { weight: 12, arbitrary: fc.constant(false) },
     { weight: 1, arbitrary: fc.constant(true) },
   ),
+  firstFailure: fc.oneof(
+    { weight: 8, arbitrary: fc.constant(false) },
+    { weight: 1, arbitrary: fc.constant(true) },
+  ),
   // Most drafts keep the default number of bases; some declare one to three,
   // and a few declare a value that fails the load.
   bases: fc.oneof(
@@ -1421,6 +1430,8 @@ function resolveSuite({
         (!generated || d.probe === `none`)
           ? { deepCheck: true }
           : {}),
+        // Only a generated source has campaigns, whose failures shrink.
+        ...(generated && d.firstFailure ? { firstFailure: true } : {}),
         ...(d.zeroNoise ? { zeroNoise: true } : {}),
         ...(d.orderNoise ? { orderNoise: true } : {}),
         // An odd observation fails a history at once; it is drawn without
@@ -2806,11 +2817,16 @@ function predictSpec(
       } = judged(spec, history)
       // Without a budget, a constructed history's failure shrinks to the
       // end. No smaller history is a constructed one, so a missed state
-      // keeps the constructed history itself.
+      // keeps the constructed history itself. Under the first-failure
+      // switch, every unit reports its first failing history itself.
       const shrunk = (example: SyntheticHistory | undefined) =>
-        construction && unbudgeted(spec) && example
-          ? { counterexample: example }
-          : {}
+        spec.firstFailure
+          ? shrinkModelled(spec)
+            ? { counterexample: history }
+            : {}
+          : construction && unbudgeted(spec) && example
+            ? { counterexample: example }
+            : {}
       if (verdict.kind !== `pass`)
         return { ...verdict, ...shrunk(unboundedShrink(spec, history)) }
       if (construction && !reaches(spec, history, construction.enters))
@@ -3178,6 +3194,7 @@ const frameworkStates = [
   `campaign-setup-failure`,
   `slow-shrink-campaign-failure`,
   `unbudgeted-campaign-shrunk`,
+  `first-failure-reported`,
   `replay-probe`,
   `rerun-probe`,
   `cause-attached`,
@@ -3847,7 +3864,12 @@ function frameworkReach(
         reached.add(`campaign-setup-failure`)
       if (spec.slowShrink && isCampaign(name) && outcome.kind !== `pass`)
         reached.add(`slow-shrink-campaign-failure`)
-      if (outcome.counterexample) reached.add(`unbudgeted-campaign-shrunk`)
+      if (outcome.counterexample)
+        reached.add(
+          spec.firstFailure
+            ? `first-failure-reported`
+            : `unbudgeted-campaign-shrunk`,
+        )
       if (outcome.cause) reached.add(`cause-attached`)
       if (outcome.kind === `timeout`) reached.add(`timeout`)
       if (outcome.kind === `model-not-total`) reached.add(`model-not-total`)
@@ -6602,7 +6624,8 @@ const failsUnit = (
 // A unit's log and its stream, as law `units` compares them: a unit that the
 // model owes a pass ran exactly its stream, no history more; a failing unit
 // ran its stream up to its first failure, and then its shrinks, which the
-// law does not compare.
+// law does not compare. Under the first-failure switch, a failing unit ran
+// no shrink, so its whole log is compared (law `first failure`).
 const comparedRun = (
   spec: SyntheticSpec,
   unit: string,
@@ -6613,10 +6636,22 @@ const comparedRun = (
   return first < 0
     ? { ran: logged, owedRun: stream }
     : {
-        ran: logged.slice(0, first + 1),
+        ran: spec.firstFailure ? logged : logged.slice(0, first + 1),
         owedRun: stream.slice(0, first + 1),
       }
 }
+// The law a differing unit log breaks: `first failure` when the log ran its
+// owed stream and then more, `units` otherwise.
+const runLaw = (
+  spec: SyntheticSpec,
+  ran: ReadonlyArray<SyntheticHistory>,
+  owedRun: ReadonlyArray<SyntheticHistory>,
+) =>
+  spec.firstFailure &&
+  ran.length > owedRun.length &&
+  JSON.stringify(ran.slice(0, owedRun.length)) === JSON.stringify(owedRun)
+    ? `first failure`
+    : `units`
 
 // Law `constructed independence`. Two specs of one plan are an appended pair
 // when the second is the first with one constructed history appended to its
@@ -7883,15 +7918,18 @@ function checkSuite(
             `determinism`,
           )
       }
-      // Without a timeout, a campaign shrinks without a budget.
+      // Without a timeout, a campaign shrinks without a budget; under the
+      // first-failure switch, it does not shrink.
       if (outcome.counterexample) {
         const shrunk =
           failure?.counterexample && counterexampleItems(failure.counterexample)
         if (JSON.stringify(shrunk) !== JSON.stringify(outcome.counterexample))
           return violation(
             `run`,
-            `${spec.id} "${test.name}" (timeout ${spec.timeout}) reported counterexample ${failure?.counterexample ?? `none`}, owed the unbounded shrink ${JSON.stringify(outcome.counterexample)}`,
-            `shrink budget`,
+            spec.firstFailure
+              ? `${spec.id} "${test.name}" reported counterexample ${failure?.counterexample ?? `none`} under the first-failure switch, owed its first failing history ${JSON.stringify(outcome.counterexample)}`
+              : `${spec.id} "${test.name}" (timeout ${spec.timeout}) reported counterexample ${failure?.counterexample ?? `none`}, owed the unbounded shrink ${JSON.stringify(outcome.counterexample)}`,
+            spec.firstFailure ? `first failure` : `shrink budget`,
             { actual: shrunk, expected: outcome.counterexample },
           )
       }
@@ -7924,7 +7962,7 @@ function checkSuite(
           return violation(
             `run`,
             `${spec.id} "${unit}" ran ${JSON.stringify(ran)}, owed ${JSON.stringify(owedRun)}`,
-            `units`,
+            runLaw(spec, ran, owedRun),
             { actual: ran, expected: owedRun },
           )
       }
@@ -8047,7 +8085,7 @@ function checkSuite(
           return violation(
             `seedless`,
             `${spec.id} "${unit}" ran ${JSON.stringify(logged)} in an ordinary run that logged seed ${seeds[0]}, owed ${JSON.stringify(owedRun)}`,
-            `units`,
+            runLaw(spec, logged, owedRun),
             { actual: logged, expected: owedRun },
           )
       }
@@ -8077,7 +8115,7 @@ function checkSuite(
             return violation(
               `seedless`,
               `${spec.id} "${unit}" ran ${JSON.stringify(logged)} in an ordinary run that logged seed ${seeds[0]}, owed ${JSON.stringify(owedRun)}: its drawn bases follow the run's seed`,
-              `units`,
+              runLaw(spec, logged, owedRun),
               { actual: logged, expected: owedRun },
             )
         }
@@ -8518,6 +8556,7 @@ const generatedDraft = (overrides: Partial<Draft>): Draft => ({
   realmCheck: false,
   snapshotCheck: false,
   deepCheck: false,
+  firstFailure: false,
   orderNoise: false,
   odd: `none`,
   emptyMessage: false,
@@ -11211,6 +11250,14 @@ oracleProperty({
         generatedDraft({
           timeoutMode: `negative`,
           constructed: [{ prefix: [2, 6, 4], enters: [] }],
+        }),
+      ),
+      fixedHistory(
+        `a campaign under the first-failure switch reports its first failure unshrunk`,
+        [`first-failure-reported`, `campaign-violation`],
+        generatedDraft({
+          firstFailure: true,
+          constructed: [{ prefix: [4, 2, 2], enters: [] }],
         }),
       ),
       fixedHistory(
