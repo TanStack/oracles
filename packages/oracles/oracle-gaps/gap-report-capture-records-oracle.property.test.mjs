@@ -25,6 +25,7 @@
  */
 import { afterAll } from 'vitest'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -48,6 +49,7 @@ const posix = (value) =>
 const names = [`a`, `b`]
 const runtimeFiles = [
   `capture-setup.mjs`,
+  `history-coverage.mjs`,
   `inputs.mjs`,
   `paths.mjs`,
   `child-writes.mjs`,
@@ -739,6 +741,7 @@ oracleProperty({
 // Decoys for all six child fields distinguish lexical local capture context
 // from a later shared environment, including absent and configured options.
 const childHistories = fc.record({
+  startup: fc.constantFrom('none', 'retired', 'background', 'reused'),
   duplicate: fc.boolean(),
   late: fc.boolean(),
   cut: fc.boolean(),
@@ -748,7 +751,89 @@ const childHistories = fc.record({
   probes: fc.boolean(),
   budget: fc.constantFrom(null, 0, 12345),
 })
+// This function is rendered into the real worker's setup module. Registration
+// arms a one-shot read provider, so an incoming event arrives after the new
+// log identity is allocated but before its first fold. A separate schedule
+// resets the old PID/counter identity and leaves an earlier copy's log behind.
+function prepareChildStartup(
+  h,
+  { fileURLToPath, threadId, writeFileSync, appendFileSync },
+  url,
+) {
+  if (h.startup === 'none') return () => {}
+  const events = (owner) =>
+    [
+      ['hit', h.id + 400],
+      ['infect', h.id + 401],
+      ['outcome', h.id + 402, true],
+    ]
+      .map(
+        ([kind, id, value]) =>
+          JSON.stringify(['M', owner, kind, id, value]) + '\n',
+      )
+      .join('')
+  if (h.startup === 'reused') {
+    globalThis.__oracleGapsCopies = 0
+    const old = fileURLToPath(
+      new URL(`./child-writes-${process.pid}-${threadId}-1.log`, url),
+    )
+    writeFileSync(old, events(null))
+    return () => {}
+  }
+  const fs = globalThis.__oracleGapsOriginalFs
+  const stat = fs.statSync
+  const previous = Object.getOwnPropertyDescriptor(
+    globalThis,
+    '__oracleGapsRecord',
+  )
+  let armed = false
+  Object.defineProperty(globalThis, '__oracleGapsRecord', {
+    configurable: true,
+    get: () => previous?.value,
+    set(value) {
+      Object.defineProperty(globalThis, '__oracleGapsRecord', {
+        value,
+        configurable: true,
+        writable: true,
+      })
+      armed = true
+    },
+  })
+  fs.statSync = (file, ...args) => {
+    if (
+      armed &&
+      String(file).includes('child-writes-') &&
+      String(file).endsWith('.log')
+    ) {
+      fs.statSync = stat
+      appendFileSync(
+        file,
+        events(h.startup === 'retired' ? 'retired execution' : null),
+      )
+    }
+    return stat(file, ...args)
+  }
+  return () => {
+    fs.statSync = stat
+    if (!armed) {
+      if (previous)
+        Object.defineProperty(globalThis, '__oracleGapsRecord', previous)
+      else delete globalThis.__oracleGapsRecord
+    }
+  }
+}
+
 async function childDriver(h, observe) {
+  // Preserve both receiving traces when diagnosing a host-dependent failure.
+  // This opt-in log does not participate in the law or its observations.
+  const record = (checkpoint, value) => {
+    if (process.env.ORACLE_CAPTURE_DIAGNOSTICS)
+      appendFileSync(
+        process.env.ORACLE_CAPTURE_DIAGNOSTICS,
+        JSON.stringify({ history: h, checkpoint, value }) + '\n',
+      )
+    observe(checkpoint, value)
+  }
   const f = await fixture()
   const { dir, context } = f
   const capture = join(dir, `children.jsonl`)
@@ -763,7 +848,7 @@ async function childDriver(h, observe) {
   const wrapper = join(dir, `harness`, `wrapper.mjs`)
   writeFileSync(
     wrapper,
-    `import {beforeEach} from 'vitest';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});await import('./capture-setup.mjs');`,
+    `import {beforeEach} from 'vitest';import {appendFileSync,writeFileSync} from 'node:fs';import {threadId} from 'node:worker_threads';import {fileURLToPath} from 'node:url';await import('./inputs.mjs');globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});${prepareChildStartup.toString()};const restore=prepareChildStartup(${JSON.stringify(h)},{fileURLToPath,threadId,writeFileSync,appendFileSync},import.meta.url);try{await import('./capture-setup.mjs')}finally{restore()}`,
   )
   context.invalidateFile(posix(wrapper))
   const childSources = h.manifest ? join(dir, `child-sources.json`) : undefined
@@ -811,8 +896,15 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
       .split(`\n`)
       .filter(Boolean)
       .map(JSON.parse)
-    observe(`children`, {
+    record(`children`, {
       hits: rows.filter((r) => r.state).map((r) => sorted(r.hits)),
+      background: rows
+        .filter((r) => r.background)
+        .map((r) => ({
+          hits: sorted(r.hits),
+          infected: sorted(r.infected),
+          outcomes: r.outcomes,
+        })),
       ...JSON.parse(readFileSync(output, `utf8`)),
       cuts: rows.filter((r) => r.spin).length,
     })
@@ -830,7 +922,15 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
         },
       )
     }
-    throw error
+    record('children', {
+      error: error.name,
+      message: error.message,
+      files: context.state.getFiles().map((f) => ({
+        name: f.name,
+        state: f.result?.state,
+        errors: f.result?.errors?.map((e) => e.message),
+      })),
+    })
   } finally {
     // Only a successful run keeps this lab. A retired lab owns no wrapper
     // for the next history to restore, even if closing it also failed.
@@ -846,6 +946,8 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
 oracleProperty({
   id: `oracle-gaps.capture-child-ownership`,
   owns: [
+    `oracle-gaps/capture-setup.mjs#inTest`,
+    `oracle-gaps/capture-setup.mjs#childLog`,
     `oracle-gaps/capture-setup.mjs#childContext`,
     `oracle-gaps/capture-setup.mjs#beginTest`,
     `oracle-gaps/capture-setup.mjs#finishTest`,
@@ -854,7 +956,7 @@ oracleProperty({
   law: {
     statement: `For every pair of test executions, native events belong only to the execution that launched them, even with equal display names; test completion clears ownership even when its final fold reports a cut.`,
     authority: `README.md native telemetry returns to the test that started the process; capture-setup.mjs foldChildren documents that late events cannot become evidence for a different test. Its inTest lifetime ends at finishTest.`,
-    limits: `Two sequential real Vitest tests, controlled native-log events, integer site IDs, and final-fold cuts. Native process startup is covered separately.`,
+    limits: `Two sequential real Vitest tests, controlled native-log events before setup or during tests, integer site IDs, and final-fold cuts. Native process startup is covered separately.`,
   },
   histories: {
     arbitrary: childHistories,
@@ -862,6 +964,11 @@ oracleProperty({
     bases: 1,
     fixedSeeds: [20261210],
     constructed: [
+      ...['retired', 'background', 'reused'].map((startup) => ({
+        name: 'startup ' + startup,
+        enters: ['startup ' + startup],
+        build: (h) => ({ ...h, startup, cut: false }),
+      })),
       {
         name: `same name late completion`,
         enters: [`same-name late`],
@@ -906,6 +1013,9 @@ oracleProperty({
       },
     ],
     states: [
+      'startup retired',
+      'startup background',
+      'startup reused',
       `same-name late`,
       `different-name late`,
       `final cut`,
@@ -916,6 +1026,14 @@ oracleProperty({
   },
   model: (h) => ({
     hits: [...(h.cut ? [] : [[h.id]]), [h.id + 200]],
+    background: [
+      {
+        hits: h.startup === 'background' ? [h.id + 400] : [],
+        infected: h.startup === 'background' ? [h.id + 401] : [],
+        outcomes:
+          h.startup === 'background' ? [[h.id + 402, [true, false]]] : [],
+      },
+    ],
     before: [false, false],
     contexts: Array.from({ length: 2 }, () => ({
       ORACLE_GAPS_CHILD_SCHEMATA: true,
@@ -929,6 +1047,7 @@ oracleProperty({
   }),
   driver: childDriver,
   reached: (h) => [
+    ...(h.startup === 'none' ? [] : ['startup ' + h.startup]),
     ...(h.late && !h.cut
       ? [h.duplicate ? `same-name late` : `different-name late`]
       : []),

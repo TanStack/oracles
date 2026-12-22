@@ -149,6 +149,7 @@
 // CLI's modules load (review of #57, P1): a signal during the loads is kept
 // and acted on once the stream log's note is written, so a stop as the CLI starts still
 // leaves the note and one done line. Only Node's own start is before them.
+import { dispatchCommand } from './commands.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
@@ -202,7 +203,8 @@ if (process.env.ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED !== undefined) {
 }
 
 const { parseArgs, usage } = await import(`./args.mjs`)
-const { endRun, Refusal } = await import(`./ending.mjs`)
+const { claimForEnding, endRun, Refusal } = await import(`./ending.mjs`)
+const { reportArtifacts } = await import(`./report-artifacts.mjs`)
 // ending.mjs loads stream.mjs, so this import costs no load of its own.
 const { escapeControls, streamLine } = await import(`./stream.mjs`)
 // watch.mjs holds the background subcommands and the cross-OS tree stop this
@@ -708,6 +710,7 @@ async function checkCold(options) {
  * would have (incremental equals cold).
  */
 async function checkThroughDaemon(options) {
+  const artifacts = reportArtifacts(options.out)
   const { codeIdentity } = await import(`./check.mjs`)
   const { received, requestDaemon } = await import(`./daemon.mjs`)
   // A run without `--out` names its directory per call (args.mjs), so the daemon
@@ -726,6 +729,11 @@ async function checkThroughDaemon(options) {
   }
   if (reply.stderr) writeStream(reply.stderr)
   if (reply.failed) throw received(reply.failed)
+  artifacts.complete(
+    reply.artifacts.results,
+    reply.artifacts.summary,
+    reply.artifacts.coverage,
+  )
   return reply.stdout
 }
 
@@ -806,7 +814,8 @@ function end(endingOf) {
     exitWritten(ending.exitCode)
   })
 }
-const endWith = (error, out) => end(() => endRun(error, out))
+const endWith = (error, out) =>
+  end(() => endRun(error, out, claimForEnding(claimed, supervisor, claimOut)))
 
 // A file URL escapes a space, `#`, and the like, so the script's own URL is
 // compared with the URL of the path it was started as.
@@ -934,17 +943,31 @@ async function run() {
   }
 }
 
+/** The map command, independent of the check/supervisor protocol. */
+export async function mapCommand(argv) {
+  const onStop = (signal) => process.exit(128 + constants.signals[signal])
+  process.on('SIGINT', onStop)
+  process.on('SIGTERM', onStop)
+  watchTestStop(onStop)
+  if (early !== undefined) onStop(early)
+  const { runMap } = await import('./map-cli.mjs')
+  try {
+    await runMap(argv)
+  } catch (error) {
+    console.error(`oracle-gaps map: ${error.message}`)
+    process.exitCode = 2
+  }
+}
+
 if (main) {
-  // The background subcommands (watch.mjs) take no part in a check's own
-  // path: no supervisor, no stream log, no daemon. They are dispatched after
-  // the stop handlers, like every module load (review of #57, P1).
-  const subcommand = process.argv[2]
-  if (
-    subcommand === `start` ||
-    subcommand === `watch` ||
-    subcommand === `stop`
-  ) {
-    const { runSubcommand } = await import(`./watch.mjs`)
-    await runSubcommand(subcommand, process.argv.slice(3))
-  } else await run()
+  // Dispatch after installing the stop handlers, including for background
+  // commands which take no part in the check/supervisor protocol.
+  await dispatchCommand(process.argv.slice(2), {
+    map: mapCommand,
+    async background(command, args) {
+      const { runSubcommand } = await import('./watch.mjs')
+      await runSubcommand(command, args)
+    },
+    check: run,
+  })
 }

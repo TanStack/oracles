@@ -97,8 +97,14 @@ import {
 import { cliTypeScript, isRunnerCopy } from './analysis.mjs'
 import { codeKey, isCodePath } from './code-key.mjs'
 import { analysisThread } from './analysis-thread.mjs'
+import {
+  coverageFields,
+  coverageDocument,
+  coverageForPass,
+} from './coverage-report.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
+import { reportArtifacts } from './report-artifacts.mjs'
 import { typecheckOracleFiles } from './typecheck.mjs'
 import {
   backstopMs,
@@ -110,6 +116,7 @@ import {
   cutByTime,
   firstPassFiles,
   firstPassOwners,
+  judgeSchedule,
   judgeSequence,
   judgingFiles,
   lawCut,
@@ -256,6 +263,9 @@ function serveCopies() {
 // identity and of every unit's identity.
 const ownFiles = [
   `index.mjs`,
+  `commands.mjs`,
+  `report-artifacts.mjs`,
+  `coverage-file.mjs`,
   `args.mjs`,
   `check.mjs`,
   `analysis.mjs`,
@@ -269,6 +279,10 @@ const ownFiles = [
   `authored.mjs`,
   `capture-setup.mjs`,
   `capture-lines.mjs`,
+  `history-coverage.mjs`,
+  `coverage-report.mjs`,
+  `map.mjs`,
+  `map-types.mjs`,
   `runtime-sources.cjs`,
   `native-runtime.cjs`,
   `inputs.mjs`,
@@ -285,6 +299,7 @@ const ownFiles = [
   `plan.mjs`,
   `schedule.mjs`,
   `../src/oracle-property.ts`,
+  `../src/oracle-history.ts`,
 ].map((file) => join(here, file))
 
 // Temporary profiling: with ORACLE_GAPS_PROFILE set, each phase and each
@@ -778,6 +793,7 @@ export async function openSession(pkg, pause = noPause) {
     join(home, `child-writes.mjs`),
   )
   for (const file of [
+    `history-coverage.mjs`,
     `child-schemata.cjs`,
     `child-schemata-loader.mjs`,
     `mutation-switch.cjs`,
@@ -1366,6 +1382,7 @@ export default async (env) => {
       ignore = [],
       callBudget = null,
       label = `baseline`,
+      historyFields,
     } = {},
   ) {
     const capture = join(out, `run-${process.pid}-${++runCounter}.jsonl`)
@@ -1379,6 +1396,7 @@ export default async (env) => {
       capture,
       seed,
       seedVariable,
+      historyFields,
       probeSites,
       stopOnKill,
       ignore,
@@ -2256,6 +2274,8 @@ export default async (env) => {
     // The daemon's diagnostic line (its log, daemon.log): a unit a check did
     // not store, and why. Undefined for a cold run, which writes none.
     diag = undefined,
+    // A detached daemon collects data; its CLI owns final publication.
+    artifactFactory = reportArtifacts,
   ) {
     // A check whose caller has gone (a daemon's CLI that checked cold) stops
     // before it writes more into its --out: here, at each phase's end, and
@@ -2292,6 +2312,8 @@ export default async (env) => {
     // An earlier run's internal error; a completed check writes the other
     // files of an ending over the earlier ones (ending.mjs).
     rmSync(join(options.out, `error.log`), { force: true })
+    const coveragePath = join(options.out, 'coverage.json')
+    const artifacts = artifactFactory(options.out)
     // The tests' own output to the process's streams (capture-setup.mjs).
     const testOutput = join(options.out, `test-output.log`)
     rmSync(testOutput, { force: true })
@@ -2377,6 +2399,8 @@ export default async (env) => {
       sources,
       instrumented,
       childInstrumented: childCode,
+      coverageSites,
+      inventory,
       mutants,
       declarations,
       owned,
@@ -2385,11 +2409,14 @@ export default async (env) => {
       {
         pkg,
         sources: options.sources,
+        explainCoverage: options.explainCoverage,
+        tsconfig: options.tsconfig,
         testFiles: [...contextSpecs.get(contexts[0]).keys()],
         asked: authored.map((mutant) => mutant.source),
       },
       progress,
     )
+    const historyFields = inventory && coverageFields(inventory, coverageSites)
     childInstrumented = childCode
     authoredChildSources.clear()
     childSourceManifests.clear()
@@ -2452,6 +2479,9 @@ export default async (env) => {
         settings,
         // A run cut off under one limit may end under a longer one.
         options.hangLimit,
+        // An inventory change can change the case paths to capture, even
+        // when none of the executable files changed.
+        historyFields,
       ]),
     )
     // How the evidence was produced: units reused and computed, runs cut off
@@ -2987,7 +3017,9 @@ export default async (env) => {
         // still queued ends at once, and the pass rejects.
         (item, index) => {
           stopIfGone()
-          return unit(contexts[index], item.file, `unmutated:${pass}`, true)
+          return unit(contexts[index], item.file, `unmutated:${pass}`, true, {
+            historyFields: coverageForPass(pass, historyFields),
+          })
         },
         expectedSeconds(pass),
       )
@@ -3313,6 +3345,44 @@ export default async (env) => {
       [...first.failing.values()].flat(),
     )
     const { nondeterministic } = baseline
+    if (inventory) {
+      const data = coverageDocument(
+        {
+          inventory,
+          sites: coverageSites,
+          fields: historyFields,
+          rows: first.rows,
+          leftOut: baseline.leftOut,
+        },
+        {
+          options,
+          judgedOnly,
+          failed: first.failed.size,
+          failing: second.failing,
+          nondeterministic: nondeterministic.size,
+          sources,
+          build: sha1(
+            JSON.stringify(
+              [globalKey, ...instrumented, ...declarations.keys()].concat(
+                firstFiles.map((file) => hashOf(file)),
+              ),
+            ),
+          ),
+          mutants,
+        },
+      )
+      artifacts.coverage(data)
+      const entered = data.bodies.filter(
+        (body) => Object.keys(body.phases).length,
+      ).length
+      const active = data.bodies.filter((body) => body.phases.action).length
+      log(
+        streamLine(
+          'note',
+          `history coverage${data.provisional ? ' (provisional)' : ''}: bodies entered: ${entered}, explicit action bodies: ${active}, history units: ${data.tests.length}, ${coveragePath}`,
+        ),
+      )
+    }
     // A nondeterministic test and a failing law judge nothing, so their
     // verdicts must not stop a run at its first kill: a later test of the
     // file may decide.
@@ -3365,10 +3435,10 @@ export default async (env) => {
       return (await checkedSelection(slot, file, selection)) ? selection : null
     }
     // Mutants run in groups per context, all in one batch: each undecided
-    // mutant's owner files, file by file, so every mutant's first file runs
-    // before any mutant's second. A copy whose mutant an earlier copy killed
+    // mutant's ready owner chunks, cheapest first, retaining each file's
+    // sequence. A copy whose mutant an earlier copy killed
     // skips its tests, and a file after a kill is not run at all. A mutant's
-    // units are those of its files in order, up to and including the first
+    // units are those of its schedule in order, up to and including the first
     // that kills it, however they were found (run, reused, or rerun after a
     // hang), so a result never depends on how its evidence was produced. The
     // ordinary tier, when asked for, runs the same way afterwards.
@@ -3385,8 +3455,8 @@ export default async (env) => {
         `killed`
     const runOwners = async (slot, states, filesOf, keysOf) => {
       const active = states.filter((st) => !st.done)
-      // Each mutant's copies in order: for each of its files, its chunks
-      // (`sequenceOf`), or after a kill its chunk did not confirm, one copy
+      // Each mutant's ready chunks (`judgeSchedule`), preserving each file's
+      // sequence (`sequenceOf`), or after a kill its chunk did not confirm, one copy
       // of each file by the earlier rule (`selectionFor`). A mutant's copies
       // share its limit (L15), one for each tier.
       const steps = new Map()
@@ -3398,9 +3468,12 @@ export default async (env) => {
           if (st.legacy)
             mine.push({ file, select: await selectionFor(slot, file, keys) })
           else
-            for (const select of sequenceOf(file, keys))
-              mine.push({ file, select })
-        steps.set(st, mine)
+            mine.push({
+              file,
+              chunks: sequenceOf(file, keys),
+              tests: testsIn.get(file) ?? [],
+            })
+        steps.set(st, st.legacy ? mine : judgeSchedule(mine))
       }
       const requests = []
       const depth = Math.max(0, ...active.map((st) => steps.get(st).length))
@@ -3846,6 +3919,7 @@ export default async (env) => {
     // daemon makes before it replies, so the note says the first write failed,
     // not that the evidence is lost (review CR-1 of #364). The error's text is
     // escaped to keep the note one line (CR-8).
+    await pause(`daemon-publish`)
     try {
       await store.flush?.()
     } catch (error) {
@@ -3856,8 +3930,8 @@ export default async (env) => {
         ),
       )
     }
-    writeFileSync(
-      join(options.out, `results.json`),
+    stopIfGone()
+    artifacts.complete(
       JSON.stringify(
         {
           run: runIdentity,
@@ -3900,10 +3974,6 @@ export default async (env) => {
         null,
         1,
       ),
-    )
-    span(`check`, checkStarted, { evidence })
-    writeFileSync(
-      join(options.out, `summary.md`),
       renderReport({
         results,
         run: runIdentity,
@@ -3914,6 +3984,7 @@ export default async (env) => {
         judgedOnly,
       }),
     )
+    span(`check`, checkStarted, { evidence })
     if (existsSync(testOutput) && statSync(testOutput).size > 0)
       log(
         streamLine(

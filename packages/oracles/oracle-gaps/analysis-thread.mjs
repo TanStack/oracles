@@ -27,6 +27,7 @@ import { writeSync } from 'node:fs'
 import { getHeapStatistics } from 'node:v8'
 import { parentPort, Worker, workerData } from 'node:worker_threads'
 import { analyze, cliTypeScript } from './analysis.mjs'
+import { mapPackage } from './map.mjs'
 import { Refusal } from './ending.mjs'
 import { ownershipView } from './owners.mjs'
 
@@ -41,9 +42,60 @@ const plainFields = (error) =>
     ),
   )
 
+// These decisions stay separate from worker delivery so their contracts can
+// be judged directly, and by the real worker's receiving witness.
+export function analysisRequest(
+  {
+    pkg,
+    sources,
+    testFiles,
+    asked = [],
+    explainCoverage = false,
+    tsconfig = undefined,
+  },
+  id,
+) {
+  return { id, pkg, sources, testFiles, asked, explainCoverage, tsconfig }
+}
+export function analysisInventory(pkg, { explainCoverage, sources, tsconfig }) {
+  return explainCoverage ? mapPackage(pkg, { sources, tsconfig }) : undefined
+}
+
+// The worker's analysis options preserve both independent selections.
+export function analysisOptions(explainCoverage, holdable) {
+  return { holdable, explainCoverage }
+}
+
+export function analysisResult(analysis, inventory, asked = []) {
+  const {
+    sources,
+    instrumented,
+    childInstrumented,
+    coverageSites,
+    mutants,
+    declarations,
+    owned,
+  } = analysis
+  return {
+    inventory,
+    sources,
+    instrumented,
+    childInstrumented,
+    coverageSites,
+    mutants,
+    declarations,
+    owned: owned.snapshot(
+      [...new Set([...sources, ...asked])],
+      [...declarations.keys()],
+    ),
+  }
+}
+
 if (workerData?.role === role) {
   const ts = cliTypeScript()
-  parentPort.on(`message`, ({ id, pkg, sources, testFiles, asked }) => {
+  parentPort.on(`message`, (message) => {
+    const { id, pkg, sources, testFiles, asked, explainCoverage, tsconfig } =
+      message
     let told = 0
     const progress = () => {
       if (Date.now() - told < BEAT_MS) return
@@ -51,29 +103,25 @@ if (workerData?.role === role) {
       parentPort.postMessage({ id, progress: true, at: told })
     }
     try {
-      const {
-        sources: judged,
-        instrumented,
-        childInstrumented,
-        mutants,
-        declarations,
-        owned,
-      } = analyze(ts, pkg, sources, testFiles, progress, {
-        holdable: workerData.holdable === true,
-      })
+      const result = analyze(
+        ts,
+        pkg,
+        sources,
+        testFiles,
+        progress,
+        analysisOptions(explainCoverage, workerData.holdable === true),
+      )
       parentPort.postMessage({
         id,
-        result: {
-          sources: judged,
-          instrumented,
-          childInstrumented,
-          mutants,
-          declarations,
-          owned: owned.snapshot(
-            [...new Set([...judged, ...asked])],
-            [...declarations.keys()],
-          ),
-        },
+        result: analysisResult(
+          result,
+          analysisInventory(pkg, {
+            explainCoverage,
+            sources: result.sources,
+            tsconfig,
+          }),
+          asked,
+        ),
       })
     } catch (error) {
       parentPort.postMessage({
@@ -176,16 +224,13 @@ export function analysisThread({
     return started
   }
   return {
-    async analyze(
-      { pkg, sources, testFiles, asked = /** @type {string[]} */ ([]) },
-      beat,
-    ) {
+    async analyze(input, beat) {
       worker ??= start()
       const id = (next += 1)
       worker.ref()
       const result = await new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject, beat })
-        worker.postMessage({ id, pkg, sources, testFiles, asked })
+        worker.postMessage(analysisRequest(input, id))
       })
       // The snapshot stays as data too: plan.mjs `sourceOwnersOf` reads it.
       return {

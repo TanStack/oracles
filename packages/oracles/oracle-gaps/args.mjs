@@ -18,6 +18,7 @@ const flags = new Set([
   `help`,
   `no-store`,
   `no-mutants`,
+  `explain-coverage`,
 ])
 // The backstop base of a copy, in ms: the production default, and the e2e
 // driver's base. Its derivation is at check.mjs `limitFor` (B2, M 2026-11-23).
@@ -53,10 +54,11 @@ const valued = new Set([
 export const usage = `Usage: oracle-gaps --package <dir> [--source <src/x.ts,...>] [--no-mutants]
   [--env-prefix <name>] [--daemon] [--no-store] [--ordinary] [--seed <n>] [--mutants <dir>]
   [--out <dir>] [--only <id,id>] [--gaps-of <dir>] [--diff-base <rev>]
-  [--test-timeout <ms>]
+  [--test-timeout <ms>] [--explain-coverage]
   [--sample <n>] [--contexts <n>] [--pool threads|forks] [--config <file>]
   [--tsconfig <file>] [--hang-limit <ms>] [--first-limit <ms>]
   [--mutant-limit <ms>] [--audit-reuse <fraction>]
+  oracle-gaps map [--package <dir>] [--entry <file>] [--tsconfig <file>] [--json]
   oracle-gaps --stop-daemon --package <dir>
   oracle-gaps start --package <dir> --source <src/x.ts,...> [check options]
   oracle-gaps watch --log <path> [--pid <n>] [--from-line <n>]
@@ -73,6 +75,9 @@ addon); --sample, --only and --gaps-of off; --out a directory under the
 package's state.
 The check runs the oracles, then tests their coverage: it injects mutants
 into the code they own and reports each mutant no oracle catches, a gap.
+map inventories public signatures without importing the package or running tests.
+--explain-coverage adds coverage.json with history, phase and input evidence
+from the first clean pass. No such evidence judges a mutant.
 Without --source it runs every oracle file and injects mutants into every
 file an owns entry names; --source <files> runs only the oracle files that
 own those files and injects mutants only there. --no-mutants runs the oracles
@@ -368,6 +373,7 @@ function optionsOf(args, cwd) {
     ordinary: args.ordinary === true,
     // The oracles run once, and no mutant tests their coverage.
     noMutants: args[`no-mutants`] === true,
+    explainCoverage: args[`explain-coverage`] === true,
     // Each warm context runs one mutant at a time with one worker. Measured on
     // offline-transactions' FIFO executor (163 mutants, 18 cores): 8 contexts
     // 124 s, 16 contexts 91 s, with identical classes.

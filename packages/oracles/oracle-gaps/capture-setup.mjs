@@ -24,6 +24,7 @@
 // In a mutant run, the oracle framework stops a property's unit at its first
 // failure instead of shrinking it: a kill needs one failing history, not the
 // smallest one.
+import { createCoverage } from './history-coverage.mjs'
 import mutationSwitch from './mutation-switch.cjs'
 import { createHook } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
@@ -56,7 +57,13 @@ import {
   patchWorkerThreads,
   watchReads,
 } from './inputs.mjs'
-import { raiseCount, realPathOf, waitForCount, writeWhole } from './paths.mjs'
+import {
+  createChildLog,
+  raiseCount,
+  realPathOf,
+  waitForCount,
+  writeWhole,
+} from './paths.mjs'
 
 const run =
   inject(`oracleGaps`) ??
@@ -320,10 +327,7 @@ const wrote = new Set()
 // import.meta.url)`: a client-transform environment (jsdom) rewrites that
 // form to a URL of Vite's dev server.
 const home = dirname(fileURLToPath(import.meta.url))
-const childLog = join(
-  home,
-  `child-writes-${process.pid}-${threadId}-${(globalThis.__oracleGapsCopies = (globalThis.__oracleGapsCopies ?? 0) + 1)}.log`,
-)
+const childLog = createChildLog(home)
 let childRead = 0
 // A run whose child resolutions were not all logged cannot be stored.
 let nativeUncacheable = false
@@ -331,6 +335,16 @@ let nativeUncacheable = false
 // outside this realm's wrappers, so every later test's count could follow
 // the clock (a module-load child can feed later tests).
 let nativeClocked = false
+// Read tracking can fold an incoming child event during this module's own
+// initialization. Establish the no-test state before installing callbacks:
+// retired owners are ignored and module events belong to the background.
+let inTest = false
+let childOwner
+let childExecutions = 0
+let clocked = false
+const background = new Set()
+const backgroundInfected = new Set()
+const backgroundOutcomes = new Map()
 // The processes and workers this copy launched, and how many of them checked
 // in through the preload (child-writes.mjs `S`): a launch that never checks
 // in logged none of its reads, so the copy is not stored.
@@ -711,14 +725,10 @@ let observations = 0
 // the file's background set, which counts for every test in the file.
 let hits = new Set()
 let outcomes = new Map()
-let inTest = false
-let childOwner
-let childExecutions = 0
 // The current test file. `afterAll`'s arguments differ between Vitest 3
 // (the suite) and Vitest 4 (a fixture context, then the suite), so the file
 // is taken from the last test instead.
 let currentFile
-const background = new Set()
 const active = state.mutant
 // Calls to the mutation helpers in the running test. A mutant that makes a
 // loop spin forever on instrumented code calls them without end, and a
@@ -737,10 +747,17 @@ const active = state.mutant
 // probe-only site (check.mjs `probeSites`) counts nothing either.
 let calls = 0
 let spun = false
+const coverage = state.historyFields && createCoverage(state.historyFields)
+if (coverage) {
+  globalThis.__oracleHistory = coverage.history
+  globalThis.__oraclePhase = coverage.phase
+  globalThis.__oracleEntry = coverage.entry
+}
 const probeOnly = new Set(state.probeSites)
 const hit = (id) => {
   ;(inTest ? hits : background).add(id)
   historyHits?.add(id)
+  coverage?.site(id)
   if (inTest && !probeOnly.has(id)) calls += 1
   if (spun || (state.callBudget && calls > state.callBudget)) spin()
 }
@@ -783,11 +800,9 @@ let infected = new Set()
 // mutant active: the unmutated runs classify with them), each as `shown`
 // records it.
 let operands = new Map()
-const backgroundInfected = new Set()
 // The outcomes of the `if`s that ran outside any test, such as at module
 // load: code that runs when a file loads the module reaches every test of
 // that file (maintainer decision, 2026-11-06), so these count as taken there.
-const backgroundOutcomes = new Map()
 const infect = (id) => (inTest ? infected : backgroundInfected).add(id)
 const primitive = (value) =>
   value === null || (typeof value !== `object` && typeof value !== `function`)
@@ -871,6 +886,7 @@ globalThis.__oracleGaps = mutationSwitch({
     if (inTest && !operands.has(id)) operands.set(id, [shown(a), shown(b)])
   },
   outcome(id, value) {
+    coverage?.outcome(id, value)
     const into = inTest ? outcomes : backgroundOutcomes
     const seen = into.get(id) ?? [false, false]
     seen[value ? 0 : 1] = true
@@ -1126,7 +1142,6 @@ globalThis.__oracleWorkBound = (ratio) => {
 // file and the test files), fast-check's, the oracle framework's (its shrink
 // budget), Node's, or this file's does not, while a user's read through a
 // spy (tinyspy's frame first) still does.
-let clocked = false
 // A backslash separates only on win32 (on POSIX it is a name's character).
 const SEP = process.platform === `win32` ? `[\\\\/]` : `/`
 const machinery = new RegExp(
@@ -1177,6 +1192,7 @@ globalThis.__oracleObserve = (checkpoint, value) => {
   if (!inTest) return
   observed.update(`${checkpoint}(${render(value)})\n`)
   observations += 1
+  coverage?.checkpoint(checkpoint)
 }
 
 // Whether this `beforeEach` call continues the test already running: a
@@ -1265,6 +1281,10 @@ function finishTest(context) {
       count,
       observed: observations > 0 ? observed.digest(`hex`) : undefined,
       hits: [...hits],
+      coverage: coverage?.finish({
+        property: context.task.suite?.name,
+        unit: context.task.name,
+      }),
       calls,
       infected: [...infected],
       operands: [...operands],

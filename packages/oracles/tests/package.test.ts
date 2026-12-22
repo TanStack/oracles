@@ -36,6 +36,7 @@ describe(`@tanstack/oracles`, () => {
         `differs`,
         `forwardCut`,
         `oracleCalibrationTest`,
+        `oraclePhase`,
         `oracleProperty`,
         `oracleRandomParameters`,
         `oracleReplayRequested`,

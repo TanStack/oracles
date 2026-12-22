@@ -16,6 +16,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { posix, realPathOf } from './paths.mjs'
+import { clearCoverage } from './coverage-file.mjs'
 import { escapeControls, streamLine } from './stream.mjs'
 
 // A path as a line of the stream shows it: in forward slashes, with a line
@@ -32,13 +33,30 @@ export class Refusal extends Error {
   }
 }
 
+// A supervised child's output is already claimed by its parent.
+export function claimForEnding(claimed, supervisor, claim) {
+  return claimed === undefined && supervisor === undefined ? claim : undefined
+}
+
 /**
  * The exit code and the stderr text of a run that threw `error`, with its
  * output directory `out` if the run knows one, where it writes the ending.
  * A refusal of arguments that do not parse knows only the `--out` they name
  * (`error.out`, args.mjs).
  */
-export function endRun(error, out = error?.out) {
+export function endRun(error, out = error?.out, claim) {
+  if (
+    out !== undefined &&
+    !(error instanceof Refusal && error.reportless) &&
+    claim !== undefined
+  ) {
+    try {
+      claim(out)
+    } catch (cause) {
+      error = cause
+      out = undefined
+    }
+  }
   const message = String(error?.message ?? error)
   if (error instanceof Refusal) {
     const block = [`refused: ${message}`, `fix: ${error.fix}`]
@@ -83,6 +101,7 @@ function write(out, results, summary, log) {
   if (out === undefined) return false
   try {
     mkdirSync(out, { recursive: true })
+    clearCoverage(out)
     writeFileSync(join(out, `results.json`), JSON.stringify(results, null, 1))
     writeFileSync(join(out, `summary.md`), summary)
     if (log === undefined) rmSync(join(out, `error.log`), { force: true })
