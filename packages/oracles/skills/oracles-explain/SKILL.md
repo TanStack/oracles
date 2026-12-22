@@ -46,22 +46,32 @@ silently. Do not narrate them.
 
 Then explain. The developer sets the pace, so explaining is the work, not
 a break from it. Do not mention stopping, pausing, or slowing down, and do
-not apologize.
+not apologize. Do not say that you are using this skill.
 
 - **They said what they want explained** (after `/oracles-explain`, or in
   their message): start there.
 - **They did not:** explain the thing most recently on the table. Do not
   ask them to guess or name what confused them.
 
-Give a brief first explanation: a few sentences or a two-line example, in
-the caller's terms. Explain first the step they are least likely to know,
-such as a word with several meanings, a step you skipped, or a case you
-assumed. Then start step 1 with one question about their case. For example:
+Give a brief first explanation: a few sentences or a two-line example.
 
-> When the save finishes, the app drops the temporary edit and shows the
-> row underneath it. If the server's copy of the row hasn't arrived yet,
-> that is still the old name, so the list shows it for a moment. Is that
-> the moment you were asking about, or was it something later?
+- **If you asked them something, explain the question before the
+  mechanism.** Say in one sentence what you asked them to decide, as
+  something a user would see. Give each answer as what happens on screen,
+  and its cost. Say why the choice is theirs. Explain a mechanism only if
+  they need it to follow the answers, and only that one step.
+- **Use their words and what the app visibly does.** Name an internal part
+  only after the outcome it causes, with a one-line meaning.
+- **End with one question about what they expected in that example.** Do
+  not ask about their aim, concern, or goal: their aim is to understand.
+
+For example:
+
+> I was asking whether the list may show the old name for a moment after a
+> save succeeds. Today it can: you rename an item, the save succeeds, and
+> the old name is back until the server's copy arrives. One answer allows
+> that; the other keeps the new name up the whole time, which costs a wait
+> or extra tracking. Did you expect the new name to stay?
 
 - Do not ask why they pulled the brake. Ask about the case.
 - Do not list what you stopped, recite the rules above, or quote recorded
@@ -81,7 +91,8 @@ questionnaire.
   something. One sharp question often does most of the work, such as "Why
   does it read so many more rows than it returns?"
 - Draw the question from what the case is missing:
-  - their **aim**: what they are trying to decide or do;
+  - their **aim**: what they are trying to decide or do (skip this when
+    they only want to understand);
   - a **concrete case** they have in mind, or one you offer;
   - the **premise** that links that case to the claim;
   - the **experience or evidence** behind it;
