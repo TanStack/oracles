@@ -150,7 +150,7 @@ credibility. So every finding needs a probe that the developer can run again.
   consequence, ask now, and name that exchange.
 - If they keep asking about a promise after your explanation, or their
   reply shows that it missed, load `oracles-explain` and follow it. Do the
-  same when they are surprised or a promise is unclear.
+  same when they are surprised or a promise is unclear to them.
 - Keep your notes and their labels private. Until the developer approves
   a potential law, it stays a proposal.
 
@@ -338,7 +338,7 @@ line. The authority is what makes a finding credible, and it becomes the
 documentation in the oracle file. When nothing decides a behavior, it is a
 design question, not a bug.
 
-A developer's explicit decision about a proposed promise is authority.
+A developer's explicit decision about a potential law is authority.
 A prediction or a request to try something is a lead to investigate.
 Record the decision in the oracle file with the developer's name, GitHub
 login and date so that their team knows whom to ask.
@@ -515,7 +515,8 @@ How to fill in the fields:
   does it but nothing states it, `open` if it is a question. A `stated` law
   is what you ask the developer to approve. It becomes adopted only when they
   do, and only adopted laws become expected results. An `observed` or `open`
-  rule stays a limit. List it with the open design questions.
+  rule stays a limit. List it with the open design questions. It still
+  counts as a law for the design grammar triggers.
 - **Production output is evidence, never authority.** A rule that you write
   only because production does it is model hacking. Mark that rule
   `observed` and look for authority. An analogy to another documented rule is not

@@ -60,7 +60,7 @@ missed, load `oracles-explain` and follow it.
 - **A new law, or missing or contradictory authority,** needs the developer's
   approval of that potential law. An analogy to another documented rule is
   not authority.
-- **An explicit decision on the proposed promise counts as its review.**
+- **An explicit decision on a potential law counts as its review.**
   A prediction or a request to investigate leaves the promise open.
   On approval, update the law block in the same step and continue. If the
   developer does not maintain the repository, its maintainers confirm the
@@ -81,8 +81,8 @@ list when you propose the laws, again when the developer adds or splits a
 law, and again after each gap check:
 
 - there are more than five laws for one boundary (adopted, observed, and
-  open ones all count; an open question that the oracle file states only as
-  a limit is not a law)
+  open ones all count, even when the oracle file states them as limits; an
+  open question with no rule is not a law)
 - a law has no new case that it predicts
 - the model has more than one branch per law
 - the work changes or simplifies an existing model

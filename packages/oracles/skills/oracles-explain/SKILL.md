@@ -26,7 +26,7 @@ Use the [glossary](../../docs/glossary.md) terms.
   surprised, or a promise was unclear to them. Start at step 1. Do not tell
   them you loaded this.
 - **While this skill is loaded, you are about to ask for approval** of a
-  proposed law, a law change, or a design. That question goes through step
+  potential law, a law change, or a design. That question goes through step
   2 first, even when the law looks clear to you. You cannot tell from your
   side whether it is clear to them. Other choices, such as where to look
   next, follow the workflow that is running.
@@ -165,8 +165,8 @@ Pick the view by the question they are asking now:
   same to the reader but give different answers to the same next action.
   That pair can be the whole explanation. Group histories by what the
   reader sees just before the action, find the fact the view leaves out,
-  and draw the fork. The card's "When the same view has two futures" shows
-  how.
+  and draw the fork. The [visual explanation](../../docs/instruments/visual-explanation.md#when-the-same-view-has-two-futures)
+  card's "When the same view has two futures" shows how.
 - **Where does the explanation break down?** Put a passing neighbor beside
   the surprising run, with the same action, object, and checkpoint aligned.
   If two edits might interact, show all four combinations. Group runs by
@@ -220,7 +220,7 @@ the investigation. It cannot approve a law.
 - If the readings show no difference to the caller, run a probe for a
   missing observation first. A sample cannot establish equivalence. A law
   that another law already covers is a merge, which is a law change: it is
-  the developer's decision. Do not drop or merge a proposed law yourself.
+  the developer's decision. Do not drop or merge a potential law yourself.
 
 ## 4. Ask (Decide), at most once
 
@@ -233,10 +233,12 @@ oriented. If an earlier reply already showed that they understand this
 consequence, ask now, and name that exchange.
 
 - Ask only about a choice the developer owns: a promise, an allowed set,
-  how laws are split, or a design a skill asks them to approve. An implementation choice is yours when it stays
-  within the freedoms the approved laws deliberately leave open, such as an
-  allowed set. Two such choices can differ in what a caller sees and still
-  both keep the contract. A choice the laws do not settle, such as a
+  how laws are split, or a design a skill asks them to approve. The
+  developer defines an allowed set. Never widen one yourself. An
+  implementation choice is yours when it picks among the answers that the
+  approved laws deliberately leave open, such as the members of an allowed
+  set. Two such choices can differ in what a caller sees and still both
+  keep the contract. A choice the laws do not settle, such as a
   tie-break or a fallback, is a law change. When you find a consequence a
   caller could notice, investigate whether it needs a law change.
 - Show both outcomes at the same moment, the cost of each, and your
@@ -266,6 +268,7 @@ consequence, ask now, and name that exchange.
 - Carry forward the example, the evidence, their exact correction, what is
   settled, the next unknown, and which premises they confirmed. Continue
   the workflow that was running. It does not start the interview over.
+  Ask again any question you withdrew in step 0 that the work still needs.
 - The conversation can end with a corrected explanation, a new experiment,
   a test repair, or an explicit decision. Only a decision changes what
   someone agreed to. A conversation never closes a gap: a gap closes only
