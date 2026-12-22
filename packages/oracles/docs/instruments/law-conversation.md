@@ -25,6 +25,12 @@ If the example you need is missing, use
 [Generating illustrative histories](illustrative-histories.md). Bring back
 the smallest comparison that answers the developer's last question.
 
+“We only read it once it's ready” gives you an experiment. Find where
+callers actually read it. Keep the original example, compare again at
+ready, then [look for a different history](comparing-designs.md#can-all-three-still-differ-at-ready)
+that separates the choices there. A claim about when someone reads a
+value doesn't grant permission to relax an earlier guarantee.
+
 Skip the interview when the explanation is clear. If you already know the
 next useful experiment, run it. Keep working on independent tasks when a
 decision is pending. In unattended runs record the exact unresolved case

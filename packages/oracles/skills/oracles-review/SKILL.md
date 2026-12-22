@@ -71,6 +71,10 @@ search is your main job.
 - **Run but not checked.** A history executes the code, but the check
   never observes its effect. Reach passes anyway. Find a line that the oracle
   claims, and name the mutant on it that would survive.
+- **Two repairs look identical.** Could a plausible wrong repair pass
+  every generated case because the check reads through the wrong consumer?
+  [Compare the designs](../../docs/instruments/comparing-designs.md) on
+  one input. Identify which promised observation would expose the difference.
 - **A model that copies production.** The model mirrors production's
   branches, classifications, or helpers, so both agree on the same wrong
   answer. Compare the model's structure with production, not only its

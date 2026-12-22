@@ -17,6 +17,7 @@ Follow the question that matters now.
 - [Could we avoid this work?](#why-did-it-do-that-much-work)
 - [Who actually feels the difference?](#which-part-of-the-system-matters-to-the-caller)
 - [Where does the explanation break down?](#does-the-explanation-hold-across-histories)
+- [Would the choice change if we waited?](#let-the-reader-change-the-question)
 - [Which of Bret Victor's examples would help?](#when-to-consult-bret-victors-work)
 
 ## Example of why the last value can mislead
@@ -150,6 +151,24 @@ absent row. Distinguish mixed results, untested settings and combinations
 the generator cannot produce. Disable impossible choices with the reason.
 Show denominators and how cases were selected.
 Adversarial examples cannot establish how often users encounter a problem.
+
+## Let the reader change the question
+
+In the [inventory example](comparing-designs.md#can-one-example-show-all-three),
+pin the same delivery of Bread across the three designs. Show the list
+each reader started with, the actual insert or delete, then the list it
+can build. Let the engineer switch between the snapshot, the listener
+applying changes and the direct subscriber. On snapshot alone every
+design looks right. Switch to the direct subscriber and Coffee reappears
+where it shouldn't. Now step to ready. Show which discrepancy clears
+and which one survives.
+
+When the reader changes the checkpoint, distinguish two operations.
+“Show this history later” follows the selected run. “Find a difference
+there” searches again and may need another restart. Preserve the old
+example while introducing the new one. If a control changes an assumption
+outside the recorded runs, label the prediction or run a new experiment.
+A blank view must never imply the alternatives agree.
 
 ## When to consult Bret Victor's work
 

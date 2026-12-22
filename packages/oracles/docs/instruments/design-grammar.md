@@ -101,6 +101,13 @@ of range.
    trade-off instead. Distinguish measured results from predictions. Preserve the
    design approval required by the calling workflow.
 
+   If the examples leave the choice open, try [Comparing behavioral
+   designs](comparing-designs.md) while the alternatives are still cheap to
+   change. Run them on the same actions. A counterexample to “these readers
+   always see the same thing” can reveal a choice before anyone knows which
+   result to require. Check the predicted difference against the available
+   implementations.
+
 9. **Optionally check a formal model.** For a consequential claim about state,
    concurrency, retries, or ownership, translate the reduced model into TLA+
    or a similar model checker.

@@ -422,6 +422,11 @@ selected request fixed too.
 
 ## Shrink the difference between repairs
 
+When both repairs pass and you cannot find a difference, change the
+observation before generating more inputs. [Comparing behavioral
+designs](comparing-designs.md) shows how a second reader exposed a missing
+delete that the first reader could never see in a finite model.
+
 Before anyone sees the evaluation cases, separate the evidence for making
 a repair from the evidence for judging it. Hold out whole command sequences
 or incident families. Put familiar commands under new settings in a

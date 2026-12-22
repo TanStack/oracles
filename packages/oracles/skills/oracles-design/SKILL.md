@@ -39,6 +39,10 @@ Reuse earlier examples, corrections and decisions. Return here when a
 gap, a review or a new experiment changes the question.
 If the readings still agree on every example, try a shared continuation
 or change one premise with [Generating illustrative histories](../../docs/instruments/illustrative-histories.md).
+When the choice changes what the oracle would enforce, [compare the
+designs](../../docs/instruments/comparing-designs.md) on the same actions.
+Find the reader and instant that would expose the consequence before
+asking the developer to adopt a promise.
 
 **Decide whether the developer must approve.**
 
