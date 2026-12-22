@@ -488,6 +488,8 @@ oracleProperty({
 
 // A directory occupying an artifact name is user data, not an earlier JSON
 // file. Off-mode completion and refusal reporting preserve its contents.
+// A coverage conflict retains the public cause and directive: the cause names
+// the directory, and the directive names the entry to move or the output option.
 const pathKinds = ['absent', 'file', 'directory'].flatMap((kind) =>
   ['off', 'on', 'refusal'].flatMap((mode) =>
     ['a', 'b'].map((token) => ({ kind, mode, token })),
@@ -530,7 +532,8 @@ oracleProperty({
         writeFileSync(join(path, 'keep.txt'), `keep ${token}`)
       }
       writeFileSync(join(dir, 'results.json'), '{"status":"earlier"}')
-      let exit = 0
+      let exit = 0,
+        diagnostic = null
       try {
         if (mode === 'refusal')
           throw new Refusal('bad arguments', 'choose supported arguments')
@@ -538,11 +541,18 @@ oracleProperty({
         if (mode === 'on') artifacts.coverage({ token })
         artifacts.complete('{"status":"completed"}', 'completed')
       } catch (error) {
-        exit = endRun(error, dir).exitCode
+        const ending = endRun(error, dir)
+        exit = ending.exitCode
+        const lines = ending.stderr.split('\n')
+        diagnostic = {
+          cause: lines.find((line) => line.startsWith('refused: ')) ?? '',
+          directive: lines.find((line) => line.startsWith('fix: ')) ?? '',
+        }
       }
       const directory = existsSync(path) && fs.lstatSync(path).isDirectory(),
         present = existsSync(path)
       observe('path', {
+        diagnostic,
         status: JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'))
           .status,
         exit,
@@ -560,9 +570,37 @@ oracleProperty({
     }
   },
   reached: (p) => [p.kind],
-  check: (_, trace, expected) =>
-    differs('path', 'file-only artifacts', trace[0]?.value, expected) ?? pass,
+  check(plan, trace, expected) {
+    const { diagnostic, ...state } = trace[0]?.value ?? {}
+    const mismatch = differs('path', 'file-only artifacts', state, expected)
+    if (mismatch) return mismatch
+    if (
+      plan.kind === 'directory' &&
+      plan.mode === 'on' &&
+      (!diagnostic?.cause.includes('coverage.json') ||
+        !diagnostic.cause.includes('directory') ||
+        !/^fix: .*(?:coverage\.json|--out)/.test(diagnostic.directive))
+    )
+      return violation(
+        'path',
+        'The refusal must name the conflict and a corrective path',
+        'file-only artifacts',
+        diagnostic,
+      )
+    return pass
+  },
   calibrations: [
+    {
+      name: 'erase the conflict diagnostic',
+      law: 'file-only artifacts',
+      history: { enumerated: 14 },
+      corrupt: ([row]) => [
+        {
+          ...row,
+          value: { ...row.value, diagnostic: { cause: '', directive: '' } },
+        },
+      ],
+    },
     {
       name: 'delete user directory contents',
       law: 'file-only artifacts',
