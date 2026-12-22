@@ -10,7 +10,7 @@
  * ```
  * For every authored request sequence, the receiving value comes from its
  * supplied manifest and active mutation, and native hits retain that request's
- * task. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: persistent
+ * task, including an authored test failure. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: persistent
  * real Vitest preserves source isolation and mutation ownership.
  *
  * The same source file is requested with no active change, an active change,
@@ -41,21 +41,32 @@ oracleProperty({
     limits: `One mutation site and a string companion source, three requests in two active-change orders and a manifest rewrite sequence, installed Vitest Node host with normal isolation.`,
   },
   histories: [
+    { active: [null], versions: [0], failure: true },
     { active: [null, `selected`, undefined], versions: [0, 0, 0] },
     { active: [`selected`, null, undefined], versions: [0, 0, 0] },
     { active: [null, null, null], versions: [0, 1, 0] },
-  ].map(({ active, versions }) => ({
+  ].map(({ active, versions, failure = false }) => ({
     active,
     versions,
+    failure,
     site: `selected`,
     manifestValue: `manifest string`,
     diskValue: `wrong disk source`,
   })),
-  label: ({ active, versions }) =>
-    `active contexts ${JSON.stringify(active)}, source versions ${versions}`,
+  label: ({ active, versions, failure }) =>
+    `active contexts ${JSON.stringify(active)}, source versions ${versions}, failure ${failure}`,
   model: (history) =>
     history.active.map((active, index) => ({
-      status: 0,
+      status: history.failure ? 1 : 0,
+      tests: [
+        {
+          name: `source`,
+          state: history.failure ? `failed` : `passed`,
+          errors: history.failure ? [`source witness failure`] : [],
+        },
+      ],
+      loads: 0,
+      unhandled: 0,
       signal: null,
       stderr: ``,
       direct: [`CONTEXT_SOURCE_DIRECT`],
@@ -95,7 +106,7 @@ oracleProperty({
       )
       writeFileSync(
         sourceFile,
-        `import {test} from 'vitest';import {enabled} from './selected';import {companion} from './companion';test('source',()=>{console.log(JSON.stringify({enabled,companion}));process.stdout.write('CONTEXT_SOURCE_DIRECT\\n')})`,
+        `import {test} from 'vitest';import {enabled} from './selected';import {companion} from './companion';test('source',()=>{console.log(JSON.stringify({enabled,companion}));process.stdout.write('CONTEXT_SOURCE_DIRECT\\n');${history.failure ? `throw new Error('source witness failure')` : ``}})`,
       )
       for (const [index, active] of history.active.entries()) {
         writeFileSync(
@@ -135,7 +146,16 @@ oracleProperty({
                 },
         })
         const reported = JSON.parse(readFileSync(sourceReport, `utf8`)) as {
-          files: Array<{ tests: Array<{ console: string }> }>
+          files: Array<{
+            errors: Array<unknown>
+            tests: Array<{
+              name: string
+              state: string
+              errors: Array<{ message?: string }>
+              console: string
+            }>
+          }>
+          unhandled: Array<unknown>
         }
         const events = readFileSync(sourceLog, `utf8`)
           .trim()
@@ -143,6 +163,18 @@ oracleProperty({
           .map((line) => JSON.parse(line) as Array<unknown>)
         observe(`source`, {
           status: result.status,
+          tests: reported.files.flatMap((module) =>
+            module.tests.map((test) => ({
+              name: test.name,
+              state: test.state,
+              errors: test.errors.map((error) => error.message),
+            })),
+          ),
+          loads: reported.files.reduce(
+            (sum, module) => sum + module.errors.length,
+            0,
+          ),
+          unhandled: reported.unhandled.length,
           signal: result.signal,
           stderr: result.stderr,
           direct: result.stdout

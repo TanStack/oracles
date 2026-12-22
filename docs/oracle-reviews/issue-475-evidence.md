@@ -490,3 +490,16 @@ retains all original named entries and symbolic groups for authored histories,
 calibrations and states, plus runs 3, bases 1, drawnBases 1 and fixedSeeds [1].
 This checks retained definitions and settings, not identical invocation traces
 after the approved one-campaign change.
+
+### Failing receiving-result neighbor
+
+The short context oracle retains every prior source/context sequence and adds
+one request whose receiving test prints its source values and then throws a
+known Error. Its model expects status 1, the exact test name/state/message,
+zero file/unhandled errors, current native ownership and preserved output.
+`context-failed-status` passes **six tests twice** (13.7/13.2 seconds), with
+zero nondeterminism, and rejects all four targeted automatic runtime mutants
+(status calculation plus dropped signal/stdout/stderr) through `source
+context` in 4.8 seconds. This strengthens the existing real-host result/error
+promise and changes no production source. The broader Arca snapshot predates
+these last observation/history extensions.
