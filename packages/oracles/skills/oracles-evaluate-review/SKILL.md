@@ -55,7 +55,10 @@ For each confirmed behavioral finding, decide which kind it is.
   promised: a new law, a narrower or revised law, a new checkpoint, an
   obligation on a collaborator, two laws in conflict, or a rule with no
   authority. Give the developer the candidate law and its rival, the evidence,
-  what each choice changes for callers, and your recommendation.
+  what each choice changes for callers, and your recommendation. Explain it
+  on one caller's example first, and ask for the decision in a later
+  message, after they reply. If they keep asking about it, or their reply
+  shows that the explanation missed, load `oracles-explain` and follow it.
 
 A finding can contain both. Fix the enforcement part, and present the law
 question.
@@ -164,7 +167,8 @@ Before the final report:
 
 ## 8. Report
 
-Lead with the law changes that need a decision. Then:
+Lead with the law changes that need a decision, each explained on a
+caller's example. Ask for the decisions after the developer replies. Then:
 
 - **Laws:** for each law, what the oracle proves, the decisive experiment
   (RED, the neighbor, the mutant), why the suite missed it, and what remains

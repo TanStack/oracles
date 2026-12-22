@@ -33,9 +33,14 @@ written with its law block and its code together.
 
 Before asking for a decision, check the existing promise. Probe a case
 where the possible answers change what a caller sees. If the developer
-questions an assumption, test it first.
-If the choice is easier to see by changing that assumption, consider a
+questions an assumption, test it first. Then explain the promise on that
+case, even when it looks clear to you: an ordinary use next to the case
+the law decides, and what changes for the caller. If the choice is easier
+to see by changing that assumption, consider a
 [Bret Victor–style visual explanation](../../docs/instruments/visual-explanation.md).
+Ask for the decision in a later message, after they reply. If they keep
+asking about the promise, or their reply shows that the explanation
+missed, load `oracles-explain` and follow it.
 
 **Decide whether the developer must approve.**
 
@@ -46,8 +51,8 @@ If the choice is easier to see by changing that assumption, consider a
   checkpoint, or `limits` is a law change.
 - **Changing a law** (its promise, domain, checkpoint, assumptions, or the
   freedoms it allows) needs a law delta. Show the developer the old and the new
-  law, with the probe or result that shows why. Stop for their review, then
-  rewrite the law block in the same change.
+  law, with the probe or result that shows why, on a caller's example.
+  Stop for their review, then rewrite the law block in the same change.
 - **A new law, or missing or contradictory authority,** needs the developer's
   approval of that potential law. An analogy to another documented rule is
   not authority.

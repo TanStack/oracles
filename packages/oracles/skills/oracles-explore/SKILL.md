@@ -139,6 +139,14 @@ credibility. So every finding needs a probe that the developer can run again.
   code and run probes for anything you can find out yourself.
 - If their reply suggests a different explanation, test it. Keep progress
   messages free of questions. Ask about one decision at a time.
+- Explain a promise before you ask them to adopt it, even when it looks
+  clear to you. Show an ordinary use next to the case the law decides, in
+  the caller's terms, and what changes for the caller. Ask what they make
+  of it. Ask for approval in a later message, after they reply. Their
+  reply, not your sense that the law is clear, shows that they are ready.
+- If they keep asking about a promise after your explanation, or their
+  reply shows that it missed, load `oracles-explain` and follow it. Do the
+  same when they are surprised or a promise is unclear.
 - Keep your notes and their labels private. Until the developer approves
   a potential law, it stays a proposal.
 
@@ -153,8 +161,10 @@ Wait for the developer only when you need their input:
 - a detail only they can supply that changes which case to investigate
 - confirmation of a bug before fixing it
 - a design question
-- whether to approve the potential laws
-- whether to approve a more complex design (see below)
+- their reply to the example that explains a potential law
+- then, in a later message, whether to approve the potential laws
+- whether to approve a more complex design (see below), explained the same
+  way first
 - whether to finish setting up the repository for oracles, when they want to
   keep the work (a commit, or a pull request)
 
@@ -545,8 +555,9 @@ relation, primitives, ablation). Ask them to approve it with the laws. When the
 developer adds or splits a law, check the triggers again before you write
 the oracle: a sixth law fires one.
 
-Then ask the developer to approve the potential laws that the authority
-decides. When the developer approves a potential law, it becomes an adopted
+Explain each potential law on a caller's example first, and wait for
+their reply. Then, in a later message, ask the developer to approve the
+potential laws that the authority decides. When the developer approves a potential law, it becomes an adopted
 law, and the oracle file records their decision. If they do not maintain the
 repository, its maintainers confirm the laws when they review the pull
 request. Potential laws have no default: with no developer present, propose
