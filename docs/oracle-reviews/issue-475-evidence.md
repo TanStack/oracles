@@ -376,3 +376,9 @@ node packages/oracles/oracle-gaps/index.mjs start --package packages/oracles --s
 ```
 
 No ownership list, history budget, assertion, or oracle was weakened to obtain the passing baseline. The publication and CI-monitoring stages remain blocked by the open coverage and feedback-design findings.
+
+### Fast public probe-binding witness
+
+`framework-probe-binding-oracle.property.test.ts` exercises the real public source API through isolated real Vitest workers. It predicts every registered test name and result for agreeing bound calls, varying bound entry, and varying unbound entry. Two selected fixed controls and value-dependent observation/driver corruptions exercise the recording sites without allowing an unentered candidate to hide missing bindings.
+
+The targeted `public-probe-binding-authored` gap run passes all nine tests twice (28.3s/27.7s reported workload), with zero nondeterminism, and kills all nine authored mutants through the registered `public probe scope` law: adapter-call deletion, bound-name loss, and all seven review recording-site argument drops. The mutation phase took 40.7s. Production is unchanged from `f54dccdb`; this strengthens enforcement of the adopted scope and determinism laws. It does not establish whole-source closure or seconds-scale bulk feedback. The combined current-check2 snapshot predates this oracle.
