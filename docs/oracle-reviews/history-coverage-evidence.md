@@ -1,5 +1,107 @@
 # Public inventory and history coverage
 
+## Daemon ownership and text fidelity, 21 December 2026
+
+CodeRabbit review `6452161836` covered `06e39487`. The ownership and
+filesystem repairs are at `348ff868`; the UTF-8 repair is at `2fc6d6dd`.
+`28d2fd08` changes only the transport calibration's representation. Earlier
+sections retain their original selections and measurements.
+
+A real daemon probe held its producer immediately before final store flush,
+stopped the claiming client through its existing stop-file path, and completed
+a cold successor in the same directory. Before repair, the late producer
+could publish after ownership ended. The producer now collects serialized
+artifacts without a directory; only the client holding the output claim writes
+them. The session also checks caller liveness after the store flush. A later
+request receives coverage, and its identical warm request reuses one unit while
+preserving the build identity and complete history evidence.
+
+A directory named `coverage.json` previously prevented an ordinary check and
+its ending writer from replacing earlier reports. File-only cleanup now
+preserves user directory contents. Ordinary mode completes normally; requesting
+coverage at that path produces an actionable refusal. An arbitrary non-Refusal
+object with `reportless: true` previously bypassed the output claim but still
+wrote internal-error files. Only a reportless `Refusal` can now waive the claim.
+The extended artifact owner failed 17/118 tests on unchanged behavior, including
+calibration clean premises, before these three repairs.
+
+The new relay exposed a separate text-fidelity defect. Concatenating Buffer
+chunks decoded each chunk separately, replacing a UTF-8 scalar divided between
+chunks. A real daemon reply with three long astral-character checkpoint labels
+contained replacement characters. Both socket endpoints now use Node's stream
+UTF-8 decoder. The owning model predicts the original JSON text and connection
+identity, without implementing a decoder. The driver waits for flowing mode
+before writing two byte chunks. It enumerates every byte split of six ASCII,
+accented, astral and combining payloads. All ten inside-scalar histories failed
+before repair: 10/109 histories in this finite source. The twelve whole-message
+and 87 between-scalar histories are passing neighbors. The complete artifact
+file failed 10/246 tests before the decoder change, then passed all 246.
+
+| Checkpoint and selection                                        | Result                                                                                                                                                                                       |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `348ff868`, twenty changed CLI sources, run `0dfd0ca34bcc`      | All 796 tests pass. 1098 mutants: 1003 law kills, 95 scoped warnings, zero gaps. Four keys have budget cuts, two already killed and two module warnings.                                     |
+| `2fc6d6dd`, twenty changed CLI sources, run `e2e435ea9d70`      | All 908 tests pass. 1104 mutants: 1005 law kills, 99 scoped warnings and zero gaps. Five keys have budget cuts: three already killed and two module warnings.                                |
+| `2fc6d6dd`, four artifact/transport sources, run `481a7891b88c` | All 246 tests pass. 66 mutants: 55 law kills, eleven scoped daemon-wiring warnings and zero gaps. Both decoder-helper mutations fail exact text.                                             |
+| `28d2fd08`, five authored challenges, run `2a6a89d50fca`        | All five fail their intended laws: foreign reportless flag, directory cleanup, producer publication, dropped relay coverage and raw UTF-8 chunk decoding.                                    |
+| Windows `28d2fd08`, run `e7313185b31b`                          | All 246 artifact tests pass under Node 24.8.0 ARM64, CRLF source and an actual 8.3 temp root. Real ownership, directory, caller-close, daemon successor, Unicode and warm-reuse probes pass. |
+
+All 1003 shared previously killed keys from run `0dfd0ca34bcc` remain
+killed in `e2e435ea9d70`. All 53 shared helper kills remain killed in
+`481a7891b88c`. These selections overlap and are not summed as distinct keys.
+The final broad warning set is 56 check-orchestration, fifteen analysis-worker,
+eleven daemon, ten entry and seven capture sites. The two module budget warnings
+are still `inTest` and `clocked`; the separate existing background-site owner
+rejects `inTest` in run `d1ac132c28fd`. These are scoped warnings, not proof of
+global non-ownership. Complete surrounding orchestration mutation coverage
+remains unproven. The completed review audit retains 85 leaves: 63 fixed-now,
+thirteen duplicates, seven accepted-design, one stale and one design-decision.
+
+The macOS and Windows native receiving probes both retain the successor's exact
+result bytes, publish no stopped producer's coverage, preserve user directory
+data, receive all three Unicode labels exactly, and retain that evidence during
+warm reuse. The installed consumer still retains eleven ordinary histories and
+the same seven mutant verdicts with coverage on and off. The package file list
+contains the command dispatcher, coverage cleanup, report artifacts and daemon
+modules. Build, changed-file lint, configured workspace typecheck and CI path
+classification pass. An additional `checkJs` assay reports 149 diagnostics in
+the existing JavaScript surface and none in the added transport property. This
+record does not claim whole-CLI JavaScript type safety.
+
+The existing claim and same-invocation laws are strengthened, without a new
+threshold or a changed file format. Artifact ownership has more than five laws,
+so its design-grammar parts distinguish the error class, claim, file kind,
+producer, owning publisher, candidate, completion, caller close and successor.
+Each part changes a promised observation. The allowed result/summary write
+orders remain unchanged. The text extension adds one stateless identity relation
+and leaves the artifact model unchanged. No earlier history, owner or check is
+removed.
+
+ORC-001/002 reuse the adopted output ownership, completed-report and
+incremental-equals-cold promises with independent presence and identity models.
+ORC-003 keeps their laws, limits and mechanics beside the properties.
+ORC-004/013/015 cover claim availability, reportless error classes, filesystem
+entry kinds, detached/local publication and every finite byte split, including
+nearby passing histories. Invalid UTF-8 and multiple request frames are outside
+the one-line valid-JSON transport. ORC-005/014 pair direct component observations
+with native daemon and Windows receiving probes. ORC-006 separates owning RED,
+helper mutations, authored defects and repaired GREEN. ORC-007 uses bounded
+enumeration here, so no random-campaign claim is made. ORC-008/009 retain only
+distinctions visible at publication or receipt and use the glossary terms.
+ORC-010 releases streams, restores filesystem collaborators and stops the
+fixture daemons. ORC-011's independent relation is original text equals received
+text, rather than agreement between two decoders. ORC-012 records these exact
+commits, selections, outcomes and limits. ORC-016 retains law-only oracle files.
+The existing cumulative copy budget per mutant is unchanged.
+
+One law decision remains outside these repairs. The actual synchronous mapper
+can receive native SIGTERM during its entry read, then print inventory and exit
+0 because JavaScript signal callbacks cannot run until the event loop turns.
+The current map law explicitly excludes OS delivery and synchronous preemption.
+A candidate that removes both active and early signal handlers before the scan
+terminates with SIGTERM and prints no inventory. That extension is proposed,
+not adopted. Import-time captured-stop behavior remains unchanged. No new
+per-file time budget is part of this work.
+
 ## Artifact ownership and publication, 21 December 2026
 
 CodeRabbit review `6451786237` covered `c3c34204`. The production repair is
