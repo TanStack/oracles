@@ -61,7 +61,7 @@ export function coverageReport({ inventory, sites, fields, rows, leftOut }) {
     if (!coverage) continue
     for (const file of coverage.loaded) loaded.add(file)
     if (!coverage.histories) continue
-    const excluded = leftOut.has(key)
+    const excluded = leftOut.has(key) || leftOut.has(key.split(' > ')[0])
     tests.push({ key, ...coverage, excluded })
     if (excluded) continue
     for (const e of coverage.events) {
@@ -109,6 +109,7 @@ export function coverageDocument(report, metadata) {
     options,
     judgedOnly,
     failed,
+    failing = new Map(),
     nondeterministic,
     sources,
     build,
@@ -118,7 +119,7 @@ export function coverageDocument(report, metadata) {
     version: 1,
     provisional: coverageProvisional({
       noMutants: options.noMutants,
-      failed,
+      failed: failed + failing.size,
       nondeterministic,
     }),
     partial:
@@ -134,6 +135,9 @@ export function coverageDocument(report, metadata) {
       line,
       operator,
     })),
-    ...coverageReport(report),
+    ...coverageReport({
+      ...report,
+      leftOut: new Set([...report.leftOut, ...[...failing.values()].flat()]),
+    }),
   }
 }

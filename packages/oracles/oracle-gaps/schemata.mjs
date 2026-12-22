@@ -1377,7 +1377,7 @@ export function instrument(ts, path, text, source, offset = 0, coverageSites) {
     // The accessor is compiled in the realm's global scope. Neither a
     // parameter nor a module binding named globalThis can capture its lookup.
     const { binding, at } = childSource
-    const helper = `;const ${binding}=(function(){}).constructor("return globalThis.__oracleEntry");`
+    const helper = `;function ${binding}(){const read=(function(){}).constructor("return globalThis.__oracleEntry");${binding}=read;return read()}`
     const loaded = `${binding}()?.(${JSON.stringify(source)},-1,[]);`
     local = emitted
       .replace(slots, (_, index) => entries[index].replace('BINDING', binding))

@@ -23,8 +23,10 @@
  * into the report. Aliases share a body; declaration-only return methods
  * remain unbound. Compiler display text is checked for these finite types.
  * Static initializer wrappers, local/imported value edges, cycles without
- * a body, and shared union members vary separately from public type aliases.
- * Finite choices are sets; the comparison sorts them without constraining
+ * a body, accessors returning callables, inherited class expressions, and
+ * shared union members vary separately from public type aliases.
+ * A parenthesized class expression has no TypeScript-inferred class name;
+ * its constructor return text is `(Anonymous class)`. Finite choices are sets; the comparison sorts them without constraining
  * the order contributed by separate overloads.
  * Recursive return expansion and runtime export selection are not judged.
  */
@@ -53,6 +55,14 @@ const forms = [
   'cycle',
   'unresolved',
   'constructor',
+  'getter',
+  'getter-inferred',
+  'setter',
+  'derived',
+  'class-expression',
+  'class-expression-wrapped',
+  'class-expression-explicit',
+  'abstract-alias',
 ]
 const arbitrary = fc.record({
   names: fc.uniqueArray(fc.constantFrom('read', 'open', 'close'), {
@@ -76,7 +86,37 @@ function render({ names, form, bom, aliases, union }) {
   }
   text += 'type Handler = (value: boolean) => boolean;\n'
   for (const name of names) {
-    if (form === 'constructor') {
+    if (form === 'abstract-alias') {
+      text += `abstract class ${name}Base { constructor(value: boolean) {} } export const ${name} = ${name}Base;\n`
+    } else if (['getter', 'getter-inferred', 'setter'].includes(form)) {
+      text += `export const ${name} = { `
+      marks.set('entry.ts:' + text.length, name + '.accessor')
+      if (form === 'setter') text += 'set run(value: Handler) {} };\n'
+      else {
+        text += `get run()${form === 'getter' ? ': Handler' : ''} { return `
+        marks.set('entry.ts:' + text.length, name)
+        text += '(value: boolean) => value } };\n'
+      }
+    } else if (
+      [
+        'derived',
+        'class-expression',
+        'class-expression-wrapped',
+        'class-expression-explicit',
+      ].includes(form)
+    ) {
+      text += `class ${name}Base { `
+      append('', name + '.base', 'constructor(value: boolean) {} }')
+      text +=
+        form === 'derived'
+          ? `export class ${name} extends ${name}Base {}`
+          : `export const ${name} = ${form === 'class-expression-wrapped' ? '(' : ''}class extends ${name}Base { `
+      if (form === 'class-expression-explicit')
+        append('', name, 'constructor(value: boolean) { super(value) }')
+      if (form !== 'derived')
+        text += `}${form === 'class-expression-wrapped' ? ')' : ''};`
+      text += '\n'
+    } else if (form === 'constructor') {
       text += `export class ${name} { constructor(value: true); constructor(value: false); `
       append('', name, 'constructor(value: boolean) {} }')
     } else if (form === 'unresolved') {
@@ -131,35 +171,60 @@ function render({ names, form, bom, aliases, union }) {
 }
 
 const model = ({ names, form, aliases, union }) => {
-  const implementation = !['declared', 'cycle', 'unresolved'].includes(form)
+  const accessor = ['getter', 'getter-inferred', 'setter'].includes(form)
+  const inherited = [
+    'derived',
+    'class-expression',
+    'class-expression-wrapped',
+  ].includes(form)
+  const implementation =
+    !['declared', 'cycle', 'unresolved', 'getter', 'setter'].includes(form) &&
+    !inherited
   const rows =
-    form === 'constructor'
-      ? names.flatMap((name) =>
-          [name, ...(aliases ? [name + 'Alias'] : [])].flatMap((publicName) =>
-            ['true', 'false'].map((type) => [
-              publicName,
-              name,
-              true,
-              `(value: ${type}): ${name}`,
-              [type],
-              name,
-              ['false', 'true'],
-              1,
-            ]),
-          ),
-        )
-      : names.flatMap((name) =>
-          [name, ...(aliases ? [name + 'Alias'] : [])].map((publicName) => [
-            publicName,
-            implementation ? name : null,
-            implementation,
-            '(value: boolean): boolean',
-            ['boolean'],
-            'boolean',
-            implementation ? ['false', 'true'] : [],
-            implementation ? 1 : null,
-          ]),
-        )
+    form === 'abstract-alias'
+      ? []
+      : form === 'constructor'
+        ? names.flatMap((name) =>
+            [name, ...(aliases ? [name + 'Alias'] : [])].flatMap((publicName) =>
+              ['true', 'false'].map((type) => [
+                publicName,
+                name,
+                true,
+                `(value: ${type}): ${name}`,
+                [type],
+                name,
+                ['false', 'true'],
+                1,
+              ]),
+            ),
+          )
+        : inherited || form === 'class-expression-explicit'
+          ? names.flatMap((name) =>
+              [name, ...(aliases ? [name + 'Alias'] : [])].map((publicName) => [
+                publicName,
+                implementation ? name : null,
+                implementation,
+                `(value: boolean): ${form === 'class-expression-wrapped' ? '(Anonymous class)' : name}`,
+                ['boolean'],
+                form === 'class-expression-wrapped'
+                  ? '(Anonymous class)'
+                  : name,
+                implementation ? ['false', 'true'] : [],
+                implementation ? 1 : null,
+              ]),
+            )
+          : names.flatMap((name) =>
+              [name, ...(aliases ? [name + 'Alias'] : [])].map((publicName) => [
+                publicName + (accessor ? '.run' : ''),
+                implementation ? name : null,
+                implementation,
+                '(value: boolean): boolean',
+                ['boolean'],
+                'boolean',
+                implementation ? ['false', 'true'] : [],
+                implementation ? 1 : null,
+              ]),
+            )
   if (union)
     rows.push(
       [

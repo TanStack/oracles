@@ -92,6 +92,8 @@ export function describeEntry(ts, program, sourceFile) {
   function implementationOf(node, seen = new Set()) {
     if (!node || seen.has(node)) return undefined
     seen.add(node)
+    if (ts.isClassLike(node)) return node
+    if (ts.isGetAccessor(node) || ts.isSetAccessor(node)) return undefined
     if (ts.isFunctionLike(node)) {
       if (node.body) return node
       // Overload declarations share a bound symbol. TypeScript installs its
@@ -199,15 +201,16 @@ export function describeEntry(ts, program, sourceFile) {
     const constructors = type.getConstructSignatures()
     constructors.forEach((sig, index) => {
       const ctor = sig.getDeclaration() ?? node
+      const klass = implementationOf(node) ?? node
       if (
         !accessible(ctor) ||
-        ts.getCombinedModifierFlags(node) & ModifierFlags.Abstract
+        ts.getCombinedModifierFlags(klass) & ModifierFlags.Abstract
       )
         return
       // A derived class can inherit its constructor signature without
       // declaring that body. Do not credit the base constructor's site.
-      const inherited = value.flags & SymbolFlags.Class && ctor.parent !== node
-      record(name, `constructor`, sig, index, inherited ? node : ctor)
+      const inherited = ts.isClassLike(klass) && ctor.parent !== klass
+      record(name, `constructor`, sig, index, inherited ? klass : ctor)
     })
     if (constructors.length)
       methods(constructors[0].getReturnType(), name, `method`)

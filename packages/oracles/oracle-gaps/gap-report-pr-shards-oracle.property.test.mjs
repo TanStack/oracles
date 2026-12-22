@@ -18,12 +18,15 @@
  * membership rule uses those independent selections. The driver applies real
  * patternOf results to both supported joins and retains every count. A lost
  * or duplicated assignment is a calibration. Discovery is cached by command,
- * and each synchronous child finishes before its driver returns.
+ * and each child finishes before its driver returns. Asynchronous discovery
+ * leaves the existing test deadline live; afterEach terminates a child if
+ * that deadline interrupts its driver.
  *
  * Limits: current repository tests and the eight published partitions.
  * CI execution, measured duration and future test names are separate evidence.
  */
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { afterEach } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -71,35 +74,53 @@ const cases = [
   })),
 ]
 const listed = new Map()
-function namesFor(args) {
+const children = new Set()
+afterEach(async () => {
+  await Promise.all(
+    [...children].map(
+      (child) =>
+        new Promise((resolve) => {
+          child.once('close', resolve)
+          child.kill('SIGKILL')
+        }),
+    ),
+  )
+})
+async function namesFor(args) {
   const key = JSON.stringify(args)
   if (!listed.has(key)) {
     const dir = mkdtempSync(join(tmpdir(), 'oracle-ci-partition-'))
     try {
       const file = join(dir, 'names.json')
-      const result = spawnSync(
-        process.execPath,
-        [
-          fileURLToPath(
-            new URL('../node_modules/vitest/vitest.mjs', import.meta.url),
-          ),
-          'list',
-          `--json=${file}`,
-          ...args,
-        ],
-        {
-          cwd: fileURLToPath(new URL('../', import.meta.url)),
-          encoding: 'utf8',
-          maxBuffer: 64 * 1024 * 1024,
-          env: {
-            ...process.env,
-            pnpm_config_verify_deps_before_run: 'false',
-            npm_config_verify_deps_before_run: 'false',
+      await new Promise((resolve, reject) => {
+        const child = execFile(
+          process.execPath,
+          [
+            fileURLToPath(
+              new URL('../node_modules/vitest/vitest.mjs', import.meta.url),
+            ),
+            'list',
+            `--json=${file}`,
+            ...args,
+          ],
+          {
+            cwd: fileURLToPath(new URL('../', import.meta.url)),
+            encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
+            env: {
+              ...process.env,
+              pnpm_config_verify_deps_before_run: 'false',
+              npm_config_verify_deps_before_run: 'false',
+            },
           },
-        },
-      )
-      if (result.error) throw result.error
-      if (result.status !== 0) throw new Error(result.stderr + result.stdout)
+          (error, stdout, stderr) => {
+            children.delete(child)
+            if (error) reject(new Error(stderr || stdout || error.message))
+            else resolve()
+          },
+        )
+        children.add(child)
+      })
       listed.set(
         key,
         JSON.parse(readFileSync(file, 'utf8')).map(({ name }) => name),
@@ -123,7 +144,7 @@ oracleProperty({
   },
   histories: { enumerated: cases },
   model: ({ args, suite, select }) => ({ args, suite, select }),
-  driver(p, observe) {
+  async driver(p, observe) {
     try {
       const partition = partitions[p.name]
       observe('metadata', {
@@ -131,7 +152,7 @@ oracleProperty({
         suite: partition.suite,
         select: partition.select,
       })
-      const names = namesFor(p.args)
+      const names = await namesFor(p.args)
       // Input names are discovery data. They contain no production assignment.
       observe('names', names)
       const patterns = Object.keys(partition.shards).map(

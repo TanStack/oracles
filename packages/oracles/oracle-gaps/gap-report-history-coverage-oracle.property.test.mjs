@@ -23,10 +23,12 @@
  * keeps a late task and offers objects that would throw on inspection.
  * Labeled resolver and check calls remain outside the driver. An aborted
  * draw cannot initialize the following test's row. Each supported phase is
- * required by construction. Child processes and source transforms have
+ * required by construction. Replaced inspection builtins must not observe
+ * coverage calls or change the user result. Child processes and source transforms have
  * separate boundaries.
  */
 import fc from 'fast-check'
+import { types } from 'node:util'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import { createCoverage } from './history-coverage.mjs'
 
@@ -491,6 +493,102 @@ oracleProperty({
             events: value.events.filter((e) => e.phase !== `action`),
           },
         })),
+    },
+  ],
+})
+
+// Builtin spies around the user's call must see only the user's work. Each
+// replacement is restored before observations or framework cleanup execute.
+const builtinTargets = [
+  [Object, 'getOwnPropertyDescriptor'],
+  [Object, 'hasOwn'],
+  [JSON, 'stringify'],
+  [globalThis, 'String'],
+  [types, 'isProxy'],
+  [Array.prototype, 'includes'],
+]
+const builtinHistories = builtinTargets.flatMap((_, target) =>
+  [false, true].flatMap((throws) =>
+    [true, 'label'].map((value) => ({ target, throws, value })),
+  ),
+)
+oracleProperty({
+  id: 'oracle-gaps.history-coverage-builtins',
+  owns: ['oracle-gaps/history-coverage.mjs#createCoverage'],
+  law: {
+    statement:
+      'For every recorded finite field, coverage capture preserves the user call and does not invoke replacements of the builtins used to inspect or classify its value.',
+    authority:
+      'docs/reference/gap-check-and-replay.md, History coverage clean-pass evidence; capture-setup.mjs documented builtin-spy isolation contract.',
+    limits:
+      'Descriptor, own-field, JSON, String, proxy and array-membership builtins replaced only around a Boolean or string field call; user getters/proxies are judged by the main recorder law.',
+  },
+  histories: { enumerated: builtinHistories },
+  model: ({ value }) => ({
+    calls: 0,
+    returned: 'ok',
+    values: [value === true ? 'true' : '"label"'],
+  }),
+  async driver({ target, throws, value }, observe) {
+    const capture = createCoverage({
+      'a.ts:0': [{ index: 0, path: ['enabled'], values: ['true', '"label"'] }],
+    })
+    const [owner, key] = builtinTargets[target]
+    const original = owner[key]
+    let calls = 0,
+      returned
+    const location = { property: 'builtins', unit: 'case', seed: 17 }
+    await capture.history({ ...location, index: 0 }, () =>
+      capture.phase('driver', () => {
+        const replacement = function (...args) {
+          calls++
+          if (throws) throw new Error('user builtin replacement')
+          return Reflect.apply(original, this, args)
+        }
+        // The outer gap harness formats comparison operands with String.
+        // Isolate that observer's conversions, preserving the subject's real
+        // comparison, hits and mutation choice. Argument evaluation and the
+        // recorder's own String call remain under the replacement.
+        const runtime = globalThis.__oracleGaps
+        const compare = key === 'String' ? runtime?.cmp : undefined
+        if (compare)
+          runtime.cmp = function (...args) {
+            owner[key] = original
+            try {
+              return Reflect.apply(compare, this, args)
+            } finally {
+              owner[key] = replacement
+            }
+          }
+        owner[key] = replacement
+        try {
+          capture.entry('a.ts', 0, [{ enabled: value }])
+          returned = 'ok'
+        } catch (error) {
+          returned = error.message
+        } finally {
+          owner[key] = original
+          if (compare) runtime.cmp = compare
+        }
+      }),
+    )
+    observe('builtins', {
+      calls,
+      returned,
+      values: capture
+        .finish(location)
+        .events.filter((event) => event.kind === 'argument')
+        .map((event) => event.value),
+    })
+  },
+  check: (_, trace, expected) =>
+    differs('builtins', 'call parity', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'one capture call reaches a spy',
+      law: 'call parity',
+      history: { enumerated: 0 },
+      corrupt: ([row]) => [{ ...row, value: { ...row.value, calls: 1 } }],
     },
   ],
 })

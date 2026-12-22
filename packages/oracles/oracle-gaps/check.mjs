@@ -2307,7 +2307,7 @@ export default async (env) => {
     // files of an ending over the earlier ones (ending.mjs).
     rmSync(join(options.out, `error.log`), { force: true })
     const coveragePath = join(options.out, 'coverage.json')
-    if (options.explainCoverage) rmSync(coveragePath, { force: true })
+    rmSync(coveragePath, { force: true })
     // The tests' own output to the process's streams (capture-setup.mjs).
     const testOutput = join(options.out, `test-output.log`)
     rmSync(testOutput, { force: true })
@@ -3352,6 +3352,7 @@ export default async (env) => {
           options,
           judgedOnly,
           failed: first.failed.size,
+          failing: second.failing,
           nondeterministic: nondeterministic.size,
           sources,
           build: sha1(

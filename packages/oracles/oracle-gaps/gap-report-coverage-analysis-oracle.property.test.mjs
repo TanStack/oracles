@@ -210,7 +210,7 @@ oracleProperty({
             ? ['false', 'true', 'absent']
             : ['false', 'true', 'undefined', 'absent'],
         }
-      : { sites: null, name: null, values: null }
+      : { sites: [], name: null, values: null }
     return { direct: expected, worker: expected }
   },
   async driver(p, observe) {
@@ -250,9 +250,11 @@ oracleProperty({
           ? coverageFields(inventory, result.coverageSites)
           : undefined
         return {
-          sites: inventory
-            ? result.coverageSites.map((s) => [s.file, s.start, s.parameters])
-            : null,
+          sites: (result.coverageSites ?? []).map((s) => [
+            s.file,
+            s.start,
+            s.parameters,
+          ]),
           name:
             inventory?.entries.flatMap((entry) => entry.operations)[0]?.name ??
             null,
@@ -278,6 +280,23 @@ oracleProperty({
   check: (_, trace, expected) =>
     differs('analysis', 'worker inventory', trace[0]?.value, expected) ?? pass,
   calibrations: [
+    {
+      name: 'sites leak with coverage disabled',
+      law: 'worker inventory',
+      history: { enumerated: 0 },
+      corrupt: ([row]) => [
+        {
+          ...row,
+          value: {
+            ...row.value,
+            worker: {
+              ...row.value.worker,
+              sites: [['file.ts', 0, ['options']]],
+            },
+          },
+        },
+      ],
+    },
     {
       name: 'drop worker inventory',
       law: 'worker inventory',

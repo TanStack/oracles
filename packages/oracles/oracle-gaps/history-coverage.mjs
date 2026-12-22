@@ -4,23 +4,31 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { types } from 'node:util'
 
+// Capture inspection primitives before a user's driver installs spies. These
+// lookups explain a call; they must not themselves become user-observed work.
+const descriptorOf = Object.getOwnPropertyDescriptor
+const hasOwn = Object.hasOwn
+const stringify = JSON.stringify
+const stringOf = String
+const isProxy = types.isProxy
+const includes = Function.call.bind(Array.prototype.includes)
+
 function valueOf(value, { path, values }) {
   for (const part of path) {
-    if (value === null || typeof value !== 'object' || types.isProxy(value))
+    if (value === null || typeof value !== 'object' || isProxy(value))
       return 'unknown'
-    const descriptor = Object.getOwnPropertyDescriptor(value, part)
+    const descriptor = descriptorOf(value, part)
     if (!descriptor) return 'absent'
-    if (!Object.hasOwn(descriptor, 'value')) return 'unknown'
+    if (!hasOwn(descriptor, 'value')) return 'unknown'
     value = descriptor.value
   }
   if (
     value !== null &&
-    !['string', 'boolean', 'number', 'undefined'].includes(typeof value)
+    !includes(['string', 'boolean', 'number', 'undefined'], typeof value)
   )
     return 'unknown'
-  const literal =
-    typeof value === 'string' ? JSON.stringify(value) : String(value)
-  return values.includes(literal) ? literal : 'other'
+  const literal = typeof value === 'string' ? stringify(value) : stringOf(value)
+  return includes(values, literal) ? literal : 'other'
 }
 
 export function createCoverage(fields) {
@@ -32,7 +40,7 @@ export function createCoverage(fields) {
     events: new Map(),
   })
   const closed = new Set()
-  const keyOf = ({ property, unit }) => JSON.stringify([property, unit])
+  const keyOf = ({ property, unit }) => stringify([property, unit])
 
   // Sum repeats within a draw but count that draw just once. A test row
   // represents a single registered unit. Keep one witness per distinct fact.

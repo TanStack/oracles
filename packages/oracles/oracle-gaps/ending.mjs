@@ -83,6 +83,7 @@ function write(out, results, summary, log) {
   if (out === undefined) return false
   try {
     mkdirSync(out, { recursive: true })
+    rmSync(join(out, `coverage.json`), { force: true })
     writeFileSync(join(out, `results.json`), JSON.stringify(results, null, 1))
     writeFileSync(join(out, `summary.md`), summary)
     if (log === undefined) rmSync(join(out, `error.log`), { force: true })
