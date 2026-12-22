@@ -952,7 +952,7 @@ export async function mapCommand(argv) {
   if (early !== undefined) onStop(early)
   const { runMap } = await import('./map-cli.mjs')
   try {
-    runMap(argv)
+    await runMap(argv)
   } catch (error) {
     console.error(`oracle-gaps map: ${error.message}`)
     process.exitCode = 2

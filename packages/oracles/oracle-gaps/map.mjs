@@ -145,7 +145,17 @@ function discover(ts, pkg, entry) {
 // Each request resolves afresh. In particular a manifest, path mapping,
 // added module or declaration file can change an otherwise identical scan.
 // Keep the ownership program's bundler defaults and caches independent.
-export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
+export function mapPackage(pkg, options) {
+  const scan = mapPackageSteps(pkg, options)
+  let step = scan.next()
+  while (!step.done) step = scan.next()
+  return step.value
+}
+
+// The CLI gives Node an event-loop turn between these compiler steps. Other
+// callers drain the same iterator synchronously and get the same inventory.
+export function* mapPackageSteps(pkg, { entry, tsconfig, sources = [] } = {}) {
+  yield
   const ts = cliTypeScript()
   const relativeFile = (file) => posix(relative(pkg, file))
   const local = (file) => relativeFile(resolve(pkg, file))
@@ -176,11 +186,13 @@ export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
       roots.add(path)
     }
   }
-  if (!roots.size)
+  if (!roots.size) {
+    yield
     return {
       entries: entries.map((row) => ({ ...row, operations: [] })),
       diagnostics,
     }
+  }
   const config = resolve(pkg, tsconfig ?? 'tsconfig.json')
   const report = (d) =>
     diagnostics.push(ts.flattenDiagnosticMessageText(d.messageText, ' '))
@@ -218,9 +230,11 @@ export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
       ? undefined
       : ts.createSourceFile(path, text, language)
   }
+  yield
   const program = ts.createProgram([...roots], options, host)
   const operations = new Map()
   for (const path of roots) {
+    yield
     const file = program.getSourceFile(path)
     if (!file) {
       diagnostics.push(`Cannot resolve ${relativeFile(path)}`)
@@ -263,5 +277,6 @@ export function mapPackage(pkg, { entry, tsconfig, sources = [] } = {}) {
     types: options.types,
     allowJs: options.allowJs,
   }
+  yield
   return { entries, diagnostics: [...new Set(diagnostics)], compiler }
 }

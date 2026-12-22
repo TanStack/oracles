@@ -184,7 +184,7 @@ oracleProperty({
     states: ['canonical root', 'aliased root'],
   },
   model: ({ selection }) => model(selection),
-  driver({ selection, alias }, observe) {
+  async driver({ selection, alias }, observe) {
     const home = mkdtempSync(join(tmpdir(), 'oracle-map-canonical-'))
     const link = `${home}-alias`
     const original = fs.realpathSync,
@@ -220,7 +220,7 @@ oracleProperty({
       syncBuiltinESMExports()
       const lines = []
       console.log = (text) => lines.push(text)
-      runMap([
+      await runMap([
         '--package',
         pkg,
         '--json',

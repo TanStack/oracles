@@ -98,7 +98,7 @@ oracleProperty({
   },
   reached: (h) => axes.map((axis) => (h[axis] ? '' : 'no ') + axis),
   model,
-  driver(h, observe) {
+  async driver(h, observe) {
     const pkg = mkdtempSync(join(tmpdir(), 'oracle-map-text-'))
     const log = console.log
     const lines = []
@@ -124,7 +124,7 @@ oracleProperty({
           `export ${h.body ? '' : 'declare '}function ${h.name}(options:${surface(h)}${h.callback ? ',done:()=>void' : ''}):void ${h.body ? '{}' : ';'}\nthrow Error('never import')`,
       )
       console.log = (...args) => lines.push(args.join(' '))
-      runMap(['--package', pkg])
+      await runMap(['--package', pkg])
       observe('text', lines.map(compact).sort())
     } catch (error) {
       observe('text', { error: error.name, message: error.message })

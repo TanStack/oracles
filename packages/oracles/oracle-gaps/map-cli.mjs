@@ -1,10 +1,11 @@
 // Static discovery has no owner, test runner or mutation prerequisite.
+import { setImmediate } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { packagePath } from './args.mjs'
-import { mapPackage } from './map.mjs'
+import { mapPackageSteps } from './map.mjs'
 import { realPathOf } from './paths.mjs'
 
-export function runMap(argv) {
+export async function runMap(argv) {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -24,10 +25,16 @@ export function runMap(argv) {
   const pkg = realPathOf(values.package)
   const local = (name) =>
     name === undefined ? undefined : packagePath(pkg, name)
-  const map = mapPackage(pkg, {
+  const scan = mapPackageSteps(pkg, {
     entry: local(values.entry),
     tsconfig: local(values.tsconfig),
   })
+  let step = scan.next()
+  while (!step.done) {
+    await setImmediate()
+    step = scan.next()
+  }
+  const map = step.value
   if (values.json) {
     console.log(JSON.stringify({ version: 1, ...map }, null, 2))
     return

@@ -8,8 +8,8 @@
  * mapCommand(['--json']) // → exit 130 when SIGINT arrives during loading
  * ```
  *
- * For every map invocation, a stop captured while its modules load ends
- * the command before it publishes an inventory. Without a stop, help and
+ * For every map invocation, a stop captured during loading or a cooperative
+ * scan yield ends the command before it publishes an inventory. Without a stop, help and
  * JSON describe the requested command. Command selection sends map and
  * background arguments to their handlers, and otherwise starts the check. The CLI's documented stop protocol
  * in index.mjs and the Map a package reference supply these promises.
@@ -20,12 +20,15 @@
  * the terminating listener is registered, after the early-stop checkpoint.
  * The stop-file schedule runs the registered timer callback before module
  * loading completes; it does not depend on a fifty-millisecond race.
- * The model knows only the requested mode and
- * signal. Native OS signal delivery and stopping synchronous compiler work
- * before it yields are separate receiving boundaries.
+ * A scan-time schedule queues the signal from the real entry read. Normal scans
+ * remain passing neighbors. The model knows only the requested mode, signal
+ * and source-read premise. Scans yield between compiler steps and before
+ * publication. An individual synchronous compiler operation may delay a yield.
+ * Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: cooperative
+ * cancellation suffices; immediate interruption of compiler work is not promised.
  */
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -34,6 +37,9 @@ import { dispatchCommand } from './commands.mjs'
 
 const cli = fileURLToPath(new URL('./index.mjs', import.meta.url))
 const histories = [
+  ...[null, 'SIGINT', 'SIGTERM'].flatMap((signal) =>
+    [false, true].map((json) => ({ signal, json, late: false, scan: true })),
+  ),
   ...[null, 'SIGINT', 'SIGTERM'].flatMap((signal) =>
     (signal ? [false, true] : [false]).flatMap((late) =>
       [false, true].map((json) => ({ signal, json, late })),
@@ -46,14 +52,15 @@ const histories = [
     fileStop: true,
   })),
 ]
-const model = ({ signal, json }) => ({
+const model = ({ signal, json, scan }) => ({
   code: signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 0,
-  payload: signal ? '' : json ? 'read' : 'usage',
+  payload: signal ? '' : json || scan ? 'read' : 'usage',
+  scanned: !!scan,
   stderr: '',
   timeout: false,
 })
 
-async function driver({ signal, json, late, fileStop }, observe) {
+async function driver({ signal, json, late, fileStop, scan }, observe) {
   const pkg = mkdtempSync(join(tmpdir(), 'oracle-map-cli-'))
   let child, timer
   try {
@@ -71,32 +78,36 @@ async function driver({ signal, json, late, fileStop }, observe) {
     )
     const marker = join(pkg, 'started')
     const stop = join(pkg, 'stop')
+    const scanned = join(pkg, 'scanned')
     if (fileStop) writeFileSync(stop, '')
     const preload = join(pkg, 'signal.mjs')
     writeFileSync(
       preload,
-      fileStop
-        ? `const interval=globalThis.setInterval;globalThis.setInterval=function(callback,ms,...args){const timer=Reflect.apply(interval,this,[callback,ms,...args]);if(ms===50)queueMicrotask(()=>callback(...args));return timer}`
-        : late
-          ? `const on=process.on;process.on=function(name,listener){const result=Reflect.apply(on,this,[name,listener]);if(name===${JSON.stringify(signal)}&&this.listenerCount(name)>1)queueMicrotask(()=>process.emit(name,name));return result}`
-          : `import {watch,existsSync} from 'node:fs';const watcher=watch(${JSON.stringify(pkg)},()=>{if(existsSync(${JSON.stringify(marker)})){watcher.close();process.emit(${JSON.stringify(signal)},${JSON.stringify(signal)})}});`,
+      scan
+        ? `import fs from 'node:fs';import{syncBuiltinESMExports}from'node:module';const read=fs.readFileSync;let marked=false;fs.readFileSync=function(file,...args){const text=Reflect.apply(read,this,[file,...args]);if(!marked&&String(file).replaceAll(String.fromCharCode(92),'/').endsWith('/entry.ts')){marked=true;fs.writeFileSync(${JSON.stringify(scanned)},'read');${signal ? `setImmediate(()=>process.emit(${JSON.stringify(signal)},${JSON.stringify(signal)}));` : ''}}return text};syncBuiltinESMExports()`
+        : fileStop
+          ? `const interval=globalThis.setInterval;globalThis.setInterval=function(callback,ms,...args){const timer=Reflect.apply(interval,this,[callback,ms,...args]);if(ms===50)queueMicrotask(()=>callback(...args));return timer}`
+          : late
+            ? `const on=process.on;process.on=function(name,listener){const result=Reflect.apply(on,this,[name,listener]);if(name===${JSON.stringify(signal)}&&this.listenerCount(name)>1)queueMicrotask(()=>process.emit(name,name));return result}`
+            : `import {watch,existsSync} from 'node:fs';const watcher=watch(${JSON.stringify(pkg)},()=>{if(existsSync(${JSON.stringify(marker)})){watcher.close();process.emit(${JSON.stringify(signal)},${JSON.stringify(signal)})}});`,
     )
     child = spawn(
       process.execPath,
       [
-        ...(signal ? ['--import', pathToFileURL(preload).href] : []),
+        ...(signal || scan ? ['--import', pathToFileURL(preload).href] : []),
         cli,
         'map',
         '--package',
         pkg,
-        json ? '--json' : '--help',
+        ...(json ? ['--json'] : scan ? [] : ['--help']),
       ],
       {
         env: {
           ...process.env,
-          ORACLE_GAPS_TEST_STARTED: signal && !fileStop ? marker : undefined,
+          ORACLE_GAPS_TEST_STARTED:
+            signal && !scan && !fileStop ? marker : undefined,
           ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED:
-            signal && !late && !fileStop ? '1' : undefined,
+            signal && !scan && !late && !fileStop ? '1' : undefined,
           ORACLE_GAPS_TEST_STOP: fileStop ? stop : undefined,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -121,13 +132,20 @@ async function driver({ signal, json, late, fileStop }, observe) {
     })
     let payload = stdout.trim()
     if (payload.startsWith('Usage: oracle-gaps map')) payload = 'usage'
+    else if (scan && !json && payload.includes(' read(')) payload = 'read'
     else if (payload) {
       const report = JSON.parse(payload)
       payload = report.entries
         .flatMap((e) => e.operations.map((op) => op.name))
         .join(',')
     }
-    observe('command', { code, payload, stderr, timeout })
+    observe('command', {
+      code,
+      payload,
+      scanned: existsSync(scanned),
+      stderr,
+      timeout,
+    })
   } catch (error) {
     observe('command', { error: error.name, message: error.message })
   } finally {
@@ -142,28 +160,29 @@ oracleProperty({
   owns: ['oracle-gaps/index.mjs#mapCommand', 'oracle-gaps/map-cli.mjs#runMap'],
   law: {
     statement:
-      'For every map invocation, a captured stop ends with its signal status before publishing success; otherwise the command publishes its requested help or inventory.',
+      'For every map invocation, a stop captured during loading or a cooperative scan yield ends with its signal status before publishing success; otherwise the command publishes its requested help or inventory.',
     authority:
-      'index.mjs stop protocol; docs/reference/gap-check-and-replay.md, Map a package.',
+      'index.mjs stop protocol; docs/reference/gap-check-and-replay.md, Map a package. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: cooperative scan cancellation is sufficient; one synchronous compiler operation may delay a yield.',
     limits:
-      'Help and a source package with one Boolean callable; Node signal events and a registered stop-file callback at controlled loading boundaries. OS delivery and synchronous preemption are not judged.',
+      'Help and a source package with one Boolean callable; Node signal events during loading or queued from the actual source read, plus a registered stop-file callback. Native OS receiving is checked separately; synchronous compiler work is not preempted and no latency bound is promised.',
   },
   histories: {
     enumerated: histories,
-    states: ['complete', 'SIGINT', 'SIGTERM', 'stop file'],
+    states: ['complete', 'SIGINT', 'SIGTERM', 'stop file', 'scan'],
   },
   model,
   driver,
   reached: (h) => [
     h.signal ?? 'complete',
     ...(h.fileStop ? ['stop file'] : []),
+    ...(h.scan ? ['scan'] : []),
   ],
   check: (_, trace, expected) =>
     differs('command', 'map command', trace[0]?.value, expected) ?? pass,
   calibrations: [
     {
       name: 'successful cancellation',
-      history: { enumerated: 2 },
+      history: { enumerated: 8 },
       law: 'map command',
       corrupt: ([row]) => [{ ...row, value: { ...row.value, code: 0 } }],
     },

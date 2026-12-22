@@ -326,6 +326,7 @@ oracleProperty({
   owns: [
     'oracle-gaps/map-types.mjs#describeEntry',
     'oracle-gaps/map.mjs#mapPackage',
+    'oracle-gaps/map.mjs#mapPackageSteps',
     'oracle-gaps/coverage-report.mjs',
   ],
   law: {

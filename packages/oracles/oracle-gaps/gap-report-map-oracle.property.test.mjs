@@ -363,7 +363,10 @@ const variants = [
 ]
 oracleProperty({
   id: 'oracle-gaps.map.package',
-  owns: ['oracle-gaps/map.mjs#mapPackage'],
+  owns: [
+    'oracle-gaps/map.mjs#mapPackage',
+    'oracle-gaps/map.mjs#mapPackageSteps',
+  ],
   work: { ratio: 1 },
   law: {
     statement:
@@ -456,7 +459,10 @@ const withoutBody = (subpath, file) => ({
 })
 oracleProperty({
   id: 'oracle-gaps.map.omissions',
-  owns: ['oracle-gaps/map.mjs#mapPackage'],
+  owns: [
+    'oracle-gaps/map.mjs#mapPackage',
+    'oracle-gaps/map.mjs#mapPackageSteps',
+  ],
   work: { ratio: 1 },
   law: {
     statement:
