@@ -2,9 +2,11 @@
 
 Current local integration: `e4041cda`, merging main `04bc120d` after the core
 witness commit `0805127d`. The changed core has 38 reproducibly passing tests
-and 54/54 registered changed-line/authored mutant kills. Broader host/fixture
-coverage and the bulk feedback budget remain open; the PR is not claimed
-ready. The latest main commits change documentation and version metadata;
+and 54/54 registered changed-line/authored mutant kills. The broader eleven-source snapshot completes with 309 registered kills,
+102 gaps and 128 uncovered warnings. Six of those gap keys have later
+targeted kills, recorded separately below. Host/fixture coverage, a host
+error-policy question and the bulk feedback budget remain open; the PR is
+not claimed ready. The latest main commits change documentation and version metadata;
 all eleven checked subject/input/helper source files are unchanged after
 `56eed285`. The package was rebuilt and static integration checks pass.
 
@@ -503,3 +505,45 @@ zero nondeterminism, and rejects all four targeted automatic runtime mutants
 context` in 4.8 seconds. This strengthens the existing real-host result/error
 promise and changes no production source. The broader Arca snapshot predates
 these last observation/history extensions.
+
+## Latest broader snapshot and remaining boundary
+
+`current-check5` (run `23600459de85`) includes eleven source/input/helper files,
+48 owner files and eleven authored mutants. All **311 selected tests pass
+twice** (34.4/34.5 seconds reported workload), with zero nondeterminism.
+Of **546 mutants**, **309 are reproducible registered law kills**, **102 are
+gaps**, **128 are uncovered warnings**, and seven probe-code mutations are
+excluded. Mutation judging takes 2627.9 seconds. The 102 gaps are 84 timeouts,
+13 survivors and five unreached edits. None is called a kill or removed by
+changing an ownership list. The uncovered warnings are 115 fixture sites and
+13 shared-input sites.
+
+The snapshot uses the production sources now retained after `56eed285` but
+predates the last receiving-oracle extensions. Later checks on unchanged
+subject source reject six of its gap keys: the late-report branch and absent
+bound map in the combined 54/54 core result, and the status/signal/stdout/stderr
+mutations in the six-test context result. This is a cross-report disposition,
+not a fresh combined run or a claimed new aggregate gap count. Ninety-six
+other keys are not closed by these results.
+
+Remaining boundaries include native owner metadata inherited through immutable
+Worker environment data, worker failure/recovery and shutdown paths, host
+options whose receiving distinctions are not yet observed, the allowed
+environment-deletion order alternatives, and unowned fixture/shared-input
+behavior. Complete host mutation closure and seconds-scale bulk feedback have
+not been established. The historical whole-suite baseline is still an older
+snapshot; no current whole-suite or CI claim is made.
+
+### Open host error form
+
+A real global setup that does `throw null` is rejected by the installed Vitest
+API with `null`; the host rejects it with `Error('null')`. The same difference
+holds for `undefined` and a thrown string. This is a different path from the
+previous initial-config probe, where Vitest itself creates a TypeError.
+
+A caller can distinguish the two outcomes with `error === null` versus
+`error.message`. The current “preserve errors” authority does not expressly
+settle primitive rejection values versus Error normalization at the host
+transport boundary. The maintainer has been shown the real caller example;
+no new policy or oracle expectation is adopted while that question is open.
+PR publication and CI monitoring remain blocked by the unresolved evaluation.
