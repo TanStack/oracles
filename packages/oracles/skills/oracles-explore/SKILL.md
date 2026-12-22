@@ -138,7 +138,9 @@ credibility. So every finding needs a probe that the developer can run again.
   you need to know what they saw, ask about that one detail. Check the
   code and run probes for anything you can find out yourself.
 - If their reply suggests a different explanation, test it. Keep progress
-  messages free of questions. Ask about one decision at a time.
+  messages free of questions. Ask about one decision at a time. A set of
+  potential laws for one oracle counts as one decision, and the feedback
+  log's one-line question can go with your first decision question.
 - Explain a promise before you ask them to adopt it, even when it looks
   clear to you. Show an ordinary use next to the case the law decides, in
   the caller's terms, and what changes for the caller. Ask what they make
@@ -559,7 +561,9 @@ the oracle: a sixth law fires one.
 
 Explain each potential law on a caller's example first, and wait for
 their reply. Then, in a later message, ask the developer to approve the
-potential laws that the authority decides. When the developer approves a potential law, it becomes an adopted
+potential laws that the authority decides. If an earlier reply already
+showed that they understand a law's consequence, ask now, and name that
+exchange. When the developer approves a potential law, it becomes an adopted
 law, and the oracle file records their decision. If they do not maintain the
 repository, its maintainers confirm the laws when they review the pull
 request. Potential laws have no default: with no developer present, propose

@@ -1,4 +1,4 @@
-<!-- BEGIN @tanstack/oracles (template 7) -->
+<!-- BEGIN @tanstack/oracles (template 8) -->
 
 ## Oracle tests
 

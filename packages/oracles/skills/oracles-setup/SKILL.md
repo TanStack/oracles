@@ -291,7 +291,7 @@ On an upgrade, replace everything between the markers and keep the rest
 of the file.
 
 ```md
-<!-- BEGIN @tanstack/oracles (template 7) -->
+<!-- BEGIN @tanstack/oracles (template 8) -->
 
 ## Oracle tests
 

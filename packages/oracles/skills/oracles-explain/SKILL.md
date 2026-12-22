@@ -1,6 +1,6 @@
 ---
 name: oracles-explain
-description: Explain an oracle law question so the developer can understand and decide it. Interview them (elenchus), show the smallest contrast, and ask at most one decision question in fixed wording. Use when the developer types /oracles-explain, keeps asking about a promise after an explanation, or is surprised by a result. oracles-explore, oracles-design, and oracles-evaluate-review load it for those cases and for an unclear promise or an open law question.
+description: Explain an oracle law question so the developer can understand and decide it. Interview them (elenchus), show the smallest contrast, and ask at most one decision question in fixed wording. Use when the developer types /oracles-explain, keeps asking about a promise after an explanation, or is surprised by a result. oracles-explore, oracles-design, and oracles-evaluate-review load it in those cases, and oracles-explore also when a promise is unclear.
 ---
 
 # Explain a law question
@@ -22,13 +22,14 @@ Use the [glossary](../../docs/glossary.md) terms.
 - **The developer typed `/oracles-explain`.** This is the brake. Start at
   step 0.
 - **Another oracle skill sent you here:** the developer kept asking about a
-  promise after an explanation, their reply showed it missed, a surprise,
-  an unclear promise, an open law question, or a gap that needs a rule no
-  approved law states. Start at step 1. Do not tell them you loaded this.
-- **You are about to ask the developer to approve anything:** a proposed
-  law, a law change, a design, or a decision. Every approval question goes
-  through step 2 first, even when the law looks clear to you. You cannot
-  tell from your side whether it is clear to them.
+  promise after an explanation, their reply showed it missed, they were
+  surprised, or a promise was unclear to them. Start at step 1. Do not tell
+  them you loaded this.
+- **While this skill is loaded, you are about to ask for approval** of a
+  proposed law, a law change, or a design. That question goes through step
+  2 first, even when the law looks clear to you. You cannot tell from your
+  side whether it is clear to them. Other choices, such as where to look
+  next, follow the workflow that is running.
 - **Not for a fact lookup.** Answer a fact directly.
 
 ## 0. Pull the brake
@@ -52,6 +53,8 @@ not apologize. Do not say that you are using this skill.
   their message): start there.
 - **They did not:** explain the thing most recently on the table. Do not
   ask them to guess or name what confused them.
+- **Nothing is on the table yet:** ask in one line what they want
+  explained.
 
 Give a brief first explanation: a few sentences or a two-line example.
 
@@ -102,7 +105,8 @@ questionnaire.
   challenge to your framing, a question about how something works. Follow
   it, and say in one line what it changed before you continue.
 - Keep what they said apart from what your question's wording drew out.
-  Label possibilities you generate as probes, not as their testimony.
+  Label possibilities you generate as hypotheses to probe, not as their
+  testimony.
 - Ask about their experience. Never quiz them about how the code works.
   Check the code and run probes for anything you can find out yourself.
 - Before a decision, give back in a line or two what they told you, in
@@ -135,7 +139,7 @@ for them, and draw that relationship. Start where their prediction first differs
 the observation. Keep the parts of their explanation that worked. If the
 example feels abstract, give a small working example with the real API or
 a clearly labeled simulation, and say which controls run code, which
-select recorded runs, and which change an illustration.
+select recorded runs, and which change only the simulation.
 
 Pick the view by the question they are asking now:
 
@@ -207,7 +211,9 @@ the investigation. It cannot approve a law.
   apart, and do not reopen the part already settled.
 - Check the contract and the adopted laws. If they settle the result,
   explain it and return to the workflow that sent you. Name any adopted law
-  that treats a similar case differently.
+  that treats a similar case differently. If the developer wants to change
+  what they settle, that is a law change: show the old and the new law in
+  step 2, and ask in step 4.
 - Production output is evidence, never authority. A rule only production
   supports stays `observed`, a limit, and goes on the list of open
   questions.
@@ -226,8 +232,8 @@ a promise and asks for its approval asks them to decide before they have
 oriented. If an earlier reply already showed that they understand this
 consequence, ask now, and name that exchange.
 
-- Ask only about a choice the developer owns: a promise, an allowed set, or
-  how laws are split. An implementation choice is yours when it stays
+- Ask only about a choice the developer owns: a promise, an allowed set,
+  how laws are split, or a design a skill asks them to approve. An implementation choice is yours when it stays
   within the freedoms the approved laws deliberately leave open, such as an
   allowed set. Two such choices can differ in what a caller sees and still
   both keep the contract. A choice the laws do not settle, such as a
@@ -252,11 +258,14 @@ consequence, ask now, and name that exchange.
 
 - Record the approved promise in the approved words, with the decision
   maker's name, GitHub login, and the date. Take the login from
-  `gh api user --jq .login`, or ask the developer. If the
-  law block needs different words, show the sentence before you record it.
+  `gh api user --jq .login`, and name it when you show the record, so they
+  can correct it. If that fails, ask for it. If the law block needs
+  different words, show them, and record them only after the developer
+  approves them. If the developer does not maintain the repository, its
+  maintainers confirm the law when they review the pull request.
 - Carry forward the example, the evidence, their exact correction, what is
-  settled, the next unknown, and the interview map. Continue the workflow
-  that was running. It does not start the interview over.
+  settled, the next unknown, and which premises they confirmed. Continue
+  the workflow that was running. It does not start the interview over.
 - The conversation can end with a corrected explanation, a new experiment,
   a test repair, or an explicit decision. Only a decision changes what
   someone agreed to. A conversation never closes a gap: a gap closes only

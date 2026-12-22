@@ -35,11 +35,13 @@ Before asking for a decision, check the existing promise. Probe a case
 where the possible answers change what a caller sees. If the developer
 questions an assumption, test it first. Then explain the promise on that
 case, even when it looks clear to you: an ordinary use next to the case
-the law decides, and what changes for the caller. If the choice is easier
+the law decides, and what changes for the caller. Ask what they make of
+it. If the choice is easier
 to see by changing that assumption, consider a
 [Bret Victor–style visual explanation](../../docs/instruments/visual-explanation.md).
 Ask for the decision in a later message, after they reply, unless an
-earlier reply already showed that they understand this consequence. If they keep
+earlier reply already showed that they understand this consequence; then
+ask now, and name that exchange. If they keep
 asking about the promise, or their reply shows that the explanation
 missed, load `oracles-explain` and follow it.
 
@@ -53,13 +55,16 @@ missed, load `oracles-explain` and follow it.
 - **Changing a law** (its promise, domain, checkpoint, assumptions, or the
   freedoms it allows) needs a law delta. Show the developer the old and the new
   law, with the probe or result that shows why, on a caller's example.
-  Stop for their review, then rewrite the law block in the same change.
+  Wait for their reply, and ask for the decision as above. On approval,
+  rewrite the law block in the same change.
 - **A new law, or missing or contradictory authority,** needs the developer's
   approval of that potential law. An analogy to another documented rule is
   not authority.
 - **An explicit decision on the proposed promise counts as its review.**
   A prediction or a request to investigate leaves the promise open.
-  On approval, update the law block in the same step and continue.
+  On approval, update the law block in the same step and continue. If the
+  developer does not maintain the repository, its maintainers confirm the
+  law when they review the pull request.
 - **The task already approved these laws?** Do not ask again. An approved
   potential law is an adopted law.
 
