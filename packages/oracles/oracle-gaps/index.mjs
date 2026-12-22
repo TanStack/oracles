@@ -203,7 +203,7 @@ if (process.env.ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED !== undefined) {
 }
 
 const { parseArgs, usage } = await import(`./args.mjs`)
-const { endRun, Refusal } = await import(`./ending.mjs`)
+const { claimForEnding, endRun, Refusal } = await import(`./ending.mjs`)
 // ending.mjs loads stream.mjs, so this import costs no load of its own.
 const { escapeControls, streamLine } = await import(`./stream.mjs`)
 // watch.mjs holds the background subcommands and the cross-OS tree stop this
@@ -808,13 +808,7 @@ function end(endingOf) {
   })
 }
 const endWith = (error, out) =>
-  end(() =>
-    endRun(
-      error,
-      out,
-      claimed === undefined && supervisor === undefined ? claimOut : undefined,
-    ),
-  )
+  end(() => endRun(error, out, claimForEnding(claimed, supervisor, claimOut)))
 
 // A file URL escapes a space, `#`, and the like, so the script's own URL is
 // compared with the URL of the path it was started as.

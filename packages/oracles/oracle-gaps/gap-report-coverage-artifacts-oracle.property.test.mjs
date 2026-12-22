@@ -33,7 +33,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { differs, oracleProperty, pass, violation } from '../src/index.js'
-import { endRun, Refusal } from './ending.mjs'
+import { claimForEnding, endRun, Refusal } from './ending.mjs'
 import { reportArtifacts } from './report-artifacts.mjs'
 const cases = [false, true].flatMap((stale) =>
   [false, true].flatMap((out) =>
@@ -342,6 +342,56 @@ oracleProperty({
       law: 'internal-error artifacts',
       history: { enumerated: 0 },
       corrupt: ([row]) => [{ ...row, value: { ...row.value, exit: 2 } }],
+    },
+  ],
+})
+
+// Presence of either a local claim or a supervising parent's claim already
+// supplies ownership. Empty identifiers still count as supplied values;
+// truthiness is not the ownership protocol.
+oracleProperty({
+  id: 'oracle-gaps.ending-claim-selection',
+  owns: ['oracle-gaps/ending.mjs#claimForEnding'],
+  law: {
+    statement:
+      'For every ending writer, an output claim is acquired only when neither the process nor its supervisor already owns it; the selected claim callback is preserved.',
+    authority:
+      'index.mjs existing output claim and supervised-child protocol; ending.mjs reportless and replacement contract.',
+    limits:
+      'Both ownership axes with supplied string or empty-string identities. The real CLI refusal and cancellation probes judge delivery.',
+  },
+  histories: {
+    enumerated: [false, true].flatMap((owned) =>
+      [false, true].flatMap((supervised) =>
+        [false, true].map((empty) => ({ owned, supervised, empty })),
+      ),
+    ),
+  },
+  model: ({ owned, supervised }) => (owned || supervised ? 'none' : 'claim'),
+  driver({ owned, supervised, empty }, observe) {
+    const claim = () => {}
+    const selected = claimForEnding(
+      owned ? (empty ? '' : 'out/run.pid') : undefined,
+      supervised ? (empty ? '' : '71') : undefined,
+      claim,
+    )
+    observe(
+      'claim',
+      selected === undefined
+        ? 'none'
+        : selected === claim
+          ? 'claim'
+          : 'wrong callback',
+    )
+  },
+  check: (_, trace, expected) =>
+    differs('claim', 'claim ownership', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'claim an already owned output',
+      law: 'claim ownership',
+      history: { enumerated: 2 },
+      corrupt: () => [{ checkpoint: 'claim', value: 'claim' }],
     },
   ],
 })

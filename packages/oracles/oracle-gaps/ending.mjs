@@ -32,6 +32,11 @@ export class Refusal extends Error {
   }
 }
 
+// A supervised child's output is already claimed by its parent.
+export function claimForEnding(claimed, supervisor, claim) {
+  return claimed === undefined && supervisor === undefined ? claim : undefined
+}
+
 /**
  * The exit code and the stderr text of a run that threw `error`, with its
  * output directory `out` if the run knows one, where it writes the ending.
