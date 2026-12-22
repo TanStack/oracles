@@ -807,7 +807,14 @@ function end(endingOf) {
     exitWritten(ending.exitCode)
   })
 }
-const endWith = (error, out) => end(() => endRun(error, out))
+const endWith = (error, out) =>
+  end(() =>
+    endRun(
+      error,
+      out,
+      claimed === undefined && supervisor === undefined ? claimOut : undefined,
+    ),
+  )
 
 // A file URL escapes a space, `#`, and the like, so the script's own URL is
 // compared with the URL of the path it was started as.

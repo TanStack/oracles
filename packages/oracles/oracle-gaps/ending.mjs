@@ -38,7 +38,15 @@ export class Refusal extends Error {
  * A refusal of arguments that do not parse knows only the `--out` they name
  * (`error.out`, args.mjs).
  */
-export function endRun(error, out = error?.out) {
+export function endRun(error, out = error?.out, claim) {
+  if (out !== undefined && !error?.reportless && claim !== undefined) {
+    try {
+      claim(out)
+    } catch (cause) {
+      error = cause
+      out = undefined
+    }
+  }
   const message = String(error?.message ?? error)
   if (error instanceof Refusal) {
     const block = [`refused: ${message}`, `fix: ${error.fix}`]

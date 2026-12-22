@@ -104,6 +104,7 @@ import {
 } from './coverage-report.mjs'
 import { instrument } from './schemata.mjs'
 import { Refusal } from './ending.mjs'
+import { reportArtifacts } from './report-artifacts.mjs'
 import { typecheckOracleFiles } from './typecheck.mjs'
 import {
   backstopMs,
@@ -263,6 +264,7 @@ function serveCopies() {
 const ownFiles = [
   `index.mjs`,
   `commands.mjs`,
+  `report-artifacts.mjs`,
   `args.mjs`,
   `check.mjs`,
   `analysis.mjs`,
@@ -2308,7 +2310,7 @@ export default async (env) => {
     // files of an ending over the earlier ones (ending.mjs).
     rmSync(join(options.out, `error.log`), { force: true })
     const coveragePath = join(options.out, 'coverage.json')
-    rmSync(coveragePath, { force: true })
+    const artifacts = reportArtifacts(options.out)
     // The tests' own output to the process's streams (capture-setup.mjs).
     const testOutput = join(options.out, `test-output.log`)
     rmSync(testOutput, { force: true })
@@ -3366,7 +3368,7 @@ export default async (env) => {
           mutants,
         },
       )
-      writeFileSync(coveragePath, JSON.stringify(data, null, 2) + '\n')
+      artifacts.coverage(data)
       const entered = data.bodies.filter(
         (body) => Object.keys(body.phases).length,
       ).length
@@ -3924,8 +3926,7 @@ export default async (env) => {
         ),
       )
     }
-    writeFileSync(
-      join(options.out, `results.json`),
+    artifacts.complete(
       JSON.stringify(
         {
           run: runIdentity,
@@ -3968,10 +3969,6 @@ export default async (env) => {
         null,
         1,
       ),
-    )
-    span(`check`, checkStarted, { evidence })
-    writeFileSync(
-      join(options.out, `summary.md`),
       renderReport({
         results,
         run: runIdentity,
@@ -3982,6 +3979,7 @@ export default async (env) => {
         judgedOnly,
       }),
     )
+    span(`check`, checkStarted, { evidence })
     if (existsSync(testOutput) && statSync(testOutput).size > 0)
       log(
         streamLine(
