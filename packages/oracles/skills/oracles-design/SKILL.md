@@ -31,18 +31,9 @@ them first, as `oracles-explore` does, and stop for approval. Exploration and
 review stay in the conversation, never in the oracle file. The file is
 written with its law block and its code together.
 
-**Before proposing a law or a change**, start from the developer's
-example and the nearest ordinary case. Check what a caller sees and which
-promise already governs it. At a surprise or an unresolved choice, use
-the [law conversation](../../docs/instruments/law-conversation.md) card.
-Reuse earlier examples, corrections and decisions. Return here when a
-gap, a review or a new experiment changes the question.
-If the readings still agree on every example, try a shared continuation
-or change one premise with [Generating illustrative histories](../../docs/instruments/illustrative-histories.md).
-When the choice changes what the oracle would enforce, [compare the
-designs](../../docs/instruments/comparing-designs.md) on the same actions.
-Find the reader and instant that would expose the consequence before
-asking the developer to adopt a promise.
+Before asking for a decision, check the existing promise. Probe a case
+where the possible answers change what a caller sees. If the developer
+questions an assumption, test it first.
 
 **Decide whether the developer must approve.**
 
@@ -59,9 +50,8 @@ asking the developer to adopt a promise.
   approval of that potential law. An analogy to another documented rule is
   not authority.
 - **An explicit decision on the proposed promise counts as its review.**
-  A prediction, a recollection or a request to try something does not.
-  On approval, update the law block and continue. A change you propose
-  yourself still needs a delta and a stop for review.
+  A prediction or a request to investigate leaves the promise open.
+  On approval, update the law block in the same step and continue.
 - **The task already approved these laws?** Do not ask again. An approved
   potential law is an adopted law.
 
@@ -87,9 +77,7 @@ law, and again after each gap check:
 
 Say in the evidence which trigger fired, or that none did. When a trigger
 fires before the oracle is written, show the developer the design the card
-produced, and get their approval with the laws. Lead with what it
-preserves for the caller. Resolve engineering choices yourself within
-those promises. Keep trade-offs that change the promise visible.
+produced, and get their approval with the laws.
 
 **Write the law block.** The law block is the file's opening comment. The oracle file is a literate
 program (ORC-003), so write it as prose. That reader is a maintainer, or a developer who uses the library seriously and knows
@@ -158,8 +146,7 @@ reader.
 6. **How the oracle knows:** what the model reads to predict each law,
    which histories reach the edges, what the driver observes and does not
    observe and why, and where the check compares.
-7. **Limits**, last, each with its reason. An undecided point appears here
-   as a limit. The question itself stays in the conversation.
+7. **Limits and open questions**, last, each with its reason.
 
 Avoid the two generic openings: a summary that says the code does what
 its documentation promises, and a law that restates the implementation. A
@@ -174,9 +161,8 @@ a limit's reason is about the code ("`slugify` drops every character
 outside ASCII"), not about who has not decided yet. When a developer's decision is
 the authority for a law, write it as "Decision by <name> (GitHub
 <login>), <date>: <the rule>", the same way in the `law` option's
-`authority`. On a team, a reader needs to know whom to ask. `gh api user --jq .login` gives
-only the current account's login: confirm that it is the decision maker's,
-and ask them for it when it may not be. Write the login without an
+`authority`. On a team, a reader needs to know whom to ask. Take the login
+from `gh api user --jq .login`, or ask the developer. Write the login without an
 `@`, so that a copy into a pull request does not notify anyone.
 
 **Then write the code under it.** Each boundary condition from the probes
@@ -575,15 +561,6 @@ it to simplify:
 Techniques: [guide § Evidence](../../docs/guide.md#evidence).
 
 ## 8. Close every gap
-
-Before bringing a gap to the developer, separate a missing observation,
-an allowed alternative and a genuine new obligation. Use
-the [law conversation](../../docs/instruments/law-conversation.md) card
-for the last one. None of the three closes a gap. A missing observation or
-a new obligation closes only by a kill or by removing the code. An allowed
-alternative is reported and stays open, as this step says below. Preserve
-each gap and its evidence even when several
-gaps turn on one decision.
 
 Run the gap check on affected owned code and every changed source file,
 including files no oracle lists, then work from its report. Pass an unlisted

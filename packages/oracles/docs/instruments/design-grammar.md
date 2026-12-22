@@ -89,24 +89,9 @@ of range.
    way: another representation, another allowed-set choice, another split of
    laws across oracles, or another production structure that the same oracle
    accepts. Give each form's route, what it keeps, what it changes, and its
-   cost. Merge forms that differ only in naming or detail. A form that changes only the
-   model's representation or the production structure is an implementation
-   choice: make it within the developer's authorized task. A form that
-   changes an allowed set or how the laws are split changes what the oracles
-   enforce, so the developer picks it. When the forms differ for a caller,
-   use the [law conversation](law-conversation.md) card to show the
-   smallest caller-visible difference, and test the alternatives on that
-   case within the task. When they accept the same outcomes, such as one
-   law set split across different oracle files, show the structural
-   trade-off instead. Distinguish measured results from predictions. Preserve the
-   design approval required by the calling workflow.
-
-   If the examples leave the choice open, try [Comparing behavioral
-   designs](comparing-designs.md) while the alternatives are still cheap to
-   change. Run them on the same actions. A counterexample to “these readers
-   always see the same thing” can reveal a choice before anyone knows which
-   result to require. Check the predicted difference against the available
-   implementations.
+   cost. Merge forms that differ only in naming or detail. Do not rank them
+   unless asked. When the choice is the developer's, present the forms and let the
+   developer pick.
 
 9. **Optionally check a formal model.** For a consequential claim about state,
    concurrency, retries, or ownership, translate the reduced model into TLA+

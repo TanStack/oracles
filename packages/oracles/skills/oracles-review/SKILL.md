@@ -71,10 +71,6 @@ search is your main job.
 - **Run but not checked.** A history executes the code, but the check
   never observes its effect. Reach passes anyway. Find a line that the oracle
   claims, and name the mutant on it that would survive.
-- **Two repairs look identical.** Could a plausible wrong repair pass
-  every generated case because the check reads through the wrong consumer?
-  [Compare the designs](../../docs/instruments/comparing-designs.md) on
-  one input. Identify which promised observation would expose the difference.
 - **A model that copies production.** The model mirrors production's
   branches, classifications, or helpers, so both agree on the same wrong
   answer. Compare the model's structure with production, not only its
@@ -157,14 +153,6 @@ Label a self-review as one.
 Techniques: [guide](../../docs/guide.md), especially [§ Evidence](../../docs/guide.md#evidence) and [§ Reusable boundary laws](../../docs/guide.md#reusable-boundary-laws).
 
 ## 5. Report findings
-
-For a disputed promise, supply the smallest pair a maintainer can compare
-and name which fact or choice remains open. To find that pair, see
-[Generating illustrative histories](../../docs/instruments/illustrative-histories.md).
-If the order of events matters, show it
-with a [visual explanation](../../docs/instruments/visual-explanation.md).
-Pass the evidence to the lead, the agent that talks with the developer. An
-independent reviewer does not start a second interview with the developer.
 
 For each finding, give:
 

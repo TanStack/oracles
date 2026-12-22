@@ -57,12 +57,6 @@ For each confirmed behavioral finding, decide which kind it is.
   authority. Give the developer the candidate law and its rival, the evidence,
   what each choice changes for callers, and your recommendation.
 
-Before asking, group findings that turn on the same choice without losing
-their individual evidence. Use the [law conversation](../../docs/instruments/law-conversation.md) card
-to investigate and show what each reading means in the same case. Reuse
-the developer's earlier corrections. A request for an experiment leaves
-the decision open. Continue the independent fixes.
-
 A finding can contain both. Fix the enforcement part, and present the law
 question.
 
@@ -108,10 +102,6 @@ belongs to.
 - **Keep a nearby passing case:** a history close to the bug that must still
   pass, such as the same operations in a legal order. It stops the repair from
   rejecting valid behavior.
-- If repairs pass the same checks, use
-  [Generating illustrative histories](../../docs/instruments/illustrative-histories.md)
-  to find where their behavior differs on previously passing histories.
-  Keep that observation separate from any proposed obligation.
 
 ## 5. Use the right evidence
 
