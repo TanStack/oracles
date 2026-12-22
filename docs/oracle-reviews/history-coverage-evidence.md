@@ -1,9 +1,138 @@
 # Public inventory and history coverage
 
-## Review repairs, 21 December 2026
+## Second review and Windows CI repairs, 21 December 2026
+
+CodeRabbit review `6451000129` covered `642ce217a44faf1b44194586785bbf17a7f57378`.
+The repaired production checkpoints are `debe2e22` and `09670eff`.
+Main remains merged through `30ccd1cb`, including PR #484.
+The sections below retain earlier evidence with its original scope.
+
+### Preserved promises and repaired histories
+
+The public-body grammar now distinguishes accessors from returned callables,
+class declarations from expressions and wrappers, explicit from inherited
+constructors, and concrete from abstract aliases. An accessor's own body
+cannot stand for the callable it returns. The resolved class determines
+inherited and abstract construction. Full public signatures and return text
+remain observations. A new wrapped-class expectation initially used the wrong
+TypeScript display name. Correcting that added expectation is a model repair,
+not product RED, and removed no prior check or history.
+
+Coverage entry access is hoisted and lazy, so an ESM peer can call an
+instantiated export before its defining module evaluates. Eight real two-module
+graphs vary evaluation order and callable form. The recorder captures its
+finite-field primitives before user code replaces them. Count and throw
+histories cover descriptors, own-property checks, proxy checks, JSON, String
+and membership. The String assay restores only the outer gap harness's
+operand formatter during `cmp`; real comparison, hits, mutation selection and
+argument evaluation remain. The recorder still sees the replaced String.
+A native Node assay and an authored String mutation check that distinction.
+This does not repair the harness's separate operand-preview contract.
+
+Report histories exclude both a test's full key and an exact owner-file key,
+while retaining a similarly named neighboring file. Failures in either
+unmutated pass mark coverage provisional and exclude that owner's rows.
+A run that writes a report clears earlier coverage, including coverage-off
+runs and early refusals with the same output directory. A reportless refusal
+retains another run's files. The existing generic gap-report provisional
+flag is separate: its second-pass-only behavior is not repaired here.
+
+The worker owner observes raw returned sites independently of inventory.
+A shared `analysisOptions` function directly owns coverage and holdability
+selection on both Boolean axes. Real worker histories remain as receiving
+evidence. Async Vitest discovery releases the test event loop, and its child
+is terminated after each test. The existing deadline can now interrupt it.
+No new elapsed-time threshold is added.
+
+### RED, neighboring histories and generated shares
+
+The extended oracles ran before their respective production repairs.
+The first review-2 run failed artifact tests (2/11), cyclic imports (9/10),
+file exclusions (3/151) and builtin recording (23/98). These counts include
+calibration clean premises and are not input-prevalence measurements.
+A later extension for second-pass failures failed 22/191 report tests.
+After repair, the report, recorder and shared-source body files pass
+191, 98 and 78 tests respectively.
+
+A deterministic sample with seed 20261222 measured 194 failures before repair
+and zero after repair among 256 public-body histories. It includes getters,
+setters, wrapped and inherited class expressions, explicit constructors,
+class declarations and abstract aliases. The native builtin assay failed
+20 of its 24 cells before repair and zero after repair. These shares describe
+the stated finite grammars, not package prevalence.
+
+Windows CI run `50933727381`, job `157232510702`, used Node 24.8.0 x64 and a
+CRLF checkout. A real Windows 11 ARM64 receiving run with Node 24.8.0
+reproduced its exact mode (5/21), worker (22/39) and map-argument (4/11)
+failures by using an 8.3 temporary root. JavaScript realpath retained
+`C:\work\PR482-~2`, while native realpath returned the long directory name.
+The CLI now canonicalizes its package root with the existing native path
+helper. The mode and worker fixtures use the same canonical identity as
+analysis and Vite caches. An owning package/entry/compiler × alias-root
+property failed its two divergent-root selections before repair, then passed
+all 20 tests in that file. The control retains the same selections when
+JavaScript and native resolution agree.
+
+A separate CRLF reproduction failed to load the map CLI oracle in Vite,
+while native Node imported the same bin successfully. A Vite SSR assay on
+macOS also distinguished LF success from CRLF hashbang parse failure.
+The unchanged pure dispatcher now lives in `commands.mjs`, which the oracle
+imports and owns. Native CLI children still exercise the original hashbang
+entry. This is an oracle setup repair, not semantic RED.
+
+### Verification at the repaired source
+
+All oracle runs use the gap check. Final broad Linux and authored-challenge
+runs each allocate two cores on a Linux worker. The broad run
+selects every changed CLI source below, including the added ending,
+command-dispatch and CI-partition modules. It does not use `--only`.
+
+| Source checkpoint and selection                             | Result                                                                                                                                                                                    |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `09670eff`, full feature baseline, run `cec80704b4a6`       | All 668 tests in sixteen files pass, with zero nondeterministic tests.                                                                                                                    |
+| Same source, seventeen changed CLI sources, same run        | 1035 mutants: 954 law kills, 81 scoped warnings, zero gaps or crashes. Six keys have time cuts, four already killed and two warnings.                                                     |
+| Same source, quiet follow-up, run `964d61fcbebc`            | {'uncovered': 2, 'killed': 4}; 6 time cuts. Source, histories, seed and per-mutant budget unchanged.                                                                                      |
+| Same source, original-defect challenges, run `7866b7aec645` | All sixteen authored mutations fail their intended laws.                                                                                                                                  |
+| Same source, Windows Node 24.8.0 ARM64, run `f8f228b15e9c`  | All 668 tests pass with CRLF files and an actual 8.3 temporary root.                                                                                                                      |
+| Same source, workspace and receiving checks                 | Build, lint, workspace typecheck, eight CI partitions, five e2e shards and path checks pass. The installed consumer retains eleven histories and all seven mutant verdicts in both modes. |
+| Same source, reused-output and failed-owner CLI probes      | Coverage on creates the artifact; coverage off and report-writing refusal clear it. Either-pass failure yields provisional coverage and no credited body phases.                          |
+
+The first authored review-2 run killed fourteen mutations and reported the
+worker-mode mutation as uncovered. That result is not counted as fifteen
+kills. The final challenge targets the same option construction inside its
+new directly owned helper. Historical scoped runs are not summed as distinct
+keys. Of 938 shared previously killed keys, 937 remain killed. The key `oracle-gaps/capture-setup.mjs#inTest:bool-flip:let inTest = false` remains unjudged under the unchanged budget. Keys that moved with extracted code are distinct and are not counted as shared.
+
+The scoped warnings are 15 in `oracle-gaps/analysis-thread.mjs`, 7 in `oracle-gaps/capture-setup.mjs`, 54 in `oracle-gaps/check.mjs`, 5 in `oracle-gaps/index.mjs`. They describe only this selected owner set, not global ownership. The two time-cut warnings are `capture-setup.mjs#inTest` and `capture-setup.mjs#clocked`; both stop before all worker histories run. A second run on an idle worker reached the same limit and closed no additional gap. These keys remain unjudged by this selection.
+No ownership list was narrowed. Complete CLI, worker-lifecycle and module
+orchestration mutation coverage remains unproven. Windows receiving evidence
+uses ARM64; CI supplies x64 evidence separately.
+
+For the final broad check, use the feature config and `--diff-base origin/main`
+with these package-relative sources:
+
+```text
+oracle-gaps/analysis-thread.mjs,oracle-gaps/analysis.mjs,oracle-gaps/args.mjs,oracle-gaps/capture-setup.mjs,oracle-gaps/check.mjs,oracle-gaps/commands.mjs,oracle-gaps/coverage-report.mjs,oracle-gaps/ending.mjs,scripts/pr-shards.mjs,oracle-gaps/history-coverage.mjs,oracle-gaps/index.mjs,oracle-gaps/map-cli.mjs,oracle-gaps/map-types.mjs,oracle-gaps/map.mjs,oracle-gaps/paths.mjs,oracle-gaps/plan.mjs,oracle-gaps/schemata.mjs
+```
+
+The earlier checklist account still applies. ORC-004/013/015 add the new
+accessor/class, builtin, alias-root, cycle and exact-file neighbors.
+ORC-005/014 distinguish controlled aliases and real Windows receiving paths.
+ORC-006 keeps original-defect challenges separate from baseline RED and GREEN.
+ORC-008/010 retain callback results, cleanup and directory ownership.
+ORC-011 uses the independent native Node and same-source compiler assays.
+ORC-012 records these exact checkpoints; ORC-016 remains law-only registration.
+No prior law, checkpoint, ownership list or legal history was removed.
+The model-change trigger was checked: the existing selection model is reused
+unchanged, and public-body roles retain separate signature and body observations.
+The recorded parts list is selection, root identity, declaration role, public
+signature, implementation body, owner key, lifecycle and public observation.
+Each added part has a distinguishing neighbor described above.
+
+## First review repair checkpoint, 21 December 2026
 
 The original review head was `f24aab27bc8d54f0337291c9e8d8374583bd0963`.
-The final production checkpoint is `e2c7646fdcd195f332055123d67924968bea8b85`.
+The first repair checkpoint is `e2c7646fdcd195f332055123d67924968bea8b85`.
 The final partition-owner addition is `89a0f11d`.
 It includes main through `30ccd1cb` and PR #484's per-mutant copy budget.
 The historical sections below describe earlier checkpoints, not current failures.
