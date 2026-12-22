@@ -176,17 +176,15 @@
  *   no law of this property reads it, and the internal path it marks may
  *   change from run to run, as it does over a network. The determinism test
  *   compares which bound probes each run reached and which it entered, as
- *   sets: the order of their calls does not count. A bound probe called
- *   after its history ended is reported by an error thrown from a microtask,
- *   outside production's call, once per call (Decision by Kyle Mathews
- *   (GitHub KyleAMathews), 2026-12-18: a bound probe called after its
- *   history ended is reported by an error thrown from a microtask, outside
- *   production's call, once per call). So production's own work neither
- *   unwinds nor catches it, and the queue is the real one, taken when this
- *   module loads, so a faked clock does not hold it. The driver must await
- *   the work it starts. Only a bound probe shows work that the driver did
- *   not await: a property that binds none, such as one with an enumerated
- *   source, reports no late call.
+ *   sets: the order of their calls does not count (Decision by Kyle Mathews
+ *   (GitHub KyleAMathews), 2026-12-22). A bound probe called after its history
+ *   ends reports one Unhandled Rejection through a native Promise job,
+ *   outside production's call, including a queue faked before package import
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22). Production
+ *   continues through the call, and a catch in production cannot hide the
+ *   report. The driver must await the work it starts. Only a bound probe
+ *   shows work that the driver did not await: a property that binds none,
+ *   such as one with an enumerated source, reports no late call.
  * - A **constructed history** is built from a generated history so that it
  *   reaches states that the laws need, and it names those declared states.
  *   Every campaign runs every constructed history in its own unit, over a
@@ -839,36 +837,27 @@ interface ProbeWindow {
   open: boolean
 }
 const probeWindows = new AsyncLocalStorage<ProbeWindow>()
-// The real queue, taken when this module loads: a test that fakes
-// `queueMicrotask` when a late call arrives would otherwise drop the report,
-// or throw it inside another history.
-const reportLate = globalThis.queueMicrotask
-// Outside any history, such as in an ordinary test, a probe does nothing, and
-// so does a probe that no declared or measured state of the running property
-// binds: no law reads it, so it can neither break determinism nor arrive
-// late. A bound probe's call that arrives after its history's driver settled
-// means the driver did not await work that production started. It is reported
-// by an error thrown from a microtask, outside production's call, once per
-// call (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18): a throw
-// at the call would unwind production's own work, which another history may
-// share, and a catch in production would hide it.
-// Installed when this module loads, so a production probe always finds it.
-// The package marks itself side-effect free: a consumer that imports anything
-// from the main entry evaluates this module, which is what the probe needs.
+// Outside a history, or for a probe the running property does not bind,
+// calls do nothing. A closed window reports each bound call through a
+// native Promise job. Replacing queueMicrotask, even before import, cannot
+// intercept it, and production's own call continues without throwing.
+// Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: the run reports
+// one Unhandled Rejection per late bound call, outside production's call.
+// Installed at module load so development probes always find the handler.
 globalThis.__oracleProbe = (name, condition) => {
   const window = probeWindows.getStore()
   if (!window?.bound.has(name)) return
-  if (!window.open) {
+  if (window.open) {
+    window.reached.add(name)
+    if (condition) window.entered.add(name)
+  } else {
     const late = new Error(
       `probe ${name} was called after its history ended. The driver must await the work it starts, so every probe call belongs to one history.`,
     )
-    reportLate(() => {
+    void Promise.resolve().then(() => {
       throw late
     })
-    return
   }
-  window.reached.add(name)
-  if (condition) window.entered.add(name)
 }
 
 /** A calibration's forced entry: the probe is reached, and its entry is forced to the stated value. */

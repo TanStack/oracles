@@ -206,10 +206,9 @@
  *   candidate whose clean trace passes disagrees with the forced entry. A
  *   probe-bound state without `predict`, or `predict` without one, fails to
  *   load. A bound probe called after its history ended is reported by an
- *   error thrown from a microtask, outside production's call, once per call
- *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18: a bound
- *   probe called after its history ended is reported by an error thrown from
- *   a microtask, outside production's call, once per call). So it is an
+ *   Unhandled Rejection from a native Promise job outside production's call,
+ *   once per call, including when the queue was faked before package import
+ *   (Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22). So it is an
  *   unhandled error of the run, one for each such call, also after a driver
  *   that threw, also when the work that makes the call catches what it
  *   throws, and also when that work fakes `queueMicrotask` around the call
@@ -341,9 +340,10 @@
  * `forwardCut`, and `differs` have no law here; `withinTurns` has its own
  * oracle. A counterexample of the `errors` form prints its Errors without
  * the items they hold, so the shrink and replay checks cannot read it back
- * and skip it. Only generated sources bind a probe, and only
- * logical `saw-0`, alpha-renamed to saw-0, toString, constructor, or __proto__
- * at the fixture's public state boundary. The model uses logical integer reach
+ * and skip it. Only generated sources bind probes: logical `saw-0`,
+ * alpha-renamed to saw-0, toString, constructor, or __proto__ at the fixture's
+ * public state boundary, and a paired logical `saw-1`. The paired probe always
+ * agrees with its prediction, and its forced controls have no selector. The model uses logical integer reach
  * and translates only printed names; the production probe id is unchanged.
  * Resolution may require history identity, and generated boxed histories have
  * private slots; each resolve returns a fresh plan. A separate invocation log
@@ -529,6 +529,7 @@ type Draft = {
   boundNoise: `none` | `entry` | `presence`
   lateCaught: boolean
   lateFaked: boolean
+  preloadFake: boolean
   pairedProbe: boolean
   predictMode: `match` | `missing` | `extra`
   /** The `owns` option: absent, a literal list, a string, or a list with a non-string entry. */
@@ -928,6 +929,7 @@ const draft: fc.Arbitrary<Draft> = fc.record({
   ),
   lateCaught: fc.boolean(),
   lateFaked: fc.boolean(),
+  preloadFake: fc.boolean(),
   pairedProbe: fc.oneof(
     { weight: 9, arbitrary: fc.constant(false) },
     { weight: 1, arbitrary: fc.constant(true) },
@@ -1368,6 +1370,7 @@ function resolveSuite({
         ...(d.boundNoise !== `none` ? { boundNoise: d.boundNoise } : {}),
         ...(d.lateCaught ? { lateCaught: true } : {}),
         ...(d.lateFaked ? { lateFaked: true } : {}),
+        ...(d.preloadFake ? { preloadFake: true } : {}),
         // A second bound probe needs the first one's `predict`, which also
         // predicts it.
         ...(generated &&
@@ -3135,6 +3138,7 @@ const probeScopeStates = [
   `bound-probe-order-unjudged`,
   `late-probe-caught-reported`,
   `late-probe-faked-clock-reported`,
+  `late-probe-preload-clock-reported`,
 ] as const
 const frameworkStates = [
   ...timeoutReceivingStates,
@@ -3988,6 +3992,8 @@ function frameworkReach(
       spec.probe === `late` &&
       !spec.slow &&
       logged.some(({ history }) => history.includes(0))
+    if (lateLogged && spec.preloadFake)
+      reached.add(`late-probe-preload-clock-reported`)
     if (lateLogged && spec.lateCaught) reached.add(`late-probe-caught-reported`)
     if (lateLogged && spec.lateFaked && !spec.clock)
       reached.add(`late-probe-faked-clock-reported`)
@@ -4384,7 +4390,12 @@ function frameworkReach(
 // Math.random's draw while leaving ORACLE_SEED absent. This fixes the host
 // input without changing the route, so every recorded fact can repeat.
 
-type ReportedError = { name?: string; message?: string; cause?: ReportedError }
+type ReportedError = {
+  name?: string
+  message?: string
+  type?: string
+  cause?: ReportedError
+}
 type ReportedTest = {
   name: string
   state: string
@@ -4464,6 +4475,8 @@ type SuiteRun = {
   warnings: Array<string>
   /** The run's unhandled errors, by message. */
   unhandled: Array<string>
+  /** Vitest event kinds for every late bound-probe report. */
+  lateReportKinds: Array<string>
   lateAgreement?: LateAgreement
   timeoutInputs?: Array<TimeoutInputAgreement>
 }
@@ -4504,6 +4517,8 @@ type ChildRun = {
   warnings: Array<string>
   secondaryErrors: Array<{ test: string; message: string }>
   unhandled: Array<string>
+  /** Vitest event kinds for every late bound-probe report. */
+  lateReportKinds: Array<string>
   lateAgreement?: LateAgreement
   timeoutInputs?: Array<TimeoutInputAgreement>
   failed: boolean
@@ -5825,6 +5840,12 @@ function driveSuite(
                 presentedDiagnostics.length > presentationsBeforeChild,
             }
           : {}),
+        lateReportKinds: report.unhandled
+          .filter(({ message }) =>
+            message?.includes(`was called after its history ended`),
+          )
+          .map(({ type }) => type ?? ``)
+          .sort(),
         exit: report.exit,
         signal: report.signal,
         files: report.files.map(({ file }) =>
@@ -5853,7 +5874,9 @@ function driveSuite(
       const file = join(directory, `spec-${index}-oracle.test.ts`)
       writeFileSync(
         file,
-        `import { syntheticProperty } from ${JSON.stringify(join(here, `oracle-property-self-oracle-fixture.ts`))}\nsyntheticProperty(${JSON.stringify(spec)})\n`,
+        spec.preloadFake
+          ? `import { vi } from 'vitest'\nvi.useFakeTimers({toFake:['queueMicrotask']})\nconst { syntheticProperty } = await import(${JSON.stringify(join(here, `oracle-property-self-oracle-fixture.ts`))})\nvi.useRealTimers()\nsyntheticProperty(${JSON.stringify(spec)})\n`
+          : `import { syntheticProperty } from ${JSON.stringify(join(here, `oracle-property-self-oracle-fixture.ts`))}\nsyntheticProperty(${JSON.stringify(spec)})\n`,
       )
       return file
     })
@@ -5873,6 +5896,12 @@ function driveSuite(
       // Independent files may finish in either order; every line remains.
       stdout: report.stdout.split(`\n`).sort().join(`\n`),
       warnings: [...report.warnings].sort(),
+      lateReportKinds: report.unhandled
+        .filter(({ message }) =>
+          message?.includes(`was called after its history ended`),
+        )
+        .map(({ type }) => type ?? ``)
+        .sort(),
     }
     for (const [index, spec] of plan.specs.entries()) {
       const reported = report.files.find((file) => file.file === files[index])
@@ -7001,6 +7030,16 @@ function checkSuite(
   const run = trace.find(({ checkpoint }) => checkpoint === `run`)?.value as
     SuiteRun | undefined
   if (!run) return violation(`run`, `the driver recorded no run`, `trace`)
+  for (const { checkpoint, value } of trace) {
+    if (checkpoint !== `run` && checkpoint !== `child`) continue
+    const kinds = (value as SuiteRun | ChildRun).lateReportKinds
+    if (kinds.some((kind) => kind !== `Unhandled Rejection`))
+      return violation(
+        checkpoint,
+        `late probe reports used ${JSON.stringify(kinds)}, owed Unhandled Rejection`,
+        `agreement`,
+      )
+  }
   if (
     unattributedWarnings(
       run.warnings,
@@ -8461,6 +8500,7 @@ const generatedDraft = (overrides: Partial<Draft>): Draft => ({
   boundNoise: `none`,
   lateCaught: false,
   lateFaked: false,
+  preloadFake: false,
   pairedProbe: false,
   predictMode: `match`,
   ownsMode: `list`,
@@ -9242,7 +9282,7 @@ oracleProperty({
   id: `self-oracle.framework`,
   law: {
     statement: `oracleProperty registers, fails, shrinks, replays, reruns, calibrates, times out, and checks determinism, membership, and reach as its contract states.`,
-    authority: `packages/oracles/src/oracle-property.ts header; maintainer decisions of 2026-11-03; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18, TanStack/oracles#475: the framework records only the probes that the property's declared or measured states bind; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18: a bound probe called after its history ended is reported by an error thrown from a microtask, outside production's call, once per call; oracle rubric ORC-006, ORC-007, ORC-015`,
+    authority: `packages/oracles/src/oracle-property.ts header; maintainer decisions of 2026-11-03; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-18, TanStack/oracles#475: the framework records only the probes that the property's declared or measured states bind; Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: late bound probes report one Unhandled Rejection through a native Promise job outside production's call, including fakes installed before import, and reached/entered bound probes are compared as sets; oracle rubric ORC-006, ORC-007, ORC-015`,
     limits: `Synthetic properties with histories of one to three integers, one or two per run; real Vitest child processes; one rerun probe per property.`,
   },
   histories: {
@@ -10122,6 +10162,19 @@ oracleProperty({
             generatedDraft({
               probe: `late`,
               lateFaked: true,
+              fixed: [at([0])],
+            }),
+          ]),
+      },
+      {
+        name: `probe scope: fake queue before import`,
+        enters: [`late-probe-preload-clock-reported`],
+        build: (generated: Suite): Suite =>
+          unitWitnessSuite([
+            generatedDraft({
+              probe: `late`,
+              preloadFake: true,
+              lateCaught: generated.drafts[0]!.lateCaught,
               fixed: [at([0])],
             }),
           ]),
@@ -11583,6 +11636,11 @@ oracleProperty({
         generatedDraft({ probe: `late`, lateCaught: true, fixed: [at([0])] }),
       ),
       fixedHistory(
+        `a late probe call is reported with a queue faked before import`,
+        [`late-probe-error`, `late-probe-preload-clock-reported`],
+        generatedDraft({ probe: `late`, preloadFake: true, fixed: [at([0])] }),
+      ),
+      fixedHistory(
         `a late probe call is reported though its work fakes queueMicrotask`,
         [`late-probe-error`, `late-probe-faked-clock-reported`],
         generatedDraft({ probe: `late`, lateFaked: true, fixed: [at([0])] }),
@@ -12593,6 +12651,18 @@ oracleProperty({
         return altered
       },
     })),
+    {
+      name: `reject a late report with the wrong event kind`,
+      history: { constructed: `probe scope: fake queue before import` },
+      law: `agreement`,
+      corrupt: (trace) => {
+        const altered = structuredClone([...trace])
+        const run = altered.find(({ checkpoint }) => checkpoint === `run`)!
+          .value as SuiteRun
+        run.lateReportKinds[0] = `Uncaught Exception`
+        return altered
+      },
+    },
     // Two runs that call the same bound probes in a different order agree,
     // so a determinism failure there is wrong.
     {

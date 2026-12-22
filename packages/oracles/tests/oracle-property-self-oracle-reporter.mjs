@@ -7,14 +7,16 @@ import { writeFileSync } from 'node:fs'
 
 /**
  * @param {unknown} error
- * @returns {{ name?: string, message?: string, cause?: unknown } | undefined}
+ * @returns {{ name?: string, message?: string, type?: string, cause?: unknown } | undefined}
  */
 const serialize = (error) => {
   if (error === undefined) return undefined
   if (!error || typeof error !== `object`) return { message: String(error) }
-  const { name, message, cause } =
-    /** @type {{ name?: string, message?: string, cause?: unknown }} */ (error)
-  return { name, message, cause: serialize(cause) }
+  const { name, message, type, cause } =
+    /** @type {{ name?: string, message?: string, type?: string, cause?: unknown }} */ (
+      error
+    )
+  return { name, message, type, cause: serialize(cause) }
 }
 
 export default class SelfOracleReporter {

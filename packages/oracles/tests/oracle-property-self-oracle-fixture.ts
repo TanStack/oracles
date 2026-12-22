@@ -48,7 +48,9 @@
  * throws, as production that handles its own errors does. With `lateFaked`,
  * that work makes the call while Vitest fakes `queueMicrotask`, and restores
  * the real one before the fake queue runs, as a test that fakes its clock
- * around the late delivery does. A `late` spec's file waits after its last
+ * around the late delivery does. With `preloadFake`, the generated child
+ * file installs that fake before it imports this fixture, then restores it
+ * before registration. A `late` spec's file waits after its last
  * test, so the last history's call still lands inside the run. A
  * `noisyProbe` spec calls two probes that no state binds: `synthetic#noise`
  * on every run, entering it on every other one, and once more from a timer
@@ -395,6 +397,8 @@ export type SyntheticSpec = {
   lateCaught?: boolean
   /** A `late` spec's late probe call is made while `queueMicrotask` is faked, and the real one is restored before the fake queue runs. */
   lateFaked?: boolean
+  /** Fakes queueMicrotask before the child first imports the package. */
+  preloadFake?: boolean
   /** Also binds `saw-1` to `synthetic#saw-1`, called with whether the history holds a 1, before the `saw-0` probe's call on every other run. */
   pairedProbe?: boolean
   /** `missing` omits `predict` for a bound probe; `extra` passes it unbound. */

@@ -82,7 +82,7 @@ Each mutant replaced `src/oracle-property.ts` (or the fixture, for f1) for one f
 
 ## Gap check
 
-`node packages/oracles/oracle-gaps/index.mjs --package packages/oracles --source src/oracle-property.ts --diff-base origin/main --seed 20261218` (run `c5ab63b00375`, on `f453311`): 25 of 1539 mutants are on changed lines, 0 gaps, and all 25 are uncovered warnings. The gap check counts only `*oracle.property.test.*` files as oracle files, so it does not run the framework self-oracle, which owns this code. A filtered `--ordinary` run with the self-oracle's probe and determinism units ran its baseline for more than 19 minutes and was stopped. The hand mutants above stand in for it.
+`node packages/oracles/oracle-gaps/index.mjs --package packages/oracles --source src/oracle-property.ts --diff-base origin/main --seed 20261218` (run `c5ab63b00375`, on `f453311`): 25 of 1539 mutants are on changed lines, 0 gaps, and all 25 are uncovered warnings. That historical run used the default Vitest config, which excludes the framework self-oracle. The CLI recognizes its `oracleProperty` declaration and `owns` list regardless of filename; the correct selection needs `--config vitest.oracle-framework.config.mjs`. A filtered `--ordinary` run with the probe and determinism units was stopped after more than 19 minutes. The hand mutants above are supplemental evidence. They do not replace the required registered gap route.
 
 ## Limits
 
@@ -90,3 +90,51 @@ Each mutant replaced `src/oracle-property.ts` (or the fixture, for f1) for one f
 - The faked-clock dimension fakes `queueMicrotask` inside the late work itself. A later history that fakes it and flushes the fake queue (the error thrown inside another history) is not generated. The fix covers it because the report never enters the fake queue.
 - A late call that lands after its test file finished is not reported. The fixture's files wait 50 ms after their last test.
 - A property that binds no probe reports no late call, so unawaited work that calls only unbound probes stays silent.
+
+## Follow-up review, 2026-12-22
+
+Reviewed head: `3ca040d19f4991dee1324c3e5a375c64b0d76c34`. The following evidence is separate from the historical runs above.
+
+### Reporting and set-order decisions
+
+Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: for every bound probe called after its history ends, report one Unhandled Rejection through a native Promise job outside production's call. This includes fake timers installed before package import. Production continues through the call, including a caller that catches its own exceptions. This replaces the earlier uncaught-exception form.
+
+Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: the determinism test compares reached and entered bound probes as sets. Probe call order does not count.
+
+A public-API probe installed `vi.useFakeTimers({ toFake: ['queueMicrotask'] })` before its first dynamic import, then registered a property with a measured bound probe. Every driver call scheduled a real timer that called the bound probe again after settlement. At `3ca040d1`, all 20 late calls continued, all 20 report callbacks remained fake-queued, and restoring real timers discarded them. Its 11 tests passed through the gap-check baseline. Moving the identical fake installation after import yielded 20 late errors and zero fake-queued callbacks. This measures 20 of 20 affected calls in the controlled before-import case, rather than a population frequency.
+
+### Design grammar
+
+Triggers: this work changes the existing model, the boundary already carries more than five laws, and the focused gap run reports more than three gaps in the probe handler. Preservation relation: keep the probe-scope and determinism laws at the existing run and child checkpoints, and revise only the reporting form according to the decision above. Unbound noise and bound-probe order remain implementation freedoms.
+
+| Part                                 | Job                                                             | Distinguishing witness                                                   |
+| ------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Declared and measured probe bindings | Decide which calls the property judges                          | Bound `saw-0`/`saw-1` beside `noise`/`noise-reach`                       |
+| Open or closed history               | Decide recording versus late reporting                          | Awaited probe call, then its unawaited timer callback                    |
+| Reached and entered sets             | Distinguish absence, false condition, and true entry            | Bound presence noise, bound entry noise, reversed paired calls           |
+| Fake installation order              | Distinguish a captured fake from a later replacement            | `preloadFake` beside `lateFaked` and the real-queue neighbor             |
+| Caller catch                         | Show that reporting cannot interrupt or be caught by production | `lateCaught`                                                             |
+| Unhandled event kinds                | Distinguish the adopted rejection from an exception             | Wrong-event-kind calibration                                             |
+| Child verdicts and invocation logs   | Compare results and derive owed late-call counts independently  | The same history through campaign, fixed, replay, and calibration routes |
+
+Import order adds an input dimension, not a model exception. It owes the same late-call count as the other schedules. The reporting-kind observation adds enforcement of the adopted event form. No seed, campaign budget, constructed history, or ownership entry is removed.
+
+The considered forms were a load-captured queue with an early-import requirement, a native Promise job with the existing driver, and a separate probe-window module with fast laws. The first narrows import order and conflicts with the chosen decision. The second repairs the caller-facing report. The third remains relevant to the unresolved feedback and gap-routing defects. No model simplification or whole-boundary closure is claimed.
+
+### Required gap route
+
+A focused run at `3ca040d1` selected the owner with the framework config and the 17 probe-scope tests. The command used `--source src/oracle-property.ts --config <focused framework config> --diff-base origin/main --contexts 2 --seed 20261222`. Run `0c1228ae4d99` completed with 26 changed-line mutants, 26 gaps, zero registered law kills, and three production crashes. The initial baseline passed 17 tests. Its repeated baseline marked `fixed seed 1: probe scope: unbound noise, caught and faked late calls` nondeterministic. The other 883 tests were outside this focused selection.
+
+The module-level probe-handler mutants M93–M101 were unreached. Mutant M684 (`recordGuarded`: replace `bound?.values()` with `undefined`) was not distinguished. M683 and several registration/calibration mutants produced unregistered kills. These results remain open. A passing ordinary run, an uncovered warning, a setup error, or a production crash does not close them. The subject-versus-harness routing needs investigation before this record can establish registered mutation coverage.
+
+The existing full self-oracle takes 37 minutes in the historical run and permits ten minutes per history. No law enforces the repository's required seconds-scale feedback budget for it. The reporting repair does not close that design defect.
+
+### Follow-up RED and GREEN
+
+The extension adds `preloadFake` to the generated spec grammar. Its child installs the fake before its dynamic fixture import and restores real timers before registration. Its late-call obligation uses the existing model. A constructed history requires `late-probe-preload-clock-reported`, and a fixed history retains the reported case. The reporter now records Vitest's event kind, and the check requires `Unhandled Rejection` for each late bound-probe report. A calibration substitutes `Uncaught Exception` and must fail under `agreement`.
+
+The unchanged production from `3ca040d1` fails 10 of 21 focused tests through the gap check, run with `--no-mutants`: the before-import histories lose their reports, and the other late histories report `Uncaught Exception` rather than the newly adopted rejection. One decisive message is `late probe reports used ["Uncaught Exception",...], owed Unhandled Rejection` at checkpoint `child`, law `agreement`. These are oracle violations, not setup failures.
+
+Replacing the load-captured queue with a native Promise job makes the same 21 tests pass. The fixed-seed and random before-import constructed histories each enter `late-probe-preload-clock-reported` twice. The other selected histories preserve unbound silence, bound entry and presence comparison, paired-probe set order, caller catches, and fake-after-import reporting. The new wrong-event calibration passes by rejecting the substituted exception kind. Lint and the package typecheck also pass.
+
+Both runs used a temporary framework config selecting the probe-scope constructed histories, the corresponding fixed histories, and the set-order/event-kind calibrations. The gap-check arguments were `--package packages/oracles --source src/oracle-property.ts --config <focused framework config> --no-mutants --contexts 2 --seed 20261222`. RED and GREEN are baseline evidence and the original implementation is the rejected wrong design. `--no-mutants` does not test mutation coverage, and these runs do not close the 26 gaps above.
