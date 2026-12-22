@@ -204,6 +204,7 @@ if (process.env.ORACLE_GAPS_TEST_PAUSE_AFTER_STARTED !== undefined) {
 
 const { parseArgs, usage } = await import(`./args.mjs`)
 const { claimForEnding, endRun, Refusal } = await import(`./ending.mjs`)
+const { reportArtifacts } = await import(`./report-artifacts.mjs`)
 // ending.mjs loads stream.mjs, so this import costs no load of its own.
 const { escapeControls, streamLine } = await import(`./stream.mjs`)
 // watch.mjs holds the background subcommands and the cross-OS tree stop this
@@ -709,6 +710,7 @@ async function checkCold(options) {
  * would have (incremental equals cold).
  */
 async function checkThroughDaemon(options) {
+  const artifacts = reportArtifacts(options.out)
   const { codeIdentity } = await import(`./check.mjs`)
   const { received, requestDaemon } = await import(`./daemon.mjs`)
   // A run without `--out` names its directory per call (args.mjs), so the daemon
@@ -727,6 +729,11 @@ async function checkThroughDaemon(options) {
   }
   if (reply.stderr) writeStream(reply.stderr)
   if (reply.failed) throw received(reply.failed)
+  artifacts.complete(
+    reply.artifacts.results,
+    reply.artifacts.summary,
+    reply.artifacts.coverage,
+  )
   return reply.stdout
 }
 

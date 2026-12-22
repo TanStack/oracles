@@ -16,6 +16,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { posix, realPathOf } from './paths.mjs'
+import { clearCoverage } from './coverage-file.mjs'
 import { escapeControls, streamLine } from './stream.mjs'
 
 // A path as a line of the stream shows it: in forward slashes, with a line
@@ -44,7 +45,11 @@ export function claimForEnding(claimed, supervisor, claim) {
  * (`error.out`, args.mjs).
  */
 export function endRun(error, out = error?.out, claim) {
-  if (out !== undefined && !error?.reportless && claim !== undefined) {
+  if (
+    out !== undefined &&
+    !(error instanceof Refusal && error.reportless) &&
+    claim !== undefined
+  ) {
     try {
       claim(out)
     } catch (cause) {
@@ -96,7 +101,7 @@ function write(out, results, summary, log) {
   if (out === undefined) return false
   try {
     mkdirSync(out, { recursive: true })
-    rmSync(join(out, `coverage.json`), { force: true })
+    clearCoverage(out)
     writeFileSync(join(out, `results.json`), JSON.stringify(results, null, 1))
     writeFileSync(join(out, `summary.md`), summary)
     if (log === undefined) rmSync(join(out, `error.log`), { force: true })

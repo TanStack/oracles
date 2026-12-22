@@ -265,6 +265,7 @@ const ownFiles = [
   `index.mjs`,
   `commands.mjs`,
   `report-artifacts.mjs`,
+  `coverage-file.mjs`,
   `args.mjs`,
   `check.mjs`,
   `analysis.mjs`,
@@ -2273,6 +2274,8 @@ export default async (env) => {
     // The daemon's diagnostic line (its log, daemon.log): a unit a check did
     // not store, and why. Undefined for a cold run, which writes none.
     diag = undefined,
+    // A detached daemon collects data; its CLI owns final publication.
+    artifactFactory = reportArtifacts,
   ) {
     // A check whose caller has gone (a daemon's CLI that checked cold) stops
     // before it writes more into its --out: here, at each phase's end, and
@@ -2310,7 +2313,7 @@ export default async (env) => {
     // files of an ending over the earlier ones (ending.mjs).
     rmSync(join(options.out, `error.log`), { force: true })
     const coveragePath = join(options.out, 'coverage.json')
-    const artifacts = reportArtifacts(options.out)
+    const artifacts = artifactFactory(options.out)
     // The tests' own output to the process's streams (capture-setup.mjs).
     const testOutput = join(options.out, `test-output.log`)
     rmSync(testOutput, { force: true })
@@ -3916,6 +3919,7 @@ export default async (env) => {
     // daemon makes before it replies, so the note says the first write failed,
     // not that the evidence is lost (review CR-1 of #364). The error's text is
     // escaped to keep the note one line (CR-8).
+    await pause(`daemon-publish`)
     try {
       await store.flush?.()
     } catch (error) {
@@ -3926,6 +3930,7 @@ export default async (env) => {
         ),
       )
     }
+    stopIfGone()
     artifacts.complete(
       JSON.stringify(
         {

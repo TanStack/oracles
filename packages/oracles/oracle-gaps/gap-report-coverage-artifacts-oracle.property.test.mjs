@@ -169,7 +169,9 @@ oracleProperty({
       'Fresh or reused writable directories, coverage on or off, first-pass candidates and completion or interruption before publication. Native CLI receiving probes judge wiring and cancellation.',
   },
   histories: {
-    enumerated: publication,
+    enumerated: publication.flatMap((history) =>
+      [false, true].map((relay) => ({ ...history, relay })),
+    ),
     states: [
       'completed',
       'interrupted',
@@ -177,6 +179,8 @@ oracleProperty({
       'coverage off',
       'reused',
       'fresh',
+      'local',
+      'relayed',
     ],
   },
   model: publicationModel,
@@ -214,10 +218,18 @@ oracleProperty({
         return result
       }
       syncBuiltinESMExports()
-      if (plan.explain) artifacts.coverage({ token: plan.token })
+      const producer = plan.relay ? reportArtifacts() : artifacts
+      if (plan.explain) producer.coverage({ token: plan.token })
+      if (plan.relay)
+        producer.complete(`result ${plan.token}`, `summary ${plan.token}`)
       points.push({ checkpoint: 'candidate', value: snapshot() })
-      if (plan.complete)
-        artifacts.complete(`result ${plan.token}`, `summary ${plan.token}`)
+      if (plan.complete) {
+        if (plan.relay) {
+          const report = producer.result
+          artifacts.complete(report.results, report.summary, report.coverage)
+        } else
+          artifacts.complete(`result ${plan.token}`, `summary ${plan.token}`)
+      }
       points.push({ checkpoint: 'finish', value: snapshot() })
     } catch (error) {
       points.push({
@@ -235,6 +247,7 @@ oracleProperty({
     p.complete ? 'completed' : 'interrupted',
     p.explain ? 'coverage on' : 'coverage off',
     p.previous ? 'reused' : 'fresh',
+    p.relay ? 'relayed' : 'local',
   ],
   check(_, trace, expected) {
     for (const row of trace) {
@@ -267,7 +280,7 @@ oracleProperty({
     {
       name: 'publish a candidate before completion',
       law: 'same invocation',
-      history: { enumerated: 4 },
+      history: { enumerated: 8 },
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === 'candidate'
@@ -392,6 +405,241 @@ oracleProperty({
       law: 'claim ownership',
       history: { enumerated: 2 },
       corrupt: () => [{ checkpoint: 'claim', value: 'claim' }],
+    },
+  ],
+})
+
+// Only the Refusal protocol grants reportless ownership. An arbitrary thrown
+// Error or record can carry the same spelling without acquiring that right.
+oracleProperty({
+  id: 'oracle-gaps.ending-reportless-values',
+  owns: ['oracle-gaps/ending.mjs#endRun'],
+  law: {
+    statement:
+      'For every non-refusal ending, output writing first acquires an unowned directory even when the thrown value has a reportless property; a failed claim leaves the active owner untouched.',
+    authority:
+      'index.mjs existing output claim protocol and ending.mjs internal-error contract; reportless applies to Refusal.',
+    limits:
+      'Error and plain-record rejections, both flag values, known/unknown output and available/unavailable claims.',
+  },
+  histories: {
+    enumerated: ['error', 'record'].flatMap((kind) =>
+      [false, true].flatMap((flag) =>
+        [false, true].flatMap((out) =>
+          [false, true].map((held) => ({ kind, flag, out, held })),
+        ),
+      ),
+    ),
+  },
+  model: ({ out, held }) => ({
+    claims: out ? 1 : 0,
+    exit: out && held ? 2 : 3,
+    coverage: !out || held,
+    status: out && !held ? 'internal-error' : 'owner',
+  }),
+  driver({ kind, flag, out, held }, observe) {
+    const dir = mkdtempSync(join(tmpdir(), 'oracle-reportless-value-'))
+    const fallback = join(tmpdir(), `oracle-gaps-error-${process.pid}.log`),
+      earlier = existsSync(fallback) ? readFileSync(fallback) : undefined
+    let claims = 0
+    try {
+      writeFileSync(join(dir, 'coverage.json'), 'owner coverage')
+      writeFileSync(join(dir, 'results.json'), '{"status":"owner"}')
+      const error =
+        kind === 'error' ? new Error('failure') : { message: 'failure' }
+      error.reportless = flag
+      const result = endRun(error, out ? dir : undefined, () => {
+        claims++
+        if (held) {
+          const refusal = new Refusal('held', 'choose free output')
+          refusal.reportless = true
+          throw refusal
+        }
+      })
+      observe('ending', {
+        claims,
+        exit: result.exitCode,
+        coverage: existsSync(join(dir, 'coverage.json')),
+        status: JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'))
+          .status,
+      })
+    } catch (error) {
+      observe('ending', { error: error.name, message: error.message })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      if (earlier === undefined) rmSync(fallback, { force: true })
+      else writeFileSync(fallback, earlier)
+    }
+  },
+  check: (_, trace, expected) =>
+    differs('ending', 'claim ownership', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'foreign property waived the claim',
+      law: 'claim ownership',
+      history: { enumerated: 6 },
+      corrupt: ([row]) => [{ ...row, value: { ...row.value, claims: 0 } }],
+    },
+  ],
+})
+
+// A directory occupying an artifact name is user data, not an earlier JSON
+// file. Off-mode completion and refusal reporting preserve its contents.
+const pathKinds = ['absent', 'file', 'directory'].flatMap((kind) =>
+  ['off', 'on', 'refusal'].flatMap((mode) =>
+    ['a', 'b'].map((token) => ({ kind, mode, token })),
+  ),
+)
+oracleProperty({
+  id: 'oracle-gaps.coverage-path-kind',
+  owns: [
+    'oracle-gaps/report-artifacts.mjs#reportArtifacts',
+    'oracle-gaps/ending.mjs#write',
+    'oracle-gaps/coverage-file.mjs#clearCoverage',
+  ],
+  law: {
+    statement:
+      'For every writable output directory, ordinary checks and refusal reports replace their report files without deleting a directory at coverage.json; requesting coverage at that conflicting path refuses with a diagnostic.',
+    authority:
+      'The existing clean-pass and ending replacement promises apply to report files, with a Refusal for a problem the caller can fix. The documented ending contract replaces files, and the coverage reference names a JSON file; a conflicting directory is not an earlier report file.',
+    limits:
+      'Absent files, earlier JSON files and nonempty directories at the artifact path; coverage off/on and an argument refusal on a writable local filesystem.',
+  },
+  histories: { enumerated: pathKinds, states: ['absent', 'file', 'directory'] },
+  model: ({ kind, mode, token }) => ({
+    status:
+      mode === 'refusal' || (mode === 'on' && kind === 'directory')
+        ? 'refused'
+        : 'completed',
+    exit: mode === 'refusal' || (mode === 'on' && kind === 'directory') ? 2 : 0,
+    kind:
+      kind === 'directory' ? 'directory' : mode === 'on' ? 'file' : 'absent',
+    content:
+      kind === 'directory' ? `keep ${token}` : mode === 'on' ? token : null,
+  }),
+  driver({ kind, mode, token }, observe) {
+    const dir = mkdtempSync(join(tmpdir(), 'oracle-coverage-kind-')),
+      path = join(dir, 'coverage.json')
+    try {
+      if (kind === 'file') writeFileSync(path, 'old coverage')
+      if (kind === 'directory') {
+        fs.mkdirSync(path)
+        writeFileSync(join(path, 'keep.txt'), `keep ${token}`)
+      }
+      writeFileSync(join(dir, 'results.json'), '{"status":"earlier"}')
+      let exit = 0
+      try {
+        if (mode === 'refusal')
+          throw new Refusal('bad arguments', 'choose supported arguments')
+        const artifacts = reportArtifacts(dir)
+        if (mode === 'on') artifacts.coverage({ token })
+        artifacts.complete('{"status":"completed"}', 'completed')
+      } catch (error) {
+        exit = endRun(error, dir).exitCode
+      }
+      const directory = existsSync(path) && fs.lstatSync(path).isDirectory(),
+        present = existsSync(path)
+      observe('path', {
+        status: JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'))
+          .status,
+        exit,
+        kind: directory ? 'directory' : present ? 'file' : 'absent',
+        content: directory
+          ? readFileSync(join(path, 'keep.txt'), 'utf8')
+          : present
+            ? JSON.parse(readFileSync(path, 'utf8')).token
+            : null,
+      })
+    } catch (error) {
+      observe('path', { error: error.name, message: error.message })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+  reached: (p) => [p.kind],
+  check: (_, trace, expected) =>
+    differs('path', 'file-only artifacts', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'delete user directory contents',
+      law: 'file-only artifacts',
+      history: { enumerated: 12 },
+      corrupt: ([row]) => [{ ...row, value: { ...row.value, content: null } }],
+    },
+  ],
+})
+
+// A detached producer has no output directory. It must retain the exact
+// report data for its owning client, with no published filesystem writes.
+oracleProperty({
+  id: 'oracle-gaps.coverage-collector',
+  owns: ['oracle-gaps/report-artifacts.mjs#reportArtifacts'],
+  law: {
+    statement:
+      'For every deferred report, a producer without an output claim collects its results, summary and optional coverage for the owning client without publishing files.',
+    authority:
+      'The existing output-directory ownership and same-invocation coverage promises; the daemon is a producer and its CLI holds the claim.',
+    limits:
+      'One completed candidate, coverage present/absent and two finite payloads; the real daemon receiving probe supplies cancellation and successor wiring.',
+  },
+  histories: {
+    enumerated: [false, true].flatMap((coverage) =>
+      ['a', 'b'].map((token) => ({ coverage, token })),
+    ),
+  },
+  model: ({ coverage, token }) => ({
+    writes: 0,
+    keys: coverage
+      ? ['coverage', 'results', 'summary']
+      : ['results', 'summary'],
+    results: { token },
+    summary: `summary ${token}`,
+    coverage: coverage ? { token } : null,
+  }),
+  driver({ coverage, token }, observe) {
+    const write = fs.writeFileSync,
+      remove = fs.rmSync
+    let writes = 0,
+      observed
+    try {
+      fs.writeFileSync = function (...args) {
+        writes++
+        return Reflect.apply(write, this, args)
+      }
+      fs.rmSync = function (...args) {
+        writes++
+        return Reflect.apply(remove, this, args)
+      }
+      syncBuiltinESMExports()
+      const artifacts = reportArtifacts()
+      if (coverage) artifacts.coverage({ token })
+      artifacts.complete(JSON.stringify({ token }), `summary ${token}`)
+      const report = artifacts.result
+      observed = {
+        writes,
+        keys: Object.keys(report).sort(),
+        results: JSON.parse(report.results),
+        summary: report.summary,
+        coverage:
+          report.coverage === undefined ? null : JSON.parse(report.coverage),
+      }
+    } catch (error) {
+      observed = { error: error.name, message: error.message }
+    } finally {
+      fs.writeFileSync = write
+      fs.rmSync = remove
+      syncBuiltinESMExports()
+    }
+    observe('collector', observed)
+  },
+  check: (_, trace, expected) =>
+    differs('collector', 'owning publisher', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'drop the captured coverage payload',
+      law: 'owning publisher',
+      history: { enumerated: 2 },
+      corrupt: ([row]) => [{ ...row, value: { ...row.value, coverage: null } }],
     },
   ],
 })

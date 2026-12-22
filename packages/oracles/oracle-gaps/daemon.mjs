@@ -20,7 +20,9 @@
 // code (codeIdentity), which must be the daemon's; the reply is one line of
 // JSON with the summary a cold run would have printed and its log, or the
 // error that ended the check, which the CLI ends the run with as a cold run
-// does (ending.mjs). Until then, the daemon sends the CLI a beat (an empty
+// does (ending.mjs). Successful replies also carry the collected report
+// files; the CLI holding the output claim publishes them. Until then, the
+// daemon sends the CLI a beat (an empty
 // line) each time it polls a running copy and each time the check's static
 // analysis, on its own thread, moves on (at most every 200 ms); a CLI that
 // hears nothing for 60 s
@@ -32,6 +34,7 @@
 // flushed to disk before the reply, so a daemon that is killed keeps what it
 // ran.
 import { spawn } from 'node:child_process'
+import { reportArtifacts } from './report-artifacts.mjs'
 import { randomUUID } from 'node:crypto'
 import {
   appendFileSync,
@@ -101,6 +104,7 @@ const writeMark = (path, text) => {
  * The points are `daemon-check`, before a check runs, and `daemon-reply`,
  * once a check is done and before its reply, so the CLI waits as it would for
  * a daemon that is slow and dies; and, in the session (check.mjs),
+ * `daemon-publish`, before final store flush and report handoff;
  * `daemon-warm`, before a check warms its contexts, and `daemon-replace`,
  * before a context warms in place of one a cut stopped. Only the daemon gives
  * it to its session, so a CLI's own cold check never holds, whatever its
@@ -696,6 +700,7 @@ async function serve(pkg) {
         const stderr = []
         let stdout = ``
         let failed
+        const artifacts = reportArtifacts()
         try {
           // Paths are the caller's, so they resolve against its directory.
           const options = parseArgs(message.argv, message.cwd)
@@ -718,6 +723,7 @@ async function serve(pkg) {
             () => connection.destroyed,
             // The daemon's log (daemon.log): a unit not stored, and why.
             (line) => console.error(line),
+            () => artifacts,
           )
           // The store is a cache: a flush that fails (a full disk) loses
           // nothing the check reported, so the reply stands, and the units
@@ -740,6 +746,7 @@ async function serve(pkg) {
         await reply(connection, {
           code,
           stdout,
+          artifacts: artifacts.result,
           stderr: stderr.join(``),
           failed,
         })
