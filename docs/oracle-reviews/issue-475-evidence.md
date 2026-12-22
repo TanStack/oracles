@@ -1,5 +1,13 @@
 # Probe scope: record only the probes a property binds (#475)
 
+Current local integration: `e4041cda`, merging main `04bc120d` after the core
+witness commit `0805127d`. The changed core has 38 reproducibly passing tests
+and 54/54 registered changed-line/authored mutant kills. Broader host/fixture
+coverage and the bulk feedback budget remain open; the PR is not claimed
+ready. The latest main commits change documentation and version metadata;
+all eleven checked subject/input/helper source files are unchanged after
+`56eed285`. The package was rebuilt and static integration checks pass.
+
 Historical implementation base: `442421d` (origin/main, after #473). The branch is `fix/475-unbound-probe-determinism`: `f453311` (the fix), `d92a99a` (the review follow-up), and `97df657` (the second bound probe, and the maintainer's decision on the late-call form).
 
 ## Current feedback contract and validation
@@ -461,3 +469,24 @@ both rejected. This strengthens the adopted laws without changing production.
 It is changed-line evidence for `src/oracle-property.ts` and
 `src/probe-window.ts`, not whole-file or whole-package closure. The broader
 host/fixture Arca snapshot predates these last two oracle extensions.
+
+### Complete short-context result observation
+
+The existing real-host output promise is now checked in the short source
+context witness too: status, signal, the normal empty error stream and a
+planned direct-stdout marker are observed beside source values and native
+tasks. This adds no receiving request and changes no production code.
+`context-result-fields` passes five tests twice (11.6/10.9 seconds), with zero
+nondeterminism, and rejects all three targeted automatic field-drop mutants
+(signal, stdout, stderr) through `source context` in 5.1 seconds. The result
+records confirm those actual mutated fields. The broader Arca snapshot
+predates this observation extension.
+
+The integrated build passes. ESLint passes all 63 changed code files with
+zero warnings, Prettier passes 68 changed supported files, and package types,
+full diff whitespace and shard consistency pass. The last changed context
+oracle was separately linted and typechecked again. An AST preservation audit
+retains all original named entries and symbolic groups for authored histories,
+calibrations and states, plus runs 3, bases 1, drawnBases 1 and fixedSeeds [1].
+This checks retained definitions and settings, not identical invocation traces
+after the approved one-campaign change.

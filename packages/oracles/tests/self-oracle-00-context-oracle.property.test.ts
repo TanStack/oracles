@@ -17,7 +17,8 @@
  * and no manifest, in both change orders, and with rewritten manifest contents.
  * Inputs alone predict its value and cumulative native hit tasks.
  * The real worker writes the report and
- * native telemetry; a changed task calibrates the comparison. This short
+ * native telemetry; its normal result also retains signal, stderr and a
+ * planned direct stdout marker. A changed task calibrates the comparison. This short
  * receiving witness complements the genuine CLI comparison without making
  * its six unrelated requests prerequisites for source-forwarding judgment.
  * Limits: one mutation site, a string companion source, three requests in
@@ -55,6 +56,9 @@ oracleProperty({
   model: (history) =>
     history.active.map((active, index) => ({
       status: 0,
+      signal: null,
+      stderr: ``,
+      direct: [`CONTEXT_SOURCE_DIRECT`],
       values: [
         JSON.stringify({
           enabled:
@@ -91,7 +95,7 @@ oracleProperty({
       )
       writeFileSync(
         sourceFile,
-        `import {test} from 'vitest';import {enabled} from './selected';import {companion} from './companion';test('source',()=>console.log(JSON.stringify({enabled,companion})))`,
+        `import {test} from 'vitest';import {enabled} from './selected';import {companion} from './companion';test('source',()=>{console.log(JSON.stringify({enabled,companion}));process.stdout.write('CONTEXT_SOURCE_DIRECT\\n')})`,
       )
       for (const [index, active] of history.active.entries()) {
         writeFileSync(
@@ -139,6 +143,11 @@ oracleProperty({
           .map((line) => JSON.parse(line) as Array<unknown>)
         observe(`source`, {
           status: result.status,
+          signal: result.signal,
+          stderr: result.stderr,
+          direct: result.stdout
+            .split(`\n`)
+            .filter((line) => line === `CONTEXT_SOURCE_DIRECT`),
           values: reported.files.flatMap((module) =>
             module.tests.map((test) => test.console.trim()),
           ),
