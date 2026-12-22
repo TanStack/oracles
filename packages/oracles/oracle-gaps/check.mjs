@@ -45,8 +45,15 @@
 //
 // A unit's identity also carries the global inputs: this CLI's own files,
 // the harness, the Vite config and the files it loads, the package's
-// manifest and the lockfile, the Node version, and the options that change a
-// run (the seed, the test timeout, and bail).
+// manifest, the Node version, and the options that change a run (the seed,
+// the test timeout, and bail).
+// The store law (decision by Kyle Mathews, KyleAMathews, 2026-12-21;
+// portable.mjs): what a unit stores names each path relative to its root (the
+// repository, this CLI's package, the package's state directory), and a read
+// under an installed dependency package is that package's input, by its name,
+// version and lockfile pin, so every checkout of the repository on a machine
+// shares the store (evidence.mjs storeDirOf). Accepted limit: a change inside
+// node_modules that no version or pin shows is reused stale.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -134,7 +141,15 @@ import {
   sessionDirOf,
   specifierOf,
 } from './paths.mjs'
-import { stateDirOf } from './evidence.mjs'
+import { rootsOf, stateDirOf } from './evidence.mjs'
+import {
+  globalKeyOf,
+  repositoryOf,
+  sharedSet,
+  storeView,
+  unitIdOf,
+  worldOf,
+} from './portable.mjs'
 import {
   envHash,
   fileSha1,
@@ -284,6 +299,7 @@ const ownFiles = [
   `code-key.mjs`,
   `plan.mjs`,
   `schedule.mjs`,
+  `portable.mjs`,
   `../src/oracle-property.ts`,
 ].map((file) => join(here, file))
 
@@ -409,15 +425,6 @@ export function fileHashes() {
   }
   hashOf.forget = () => memo.clear()
   return hashOf
-}
-
-/** The lockfile that pins the package's dependencies, if any. */
-function lockfileOf(pkg) {
-  for (let dir = pkg; ; dir = dirname(dir)) {
-    for (const name of [`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`])
-      if (existsSync(join(dir, name))) return join(dir, name)
-    if (dirname(dir) === dir) return undefined
-  }
 }
 
 /**
@@ -599,6 +606,39 @@ const noPause = async () => {}
  * never holds (v21.2 G43).
  */
 export async function openSession(pkg, pause = noPause) {
+  // The store law (portable.mjs, decision by Kyle Mathews, 2026-12-21): what
+  // the store keeps of a run's inputs, and what each holds now (`view`), over
+  // this file system and environment. A run's own settling compares raw
+  // hashes (`servedHash`); a lookup of a stored run compares the stored form
+  // (`storedNow`).
+  const original = globalThis.__oracleGapsOriginalFs
+  const view = storeView({
+    pkg,
+    root: repositoryOf(pkg).root,
+    roots: rootsOf(pkg),
+    world: worldOf({
+      pkg,
+      fs: {
+        realpath: (path) => {
+          try {
+            return posix(realpathSync.native(path))
+          } catch {
+            return undefined
+          }
+        },
+        text: (file) => {
+          try {
+            return original.readFileSync(file, `utf8`)
+          } catch {
+            return undefined
+          }
+        },
+      },
+      hash: (key, at) => servedHash(key, at),
+      env: (name) => (globalThis.__oracleGapsEnv ?? process.env)[name],
+    }),
+  })
+  const { codec } = view
   // The analysis reads with this CLI's own TypeScript, never the package's: a
   // TypeScript 7 package exposes its version and no compiler API. The CLI's
   // private copy is TypeScript 5, so a copy without the API is a broken
@@ -669,7 +709,7 @@ export async function openSession(pkg, pause = noPause) {
     if (write !== true && !ownWrite && !reads.has(key)) {
       const hash = key.startsWith(`env:`)
         ? reads === hookReads
-          ? envHash(key.slice(4))
+          ? view.now(key)
           : null
         : inputHash(key)
       reads.set(key, hash)
@@ -907,9 +947,12 @@ export default async (env) => {
   // module by the text that its context serves.
   const servedHash = (path, index) => {
     if (path.startsWith(`fs:`)) return hashOf(path.slice(3))
-    // A variable by its value in the environment this check runs under, and
-    // a directory by its listing now.
-    if (path.startsWith(`env:`)) return envHash(path.slice(4))
+    // An installed package by its pin, a variable by its value in the
+    // environment this check runs under (both `view`), and a directory by its
+    // listing now.
+    if (path === `env:*`) return envHash(`*`)
+    if (path.startsWith(`dep:`) || path.startsWith(`env:`))
+      return view.now(path, index)
     if (path.startsWith(`hooks:`)) {
       const [, id, n] = path.split(`:`)
       return logHolds(id, Number(n)) >= Number(n) ? `held` : `changed`
@@ -930,6 +973,9 @@ export default async (env) => {
     }
     return text === undefined ? hashOf(path) : sha1(text)
   }
+  // What a stored input holds now, as the store keeps it (portable.mjs
+  // `storeView`, which judges the rest as this check serves it).
+  const storedNow = (path, index) => view.now(path, index)
   // A module's code key, memoized by its path and the hash of its text: the
   // text served for it, or else its file's text through this check's memo.
   const codeKeys = new Map()
@@ -967,7 +1013,7 @@ export default async (env) => {
       const inputs = currentStore?.get(path)?.variants[0]?.inputs
       shared.set(
         key,
-        inputs?.every(([input, hash]) => servedHash(input, index) === hash)
+        inputs?.every(([input, hash]) => storedNow(input, index) === hash)
           ? `held`
           : `changed`,
       )
@@ -985,10 +1031,12 @@ export default async (env) => {
       id === hookLogId
         ? hookLog
         : (currentStore?.get(`hook-log:${id}`)?.variants[0]?.inputs ?? [])
+    // The current log holds raw hashes; a stored one, the stored form.
+    const judge = id === hookLogId ? servedHash : storedNow
     const held = holds.get(id) ?? { count: 0, broken: false }
     holds.set(id, held)
     while (!held.broken && held.count < Math.min(n, log.length))
-      if (servedHash(log[held.count][0]) === log[held.count][1]) held.count += 1
+      if (judge(log[held.count][0]) === log[held.count][1]) held.count += 1
       else held.broken = true
     return held.count
   }
@@ -2239,8 +2287,10 @@ export default async (env) => {
       // The session's hook log, for units that later sessions look up, once
       // it has grown: a put marks the store to be written again, whole.
       if (hookLog.length > hookLogStored && !unstored()) {
+        // One stored read per read, so a unit's count of the log holds; a
+        // read under a dependency package is the package's.
         store.put(`hook-log:${hookLogId}`, {
-          inputs: [...hookLog],
+          inputs: view.storedLog(hookLog),
           unit: null,
         })
         hookLogStored = hookLog.length
@@ -2268,6 +2318,7 @@ export default async (env) => {
     // Each check hashes every input from its text (fileHashes), and starts
     // with no write of its own.
     hashOf.forget()
+    view.forget()
     wrote.clear()
     holds.clear()
     shared.clear()
@@ -2418,32 +2469,27 @@ export default async (env) => {
       diagnostics: typecheck.diagnostics.length,
     })
 
-    // The global inputs of every unit.
-    const lockfile = lockfileOf(pkg)
-    const globalKey = sha1(
-      JSON.stringify([
-        // The harness is this CLI's capture setup and a wrapper that
-        // check.mjs writes, both covered by `ownFiles`; their file names
-        // carry the process id, so they are not part of the key.
-        [
-          ...ownFiles,
-          join(pkg, `package.json`),
-          ...configFiles(),
-          ...(lockfile ? [lockfile] : []),
-        ]
-          .sort()
-          .map((file) => [file, hashOf(file)]),
-        // What Vitest, Vite, and the config read while Vitest loaded and the
-        // contexts warmed (warmReads), each by its value at that read: the
-        // contexts were warmed on that text, so a file edited since is keyed
-        // by what the run used, and the next check, which finds the file
-        // changed, computes it again (CR-4). A variable is read now.
-        [...warmReads]
-          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-          .map(([key, hash]) => [
-            key,
-            key.startsWith(`env:`) ? servedHash(key) : hash,
-          ]),
+    // The global inputs of every unit, as stored text (`codec`), so that two
+    // checkouts of one repository name one unit by one id. The lockfile is no
+    // global input (the store law, 2026-12-21): a dependency that a unit
+    // loaded is its input by its own pin (`deps`), so `pnpm up` recomputes
+    // only the units that loaded a package it moved.
+    const globalKey = globalKeyOf({
+      codec,
+      // The harness is this CLI's capture setup and a wrapper that check.mjs
+      // writes, both covered by `ownFiles`; their file names carry the
+      // process id, so they are not part of the key.
+      files: [...ownFiles, join(pkg, `package.json`), ...configFiles()].map(
+        (file) => [posix(file), hashOf(file)],
+      ),
+      // What Vitest, Vite, and the config read while Vitest loaded and the
+      // contexts warmed (warmReads), each by its value at that read: the
+      // contexts were warmed on that text, so a file edited since is keyed by
+      // what the run used, and the next check, which finds the file changed,
+      // computes it again (CR-4). A variable is read now. A dependency
+      // package is one input, by its pin now.
+      warm: view.stored([...warmReads]),
+      rest: [
         process.version,
         options.seed ?? null,
         // The seed variable's name is `${envPrefix}_SEED`: a test reads it, so
@@ -2452,8 +2498,8 @@ export default async (env) => {
         settings,
         // A run cut off under one limit may end under a longer one.
         options.hangLimit,
-      ]),
-    )
+      ],
+    })
     // How the evidence was produced: units reused and computed, runs cut off
     // at their time limit or for idleness (of them, `idle`), items rerun
     // after a cut-off batch, and mutants that changed no value and so needed
@@ -2490,8 +2536,10 @@ export default async (env) => {
     const fileInputs = new Map()
     // The tests whose verdicts cannot stop a run (see `ignoredIn`) are part
     // of a unit's id: they change which tests run.
-    const idOf = (file, spec, select, ignore = []) =>
-      sha1(JSON.stringify([globalKey, file, spec, select ?? null, ignore]))
+    // An id is hashed over the stored text, which names the file relative to
+    // its root (`codec`).
+    const idOf = (file, spec, select, ignore) =>
+      unitIdOf({ codec, globalKey, file, spec, select, ignore })
     // A run is reused when every input of one of its stored versions is
     // unchanged; undoing an edit finds the version from before it.
     const lookup = (id, index) =>
@@ -2499,7 +2547,7 @@ export default async (env) => {
         .get(id)
         ?.variants.find((variant) =>
           variant.inputs.every(
-            ([path, hash]) => servedHash(path, index) === hash,
+            ([path, hash]) => storedNow(path, index) === hash,
           ),
         )
     // A run starts from the current text of its files' known inputs (their
@@ -2601,27 +2649,20 @@ export default async (env) => {
     // which only its settling used: the stored inputs hold them.
     const remember = (id, { readAt, own, ...unit }, inputs) => {
       if (!inputs) return
-      const entry = { inputs: sharedInputs(inputs), unit }
+      // A read under a dependency package is stored as the package's input.
+      const entry = { inputs: sharedInputs(view.stored(inputs)), unit }
       hook?.stored(entry)
       if (!cutByTime(unit)) store.put(id, entry)
     }
     // A unit's inputs with those that many units read alike (see
-    // sharedHolds) moved into one stored set, which the unit names.
+    // sharedHolds) moved into one stored set, which the unit names. The
+    // stored inputs come in one order (`view.stored`), so the copies of a
+    // file, which read the same modules in different orders, name one set.
     const sharedInputs = (inputs) => {
-      const common = []
-      const own = []
-      for (const input of inputs)
-        (input[0].startsWith(`env:`) || input[0].includes(`/node_modules/`)
-          ? common
-          : own
-        ).push(input)
-      if (common.length < 2) return inputs
-      // In one order, so the copies of a file, which read the same modules
-      // in different orders, name one set.
-      common.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      const path = `shared:${sha1(JSON.stringify(common))}`
-      if (!store.get(path)) store.put(path, { inputs: common, unit: null })
-      return [...own, [path, `held`]]
+      const { inputs: kept, set } = sharedSet(codec, inputs)
+      if (set && !store.get(set.path))
+        store.put(set.path, { inputs: set.inputs, unit: null })
+      return kept
     }
     // A batch run in a slot's context, with the inputs to store each item
     // under: the modules its file's unmutated run read, and those its copy

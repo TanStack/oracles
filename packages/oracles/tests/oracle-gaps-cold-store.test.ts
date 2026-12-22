@@ -4,9 +4,9 @@
 //
 // - a cold store keeps no unit object: it serializes what it is given and
 //   reads through to the disk store, so a cold run's entries are not retained;
-// - a cold run resets a store it finds corrupt only under the package's lock,
-//   which a live daemon holds: otherwise it runs without reuse, and says so on
-//   one note line (without node:sqlite it runs without reuse, silently);
+// - a cold run that finds the store corrupt retires that file and goes on in
+//   the next one, never removing a file another process may hold (without
+//   node:sqlite it runs without reuse, silently);
 // - a flush that waits on another process's write lock waits (busy timeout),
 //   and does not fail the store;
 // - `--no-store` makes a cold run compute every unit (the reference of
@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, test } from 'vitest'
-import { socketOf, stateDirOf, storedUnits } from '../oracle-gaps/evidence.mjs'
+import { socketOf, stateDirOf, storeDirOf } from '../oracle-gaps/evidence.mjs'
 import { realPathOf as cliPathOf } from '../oracle-gaps/paths.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -327,12 +327,12 @@ describe(`a check whose store fails its flush`, { timeout: 60_000 }, () => {
 
 // Each test runs the CLI one to three times, past Vitest's 5 s default on a CI runner.
 describe(`a corrupt store under a cold run`, { timeout: 60_000 }, () => {
-  test(`with no daemon, the cold run starts the store again, and the next run reuses`, () => {
+  test(`the cold run retires the corrupt file, starts the next one, and the next run reuses`, () => {
     // Without node:sqlite a cold store is memory-only by design (D-A), so
     // this law has no store to hold there (review CR-9, CR-12 of #364).
     if (!hasSqlite) return
     const pkg = fixturePackage()
-    const state = stateDirOf(pkg)
+    const state = storeDirOf(pkg)
     mkdirSync(state, { recursive: true })
     writeFileSync(join(state, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
     const first = runCliSync(pkg, [])
@@ -340,40 +340,6 @@ describe(`a corrupt store under a cold run`, { timeout: 60_000 }, () => {
     expect(first.evidence?.computed).toBeGreaterThan(0)
     const second = runCliSync(pkg, [])
     expect(second.evidence?.reused).toBe(first.evidence?.computed)
-  })
-
-  test(`while a live daemon holds the lock, the cold run keeps the store and says so once`, () => {
-    // Without node:sqlite a cold store is memory-only by design (D-A), so
-    // this law has no store to hold there (review CR-9, CR-12 of #364).
-    if (!hasSqlite) return
-    const pkg = fixturePackage()
-    // A live process stands for the daemon: the lock names its pid, and
-    // lockHeld counts a live pid as a daemon.
-    const holder = spawn(
-      process.execPath,
-      [`-e`, `setInterval(() => {}, 1000)`],
-      {
-        stdio: `ignore`,
-        cwd: root,
-      },
-    )
-    try {
-      const state = stateDirOf(pkg)
-      mkdirSync(state, { recursive: true })
-      const store = Buffer.alloc(4096, 0xff)
-      writeFileSync(join(state, `evidence.sqlite`), store)
-      writeFileSync(join(state, `daemon.lock`), `${holder.pid}:held-by-test`)
-      const run = runCliSync(pkg, [])
-      expect(run.exitCode, run.stderr).toBe(0)
-      expect(readFileSync(join(state, `evidence.sqlite`)).equals(store)).toBe(
-        true,
-      )
-      expect(
-        run.stderr.match(/the evidence store is not used by this check/g),
-      ).toHaveLength(1)
-    } finally {
-      holder.kill()
-    }
   })
 
   // A check's request goes only to a socket this user owns (CR-6 of #133):
@@ -405,92 +371,6 @@ describe(`a corrupt store under a cold run`, { timeout: 60_000 }, () => {
     }
   })
 })
-
-// The witnesses of the review of 2026-12-04 (ledger R1 to R10, S2, S7, D-A).
-// Each one is shown RED on the code it names before its fix.
-// Each test runs the CLI and a daemon one after another, past Vitest's 5 s default on a CI runner.
-describe(
-  `a corrupt store reset that races a daemon`,
-  { timeout: 60_000 },
-  () => {
-    test(`a cold run's reset does not delete a store that a daemon takes and writes meanwhile (R6, D-B)`, async () => {
-      // Without node:sqlite a cold store is memory-only by design (D-A), so
-      // this law has no store to hold there (review CR-9, CR-12 of #364).
-      if (!hasSqlite) return
-      const pkg = fixturePackage()
-      const gate = mkdtempSync(join(realPathOf(tmpdir()), `gap-cold-gate-`))
-      scratch.push(gate)
-      const state = stateDirOf(pkg)
-      mkdirSync(state, { recursive: true })
-      writeFileSync(join(state, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
-      // The cold run stops at the point of its reset (the test-only pause).
-      const cold = spawn(
-        process.execPath,
-        [
-          cli,
-          `--package`,
-          pkg,
-          `--source`,
-          `src/double.ts`,
-          `--out`,
-          join(gate, `out`),
-        ],
-        {
-          cwd: root,
-          env: { ...process.env, ORACLE_GAPS_TEST_PAUSE_RESET: gate },
-          stdio: `pipe`,
-        },
-      )
-      const coldExit = new Promise<number | null>((resolve) =>
-        cold.once(`exit`, (code) => resolve(code)),
-      )
-      try {
-        await waitFor(() => existsSync(join(gate, `paused`)))
-        // A daemon takes the lock as the daemon does, opens its store (which
-        // starts a corrupt store again), and writes one unit.
-        const daemon = join(gate, `daemon.mjs`)
-        writeFileSync(
-          daemon,
-          [
-            `import { takeLock } from ${JSON.stringify(pathToFileURL(join(root, `oracle-gaps`, `daemon.mjs`)).href)}`,
-            `import { diskStore, socketOf } from ${JSON.stringify(pathToFileURL(join(root, `oracle-gaps`, `evidence.mjs`)).href)}`,
-            `import { rmSync, writeFileSync } from 'node:fs'`,
-            `import { join } from 'node:path'`,
-            `const [pkg, state, gate] = process.argv.slice(2)`,
-            `const lock = join(state, 'daemon.lock')`,
-            `if (!(await takeLock(lock, socketOf(pkg)))) process.exit(4)`,
-            `const store = await diskStore(state)`,
-            `store.put('daemon', { inputs: [['/daemon', '1']], unit: { n: 'daemon' } })`,
-            `await store.flush()`,
-            `await store.close()`,
-            `rmSync(lock, { force: true })`,
-            `writeFileSync(join(gate, 'daemon-done'), 'x')`,
-          ].join(`\n`),
-        )
-        const daemonRun = spawnSync(
-          process.execPath,
-          [daemon, pkg, state, gate],
-          {
-            encoding: `utf8`,
-            timeout: 60_000,
-          },
-        )
-        expect(daemonRun.status, daemonRun.stderr).toBe(0)
-        writeFileSync(join(gate, `go`), `x`)
-        expect(await coldExit).toBe(0)
-        expect(
-          storedUnits(state).map((unit: { id: string }) => unit.id),
-        ).toContain(`daemon`)
-      } finally {
-        // A cold run that a failed expectation left paused still holds the
-        // store open, which keeps the package from being removed (win32): end it
-        // and wait for its exit.
-        if (cold.exitCode === null && cold.signalCode === null) cold.kill()
-        await coldExit
-      }
-    })
-  },
-)
 
 // Each test runs the CLI one to three times, past Vitest's 5 s default on a CI runner.
 describe(
@@ -541,21 +421,16 @@ describe(
   },
 )
 
-async function waitFor(ready: () => boolean) {
-  for (let waited = 0; !ready(); waited += 50) {
-    if (waited >= 60_000) throw new Error(`the test's wait ended`)
-    await new Promise((resolve) => setTimeout(resolve, 50))
-  }
-}
-
 // A fixture package with one owned function and one oracle file, as in the
 // e2e oracle's smallest history. Each test gets its own package path, so its
-// state directory is its own.
+// state directory and its store are its own (a package outside git has a
+// store of its own path).
 function fixturePackage(): string {
   // The package's path as the CLI names it (paths.mjs realPathOf): the state
   // directory is keyed by that spelling, so the fixture must use it too.
   const pkg = cliPathOf(mkdtempSync(join(tmpdir(), `gap-cold-pkg-`)))
   scratch.push(pkg, stateDirOf(pkg))
+  scratch.push(storeDirOf(pkg))
   mkdirSync(join(pkg, `src`), { recursive: true })
   mkdirSync(join(pkg, `tests`), { recursive: true })
   writeFileSync(

@@ -121,10 +121,13 @@ const parentOf = (entry, root) => entry.parentPath ?? entry.path ?? root
 
 /**
  * A directory's input hash now: that of its entries' names and kinds, every
- * level's for a recursive listing, or `not a directory`, or `missing`.
+ * level's for a recursive listing, or `not a directory`, or `missing`. An
+ * entry is named relative to the listed directory, so one listing hashes the
+ * same in every checkout (the store law, 2026-12-21).
  */
 function listingHash(path, recursive) {
   try {
+    const root = posix(path).replace(/\/+$/, ``)
     return sha1(
       original
         .readdirSync(path, { withFileTypes: true, recursive })
@@ -133,10 +136,16 @@ function listingHash(path, recursive) {
           (entry) =>
             !isRunnerFile(`${posix(parentOf(entry, path))}/${entry.name}/`),
         )
-        .map(
-          (entry) =>
-            `${posix(parentOf(entry, path))}/${entry.name}\0${entry.isDirectory() ? `d` : entry.isSymbolicLink() ? `l` : `f`}`,
-        )
+        .map((entry) => {
+          const parent = posix(parentOf(entry, path)).replace(/\/+$/, ``)
+          const at =
+            parent === root
+              ? ``
+              : parent.startsWith(`${root}/`)
+                ? `${parent.slice(root.length + 1)}/`
+                : `${parent}/`
+          return `${at}${entry.name}\0${entry.isDirectory() ? `d` : entry.isSymbolicLink() ? `l` : `f`}`
+        })
         .sort()
         .join(`\0`),
     )
@@ -407,22 +416,71 @@ export function watchReads(record) {
       })
     }
   syncBuiltinESMExports()
-  // A variable read by name, a test of whether it is set, and a listing of
-  // the names, which reads the set of names.
   // The environment itself, which hashing reads without being watched.
   globalThis.__oracleGapsEnv = process.env
-  process.env = new Proxy(process.env, {
+  process.env = new Proxy(process.env, environmentReader({ record }))
+}
+
+/**
+ * The handler of the watched environment (`watchReads`): what a read of
+ * `process.env` records (decision by Kyle Mathews, 2026-12-22: only a
+ * variable read by name is an input, and "shared sessions have to work").
+ * A read by name (a property read, an `in` test) records `env:<name>`. A
+ * listing of the names records nothing, but opens: reads of every listed
+ * variable, in its order and in its turn of the event loop, are a copy (a
+ * spread, `Object.entries`, a launch's copy of the environment, Vite's
+ * `loadEnv`), which records only its variables under `prefixes`, the ones
+ * Vite shows to tests. Reads in a listing's order that do not complete it in
+ * its turn are reads by name. A write records the variable as the reader's
+ * own output. `later` runs a function at the end of the turn.
+ */
+export function environmentReader({
+  record,
+  prefixes = [`VITE_`, `VITEST_`],
+  later = queueMicrotask,
+}) {
+  // The open listing: its names, and the ones read in its order so far.
+  let listing
+  const close = () => {
+    for (const name of listing?.read ?? []) record(`env:${name}`)
+    listing = undefined
+  }
+  const read = (name) => {
+    if (listing?.names[listing.read.length] !== name) {
+      close()
+      record(`env:${name}`)
+      return
+    }
+    listing.read.push(name)
+    if (listing.read.length < listing.names.length) return
+    const copied = listing.read
+    listing = undefined
+    for (const name of copied)
+      if (prefixes.some((prefix) => name.startsWith(prefix)))
+        record(`env:${name}`)
+  }
+  return {
     get(env, name) {
-      if (typeof name === `string`) record(`env:${name}`)
+      if (typeof name === `string`) read(name)
       return Reflect.get(env, name)
     },
     has(env, name) {
-      if (typeof name === `string`) record(`env:${name}`)
+      if (typeof name === `string`) {
+        close()
+        record(`env:${name}`)
+      }
       return Reflect.has(env, name)
     },
     ownKeys(env) {
-      record(`env:*`)
-      return Reflect.ownKeys(env)
+      close()
+      const keys = Reflect.ownKeys(env)
+      listing = {
+        names: keys.filter((key) => typeof key === `string`),
+        read: [],
+      }
+      // Every listing of a turn has ended by its end.
+      later(close)
+      return keys
     },
     // A write goes to the environment itself, which keeps its own rules
     // (a value is a string). A variable the reader set is its own output.
@@ -430,7 +488,7 @@ export function watchReads(record) {
       if (typeof name === `string`) record(`env:${name}`, true)
       return Reflect.set(env, name, value)
     },
-  })
+  }
 }
 
 // The code of an eval worker with the preload first (CR-24). The preload goes

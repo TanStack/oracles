@@ -1,0 +1,66 @@
+[
+  {
+    "id": "pwd-raw",
+    "source": "oracle-gaps/portable.mjs",
+    "find": "`=${codec.encode(value)}`",
+    "replace": "`=${value}`",
+    "intent": "hash a variable's raw value, so PWD names the checkout (smoke-test bug)",
+    "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
+  },
+  {
+    "id": "git-kind",
+    "source": "oracle-gaps/portable.mjs",
+    "find": "    if (isGit(key)) return [key, hash === `missing` ? `missing` : `present`]",
+    "replace": "    if (isGit(key)) return [key, hash]",
+    "intent": "store .git by its kind, so a worktree's .git file differs from a clone's directory (smoke-test bug)",
+    "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
+  },
+  {
+    "id": "sort-absolute",
+    "source": "oracle-gaps/portable.mjs",
+    "find": "          return [codec.encode(kept[0]), kept]",
+    "replace": "          return [kept[0], kept]",
+    "intent": "order inputs by absolute path, which differs between checkouts (smoke-test bug)",
+    "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
+  },
+  {
+    "id": "nested-root",
+    "source": "oracle-gaps/portable.mjs",
+    "find": "      next = next.replace(nested, named)",
+    "replace": "      next = next.replace(nested, (run) => run)",
+    "intent": "drop the root that follows a path that began at a root (smoke-test bug)",
+    "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
+  },
+  {
+    "id": "url-undecodable",
+    "source": "oracle-gaps/portable.mjs",
+    "find": "      [url, tokenOf(`${name}:url`)],\n",
+    "replace": "\n",
+    "intent": "decode a file URL's placeholder only where this checkout's root has escapes (RED)",
+    "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
+  },
+  {
+    "id": "win32-file-url",
+    "source": "oracle-gaps/portable.mjs",
+    "find": "|file://|file:///)",
+    "replace": "|file://)",
+    "intent": "miss a drive-letter root after file:/// (RED)",
+    "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
+  },
+  {
+    "id": "no-find-up",
+    "source": "oracle-gaps/portable.mjs",
+    "find": "    if (above !== undefined) return [above, now(above)]\n",
+    "replace": "\n",
+    "intent": "keep a read above the root as its absolute path (RED)",
+    "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
+  },
+  {
+    "id": "ancestor-dir",
+    "source": "oracle-gaps/portable.mjs",
+    "find": "    if (ancestors.includes(at)) return `above:ancestor`\n",
+    "replace": "\n",
+    "intent": "keep a stat of a directory above the root as a name looked for (RED)",
+    "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
+  }
+]

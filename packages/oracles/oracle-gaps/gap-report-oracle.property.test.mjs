@@ -600,6 +600,22 @@
  * (maintainer): a later run that finds a leftover of an earlier run at such a
  * path reuses the stored run, so a test whose outcome depends on its own
  * leftover is not hermetic, and is not covered.
+ * The store law (decision by Kyle Mathews, KyleAMathews, 2026-12-21): a
+ * stored run is reused when every repository file it read has the same
+ * content, named by its path relative to the repository root, and every
+ * dependency package it loaded has the same lockfile version and integrity;
+ * a change inside node_modules that the lockfile does not show may be reused
+ * stale; the store is keyed by the repository and package, not the
+ * checkout's location. Law 9's histories run each package in one checkout,
+ * and their node_modules files are no installed package (no versioned
+ * manifest), so they are judged by their text as before. Sharing between
+ * checkouts, reuse by a dependency's version, the stored paths and the
+ * lockfile pins are judged by gap-report-store-law-oracle.property.test.mjs;
+ * the key over real git by gap-report-store-place-oracle.property.test.mjs;
+ * the variables a run reads by
+ * gap-report-environment-reads-oracle.property.test.mjs; the CLI's wiring of
+ * them by tests/oracle-gaps-cold-store.test.ts. The accepted stale reuse is
+ * not generated here.
  * The harness keeps every global a copy defines configurable, by wrapping
  * `Object.defineProperty`, `Object.defineProperties`, and
  * `Reflect.defineProperty`, so that each copy in the shared realm starts
@@ -677,7 +693,7 @@ import {
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fc from 'fast-check'
 import { socketOf, stateDirOf } from './daemon.mjs'
-import { quietly, storedUnits } from './evidence.mjs'
+import { quietly, storeDirOf, storedUnits } from './evidence.mjs'
 import { createRequire } from 'node:module'
 
 // The states of a store-backed cold run that reuses: a Node without
@@ -697,7 +713,8 @@ const hasSqlite = quietly(() => {
 })
 
 /**
- * Overwrites every file of the daemon's evidence store under `stateDir` with
+ * Overwrites every file of the package's evidence store in `stateDir` (its
+ * store directory, evidence.mjs storeDirOf) with
  * bytes that are no database and no JSON, keeping each file's length: the
  * SQLite database with its write-ahead log and shared memory, and the unit
  * files of a store without node:sqlite. The daemon's open handle sees the
@@ -707,11 +724,10 @@ const hasSqlite = quietly(() => {
  * its daemon, and the state is not reached (platform-scoped reach, M-29).
  */
 const corruptStoreOf = (stateDir) => {
-  const files = [
-    `evidence.sqlite`,
-    `evidence.sqlite-wal`,
-    `evidence.sqlite-shm`,
-  ]
+  // Every generation's database (evidence.mjs): the current one, and any
+  // that an earlier corruption retired.
+  const files = (existsSync(stateDir) ? readdirSync(stateDir) : [])
+    .filter((name) => /^evidence(-\d+)?\.sqlite(-wal|-shm)?$/.test(name))
     .map((name) => join(stateDir, name))
     .concat(
       existsSync(join(stateDir, `evidence`))
@@ -3091,14 +3107,14 @@ const waitGone = async (pid) => {
 // corruptStore step overwrites it) decides no state: false, not a guess.
 function storedNoneReadable(dir) {
   try {
-    return storedUnits(stateDirOf(realpathSync(dir))).length === 0
+    return storedUnits(storeDirOf(realpathSync(dir))).length === 0
   } catch {
     return false
   }
 }
 
 function storedInputs(dir) {
-  return storedUnits(stateDirOf(realpathSync(dir))).flatMap((row) =>
+  return storedUnits(storeDirOf(realpathSync(dir))).flatMap((row) =>
     row.variants.flatMap((variant) => variant.inputs.map(([path]) => path)),
   )
 }
@@ -4545,14 +4561,15 @@ async function incremental(dir, plan, cli, copy, observe, states) {
         continue
       } else if (step === `cleanState`) {
         // The OS cleans its temp directory: the daemon's state goes, the
-        // daemon itself may still run.
+        // daemon itself may still run. The store is in the user's cache, so
+        // it stays.
         rmSync(stateDirOf(realpathSync(dir)), { recursive: true, force: true })
       } else if (step === `corruptStore`) {
         // The daemon's evidence store is overwritten while the daemon holds
         // it open: its database with the write-ahead log and shared memory
         // beside it, or its unit files. The store is a cache, so the check
         // reports what a cold run reports, and the store starts over.
-        storeOverwritten = corruptStoreOf(stateDirOf(realpathSync(dir)))
+        storeOverwritten = corruptStoreOf(storeDirOf(realpathSync(dir)))
       } else if (step === `recheck`) {
         // Nothing changes: the daemon checks the same state again.
       } else if (step === `otherInstall`) {
@@ -6699,6 +6716,12 @@ async function driver(plan, observe) {
     rmSync(outsideOf(dir), { recursive: true, force: true })
     written.delete(dir)
     dropHook(dir)
+    try {
+      // The history's store is in the user's cache, which no OS cleans.
+      rmSync(storeDirOf(realpathSync(dir)), { recursive: true, force: true })
+    } catch {
+      // A package that is already gone has no store to name.
+    }
     try {
       rmSync(scratch, { recursive: true, force: true })
     } catch {

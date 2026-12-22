@@ -1,0 +1,597 @@
+// What makes a stored run portable between checkouts: the store law
+// (decision by Kyle Mathews, KyleAMathews, 2026-12-21):
+//
+//   A stored run is reused when every repository file it read has the same
+//   content, named by its path relative to the repository root, and every
+//   dependency package it loaded has the same lockfile version and
+//   integrity. A change inside node_modules that the lockfile does not show
+//   may be reused stale. The store is keyed by the repository and package,
+//   not the checkout's location, so a fresh clone and install at the same
+//   commit on the same machine reuses it.
+//
+// Inside a check every path stays absolute. Three things make the stored text
+// the same in two checkouts:
+//   - `repositoryOf` and `storeKeyOf`: the store's key is the repository's
+//     identity and the package's path relative to its root;
+//   - `pathCodec`: the stored text names each known root (the repository,
+//     this CLI's package, the package's state directory) by a placeholder,
+//     which a read gives back as the current checkout's root;
+//   - `storeView`: what a stored input is and what it holds now, over a
+//     `world` that answers for the file system and the environment. An input
+//     under an installed package is one input, the package
+//     (`dep:<its directory>`), hashed by its name, version, and lockfile
+//     integrity, so no file of the package is hashed to judge it; a `.git`
+//     entry is judged by its existence; a variable's value names repository
+//     paths relative to the root; and inputs are kept in the order of their
+//     stored keys.
+// The key decides only which runs share a store, never a verdict: every
+// lookup still judges every input that a stored run names.
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { posix as pathPosix, relative } from 'node:path'
+import { posix } from './paths.mjs'
+
+const sha1 = (text) => createHash(`sha1`).update(text).digest(`hex`)
+
+/** The output of a git command in `dir`, trimmed, or undefined. */
+const gitIn = (dir, args) => {
+  try {
+    const run = spawnSync(`git`, [`-C`, dir, ...args], { encoding: `utf8` })
+    const text = run.status === 0 ? run.stdout.trim() : ``
+    return text === `` ? undefined : text
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A remote URL with what differs between two clones of one repository taken
+ * out: the protocol, the user and any token, an scp-style `host:` colon, a
+ * port, the `.git` suffix, a trailing slash, and the host's case.
+ * `git@github.com:TanStack/oracles.git` and `https://github.com/TanStack/oracles`
+ * name one repository. A remote that is a path on this machine (`/srv/git/x`,
+ * `file:///srv/git/x`) names it by that path, whose case counts.
+ */
+export function normalizeRemote(url) {
+  let text = url.trim()
+  text = text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, ``)
+  text = text.replace(/^[^@/]*@/, ``)
+  // A port names no other repository.
+  text = text.replace(/^([^/:]+):\d+(?=\/|$)/, `$1`)
+  // scp-style `host:path`, not a `host:port/` and not a drive letter.
+  text = text.replace(/^([^/:]{2,}):(?!\d+(\/|$))/, `$1/`)
+  text = text.replace(/\/+$/, ``).replace(/\.git$/, ``)
+  // The host is what comes before the first slash: none for a path on this
+  // machine, whose case then counts in full.
+  const [host, ...path] = text.split(`/`)
+  return [host.toLowerCase(), ...path].join(`/`)
+}
+
+/**
+ * A repository's identity, which every clone of it shares: its origin remote,
+ * normalized; without one, its root commit (the first of its root commits by
+ * name), which a clone keeps too; without git, its root's own path, so its
+ * store is shared by no other checkout.
+ *
+ * @param {{ root: string, remote?: string, rootCommits?: ReadonlyArray<string> }} repository
+ */
+export const identityOf = ({ root, remote, rootCommits = [] }) =>
+  remote !== undefined
+    ? `remote:${normalizeRemote(remote)}`
+    : rootCommits.length > 0
+      ? `commit:${[...rootCommits].sort()[0]}`
+      : `path:${posix(root)}`
+
+/** A store's key: a repository's identity and the package's path in it. */
+export const storeKeyFor = ({ identity, packagePath }) =>
+  sha1(JSON.stringify([identity, packagePath])).slice(0, 16)
+
+/** The path of `pkg` relative to `root`, `.` for the root itself. */
+export const packagePathIn = (root, pkg) =>
+  posix(relative(posix(root), posix(pkg))) || `.`
+
+/**
+ * A reader of the repository that holds a package (a real path): its root,
+ * the top level of its git work tree (the package itself without git), and
+ * its identity (`identityOf`). It asks `git(dir, args)` (the command's
+ * trimmed output, or undefined) once per package, and names the top level by
+ * `realpath`, as the CLI names the package.
+ */
+export function repositoryReader({ git, realpath }) {
+  const repositories = new Map()
+  return (pkg) => {
+    const known = repositories.get(pkg)
+    if (known) return known
+    const top = git(pkg, [`rev-parse`, `--show-toplevel`])
+    let found
+    if (top === undefined)
+      found = { root: posix(pkg), identity: identityOf({ root: pkg }) }
+    else {
+      const root = posix(realpath(top))
+      const remote = git(pkg, [`config`, `--get`, `remote.origin.url`])
+      const rootCommits =
+        remote === undefined
+          ? (git(pkg, [`rev-list`, `--max-parents=0`, `HEAD`])?.split(/\s+/) ??
+            [])
+          : []
+      found = { root, identity: identityOf({ root, remote, rootCommits }) }
+    }
+    repositories.set(pkg, found)
+    return found
+  }
+}
+
+/** The repository that holds `pkg`, read with this machine's git. */
+export const repositoryOf = repositoryReader({
+  git: gitIn,
+  realpath: (dir) => realpathSync.native(dir),
+})
+
+/** A package's store key: its repository's identity and its path in it. */
+export function storeKeyOf(pkg) {
+  const { identity, root } = repositoryOf(pkg)
+  return storeKeyFor({ identity, packagePath: packagePathIn(root, pkg) })
+}
+
+// The placeholder of a root in stored text. No path holds `<` and `>` around
+// this name, and JSON keeps them as they are.
+const tokenOf = (name) => `<oracle-gaps:${name}>`
+
+/**
+ * The codec between the text a check holds and the text a store keeps.
+ * `roots` are [absolute path, name] pairs. `encode` names every path under a
+ * root by the root's placeholder (`<oracle-gaps:repo>/src/a.ts`). A root is
+ * taken only as a whole path: at the start of a path (after a character that
+ * no path holds, or after `file://`, or `file:///` before a drive letter), and before a character that does not
+ * continue a name, so `/w/repo` names nothing in `/w/repo-2` or in
+ * `/x/w/repo`. Where roots follow each other (Vite looks for an absolute id
+ * under its root, `/w/repo/w/repo/src/a.ts`), each is taken, and so is a root
+ * later in a path that began at a root (`/w/repo/x/w/repo/x`, when Vite's
+ * root is the directory `x` below a root). At one place the
+ * longest root is taken, so a root inside another (this CLI inside the
+ * repository) is named the same in every checkout where it is inside. A root
+ * is also matched as a file URL's path with escapes and, on win32
+ * (`platform`), in its native spelling as JSON escapes it. `roots` holds at
+ * least one root, none of them the file system's root. `decode` gives each placeholder the
+ * current root. In one checkout, `decode(encode(text))` is `text` for any
+ * text that holds no placeholder.
+ */
+export function pathCodec(roots, { platform = process.platform } = {}) {
+  // What encode looks for, and what decode gives back: every spelling of each
+  // root decodes in every checkout, also one this checkout's root never takes
+  // (a file URL's escapes, when only the other checkout's root has a space).
+  /** @type {Array<[string, string]>} */
+  const pairs = []
+  /** @type {Array<[string, string]>} */
+  const spellings = []
+  for (const [path, name] of roots) {
+    const root = posix(path).replace(/\/+$/, ``)
+    const url = encodeURI(root)
+    const native = JSON.stringify(root.replaceAll(`/`, `\\`)).slice(1, -1)
+    spellings.push(
+      [root, tokenOf(name)],
+      [url, tokenOf(`${name}:url`)],
+      [native, tokenOf(`${name}:native`)],
+    )
+    pairs.push([root, tokenOf(name)])
+    if (url !== root) pairs.push([url, tokenOf(`${name}:url`)])
+    if (platform === `win32`) pairs.push([native, tokenOf(`${name}:native`)])
+  }
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
+  const toToken = new Map(pairs)
+  const toLiteral = new Map(
+    spellings.map(([literal, token]) => [token, literal]),
+  )
+  const alternatives = [...toToken.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map(escape)
+    .join(`|`)
+  // A character that continues a name in a path.
+  const name = `[\\w.~+@%-]`
+  const roots_ = new RegExp(
+    `(?<=^|[^\\w.~+@%/-]|file://|file:///)(?:${alternatives})+(?!${name})`,
+    `g`,
+  )
+  // A root inside a path that began at a root: Vite looks for an absolute id
+  // under its root, which may be a directory below a root
+  // (`<cli>/oracle-gaps` and then `/w/repo/packages/oracles/oracle-gaps`).
+  const nested = new RegExp(
+    `(?<=<oracle-gaps:[\\w:]+>[\\w.~+@%/\\\\-]*)(?:${alternatives})+(?!${name})`,
+    `g`,
+  )
+  const one = new RegExp(alternatives, `g`)
+  const tokens = new RegExp([...toLiteral.keys()].map(escape).join(`|`), `g`)
+  const named = (run) => run.replace(one, (literal) => toToken.get(literal))
+  const encode = (text) => {
+    let next = text.replace(roots_, named)
+    for (let before = ``; before !== next && next.includes(`<oracle-gaps:`);) {
+      before = next
+      next = next.replace(nested, named)
+    }
+    return next
+  }
+  const decode = (text) =>
+    text.includes(`<oracle-gaps:`)
+      ? text.replace(tokens, (token) => toLiteral.get(token))
+      : text
+  return { encode, decode }
+}
+
+/**
+ * The integrity of each `name@version` that a lockfile pins: pnpm-lock.yaml
+ * (lockfile versions 5 to 9), package-lock.json (versions 1 to 3), and
+ * yarn.lock (classic and berry). A package without an integrity (a git or a
+ * directory dependency) is pinned by what its resolution names. Another
+ * lockfile, or one that does not parse, pins nothing.
+ */
+export function lockfileIndex(file, text) {
+  const index = new Map()
+  const read = readers[file.split(/[\\/]/).at(-1)]
+  try {
+    read?.(text, index)
+  } catch {
+    // A lockfile that does not parse pins nothing it did not reach.
+  }
+  return index
+}
+
+// The package name in a spec: what comes before the last `@` that is not a
+// scope's (`@scope/bar@^1.0.0`, `foo@npm:^1.0.0`).
+const nameOf = (spec) => spec.slice(0, spec.lastIndexOf(`@`))
+
+// pnpm: each entry of the `packages:` section (`  foo@1.0.0:`, quoted,
+// `/foo@1.0.0(peer@1):` from version 6, `/foo/1.0.0_peer@1:` before), and the
+// integrity or the resolution its own lines give. A lockfile without that
+// section, or with an entry it cannot read, throws: it pins nothing more.
+function readPnpm(text, index) {
+  const [, section] = /^packages:[^\n]*\n((?:(?: [^\n]*)?\n)*)/m.exec(
+    `${text}\n`,
+  )
+  for (const [, key, body] of section.matchAll(
+    /^ {2}(\S[^\n]*):[ \t]*\n((?: {4}[^\n]*\n)*)/gm,
+  )) {
+    const spec = key
+      .replace(/^['"]|['"]$/g, ``)
+      .replace(/^\//, ``)
+      .replace(/\(.*$/, ``)
+    const pair =
+      /^(@[^/@]+\/[^/@]+|[^/@]+)@(.+)$/.exec(spec) ??
+      /^(@[^/]+\/[^/]+|[^/]+)\/(.+)$/.exec(spec)
+    const pinned =
+      /\bintegrity:\s*([^,}\s]+)/.exec(body) ??
+      /\b(?:tarball|commit|directory|repo):\s*([^,}\s]+)/.exec(body)
+    index.set(
+      `${pair[1]}@${pair[2].replace(/_.*$/, ``)}`,
+      pinned[1].replace(/^['"]|['"]$/g, ``),
+    )
+  }
+}
+
+// npm: each entry under `packages` (version 2 and 3, by its path) or nested
+// under `dependencies` (version 1), with its version and its integrity, else
+// its resolution. An entry with no version (a workspace link) or no pin (a
+// bundled package) pins nothing.
+function readNpm(text, index) {
+  const lock = JSON.parse(text)
+  const pin = (name, entry) => {
+    const value = entry.integrity ?? entry.resolved
+    if (entry.version !== undefined && value !== undefined)
+      index.set(`${name}@${entry.version}`, value)
+  }
+  for (const [at, entry] of Object.entries(lock.packages ?? {}))
+    pin(entry.name ?? at.split(`node_modules/`).at(-1), entry)
+  const walk = (dependencies) => {
+    for (const [name, entry] of Object.entries(dependencies ?? {})) {
+      pin(name, entry)
+      walk(entry.dependencies)
+    }
+  }
+  walk(lock.dependencies)
+}
+
+// yarn: each block, named by its header's specs (`"foo@^1.0.0", foo@~1:`),
+// with its version and its integrity (classic) or checksum (berry), else its
+// resolution. A block with no version or no pin (a `file:` package) pins
+// nothing.
+function readYarn(text, index) {
+  let names = []
+  let fields = {}
+  const close = () => {
+    const pin =
+      fields.integrity ??
+      fields.checksum ??
+      fields.resolved ??
+      fields.resolution
+    if (fields.version !== undefined && pin !== undefined)
+      for (const name of names) index.set(`${name}@${fields.version}`, pin)
+  }
+  for (const line of `${text}\n`.split(/\r?\n/)) {
+    if (/^\S/.test(line) || line === ``) {
+      close()
+      names = line
+        .replace(/:\s*$/, ``)
+        .split(`,`)
+        .map((spec) => nameOf(spec.trim().replace(/^"|"$/g, ``)))
+        .filter(Boolean)
+      fields = {}
+      continue
+    }
+    // A block's own fields, two spaces in: `version "1.0.0"` (classic) or
+    // `version: 1.0.0` (berry).
+    const field = /^ {2}(\w+):?\s+"?([^"\s]+)"?\s*$/.exec(line)
+    if (field) fields[field[1]] ??= field[2]
+  }
+}
+
+// The reader of each lockfile, by its file name.
+const readers = {
+  'pnpm-lock.yaml': readPnpm,
+  'package-lock.json': readNpm,
+  'yarn.lock': readYarn,
+}
+
+// A path in a key: what follows the key's kind (`fs:`), or the whole key for
+// a module, which is named by its absolute path alone.
+const KINDS = /^(fs|stat|statx|dir|dirs):/
+const pathOfKey = (key) => {
+  const kind = KINDS.exec(key)
+  return kind ? key.slice(kind[0].length) : key
+}
+
+/**
+ * The lockfile that pins `pkg`'s dependencies: the nearest `pnpm-lock.yaml`,
+ * `package-lock.json` or `yarn.lock` from the package up, by `exists`.
+ */
+export function lockfileFor(pkg, exists) {
+  for (let dir = pkg; ; dir = pathPosix.dirname(dir)) {
+    const name = LOCKFILES.find((file) => exists(pathPosix.join(dir, file)))
+    if (name !== undefined) return pathPosix.join(dir, name)
+    if (pathPosix.dirname(dir) === dir) return undefined
+  }
+}
+const LOCKFILES = [`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`]
+
+/**
+ * The world a store's view (`storeView`) reads on a file system: `fs` gives a
+ * path's real path and a file's text, each undefined when there is none. A
+ * package's manifest is its `package.json`, and its pins are those of the
+ * package's lockfile (`lockfileFor`); a manifest or lockfile that does not
+ * parse names nothing.
+ */
+export const worldOf = ({ pkg, fs, hash, env }) => ({
+  realpath: fs.realpath,
+  manifest: (dir) => {
+    try {
+      return JSON.parse(fs.text(pathPosix.join(dir, `package.json`)))
+    } catch {
+      return undefined
+    }
+  },
+  pins: () => {
+    const file = lockfileFor(pkg, (at) => fs.text(at) !== undefined)
+    try {
+      return lockfileIndex(file, fs.text(file))
+    } catch {
+      return new Map()
+    }
+  },
+  hash,
+  env,
+})
+
+/**
+ * A check's global key, over the stored text (`codec`), so two checkouts of
+ * one repository give one key: the files it hashes, each a path and its
+ * hash, in the caller's order; the reads its contexts made as they warmed,
+ * stored; and the rest of what decides a run.
+ */
+export const globalKeyOf = ({ codec, files, warm, rest }) =>
+  sha1(codec.encode(JSON.stringify([files, warm, ...rest])))
+
+/**
+ * A unit's id: its check's global key, its file, spec, select and ignored
+ * tests, over the stored text. An absent select or ignore list is `null`.
+ */
+export const unitIdOf = ({ codec, globalKey, file, spec, select, ignore }) =>
+  sha1(codec.encode(JSON.stringify([globalKey, file, spec, select, ignore])))
+
+/**
+ * A unit's stored inputs with those that many units read alike (a variable,
+ * a file under node_modules) moved into one set, which the unit names by the
+ * hash of its stored text, so two checkouts name one set alike. Returns the
+ * inputs to store, and the set to store beside them, if any.
+ */
+export function sharedSet(codec, inputs) {
+  const common = []
+  const own = []
+  for (const input of inputs)
+    (input[0].startsWith(`env:`) || input[0].includes(`/node_modules/`)
+      ? common
+      : own
+    ).push(input)
+  if (common.length < 2) return { inputs }
+  const path = `shared:${sha1(codec.encode(JSON.stringify(common)))}`
+  return { inputs: [...own, [path, `held`]], set: { path, inputs: common } }
+}
+
+/**
+ * What the store keeps of a run's inputs, and what each holds now, for the
+ * package `pkg` in the repository at `root`, whose stored text names `roots`
+ * by placeholders (`pathCodec`). The `world` answers for the file system and
+ * the environment, so the rules are the same whether a check or an oracle asks:
+ *
+ *   realpath(path)  the real path, or undefined for a missing one
+ *   manifest(dir)   the parsed package.json in a real directory, or undefined
+ *   pins()          the lockfile's pins (`lockfileIndex`)
+ *   hash(key, at)   an input's raw hash now, as the read watch takes it
+ *   env(name)       a variable's value now, or undefined
+ *
+ * `stored(inputs)` gives a run's `[key, hash]` inputs as the store keeps
+ * them, one per stored key, in the order of their stored text;
+ * `storedLog(log)` keeps one per read, in its order, as a log needs.
+ * `now(key, at)` gives what a stored key holds now. What is installed, each
+ * package's hash, and each find-up answer is taken once per check: `forget()`
+ * starts the next one, as a daemon does between checks.
+ *
+ * - An input under `node_modules/<name>` (`@scope/name` for a scope), outside
+ *   `pkg`'s own files, is one input, the package (`dep:<dir>`), when an
+ *   installed package is there (`installedAt`) or nothing is.
+ * - A read of a `.git` entry is judged by its existence: a clone's `.git`
+ *   directory and a worktree's `.git` file are the same input.
+ * - A variable's value is hashed with its repository paths relative
+ *   (`codec.encode`), so PWD in one checkout matches PWD in another.
+ * - A read of a file name in a directory above `root` (a find-up search,
+ *   such as Vite's for a workspace root) is one input per name and kind,
+ *   `above:<kind>:<name>`: the nearest ancestor of `root` where the name
+ *   exists, by its path and what it holds, or `missing`. A read of an
+ *   ancestor directory itself is no input (`above:ancestor`): it exists
+ *   while `root` does. So checkouts at different places on one machine read
+ *   the same inputs above their roots (decision by Kyle Mathews, 2026-12-22).
+ */
+export function storeView({ pkg, root, roots, world }) {
+  const codec = pathCodec(roots)
+  const found = new Map()
+  const hashes = new Map()
+  const nearest = new Map()
+  let index
+  const ownRoot = posix(pkg).replace(/\/+$/, ``)
+  const repoRoot = posix(root).replace(/\/+$/, ``)
+  const within = (dir, path) => path === dir || path.startsWith(`${dir}/`)
+  // The directories above the repository, nearest first.
+  const ancestors = []
+  for (let at = pathPosix.dirname(repoRoot); ; at = pathPosix.dirname(at)) {
+    ancestors.push(at)
+    if (pathPosix.dirname(at) === at) break
+  }
+  /**
+   * What is installed at `dir` now: `missing`, `other` (no installed
+   * package), or a `package` with the name and version its manifest gives.
+   * An installed package is a directory under a node_modules, by its real
+   * path, whose package.json names a name and a version, as a package
+   * manager writes it. A link to a directory outside every node_modules (a
+   * workspace package, or a checkout beside this one), a directory without
+   * such a manifest (`.pnpm`, `.bin`, `.vite`), and a file are no installed
+   * package: their files are judged by their text.
+   */
+  const installedAt = (dir) => {
+    if (found.has(dir)) return found.get(dir)
+    const real = world.realpath(dir)
+    const manifest = real?.includes(`/node_modules/`)
+      ? world.manifest(real)
+      : undefined
+    const what =
+      real === undefined
+        ? { kind: `missing` }
+        : typeof manifest?.name === `string` &&
+            typeof manifest.version === `string`
+          ? { kind: `package`, spec: `${manifest.name}@${manifest.version}` }
+          : { kind: `other` }
+    found.set(dir, what)
+    return what
+  }
+  /** The directory of the installed package `path` is in, or undefined. */
+  const dirOf = (path) => {
+    const at = path.lastIndexOf(`/node_modules/`)
+    if (at < 0) return undefined
+    // The package's own files, even where the package itself is installed
+    // under a node_modules; its own node_modules holds dependencies.
+    if (within(ownRoot, path) && at < ownRoot.length) return undefined
+    const rest = path.slice(at + `/node_modules/`.length).split(`/`)
+    const name = rest.slice(0, rest[0].startsWith(`@`) ? 2 : 1).join(`/`)
+    const dir = `${path.slice(0, at)}/node_modules/${name}`
+    // An absent package is one input too: a lookup that found nothing there
+    // finds a package that an install adds.
+    return installedAt(dir).kind === `other` ? undefined : dir
+  }
+  /** An installed package's hash: its name, version, and lockfile pin. */
+  const depHash = (dir) => {
+    if (hashes.has(dir)) return hashes.get(dir)
+    const what = installedAt(dir)
+    index ??= world.pins()
+    const hash =
+      what.kind === `package`
+        ? sha1(`${what.spec}\0${index.get(what.spec) ?? `unpinned`}`)
+        : what.kind
+    hashes.set(dir, hash)
+    return hash
+  }
+  // A read above the repository: `above:<kind>:<name>`, or `above:ancestor`
+  // for a directory above it, or undefined for any other read.
+  const aboveOf = (key) => {
+    const kind = /^(fs|stat|statx):/.exec(key)?.[1]
+    if (kind === undefined) return undefined
+    const at = pathPosix.normalize(key.slice(kind.length + 1))
+    if (within(repoRoot, at)) return undefined
+    if (ancestors.includes(at)) return `above:ancestor`
+    return ancestors.includes(pathPosix.dirname(at))
+      ? `above:${kind}:${pathPosix.basename(at)}`
+      : undefined
+  }
+  /** The nearest ancestor that has the name, by its path and what it holds. */
+  const nearestHash = (above, at) => {
+    if (nearest.has(above)) return nearest.get(above)
+    const [, kind, ...name] = above.split(`:`)
+    let hash = `missing`
+    for (const dir of ancestors) {
+      const file = pathPosix.join(dir, name.join(`:`))
+      const now = world.hash(`${kind}:${file}`, at)
+      if (now !== `missing`) {
+        hash = sha1(`${file}\0${now}`)
+        break
+      }
+    }
+    nearest.set(above, hash)
+    return hash
+  }
+  const isGit = (key) =>
+    /^(fs|stat|statx):/.test(key) && /(^|\/)\.git$/.test(key)
+  const envHash = (name) => {
+    const value = world.env(name)
+    return sha1(value === undefined ? `unset` : `=${codec.encode(value)}`)
+  }
+  /** What a stored key holds now. */
+  const now = (key, at) => {
+    if (key === `above:ancestor`) return `ancestor`
+    if (key.startsWith(`above:`)) return nearestHash(key, at)
+    if (key.startsWith(`dep:`)) return depHash(key.slice(4))
+    if (key.startsWith(`env:`) && key !== `env:*`) return envHash(key.slice(4))
+    if (isGit(key))
+      return world.hash(key, at) === `missing` ? `missing` : `present`
+    return world.hash(key, at)
+  }
+  /** A read's key and hash as the store keeps them. */
+  const storedOne = ([key, hash]) => {
+    const path = pathOfKey(key)
+    const dir = path === undefined ? undefined : dirOf(path)
+    if (dir !== undefined) return [`dep:${dir}`, depHash(dir)]
+    const above = aboveOf(key)
+    if (above !== undefined) return [above, now(above)]
+    if (key.startsWith(`env:`) && key !== `env:*`)
+      return [key, envHash(key.slice(4))]
+    if (isGit(key)) return [key, hash === `missing` ? `missing` : `present`]
+    return [key, hash]
+  }
+  return {
+    codec,
+    now,
+    // One input per stored key (the inputs under one package are one), in
+    // the order of their stored text, which two checkouts share.
+    stored: (inputs) => {
+      const byText = new Map(
+        inputs.map((input) => {
+          const kept = storedOne(input)
+          return [codec.encode(kept[0]), kept]
+        }),
+      )
+      return [...byText.keys()].sort().map((text) => byText.get(text))
+    },
+    storedLog: (log) => log.map(storedOne),
+    forget() {
+      found.clear()
+      hashes.clear()
+      nearest.clear()
+      index = undefined
+    },
+  }
+}
