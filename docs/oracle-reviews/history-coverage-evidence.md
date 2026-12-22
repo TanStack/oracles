@@ -74,6 +74,7 @@ shards also partition their selected tests exactly.
 | Metadata/result extraction, same sources and owners, run `3df41af180fd`      | 982 mutants: 903 law kills, 79 uncovered warnings, zero gaps, timeouts or crashes. All 866 shared keys previously killed remain killed.                      |
 | `e2c7646f`, command-dispatch extraction, run `8aaef7a4aa4e`                  | 18 changed-line mutants: 13 law kills, including all ten selector mutants, and five orchestration warnings. Zero gaps or crashes.                            |
 | `9772bbc6`, changed framework source, run `f6831fd531a1`                     | 179 tests across four owners pass. All 57 mutants rejected by history-coordinate or attribution laws. Framework source is unchanged at the final checkpoint. |
+| Final entry/shard selection, run `509d4ca975c1`                              | 43 changed-line mutants: 24 entry law kills, five entry wiring warnings and fourteen CI partition-data warnings. Zero gaps or crashes.                       |
 | `e2c7646f`, Linux feature baseline                                           | All 519 tests across thirteen files pass.                                                                                                                    |
 | `e2c7646f`, Windows 11 ARM64 feature baseline                                | All 519 tests pass. Another 34 native-child tests and three refusal tests pass.                                                                              |
 | `e2c7646f`, upstream classify/copies/plan/scheduler baseline                 | All 648 tests pass.                                                                                                                                          |
@@ -91,7 +92,11 @@ orchestration, thirteen in analysis-worker orchestration, six in capture
 module/clock wiring and five in entry dispatch. They are not kills or proof
 that every warned site is globally unowned. The broad report oracle outside
 this config lists check, capture and entry files. The final dispatch extraction
-retains five entry warnings while directly owning the selector. No ownership
+retains five entry warnings while directly owning the selector. The final
+entry/shard run also reports fourteen partition-data warnings: mutations drop
+existing partition or shard containers around the six added names. The direct
+CI partition checker verifies their membership, but is not an owning oracle.
+These warnings remain explicit coverage limits. No ownership
 list was narrowed. Full orchestration mutation coverage remains unproven.
 
 A real warm-cache witness reused ten units and retained all seven ordinary
