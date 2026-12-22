@@ -262,6 +262,7 @@ function serveCopies() {
 // identity and of every unit's identity.
 const ownFiles = [
   `index.mjs`,
+  `commands.mjs`,
   `args.mjs`,
   `check.mjs`,
   `analysis.mjs`,

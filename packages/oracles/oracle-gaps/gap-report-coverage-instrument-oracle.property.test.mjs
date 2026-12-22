@@ -28,13 +28,7 @@
  * own entries. Module-scope bindings are varied without calling a body,
  * because the module-load probe must work before lexical initialization.
  */
-import {
-  existsSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -44,6 +38,7 @@ import ts from 'typescript-for-tanstack-oracles'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import mutationSwitch from './mutation-switch.cjs'
 import { instrument } from './schemata.mjs'
+import { realPathOf } from './paths.mjs'
 
 const file = 'src/space and "quote".ts'
 // Each declaration has a separate line. Surrounding class and variable syntax
@@ -321,7 +316,7 @@ oracleProperty({
     sites: explain ? [['file.ts', 0, ['value']]] : null,
   }),
   driver({ explain, single }, observe) {
-    const pkg = realpathSync(mkdtempSync(join(tmpdir(), 'oracle-entry-mode-')))
+    const pkg = realPathOf(mkdtempSync(join(tmpdir(), 'oracle-entry-mode-')))
     const owner = join(pkg, 'read.test.ts')
     const hook = {
       ORACLE_GAPS_TEST_PAUSE_AT: 'daemon-analysis',

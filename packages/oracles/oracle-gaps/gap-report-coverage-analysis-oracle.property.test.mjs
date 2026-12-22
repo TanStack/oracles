@@ -27,6 +27,7 @@ import { join } from 'node:path'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
   analysisInventory,
+  analysisOptions,
   analysisRequest,
   analysisResult,
   analysisThread,
@@ -98,6 +99,55 @@ oracleProperty({
       history: { enumerated: 3 },
       corrupt: ([row]) => [
         { ...row, value: { ...row.value, tsconfig: undefined } },
+      ],
+    },
+  ],
+})
+
+// Coverage and the daemon hold are independent request selections. Judge
+// their actual option construction directly, alongside the real worker below.
+oracleProperty({
+  id: 'oracle-gaps.coverage-analysis-options',
+  owns: ['oracle-gaps/analysis-thread.mjs#analysisOptions'],
+  law: {
+    statement:
+      'For every analysis selection, worker options retain the requested coverage and holdability independently.',
+    authority:
+      'The analysisThread analyze API contract in analysis-thread.mjs; docs/reference/gap-check-and-replay.md, History coverage.',
+    limits:
+      'Both Boolean selections; the direct mode and real-worker laws judge their effects.',
+  },
+  histories: {
+    enumerated: [false, true].flatMap((holdable) =>
+      [false, true].map((explainCoverage) => ({ holdable, explainCoverage })),
+    ),
+  },
+  model: (selection) => selection,
+  driver({ holdable, explainCoverage }, observe) {
+    const options = analysisOptions(explainCoverage, holdable)
+    observe('options', {
+      holdable: options?.holdable === true,
+      explainCoverage: options?.explainCoverage === true,
+    })
+  },
+  check: (_, trace, expected) =>
+    differs('options', 'analysis selections', trace[0]?.value, expected) ??
+    pass,
+  calibrations: [
+    {
+      name: 'coverage always on',
+      law: 'analysis selections',
+      history: { enumerated: 0 },
+      corrupt: ([row]) => [
+        { ...row, value: { ...row.value, explainCoverage: true } },
+      ],
+    },
+    {
+      name: 'drop holdable selection',
+      law: 'analysis selections',
+      history: { enumerated: 2 },
+      corrupt: ([row]) => [
+        { ...row, value: { ...row.value, holdable: false } },
       ],
     },
   ],

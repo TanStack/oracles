@@ -19,11 +19,13 @@
  * have separate receiving boundaries. No package source executes here.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { differs, oracleProperty, pass } from '../src/index.js'
+import { runMap } from './map-cli.mjs'
 
 const cli = fileURLToPath(new URL('./index.mjs', import.meta.url))
 const selections = [
@@ -154,6 +156,113 @@ oracleProperty({
           ...row,
           value: { ...row.value, packet: { ...row.value.packet, version: 0 } },
         },
+      ],
+    },
+  ],
+})
+
+// Native Windows resolution expands DOS short names while JavaScript
+// resolution can retain them. A directory alias supplies that distinction on
+// every host; only the JavaScript lookup of the package root is controlled.
+// Package, entry and compiler choices retain the same independent model above.
+const aliases = ['package', 'entry', 'compiler'].flatMap((selection) =>
+  [false, true].map((alias) => ({ selection, alias })),
+)
+oracleProperty({
+  id: 'oracle-gaps.map.canonical-package',
+  owns: ['oracle-gaps/map-cli.mjs#runMap'],
+  law: {
+    statement:
+      'For every supported map selection, the versioned JSON inventories the requested package, entry and compiler policy; invalid flags and outside paths refuse with a diagnostic.',
+    authority:
+      'docs/reference/gap-check-and-replay.md, Map a package; the existing package-scoped CLI path and refusal protocol.',
+    limits:
+      'The package, relative entry and relative compiler selections above, with native and JavaScript root resolution either agreeing or disagreeing. Actual Windows short names are a receiving integration boundary.',
+  },
+  histories: {
+    enumerated: aliases,
+    states: ['canonical root', 'aliased root'],
+  },
+  model: ({ selection }) => model(selection),
+  driver({ selection, alias }, observe) {
+    const home = mkdtempSync(join(tmpdir(), 'oracle-map-canonical-'))
+    const link = `${home}-alias`
+    const original = fs.realpathSync,
+      log = console.log
+    let observed
+    try {
+      symlinkSync(home, link, process.platform === 'win32' ? 'junction' : 'dir')
+      writeFileSync(
+        join(home, 'package.json'),
+        '{"exports":{"import":"./main.ts"}}',
+      )
+      writeFileSync(
+        join(home, 'tsconfig.json'),
+        '{"compilerOptions":{"noLib":true}}',
+      )
+      writeFileSync(
+        join(home, 'exact.json'),
+        '{"compilerOptions":{"noLib":true,"strict":true,"exactOptionalPropertyTypes":true}}',
+      )
+      for (const [file, name] of [
+        ['main.ts', 'main'],
+        ['other.ts', 'chosen'],
+      ])
+        writeFileSync(
+          join(home, file),
+          `export const ${name} = (options: {enabled?: boolean}) => options.enabled`,
+        )
+      const pkg = alias ? link : home
+      fs.realpathSync = Object.assign(
+        (path, ...args) => (path === link ? link : original(path, ...args)),
+        { native: original.native },
+      )
+      syncBuiltinESMExports()
+      const lines = []
+      console.log = (text) => lines.push(text)
+      runMap([
+        '--package',
+        pkg,
+        '--json',
+        ...(selection === 'entry' ? ['--entry', 'other.ts'] : []),
+        ...(selection === 'compiler' ? ['--tsconfig', 'exact.json'] : []),
+      ])
+      const data = JSON.parse(lines.join('\n')),
+        entry = data.entries[0],
+        op = entry.operations[0],
+        field = op?.parameters[0]?.cases[0]
+      observed = {
+        code: 0,
+        error: false,
+        packet: {
+          version: data.version,
+          route: [entry.subpath, entry.conditions, entry.file],
+          name: op?.name,
+          optional: field?.optional,
+          values: field?.values,
+        },
+      }
+    } catch (error) {
+      observed = { error: error.name, message: error.message }
+    } finally {
+      fs.realpathSync = original
+      syncBuiltinESMExports()
+      console.log = log
+      rmSync(link, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
+    }
+    observe('command', observed)
+  },
+  reached: ({ alias }) => [alias ? 'aliased root' : 'canonical root'],
+  check: (_, trace, expected) =>
+    differs('command', 'selected inventory', trace[0]?.value, expected) ?? pass,
+  calibrations: [
+    {
+      name: 'canonical entry refused',
+      law: 'selected inventory',
+      history: { enumerated: 3 },
+      corrupt: () => [
+        { checkpoint: 'command', value: { error: 'RangeError' } },
       ],
     },
   ],

@@ -1,8 +1,8 @@
 // Static discovery has no owner, test runner or mutation prerequisite.
-import { realpathSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { packagePath } from './args.mjs'
 import { mapPackage } from './map.mjs'
+import { realPathOf } from './paths.mjs'
 
 export function runMap(argv) {
   const { values } = parseArgs({
@@ -21,7 +21,7 @@ export function runMap(argv) {
     )
     return
   }
-  const pkg = realpathSync(values.package)
+  const pkg = realPathOf(values.package)
   const local = (name) =>
     name === undefined ? undefined : packagePath(pkg, name)
   const map = mapPackage(pkg, {

@@ -61,6 +61,11 @@ export function analysisInventory(pkg, { explainCoverage, sources, tsconfig }) {
   return explainCoverage ? mapPackage(pkg, { sources, tsconfig }) : undefined
 }
 
+// The worker's analysis options preserve both independent selections.
+export function analysisOptions(explainCoverage, holdable) {
+  return { holdable, explainCoverage }
+}
+
 export function analysisResult(analysis, inventory, asked = []) {
   const {
     sources,
@@ -98,10 +103,14 @@ if (workerData?.role === role) {
       parentPort.postMessage({ id, progress: true, at: told })
     }
     try {
-      const result = analyze(ts, pkg, sources, testFiles, progress, {
-        holdable: workerData.holdable === true,
-        explainCoverage,
-      })
+      const result = analyze(
+        ts,
+        pkg,
+        sources,
+        testFiles,
+        progress,
+        analysisOptions(explainCoverage, workerData.holdable === true),
+      )
       parentPort.postMessage({
         id,
         result: analysisResult(

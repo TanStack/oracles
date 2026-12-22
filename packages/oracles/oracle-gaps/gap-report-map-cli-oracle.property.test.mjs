@@ -30,7 +30,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { differs, oracleProperty, pass } from '../src/index.js'
-import { dispatchCommand } from './index.mjs'
+import { dispatchCommand } from './commands.mjs'
 
 const cli = fileURLToPath(new URL('./index.mjs', import.meta.url))
 const histories = [
@@ -184,7 +184,7 @@ const commands = [
 ]
 oracleProperty({
   id: 'oracle-gaps.command-dispatch',
-  owns: ['oracle-gaps/index.mjs#dispatchCommand'],
+  owns: ['oracle-gaps/commands.mjs#dispatchCommand'],
   law: {
     statement:
       'For every CLI argument vector, map selects inventory, start/watch/stop select the background command with its remaining arguments, and every other vector selects the ordinary check.',

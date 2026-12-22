@@ -30,7 +30,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -41,6 +40,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import delivery from './runtime-sources.cjs'
+import { realPathOf } from './paths.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url)),
   root = dirname(here)
@@ -70,9 +70,7 @@ async function close() {
 afterAll(close)
 async function fixture() {
   if (lab) return lab
-  const dir = realpathSync(
-    mkdtempSync(join(tmpdir(), 'oracle-coverage-worker-')),
-  )
+  const dir = realPathOf(mkdtempSync(join(tmpdir(), 'oracle-coverage-worker-')))
   let context
   try {
     mkdirSync(join(dir, 'harness'))

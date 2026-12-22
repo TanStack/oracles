@@ -149,6 +149,7 @@
 // CLI's modules load (review of #57, P1): a signal during the loads is kept
 // and acted on once the stream log's note is written, so a stop as the CLI starts still
 // leaves the note and one done line. Only Node's own start is before them.
+import { dispatchCommand } from './commands.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
@@ -948,16 +949,6 @@ export async function mapCommand(argv) {
     console.error(`oracle-gaps map: ${error.message}`)
     process.exitCode = 2
   }
-}
-
-// Keep command selection separate from module loading and process signals.
-// Each handler receives only the arguments after its command name.
-export async function dispatchCommand(argv, handlers) {
-  const [command, ...args] = argv
-  if (command === 'map') await handlers.map(args)
-  else if (command === 'start' || command === 'watch' || command === 'stop')
-    await handlers.background(command, args)
-  else await handlers.check()
 }
 
 if (main) {
