@@ -1,118 +1,147 @@
 # Public inventory and history coverage
 
-## Review repairs and main integration, 21 December 2026
+## Review repairs, 21 December 2026
 
 The original review head was `f24aab27bc8d54f0337291c9e8d8374583bd0963`.
-Repairs through `bc29ad0b1c1c22982ac017b3ebbde2166c05cd15` include main at
-`b4e17a4ce34d894c06c3c653e4fee2837f351c5e` (PR #484), merged as `d9439d42`.
-The historical implementation evidence below does not describe complete
-coverage of the repaired branch.
+The final production checkpoint is `e2c7646fdcd195f332055123d67924968bea8b85`.
+It includes main through `30ccd1cb` and PR #484's per-mutant copy budget.
+The historical sections below describe earlier checkpoints, not current failures.
 
-The public inventory, instrumentation parity and history-attribution laws
-were strengthened with shared-source mapper/instrumenter/report histories,
-typed and inferred values, BOMs, immediate union-return methods, module-local
-global shadowing, every phase, overlapping tests, and closed/aborted nested
-histories. Ordinary dispatch now has an owning law that checks inclusion and
-seed coordinates through a controlled registrar. The built framework
-registers its judge independently of the mutated source framework. Real
-analysis-worker and capture-worker drivers supply receiving evidence.
+The public inventory, clean-pass parity and history-attribution laws now
+cover typed and inferred values, BOM offsets, immediate union-return
+methods, module-local global shadowing, every phase, overlapping tests and
+closed or aborted nested histories. Shared-source histories join the real
+mapper, instrumenter and report. Ordinary dispatch has a direct owning law
+for inclusion and all replay coordinates. The built framework registers
+the judge independently of the mutated source framework.
 
-The extended histories ran RED before their production fixes. The refused
-nested-scope extension, for example, failed 39 of 72 recorder tests at
-`bf71bf02`; its worker neighbor passed. Nineteen authored challenges later
-rejected missing typed bodies, BOM offsets, union methods, lexical global
-lookup, phase leakage, closed/aborted histories, dispatch coordinates, lost
-capture site/outcome/row delivery, report evidence, pass selection and status.
-Those nineteen kills predate the main merge; they are historical challenge
-evidence, not a post-merge complete campaign.
+Direct laws own coverage-pass selection, provisional status, report metadata,
+worker request and result payloads, and CLI command selection. Real analysis
+and capture workers, map children and the installed consumer supply receiving
+evidence. The report comparison retains every test, event and witness field.
+This follows AGENTS.md's division between owned decisions and one integration
+run for wiring. It does not establish complete mutation coverage of the
+surrounding CLI orchestration.
 
-Kyle Mathews (GitHub KyleAMathews), 2026-12-21, approved "no extra counted
-mapper work (`work.ratio: 1`)". The two mapper owners enforce that comparison
+Kyle Mathews (GitHub KyleAMathews), 2026-12-21, approved no extra counted
+mapper work (`work.ratio: 1`). Both mapper owners enforce that comparison
 against unchanged production on the same test. PR #484's separate ten-second
-limit applies to a mutant's cumulative copy runtime. These repairs adopted
-no new per-file elapsed-time threshold.
+limit applies to cumulative copy runtime per mutant. No per-file elapsed-time
+threshold was adopted.
 
-A deterministic independent sample used seed 20261221 and 256 histories per
-family. The original/repaired failure counts were 193/0 for typed-value and
-BOM joins, 164/0 for immediate union-return methods, 120/0 for module-level
-global shadowing, and 256/0 for explicit phases outside the driver. In the
-first family, inferred exports with a BOM failed 49/49 before repair, and
-annotated exports without a BOM failed 79/79. These are shares of the finite
-generated grammar, not estimates of real-world package prevalence.
+### Defect and neighbor evidence
 
-| Combined-branch scope                                                        | Measured result                                                                                                                                                                                                                                                 |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Main merge, ten feature files                                                | 294 baseline tests pass. The later worker expansion adds 18 tests.                                                                                                                                                                                              |
-| Main merge, upstream classify/copies/plan owners                             | 624 baseline tests pass (354/115/155).                                                                                                                                                                                                                          |
-| `27473c95`, changed `oracle-property.ts` and `oracle-history.ts` lines       | Run `16a3844fac14`: 179 baseline tests pass, 57/57 mutants killed, zero gaps or production crashes.                                                                                                                                                             |
-| `27473c95`, twelve changed CLI/instrumentation sources, feature owner config | Run `50f6e982805b`: all 294 baseline tests pass; 930 mutants, 754 killed, 74 time cuts, 11 unreached, five survivors and 86 uncovered in the selected owner set. Zero production crashes. The report has 90 gaps.                                               |
-| `bc29ad0b`, complete `history-coverage.mjs`, feature owner config            | 39 worker tests and 72 recorder tests pass; 135 mutants, 122 killed and 13 time cuts.                                                                                                                                                                           |
-| `bc29ad0b`, worker input challenges M2/M7/M15                                | Both owners pass; all three mutants killed by `worker evidence`.                                                                                                                                                                                                |
-| `bc29ad0b`, direct mapper owner, `map-types.mjs:M57`                         | Removing the parameter name is rejected by `public input occurrences` in 0.077 seconds of copy runtime. The broad run had exhausted its limit before reaching this direct owner.                                                                                |
-| `bc29ad0b`, Windows 11 ARM64                                                 | All 312 feature baseline tests pass. A separate native-child receiver run passes 24/25 tests, with differing traces in `determinism: constructed history: configured child context`; the three argument-refusal tests pass. The receiver result is provisional. |
-| Combined branch, workspace and consumer                                      | Build, edited-file lint and workspace typecheck pass. Coverage off/on gives the same seven consumer mutant verdicts and retains 11 ordinary histories.                                                                                                          |
+The histories ran RED before their production repairs. Refused nested scopes,
+for example, failed 39/72 recorder tests before repair. Nineteen historical
+authored challenges rejected typed-body and BOM join loss, union omissions,
+lexical global lookup, phase leakage, late histories, dispatch coordinates,
+lost capture delivery, report evidence and first-pass decisions.
 
-Every oracle run used the gap check. Heavy runs used two allocated Linux
-cores. Reproduce the feature baseline after building with:
+A deterministic sample used seed 20261221 and 256 histories per family.
+Original/repaired failure counts were 193/0 for typed-value and BOM joins,
+164/0 for immediate union-return methods, 120/0 for module-level global
+shadowing and 256/0 for explicit phases outside the driver. In the first
+family, inferred exports with a BOM failed 49/49 before repair, and annotated
+exports without a BOM failed 79/79. These shares describe the finite grammar,
+not the prevalence in packages outside it.
+
+Windows receiving traces exposed two further causes. A native log could be
+folded before capture startup initialized `inTest`. After that repair, reused
+PID/counter log names could still retain old background events. Controlled
+startup and reused-identity histories reproduced both defects before repair.
+Startup state now precedes watcher installation. Each child log now receives
+an OS-created directory. The allocation law also checks arbitrary binary
+stale bytes, containment, writability and missing-parent errors. Both original
+wrong designs fail authored challenges at the intended comparison.
+
+Fast owner chunks now run across files in ready-cost order while preserving
+each file's existing sequence and original owner order on ties. The extended
+scheduler oracle failed 9/24 tests on concatenation, then passed all 24 after
+repair. It rejected all 24 changed-line mutants without increasing the budget.
+The final broad run has no time cuts.
+
+### Final verification
+
+All oracle runs used the gap check. Heavy Linux runs used two allocated cores.
+
+| Checkpoint and selection                                                     | Result                                                                                                                                                       |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `9772bbc6`, fourteen changed CLI sources, feature owners, run `2a29b594a7db` | 963 mutants: 866 law kills, 97 uncovered warnings, zero gaps, timeouts or crashes.                                                                           |
+| Metadata/result extraction, same sources and owners, run `3df41af180fd`      | 982 mutants: 903 law kills, 79 uncovered warnings, zero gaps, timeouts or crashes. All 866 shared keys previously killed remain killed.                      |
+| `e2c7646f`, command-dispatch extraction, run `8aaef7a4aa4e`                  | 18 changed-line mutants: 13 law kills, including all ten selector mutants, and five orchestration warnings. Zero gaps or crashes.                            |
+| `9772bbc6`, changed framework source, run `f6831fd531a1`                     | 179 tests across four owners pass. All 57 mutants rejected by history-coordinate or attribution laws. Framework source is unchanged at the final checkpoint. |
+| `e2c7646f`, Linux feature baseline                                           | All 519 tests across thirteen files pass.                                                                                                                    |
+| `e2c7646f`, Windows 11 ARM64 feature baseline                                | All 519 tests pass. Another 34 native-child tests and three refusal tests pass.                                                                              |
+| `e2c7646f`, upstream classify/copies/plan/scheduler baseline                 | All 648 tests pass.                                                                                                                                          |
+| Native startup and reused-log authored challenges, run `020e89eb3cf3`        | Both mutants rejected. All 34 receiver tests and twelve allocation tests pass.                                                                               |
+| Final workspace and consumer                                                 | Build, changed-file lint and workspace typecheck pass. Coverage off/on retains the same seven mutant verdicts and eleven ordinary histories.                 |
+
+The metadata extraction campaign ran against the exact metadata/result source
+later committed in `e2c7646f`. The subsequent changes were command dispatch
+and release metadata. Its separate dispatch run and final combined Linux and
+Windows baselines cover that integration. Counts from these selections must
+not be summed as distinct mutant keys.
+
+The 79 warnings are in the selected feature owner set: 55 in check
+orchestration, thirteen in analysis-worker orchestration, six in capture
+module/clock wiring and five in entry dispatch. They are not kills or proof
+that every warned site is globally unowned. The broad report oracle outside
+this config lists check, capture and entry files. The final dispatch extraction
+retains five entry warnings while directly owning the selector. No ownership
+list was narrowed. Full orchestration mutation coverage remains unproven.
+
+A real warm-cache witness reused ten units and retained all seven ordinary
+history units with their complete entries/bodies/tests. A source-prefix edit
+recomputed ten; edited warm and no-store cold results matched, with changed
+body offsets. This establishes receiving/storage wiring, not an extra law.
+
+### Reproduce
+
+Build with `pnpm --filter @tanstack/oracles build`, then:
 
 ```sh
 node packages/oracles/oracle-gaps/index.mjs start --package packages/oracles --config oracle-gaps/vitest.history-coverage.config.mjs --no-mutants --contexts 1 --seed 41 --out <out>
 node packages/oracles/oracle-gaps/index.mjs watch --log <printed-log> --pid <printed-pid>
 ```
 
-The broad run selected `analysis-thread.mjs`, `analysis.mjs`, `args.mjs`,
-`capture-setup.mjs`, `check.mjs`, `coverage-report.mjs`,
-`history-coverage.mjs`, `index.mjs`, `map-cli.mjs`, `map-types.mjs`, `map.mjs`
-and `schemata.mjs`, under `oracle-gaps/`, with `--diff-base origin/main`,
-`--contexts 2` and `--seed 41`. The framework run selected the two `src/`
-files with the normal package config and the same changed-line restriction.
+For the broad changed-line check, replace `--no-mutants` with
+`--diff-base origin/main --contexts 2 --source` and these comma-separated
+paths under the package:
 
-A real warm-cache witness reused ten units and retained all seven ordinary
-history units and their complete entries/bodies/tests. A source-prefix edit
-recomputed ten; edited warm and no-store cold results matched, with changed
-body offsets. This is storage wiring evidence, not an owning-law substitute.
+```text
+oracle-gaps/analysis-thread.mjs,oracle-gaps/analysis.mjs,oracle-gaps/args.mjs,oracle-gaps/capture-setup.mjs,oracle-gaps/check.mjs,oracle-gaps/coverage-report.mjs,oracle-gaps/history-coverage.mjs,oracle-gaps/index.mjs,oracle-gaps/map-cli.mjs,oracle-gaps/map-types.mjs,oracle-gaps/map.mjs,oracle-gaps/paths.mjs,oracle-gaps/plan.mjs,oracle-gaps/schemata.mjs
+```
 
-Remaining gaps prevent a readiness claim:
+For framework evidence, use the normal package config with
+`--source src/oracle-property.ts,src/oracle-history.ts --diff-base origin/main`.
+Run the installed consumer after building with
+`node packages/oracles/scripts/check-history-coverage.mjs --full`.
 
-- #484 orders reaching tests within each owner file. Slow receiving files
-  can exhaust the budget before fast direct owners run. The parameter-name
-  experiment distinguishes an available assertion kill from a time cut. The
-  final worker expansion retains all prior axes, seeds and runs, constructs
-  unsupported inputs, and keeps unchanged dependency transforms warm. It
-  closes some cuts but leaves thirteen recorder time cuts.
-- Human-readable map output has ten unreached mutations and a survivor at
-  `values.json`. Current child histories request JSON or help. The controlled
-  map stop-file path and early-exit return value remain open (M505/M509).
-- Three optional-access mutations in `implementationOf` survive
-  (M76/M102/M106). Wrappers, aliases, declaration-only values and cycles did
-  not distinguish them. No invalidity or closure is claimed.
-- The 86 uncovered mutations are in surrounding check/analysis-thread,
-  capture and entry orchestration in this feature-only selection. Other
-  repository owners were outside that config. This count is neither kills
-  nor proof that all 86 are globally unowned. Full receiving orchestration
-  still lacks decisive owning evidence.
-- Windows native-child determinism remains unresolved. Earlier missing-file
-  observations and the current differing traces are retained as failures;
-  intermittent passing runs do not close that finding.
+### Checklist account and limits
 
-At `69853457`, an opt-in driver diagnostic records raw receiving observations
-without changing the check. A fresh Windows `--no-store` run then passed all
-25 child and three refusal tests. The diagnostic retained 42 successful
-child traces and no errors. That rerun supplies no cause for the preceding
-failure and is not a repair or a readiness claim.
+ORC-001/003 use recorded authorities and law prose. ORC-002/009 use independent
+source specifications, marker identities and history plans. ORC-004/013/015
+retain grammar controls, boundary neighbors and constructed reach.
+ORC-005/014 use real worker and consumer receiving paths. Native OS signal
+delivery and Windows x64 remain outside the controlled-signal/ARM64 evidence.
+ORC-006/007 have calibrations and fixed/random campaigns, with assertion kills
+kept separate from warnings and historical time cuts. ORC-008/010 use per-test
+state and controlled continuations while preserving callback failures.
+ORC-011 adds the shared-source join and warm/cold relation. ORC-012/016 have
+this pinned record and law-only registration. No checklist requirement is
+waived, and this is not a full orchestration-audit claim.
 
-Checklist account: ORC-001/003 use recorded authorities and law prose;
-ORC-002/009 use independent source specifications, marker identities and
-history plans; ORC-004/013/015 retain grammar controls, boundary neighbors and
-constructed reach; ORC-005/014 have real worker and consumer receiving paths,
-with native OS signal delivery still outside controlled event histories;
-ORC-006/007 have named calibrations and fixed/random campaigns, with assertion
-kills separated from time cuts, survival and unreached paths; ORC-008/010
-use per-test state and controlled lifecycle continuations while retaining
-callback failures; ORC-011 adds the shared-source join and warm/cold relation;
-ORC-012/016 have this pinned record and law-only oracle registration. No
-applicable requirement is waived. The open paths above prevent a full-audit
-claim.
+The model-change/design-grammar trigger fired for the scheduler. Its parts
+are owner, next ready chunk, predecessor, baseline cost and original order.
+Every part has a distinguishing history. The ready-chunk merge preserves
+precedence that sorting all chunks could violate. Whole-file ordering cannot
+prevent a slow tail from starving another file. Metadata and dispatch additions
+strengthen observations without changing or simplifying an existing model.
+
+Mapping remains shallow and compiler-static. Public aliases do not identify
+the runtime spelling used. Bound parameters lose omitted/default distinctions.
+Native children and alternate builds can lack body links. Per-field finite
+reach does not establish joint input coverage or assertion sensitivity.
 
 ## Historical original implementation evidence
 

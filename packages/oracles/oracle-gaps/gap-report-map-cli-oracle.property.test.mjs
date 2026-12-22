@@ -189,7 +189,7 @@ oracleProperty({
     statement:
       'For every CLI argument vector, map selects inventory, start/watch/stop select the background command with its remaining arguments, and every other vector selects the ordinary check.',
     authority:
-      'docs/reference/gap-check-and-replay.md, Map a package and Run a check; docs/reference/gap-check-and-replay.md, background command examples.',
+      'docs/reference/gap-check-and-replay.md, Map a package and Run a check; watch.mjs public start/watch/stop contract and AGENTS.md background workflow.',
     limits:
       'Documented command names, absent command, flags and an unknown name; handlers are controlled and real map delivery is judged above.',
   },
