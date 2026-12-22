@@ -4,6 +4,7 @@
 
 The original review head was `f24aab27bc8d54f0337291c9e8d8374583bd0963`.
 The final production checkpoint is `e2c7646fdcd195f332055123d67924968bea8b85`.
+The final partition-owner addition is `89a0f11d`.
 It includes main through `30ccd1cb` and PR #484's per-mutant copy budget.
 The historical sections below describe earlier checkpoints, not current failures.
 
@@ -74,12 +75,20 @@ shards also partition their selected tests exactly.
 | Metadata/result extraction, same sources and owners, run `3df41af180fd`      | 982 mutants: 903 law kills, 79 uncovered warnings, zero gaps, timeouts or crashes. All 866 shared keys previously killed remain killed.                      |
 | `e2c7646f`, command-dispatch extraction, run `8aaef7a4aa4e`                  | 18 changed-line mutants: 13 law kills, including all ten selector mutants, and five orchestration warnings. Zero gaps or crashes.                            |
 | `9772bbc6`, changed framework source, run `f6831fd531a1`                     | 179 tests across four owners pass. All 57 mutants rejected by history-coordinate or attribution laws. Framework source is unchanged at the final checkpoint. |
-| Final entry/shard selection, run `509d4ca975c1`                              | 43 changed-line mutants: 24 entry law kills, five entry wiring warnings and fourteen CI partition-data warnings. Zero gaps or crashes.                       |
-| `e2c7646f`, Linux feature baseline                                           | All 519 tests across thirteen files pass.                                                                                                                    |
-| `e2c7646f`, Windows 11 ARM64 feature baseline                                | All 519 tests pass. Another 34 native-child tests and three refusal tests pass.                                                                              |
+| Entry/shard selection before the new partition owner, run `509d4ca975c1`     | 43 changed-line mutants: 24 entry law kills, five entry wiring warnings and fourteen CI partition-data warnings. Zero gaps or crashes.                       |
+| Final Linux feature baseline, run `601d635f7ef7`                             | All 530 tests across fourteen files pass.                                                                                                                    |
+| Windows 11 ARM64                                                             | All 519 feature tests pass, then the eleven added partition tests pass. Another 34 native-child tests and three refusal tests pass.                          |
 | `e2c7646f`, upstream classify/copies/plan/scheduler baseline                 | All 648 tests pass.                                                                                                                                          |
 | Native startup and reused-log authored challenges, run `020e89eb3cf3`        | Both mutants rejected. All 34 receiver tests and twelve allocation tests pass.                                                                               |
 | Final workspace and consumer                                                 | Build, changed-file lint and workspace typecheck pass. Coverage off/on retains the same seven mutant verdicts and eleven ordinary histories.                 |
+
+The new partition owner rejects all fourteen partition-data mutants on Linux
+(run `209e01c5bcbe`) and Windows (run `867000768521`). An authored mutant
+that removes just one new history assignment also fails `exact membership`
+(run `02b1b454f107`). It checks all eight published partitions against actual
+Vitest-discovered names under both supported name joins, without prescribing
+shard assignment or balance. Both missing and duplicate membership calibrations
+fail the same law.
 
 The metadata extraction campaign ran against the exact metadata/result source
 later committed in `e2c7646f`. The subsequent changes were command dispatch
@@ -95,8 +104,10 @@ this config lists check, capture and entry files. The final dispatch extraction
 retains five entry warnings while directly owning the selector. The final
 entry/shard run also reports fourteen partition-data warnings: mutations drop
 existing partition or shard containers around the six added names. The direct
-CI partition checker verifies their membership, but is not an owning oracle.
-These warnings remain explicit coverage limits. No ownership
+CI partition checker first verified membership; the added property now owns it.
+The new owning law subsequently rejects all fourteen on both platforms,
+including the one-assignment authored challenge. The five entry wiring warnings
+remain explicit coverage limits. No ownership
 list was narrowed. Full orchestration mutation coverage remains unproven.
 
 A real warm-cache witness reused ten units and retained all seven ordinary
