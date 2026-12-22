@@ -11,6 +11,7 @@ export default {
       'gap-report-history-coverage-oracle.property.test.mjs',
       'gap-report-judge-schedule-oracle.property.test.mjs',
       'gap-report-child-log-oracle.property.test.mjs',
+      'gap-report-pr-shards-oracle.property.test.mjs',
     ],
     environment: 'node',
     coverage: { enabled: false },
