@@ -721,11 +721,8 @@ oracleProperty({
       history: {
         enumerated: wireHistories.findIndex(({ text }) => text.includes('🐙')),
       },
-      corrupt: ([row]) => [
-        {
-          ...row,
-          value: { ...row.value, text: row.value.text.replace('🐙', '�') },
-        },
+      corrupt: () => [
+        { checkpoint: 'received', value: { text: '�', same: true } },
       ],
     },
   ],
