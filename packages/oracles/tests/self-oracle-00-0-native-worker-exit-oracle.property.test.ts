@@ -22,7 +22,11 @@
  * neither alters the owning oracle's ambient context or registry. The supported
  * source-copy API binds the selected source and owner, then the compiler emits
  * JavaScript so every supported Node version can load the actual copy. The model
- * relates the reference exit to the caller exit or diagnostic. A lost cut
+ * relates the reference exit to the caller exit or diagnostic. A forwarded
+ * postMessage receipt and independent native exit event bound the handoff
+ * causally. The disposable caller exits after recording its terminal result,
+ * so an unrelated pending handle cannot hide another owner's comparison.
+ * A native cut exits before this cleanup. A lost cut
  * calibrates the check. Limits: one genuine budget cut and ordinary exits
  * 0/7/9, Node Workers; Vitest loading and other failure forms have receiving
  * owners. Exit timing and raw stack frames are not compared.
@@ -122,7 +126,7 @@ oracleProperty({
       })
       const host = `const{parentPort}=require('node:worker_threads');parentPort.once('message',async()=>{${action(actualLog)}})`
       const actual = await collect(
-        `const{Worker,parentPort}=require('node:worker_threads');(async()=>{const{request}=await import(${JSON.stringify(pathToFileURL(copiedClient).href)});const host=new Worker(${JSON.stringify(host)},{eval:true});try{await request(host,${JSON.stringify({ files: [file], args: [`--config`, config] })})}catch(error){parentPort.postMessage(String(error))}finally{await host.terminate()}})().catch(error=>{throw error})`,
+        `const{Worker,parentPort}=require('node:worker_threads');const{once}=require('node:events');(async()=>{const{request}=await import(${JSON.stringify(pathToFileURL(copiedClient).href)});const host=new Worker(${JSON.stringify(host)},{eval:true});const ended=once(host,'exit');let posted=false;const post=host.postMessage.bind(host);host.postMessage=(...args)=>{posted=true;return post(...args)};try{let settled=false;let failure;let failed=false;const pending=Promise.resolve(request(host,${JSON.stringify({ files: [file], args: [`--config`, config] })})).then(()=>{settled=true},error=>{settled=true;failed=true;failure=error});if(!posted){parentPort.postMessage('request made no delivery')}else{await ended;await Promise.resolve();if(!settled){parentPort.postMessage('host exited without a request settlement')}else{await pending;if(failed)parentPort.postMessage(String(failure))}}}catch(error){parentPort.postMessage(String(error))}finally{await host.terminate()}process.exit(0)})().catch(error=>{throw error})`,
       )
       observe(`caller`, { ...actual, cut: cutRecorded(actualLog) })
     } finally {
