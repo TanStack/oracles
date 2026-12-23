@@ -8,7 +8,10 @@ The base is `04bc120ddfa6d3ea66b759313d29ad0dda9e6d64`.
 
 Kyle Mathews (GitHub KyleAMathews), 2026-12-23, approved ESM-only public builds,
 compiler and notice byte preservation, exact replacement on rebuild, command
-isolation and a five-second normal oracle-file budget.
+isolation and a five-second normal oracle-file budget. After Windows CI
+measured 11.834 s and an isolated Windows run measured 6.5 s, he approved a
+platform-specific whole-file budget: twenty seconds on Windows, five seconds
+elsewhere (2026-12-23). Functional histories and checks are unchanged.
 
 During review, he rejected the earlier arbitrary-string filename interpretation:
 only conventional TypeScript declaration names are supported. The rule is
@@ -33,7 +36,7 @@ file to refer to its own future commit:
 | File                                             | Blob                                       |
 | ------------------------------------------------ | ------------------------------------------ |
 | `compiler-package.ts`                            | `b50aea3ab8dd2e41b55539f57b9274e5395747d7` |
-| `tests/compiler-package-oracle.property.test.ts` | `6b399e0e4c3371f5fe21e127622375b13dff8cbf` |
+| `tests/compiler-package-oracle.property.test.ts` | `a63e707f74c92704d039a16609f77049a3163d2c` |
 | `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
 | `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
 | `tests/package.test.ts`                          | `ea8a516f085ccc021096a218addb2a3a0309d625` |
@@ -82,8 +85,8 @@ The normal file budget has its own final `oracleProperty`: its clock spans
 dependency loading and collection through the final packaging check. Vitest's
 `vi.hoisted` captures the start before this file's static imports evaluate.
 Unit timeouts are backstops.
-A bound calibration supplies a cumulative 6000 ms result from three 2000 ms
-units. Functional checks remain separate from the budget check.
+A bound calibration supplies three units, each 40% of the platform budget,
+whose cumulative 120% exceeds the same whole-file boundary. Functional checks remain separate from the budget check.
 
 ## RED, GREEN and semantic challenges
 
@@ -155,11 +158,12 @@ Create that sibling module with:
 
 ```js
 const realNow = performance.now.bind(performance)
-performance.now = () => realNow() + 6000
+const importCost = process.platform === 'win32' ? 21000 : 6000
+performance.now = () => realNow() + importCost
 ```
 
 Run the focused `start`/`watch` command below with `--no-mutants` instead of
-`--mutants ...`. The hoisted start rejects the six-second dependency cost;
+`--mutants ...`. The hoisted start rejects the dependency cost above the platform budget;
 replacing only `vi.hoisted(() => performance.now())` with `performance.now()`
 incorrectly passes it. Restore the hoisted start, remove the temporary import
 and sibling module, and rerun for GREEN.
@@ -175,6 +179,14 @@ real child-process timeout returns `ETIMEDOUT`, as the wrapper expects.
 Its patch-release compatibility warning follows the adopted ESM-only decision
 and `RELEASING.md`'s pre-1.0 patch rule. The changeset and README document the
 migration to ESM or dynamic import; CommonJS project analysis is preserved.
+
+The Windows budget failure is a recorded law revision, not a production
+correctness defect. The isolated RED run used the original five-second limit;
+the approved platform allowance changes only the aggregate completion bound.
+Per-unit timeouts remain five-second backstops. The first macOS verification
+under concurrent host load reported 5.7 s and 5.0 s, correctly failing the
+unchanged five-second law; that provisional run is not GREEN evidence. The concurrent-read experiment
+was discarded and is absent from the final driver.
 
 ## Receiving checks and CI
 

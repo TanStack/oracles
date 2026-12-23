@@ -21,8 +21,9 @@
  * their bytes, and the output contains only those files and their lib/
  * directory, with no other directory, file or compiler command.
  * Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: these packaging
- * laws and a five-second normal oracle-file budget. A final budget property
- * measures the cumulative file run; unit timeouts are only backstops.
+ * laws and a normal oracle-file budget of twenty seconds on Windows and five
+ * seconds elsewhere. A final property measures the cumulative file run;
+ * unit timeouts are only backstops.
  *
  * The model uses literal filename boundaries and the source bytes. It does
  * not import the production selector. Pure inventories include arbitrary
@@ -54,9 +55,10 @@ import { differs, oracleProperty, pass } from '../src/index'
 
 // Vitest hoists this timestamp before evaluating this file's imports.
 const fileStarted = vi.hoisted(() => performance.now())
-const withinFileBudget = `within 5000 ms`
+const fileBudget = process.platform === `win32` ? 20_000 : 5_000
+const withinFileBudget = `within ${fileBudget} ms`
 
-const authority = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: package conventional TypeScript declaration names (lib.d.ts or nonempty dot-separated lowercase alphanumeric components), preserve the required compiler and notice bytes, and replace the entire output tree including directories. Keep the normal oracle within five seconds. The private .cjs compiler name is the consumer contract in oracle-gaps/declarations.mjs.`
+const authority = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: package conventional TypeScript declaration names (lib.d.ts or nonempty dot-separated lowercase alphanumeric components), preserve the required compiler and notice bytes, and replace the entire output tree including directories. Keep the normal oracle within twenty seconds on Windows and five seconds elsewhere (platform budget decision, 2026-12-23). The private .cjs compiler name is the consumer contract in oracle-gaps/declarations.mjs.`
 
 // The independent rule is a literal filename boundary, not a regular
 // expression: a declaration must actually end with .d.ts.
@@ -671,7 +673,7 @@ oracleProperty<History, string>({
   id: `build.compiler-file-budget`,
   owns: [`compiler-package.ts`],
   law: {
-    statement: `For every completed normal compiler-packaging oracle file, collection through the final packaging check finishes within 5000 ms in total.`,
+    statement: `For every completed normal compiler-packaging oracle file, dependency loading and collection through the final packaging check finish within 20000 ms on Windows and 5000 ms elsewhere in total.`,
     authority,
     limits: `This file's feedback loop, not the complete mutation sweep. Wall-clock load is part of the observation; a slow run must fail instead of silently passing.`,
   },
@@ -697,9 +699,9 @@ oracleProperty<History, string>({
     drivePackages(plan, observe)
     observe(
       `file budget`,
-      performance.now() - fileStarted <= 5_000
+      performance.now() - fileStarted <= fileBudget
         ? withinFileBudget
-        : `over 5000 ms`,
+        : `over ${fileBudget} ms`,
     )
   },
   check: (_plan, trace, expected) =>
@@ -719,7 +721,7 @@ oracleProperty<History, string>({
           row.checkpoint === `file budget`
             ? {
                 ...row,
-                value: `over 5000 ms: ${[2_000, 2_000, 2_000].reduce((sum, duration) => sum + duration, 0)} ms cumulative`,
+                value: `over ${fileBudget} ms: ${Array.from({ length: 3 }, () => fileBudget * 0.4).reduce((sum, duration) => sum + duration, 0)} ms cumulative`,
               }
             : row,
         ),
