@@ -3,6 +3,10 @@
 import { MessageChannel, Worker } from 'node:worker_threads'
 import { parse } from 'shell-quote'
 import nativeRuntime from '../oracle-gaps/native-runtime.cjs'
+import {
+  describeHostFailure,
+  hostFailureContext,
+} from './oracle-property-self-oracle-host-failure.mjs'
 
 type SubjectContext = Record<string, unknown>
 type Result = {
@@ -22,6 +26,7 @@ function request(
   target: Worker,
   message: Record<string, unknown>,
 ): Promise<Result | undefined> {
+  const context = hostFailureContext(message)
   const { port1, port2 } = new MessageChannel()
   return new Promise((resolve, reject) => {
     const done = () => {
@@ -30,14 +35,14 @@ function request(
       target.off(`error`, failed)
       target.off(`exit`, exited)
     }
-    const failed = (error: Error) => {
+    const failed = (error: unknown) => {
       done()
       if (worker === target) {
         worker = undefined
         scope = undefined
       }
       void target.terminate()
-      reject(error)
+      reject(diagnosticError(describeHostFailure(error, context)))
     }
     const exited = (code: number) => {
       done()
@@ -46,16 +51,18 @@ function request(
         scope = undefined
       }
       if (code === 86) process.exit(86)
-      reject(new Error(`the Vitest host exited before replying (code ${code})`))
+      reject(
+        diagnosticError(
+          describeHostFailure(
+            `the Vitest host exited before replying (code ${code})`,
+            context,
+          ),
+        ),
+      )
     }
     port1.once(`message`, (reply: Reply) => {
       done()
-      if (reply.error)
-        reject(
-          Object.assign(new Error(reply.error.message), {
-            name: reply.error.name ?? `Error`,
-          }),
-        )
+      if (reply.error) reject(diagnosticError(reply.error))
       else resolve(reply.result)
     })
     // The worker replies before closing its port, or reports an error/exit.
@@ -66,11 +73,20 @@ function request(
     try {
       target.postMessage({ ...message, port: port2 }, [port2])
     } catch (error) {
-      failed(error instanceof Error ? error : new Error(String(error)))
+      failed(error)
     } finally {
       port2.close()
     }
   })
+}
+function diagnosticError({
+  name = `Error`,
+  message,
+}: {
+  name?: string
+  message: string
+}): Error {
+  return Object.assign(new Error(message), { name })
 }
 export async function stopPersistentRunner(): Promise<void> {
   const closing = worker
@@ -125,37 +141,48 @@ export async function runPersistentProcess({
   oneProcess: boolean
   context?: SubjectContext | null
 }): Promise<Result> {
-  const owner = nativeRuntime.contextFor(undefined) as
-    SubjectContext | undefined
-  const nextScope = JSON.stringify([
-    owner?.manifest,
-    owner?.active,
-    owner?.task,
-  ])
-  if (worker && scope !== nextScope) await stopPersistentRunner()
-  if (!worker) {
-    worker = new Worker(
-      new URL(
-        './oracle-property-self-oracle-runtime-worker.mjs',
-        import.meta.url,
-      ),
+  let command: ReturnType<typeof receivingCommand>
+  let owner: SubjectContext | undefined
+  try {
+    owner = nativeRuntime.contextFor(undefined) as SubjectContext | undefined
+    const nextScope = JSON.stringify([
+      owner?.manifest,
+      owner?.active,
+      owner?.task,
+    ])
+    if (worker && scope !== nextScope) await stopPersistentRunner()
+    if (!worker) {
+      worker = new Worker(
+        new URL(
+          './oracle-property-self-oracle-runtime-worker.mjs',
+          import.meta.url,
+        ),
+      )
+      scope = nextScope
+    }
+    command = receivingCommand(
+      {
+        ...env,
+        SELF_ORACLE_OUTPUT:
+          env.SELF_ORACLE_OUTPUT ??
+          (
+            globalThis as typeof globalThis & {
+              __oracleGapsOutput?: string
+            }
+          ).__oracleGapsOutput,
+      },
+      shellHead,
+      shellTail,
     )
-    scope = nextScope
+  } catch (error) {
+    throw diagnosticError(
+      describeHostFailure(error, {
+        operation: `run receiving tests`,
+        files,
+        config: undefined,
+      }),
+    )
   }
-  const command = receivingCommand(
-    {
-      ...env,
-      SELF_ORACLE_OUTPUT:
-        env.SELF_ORACLE_OUTPUT ??
-        (
-          globalThis as typeof globalThis & {
-            __oracleGapsOutput?: string
-          }
-        ).__oracleGapsOutput,
-    },
-    shellHead,
-    shellTail,
-  )
   const result = await request(worker, {
     files,
     env: command.env,
@@ -163,6 +190,12 @@ export async function runPersistentProcess({
     oneProcess,
     context: context === undefined ? owner : (context ?? undefined),
   })
-  if (!result) throw new Error(`the Vitest host returned no result`)
+  if (!result)
+    throw diagnosticError(
+      describeHostFailure(
+        `the Vitest host returned no result`,
+        hostFailureContext({ files, args: command.args, oneProcess }),
+      ),
+    )
   return result
 }

@@ -547,3 +547,69 @@ settle primitive rejection values versus Error normalization at the host
 transport boundary. The maintainer has been shown the real caller example;
 no new policy or oracle expectation is adopted while that question is open.
 PR publication and CI monitoring remain blocked by the unresolved evaluation.
+
+### Adopted host failure diagnostics
+
+Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: “Every host failure appears directly in the agent’s failure output with the operation, relevant config/test paths, and original thrown value; original stack and cause are retained when available, and missing source information is stated explicitly”. This settles the preceding error-form question through diagnostic evidence; exact primitive rejection identity is not a separate requirement. The oracle will judge directly printable output, including ordinary Error causes and setup primitives, with request context and no invented source location. Implementation and RED/GREEN evidence follow below.
+
+### Diagnostic reporting evidence
+
+At the diagnostic repair atop `2d12ccc9`, the new real receiving oracle is
+RED on all five original setup throws (seven tests including framework units):
+null, undefined, a string, an object and an Error with nested causes. A second
+RED exposes two preparation failures that still lack request context after
+the first transport repair. The formatter now retains operation, selected or
+default config, test paths and full inspected original evidence before sending
+the worker reply. Native worker/cloning failures and request preparation use
+the same diagnostics. Exits retain their code and state that no original stack
+is available. Original evidence is retained in printable text; primitive
+rejection identity and a reconstructed structured cause property are free.
+
+The pure helper oracle enumerates twelve value/error shapes across eight
+request contexts: primitives, objects, deep data, custom inspectors, original
+Error/cause stacks, empty/missing stacks, long strings and arrays; both CLI
+config spellings/defaults, repeated options, shutdown and test-list sizes.
+It passes 98 tests twice and rejects **37/37 automatic mutants**, zero gaps
+(`failure-message-gaps2`, `3fe0dfa9c740`). The combined real setup/preparation,
+API, transport/recovery and helper check passes **120 tests twice**, zero
+nondeterminism, and rejects all **four authored loss mutants** through
+registered laws (`diagnostics-authored`, `b0cccdc0e179`). Baseline workload is
+16.3/15.1 seconds; mutation judging takes 175.6 seconds. The latter check is
+partial to those mutants, not complete host or bulk-feedback closure.
+
+The design-grammar parts are request operation, relevant source paths,
+original thrown evidence and the missing-source marker. The model predicts
+required evidence from inputs and accepts formatting freedom. Driver failures
+are observations. Temporary input directories are consistently normalized;
+local validation traces omit changing external caller frames while keeping
+every originating client frame. Real setup stacks and pure authored stacks
+retain their source evidence. No prior ownership, history or calibration was
+removed. Preparation and transport have separate catches, avoiding a redundant
+error-marker class and duplicate wrapping.
+
+Checklist v1 for this bounded extension: ORC-001 names the exact 2026-12-23
+authority and finite limits; ORC-002 predicts evidence independently; ORC-003
+keeps law prose beside separate driver/model/check parts; ORC-005 uses real
+host rejections and the formatter's returned diagnostic; ORC-006 has named
+trace calibrations and registered automatic/authored kills; ORC-009 uses
+production request/error terms with explicit temporary-path abstraction;
+ORC-010 awaits cleanup and distinguishes cleanup errors; ORC-012 records RED,
+GREEN, mutants and limits here; ORC-013 distinguishes null versus a sourced
+nested Error and selected versus default config paths; ORC-014 uses installed
+real Vitest setups as receiving witnesses; ORC-016 registers only laws.
+ORC-004, ORC-007 and ORC-015's generated-property obligations do not apply to
+these finite enumerations, which claim no random grammar coverage. ORC-008
+does not apply to the stateless model. No additional second-formulation fault
+was raised for this extension under ORC-011; the earlier native API probes
+remain independent evidence of the lost original source/cause.
+
+A broader check over the formatter, client and worker is queued on Arca.
+The earlier whole-framework gaps and uncovered warnings remain open. This
+repair does not establish whole-suite Green, complete host mutation closure
+or seconds-scale bulk feedback. Nothing has been pushed.
+
+The final diagnostic files pass build, lint with zero warnings, formatting,
+package typechecking, eight-partition shard consistency and whitespace checks.
+After distinguishing cleanup diagnostics, the nine receiving/preparation tests
+pass again through the gap check. This changes no production source after the
+combined authored-mutant result.

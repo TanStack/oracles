@@ -1,0 +1,55 @@
+import { inspect } from 'node:util'
+import { fileURLToPath } from 'node:url'
+
+// Keep the diagnostic as text across the worker boundary: structured-cloning
+// Error objects drops custom fields, and arbitrary thrown values need not clone.
+export function describeHostFailure(error, { operation, files, config }) {
+  const original = inspect(error, {
+    depth: null,
+    maxArrayLength: null,
+    maxStringLength: null,
+    customInspect: false,
+  })
+  return {
+    name: typeof error?.name === 'string' ? error.name : 'Error',
+    message: [
+      `Vitest host failed during ${operation}.`,
+      `Config: ${config ?? 'unavailable'}`,
+      `Tests: ${files.length ? files.join(', ') : 'unavailable'}`,
+      `Original thrown value:\n${original}`,
+      ...(typeof error?.stack === 'string' && error.stack.length
+        ? []
+        : ['Original stack and source location: unavailable.']),
+    ].join('\n'),
+  }
+}
+
+/** @param {{files?: string[], args?: string[], oneProcess?: boolean, close?: boolean}} request */
+export function hostFailureContext({
+  files = [],
+  args = [],
+  oneProcess,
+  close,
+}) {
+  // Only source paths are diagnostic context. Never echo environment values
+  // or arbitrary CLI option values into the agent's failure output.
+  let config = fileURLToPath(
+    new URL(
+      oneProcess
+        ? './oracle-property-self-oracle-one-process.config.ts'
+        : '../vite.config.ts',
+      import.meta.url,
+    ),
+  )
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === '--config' || arg === '-c') config = args[++index]
+    else if (arg.startsWith('--config=') || arg.startsWith('-c='))
+      config = arg.slice(arg.indexOf('=') + 1)
+  }
+  return {
+    operation: close ? 'close persistent runner' : 'run receiving tests',
+    files,
+    config: close ? undefined : config,
+  }
+}

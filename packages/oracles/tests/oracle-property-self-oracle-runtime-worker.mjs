@@ -1,6 +1,10 @@
 // One real Vitest server per owning task, with fresh receiving workers.
 // Import failures are transport errors, never fabricated test reports.
 import { parentPort } from 'node:worker_threads'
+import {
+  describeHostFailure,
+  hostFailureContext,
+} from './oracle-property-self-oracle-host-failure.mjs'
 let runner
 parentPort.on('message', async (request) => {
   try {
@@ -24,7 +28,7 @@ parentPort.on('message', async (request) => {
     request.port.postMessage({ result })
   } catch (error) {
     request.port.postMessage({
-      error: { name: error?.name, message: error?.message ?? String(error) },
+      error: describeHostFailure(error, hostFailureContext(request)),
     })
   } finally {
     request.port.close()

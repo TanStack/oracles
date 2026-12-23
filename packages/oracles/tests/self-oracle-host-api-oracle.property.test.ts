@@ -20,7 +20,10 @@
  *
  * The model reads the authored test name and message. For configuration
  * failures the installed API in a separate process supplies the reference:
- * Vitest may itself replace a primitive throw with an Error. The driver writes a
+ * Vitest may itself replace a primitive throw with an Error. The host adds
+ * operation/path diagnostics while retaining that error. Decision by Kyle
+ * Mathews (GitHub KyleAMathews), 2026-12-23: failures directly retain original
+ * evidence with operation and paths. The driver writes a
  * real TypeScript test, awaits its actual report and closes its host. A wrong
  * state calibrates the comparison. Limits: a passing test or a throwing configuration, Node, installed
  * Vitest, normal isolation, explicit report destination and no source override.
@@ -176,7 +179,12 @@ oracleProperty({
           ),
       })
     } catch (error) {
-      observe(`error`, { actual: String(error), reference })
+      observe(`error`, {
+        actual: String(error)
+          .replaceAll(directory, `<request>`)
+          .replace(/\.timestamp-\d+-[a-f\d]+\.mjs/g, `.mjs`),
+        reference,
+      })
     } finally {
       try {
         await stop?.()
@@ -195,7 +203,8 @@ oracleProperty({
     const matches =
       expected.checkpoint === `error`
         ? typeof error?.reference === `string` &&
-          error.actual === error.reference
+          typeof error.actual === `string` &&
+          error.actual.includes(error.reference)
         : JSON.stringify(seen?.value) === JSON.stringify(expected.value)
     return trace.length === 1 &&
       seen?.checkpoint === expected.checkpoint &&
