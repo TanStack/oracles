@@ -220,8 +220,7 @@ This was a collection/runtime failure, not a registered oracle kill.
 The integration file now builds once in a private package copy. It copies the
 manifest's declared package files, including existing output when present,
 plus build configuration, and links installed development dependencies. Thus
-the real Vite build and incremental-output checks remain, but every build
-write targets the private copy. Both npm and pnpm package that copied result.
+the real Vite build and incremental-output checks remain, and library and private-compiler output stay within that copy. Both npm and pnpm package that copied result.
 The fixture is removed after the file, including when a check fails.
 
 A permanent guard compares the workspace output's paths, sizes and modification
@@ -239,7 +238,7 @@ with the missing `README.md`, then passed after the fixture preserved implicit
 metadata. This checks the fixture's input fidelity as well as its build output.
 
 Windows passed all five isolated package checks under Vitest 4.1.12 (57.88 s)
-and 5.1.2 (54.11 s), with zero workspace filesystem events and unchanged output
+and 5.1.2 (54.11 s), with zero shared-dist filesystem events and unchanged output
 content/timestamps. A fresh Vitest 5 build followed by the focused, baseline-only
 gap check also passed all 60 oracle checks. The full mutation evidence remains
 the 32-mutant runs above.
@@ -250,6 +249,12 @@ Windows runs the installed-package file separately from the other 28 files,
 retaining its 180-second timeout. File-list probes on macOS and Windows verify
 the exact 28+1 partition of all 29 files, with no omission or overlap. This
 removes competing file workers from the installed-package feedback loop.
+
+The final metadata-preserving fixture passes all five package tests on macOS
+and Windows/Vitest 5, with the shared output guard and zero filesystem changes.
+Typechecking, ESLint, formatting, nine release-workflow checks and all 27
+path-classifier samples pass. No product law or generated campaign changed
+while repairing collection and CI setup.
 
 The review's repeated release-boundary warning follows the existing ESM-only
 decision and pre-1.0 patch policy; it does not change either contract.
