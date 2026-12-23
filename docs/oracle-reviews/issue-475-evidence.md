@@ -847,7 +847,7 @@ RPC and worker-exit owners are checked together against the lost callback
 key and both cut keys; the complete new report remains separate.
 
 Socket then blocks the newly pushed branch for `shell-quote@1.8.3`. The
-patched exact pin is **1.9.0**, covering GHSA-w7jw-789q-3m8p (patched 1.8.4)
+first update pins **1.9.0**, covering GHSA-w7jw-789q-3m8p (patched 1.8.4)
 and GHSA-395f-4hp3-45gv (patched 1.9.0). The host imports `parse`; the update
 keeps its approved command law. `db677b1b7017` passes **29 tests twice**,
 zero nondeterminism, and kills **20/20 parser mutants** in 2.785 seconds.
@@ -859,3 +859,17 @@ no alert is ignored. The version and lockfile update is `ba1b49b8`.
 through registered laws with the prefix owners combined on the patched
 dependency. This is focused evidence; it is not substituted for a complete
 changed-host aggregate.
+
+### Current shell parser release
+
+Socket's rescan reports GHSA-pqg4-j6r4-53mv, introduced in1.8.4 and fixed
+in1.11.0, against the intermediate1.9.0 pin. The final pin is the current
+stable **shell-quote1.12.0**. The published advisory query for1.12.0 returns
+none; the same query for1.9.0 returns the newly reported advisory as a positive
+control. No advisory behavior is reproduced and no alert is ignored.
+
+`db677b1b7017` passes **29 tests twice**, zero nondeterminism, and
+kills **20/20 parser mutants** with1.12.0. Its85 other-function uncovered
+warnings remain outside that single parser owner. The superseded1.9.0 Arca
+job was stopped and its partial baseline log retained; it supplies no completed
+mutation aggregate. The next host combination uses the final release.
