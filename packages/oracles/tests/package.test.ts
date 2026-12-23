@@ -58,6 +58,11 @@ describe(`@tanstack/oracles`, () => {
     const manifest = local(`../package.json`) as { files: Array<string> }
     for (const entry of [
       ...manifest.files.filter((file) => !file.startsWith(`!`)),
+      ...readdirSync(sourcePackage).filter(
+        (file) =>
+          /^(?:readme|licen[cs]e|copying|notice)(?:\.|$)/i.test(file) ||
+          [`.npmignore`, `.gitignore`, `npm-shrinkwrap.json`].includes(file),
+      ),
       `compiler-package.ts`,
       `vite.config.ts`,
       `package.json`,
@@ -198,6 +203,26 @@ describe(`@tanstack/oracles`, () => {
       { files: Array<{ path: string }> },
     ]
     const packed = files.map(({ path }) => path)
+    const original = spawnSync(
+      `npm`,
+      [`pack`, `--dry-run`, `--json`, `--ignore-scripts`],
+      {
+        cwd: sourcePackage,
+        encoding: `utf8`,
+        shell: process.platform === `win32`,
+      },
+    )
+    expect(original.status, original.stderr).toBe(0)
+    const [source] = JSON.parse(original.stdout) as [
+      { files: Array<{ path: string }> },
+    ]
+    // The fixture preserves npm's complete source inputs, including metadata
+    // npm includes implicitly. Generated dist files are checked below.
+    const sourceFiles = (paths: Array<string>) =>
+      paths.filter((path) => !path.startsWith(`dist/`)).sort()
+    expect(sourceFiles(packed)).toEqual(
+      sourceFiles(source.files.map(({ path }) => path)),
+    )
     // A generated package.json would be discovered by the workspace's
     // packages/** glob. The private compiler uses .cjs without a manifest.
     expect(packed).not.toContain(`dist/typescript/package.json`)

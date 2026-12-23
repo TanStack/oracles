@@ -39,8 +39,8 @@ file to refer to its own future commit:
 | `tests/compiler-package-oracle.property.test.ts` | `fcc5837f8a48a265d1965bd889ba29fd30b04fdd` |
 | `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
 | `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
-| `tests/package.test.ts`                          | `dad7cbe3385c49e6a7c979a0a8064f9ea0069957` |
-| `.github/workflows/pr.yml` (root)                | `4da572655837015f8476aa8c7cd08e44453ccedc` |
+| `tests/package.test.ts`                          | `7e85fb8fcce5a573fe085b1507fb61e32b2da7aa` |
+| `.github/workflows/pr.yml` (root)                | `110969d149f95992d1674b950c4dbb43335a0186` |
 
 ## Design and histories
 
@@ -232,6 +232,24 @@ control. All five macOS package tests pass in 19.12 s. An independent watcher
 and content/timestamp comparison observed zero workspace output changes over
 the full run. The existing real-compiler byte comparisons and installed
 CommonJS project witness remain in those same tests.
+
+The copied inputs also retain npm's implicitly included README/license files
+and ignore controls. A source-vs-copy non-dist pack-list comparison first failed
+with the missing `README.md`, then passed after the fixture preserved implicit
+metadata. This checks the fixture's input fidelity as well as its build output.
+
+Windows passed all five isolated package checks under Vitest 4.1.12 (57.88 s)
+and 5.1.2 (54.11 s), with zero workspace filesystem events and unchanged output
+content/timestamps. A fresh Vitest 5 build followed by the focused, baseline-only
+gap check also passed all 60 oracle checks. The full mutation evidence remains
+the 32-mutant runs above.
+
+CI now builds the package before Vitest 5 test collection. Its prior fresh
+checkout had no built framework and failed before registering the oracle.
+Windows runs the installed-package file separately from the other 28 files,
+retaining its 180-second timeout. File-list probes on macOS and Windows verify
+the exact 28+1 partition of all 29 files, with no omission or overlap. This
+removes competing file workers from the installed-package feedback loop.
 
 The review's repeated release-boundary warning follows the existing ESM-only
 decision and pre-1.0 patch policy; it does not change either contract.

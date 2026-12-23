@@ -210,6 +210,7 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles add --save-dev vitest@^5.0.5
       - run: pnpm --filter @tanstack/oracles exec vitest --version
+      - run: pnpm --filter @tanstack/oracles run build
       - run: pnpm run test
         working-directory: packages/oracles
   test-vitest-5-oracle-framework:
@@ -308,7 +309,12 @@ jobs:
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles run build
-      - run: pnpm --filter @tanstack/oracles run test
+      # Installed-package checks spawn their own CLI workers. Run them apart
+      # so competing files do not consume their unchanged 180-second budget.
+      - run: pnpm --filter @tanstack/oracles run test --exclude '**/package.test.ts'
+      - name: Installed-package integration
+        if: always()
+        run: pnpm --filter @tanstack/oracles exec vitest run tests/package.test.ts --maxWorkers=1
       # Runs even when the framework tests fail, so each suite reports.
       - if: always()
         run: pnpm --filter @tanstack/eslint-plugin-oracles run test
