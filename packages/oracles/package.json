@@ -90,7 +90,7 @@
     "@fast-check/vitest": "^0.5.0",
     "@types/shell-quote": "^1.7.5",
     "fast-check": "^4.10.2",
-    "shell-quote": "1.8.3",
+    "shell-quote": "1.9.0",
     "typescript-for-tanstack-oracles": "npm:typescript@^5.9.2",
     "vitest": "^4.1.12"
   },
