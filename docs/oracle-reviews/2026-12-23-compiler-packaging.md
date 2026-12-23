@@ -199,6 +199,15 @@ A separate controlled 21000 ms import-time clock advance failed exactly the
 two budget checks under the new 20000 ms limit. No actual sleep supplied the
 late observation. The temporary dependency and import were removed afterward.
 
+Final verification of the built harness and six-unit calibration used
+macOS run `826a55545610` (60 tests in 4.9s and 4.9s) and Windows run
+`826a55545610` (60 tests in 7.5s and 5.7s). Both rejected all 32 owned mutants,
+with zero gaps, crashes or nondeterministic tests. The same 23 unowned Vite
+wiring sites remain explicit. Sequential host verification avoids competing
+with the Windows VM during a macOS timing run. Concurrent-host probes that
+crossed five seconds remained provisional; the five-second limit was retained.
+The final Windows source also rejects the controlled 21000 ms import advance.
+
 ## Receiving checks and CI
 
 All five package tests pass. The real build/pack check now compares every byte
