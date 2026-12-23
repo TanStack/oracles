@@ -1,0 +1,68 @@
+# Local oracle devtools
+
+A checkout-only experiment for watching an agent write an oracle. Browse files across trusted worktrees, sample the current generator, inspect examples at the edges and see what changed on save.
+
+## Start
+
+Use Node 24 and pnpm 11. Install dependencies in the consumer as for its own tests. From the Oracles checkout run
+
+```sh
+pnpm install --frozen-lockfile
+pnpm devtools ../my-project ../another-worktree
+```
+
+Open the printed loopback URL. Pick a file, then **Sample file**. Use **Inputs only** to look at a generator while the model and driver are under construction. The file still has to load. The first sample populates the property list, including properties registered in loops. Search matches paths and loaded IDs.
+
+Try a narrower first session in an installed TanStack DB checkout with its workspace dependencies built.
+
+```sh
+pnpm devtools --match 'cleanup-queue-oracle|btree-map-oracle' ../db/packages/db
+```
+
+- **Overview** shows reach as histories containing a state, split by source. Click a nonzero cell to see the witnesses. A state can be required and reachable yet never occur in the sampled draws.
+- **Distributions** uses generated draws when available. Inspect field distributions, action frequencies and adjacent pairs. Click a bar or a matrix cell to filter histories. Action recognition looks for arrays with a string `type`, `kind`, `op` or `command`. Missing pairs can be illegal.
+- **Histories** shows inputs, resolved plans, production observations and model results. Scrub the recorded checkpoints. Equal-length result arrays can be paired by index, including nested arrays such as `cuts`. The UI marks this inference. Many commands may lead to one observation. Some drivers only report an assertion judgment.
+- **Changes** compares the last two recordings. Reuse the seed to spot drift. It matches source, example name and displayed input, then groups by the first changed field. Equal seeds across changed generators do not guarantee identical histories.
+- **Definition** shows the law, ownership, transformed functions and declared calibrations.
+- **Views** appears when an agent drops self-contained HTML beside the test. For `tests/cart.test.ts` use `tests/cart.test.ts.views/totals.html`. Each view runs in a sandboxed frame with inline scripts and styles, no shared origin, and no automatic access to the recordings. Include the visualization's data in the file.
+
+## Sampling and watching
+
+The scanner uses the declarations API on `*.test.*` and `*.spec.*` files. Each file runs from its nearest package directory. Use a package path to keep large projects focused. New or edited oracle files trigger sampling. Changes to helpers or sources in a package resample files already opened for sampling there. The watcher polls about every two seconds, coalesces edits, and streams completed properties as they arrive. It ignores symlinks, hidden directories, dependencies and common build outputs. Imports outside the selected package can require a manual refresh.
+
+| Option          | Behavior                                                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--match REGEX` | Filter by package-relative test path, case-insensitive, and immediately queue those files                                  |
+| `--property ID` | Sample just this ID inside matching files. Combine with `--match` for a fast loop                                          |
+| `--inputs`      | Start in generation-only mode                                                                                              |
+| `--samples N`   | Up to 500 generated draws per property, or the first N enumerated cases. Default 24                                        |
+| `--seed N`      | Signed 32-bit fast-check seed. Default 42                                                                                  |
+| `--no-watch`    | Only resample on request                                                                                                   |
+| `--port N`      | Default 4317. Use 0 for an available port                                                                                  |
+| `--once`        | Sample all selected files, print one JSON summary per property and exit. Errors and sample violations set a nonzero status |
+
+For an agent or a terminal, try
+
+```sh
+node scripts/devtools/index.mjs --once --seed 42 --samples 48 \
+  --match btree-map-oracle --property btree-map.total-number-history ../db/packages/db
+```
+
+Only add trusted projects. Sampling executes project code with your local permissions, including config, setup and hooks in both modes. The server binds to `127.0.0.1`. Results can contain sensitive test values. They stay in a private temporary directory removed on normal exit. No account or external service is required by the app.
+
+## How far the preview goes
+
+A disposable child runs the target's Vitest environment. An in-memory Vite plugin intercepts the bare `@tanstack/oracles` import, including re-exports. It registers separate preview tasks and exposes the installed runner's private `runOne`, `buildBases` and `fc` in memory. No change to the oracle, installed files, or published API is needed. This depends on the ESM layout tested with Oracles 0.0.8 and 0.0.9, Vitest 4 and 5, and fast-check 4. Direct source imports, other runners and browser-mode tests can require a different bridge.
+
+The preview draws via `fc.sample`, builds one witness per construction with `seed + index`, and includes fixed examples. It runs the real driver, observation guard, model and check, including probe bindings. A pass belongs to a single history. The app does not run registration validation, full campaigns, aggregate reach assertions, shrinking, determinism checks, calibrations or mutation testing. Use the project's normal `oracle-gaps` command for those checks. A preview seed is not a failure replay command.
+
+Values are display projections. Special values such as `NaN` get labels. Deep, long or large values can be clipped, so displayed equality can hide a difference. A property stops recording at 1,000 histories or 6 MiB of rows. Preview tasks have a 60-second Vitest timeout and the file worker has a ten-minute backstop. Reduce draws or select one property for slow drivers.
+
+## Exercise the wiring in this checkout
+
+```sh
+pnpm --filter @tanstack/oracles build
+node scripts/devtools/smoke.mjs
+```
+
+This loads an existing ESLint plugin oracle in a disposable consumer, checks input and driver modes, edits a helper, and checks repeat sampling, an HTML view and request handling. The prototype lives outside the published packages. Its own design has no adopted oracle yet.

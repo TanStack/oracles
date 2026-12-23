@@ -11,6 +11,7 @@
     "url": "git+https://github.com/TanStack/oracles.git"
   },
   "scripts": {
+    "devtools": "node scripts/devtools/index.mjs",
     "build": "pnpm --filter \"./packages/**\" build",
     "test": "pnpm --filter \"./packages/**\" test",
     "lint": "pnpm --filter \"./packages/**\" lint",

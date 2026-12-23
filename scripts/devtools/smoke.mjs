@@ -1,0 +1,126 @@
+// Run after building @tanstack/oracles. Exercise the local server in a
+// disposable project using an actual consumer from this checkout.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  copyFileSync,
+  symlinkSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { difference, frames } from './charts.mjs'
+
+const root = mkdtempSync(join(tmpdir(), 'oracle-preview-test-'))
+const project = fileURLToPath(
+  new URL('../../packages/eslint-plugin-oracles', import.meta.url),
+)
+const test = 'tests/owns-oracle.property.test.js'
+let child
+try {
+  for (const f of [
+    'package.json',
+    test,
+    'tests/lint-observation.js',
+    'src/rules/owns.js',
+  ]) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    copyFileSync(join(project, f), join(root, f))
+  }
+  symlinkSync(
+    join(project, 'node_modules'),
+    join(root, 'node_modules'),
+    'junction',
+  )
+  const views = join(root, test + '.views')
+  mkdirSync(views)
+  writeFileSync(join(views, 'extra.html'), '<b>fixture</b>')
+  child = spawn(
+    process.execPath,
+    [
+      fileURLToPath(new URL('./index.mjs', import.meta.url)),
+      '--port',
+      '0',
+      '--samples',
+      '3',
+      '--inputs',
+      '--match',
+      'owns-oracle',
+      '--property',
+      'lint.owns',
+      root,
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  )
+  const url = String(
+    (
+      await once(child.stdout, 'data', { signal: AbortSignal.timeout(15000) })
+    )[0],
+  )
+    .trim()
+    .split(' ')
+    .at(-1)
+  async function ready(after) {
+    for (let i = 0; i < 180; i++) {
+      const { files } = await fetch(url + '/catalog').then((r) => r.json())
+      const [f] = files
+      if (f?.error) throw Error(f.error)
+      if (f?.status === 'ready' && f.properties[0].key !== after) return f
+      await delay(250)
+    }
+    throw Error('Timed out waiting for a sample')
+  }
+  const f = await ready()
+  const load = async (key) =>
+    fetch(url + '/data?file=' + f.key + '&id=' + key).then((r) => r.json())
+  const [initial] = f.properties
+  assert.equal(initial.draws, 3)
+  assert.ok(
+    (await load(initial.key)).rows.every(
+      (r) => r.verdict.kind === 'input' && !r.trace,
+    ),
+  )
+  const view = await fetch(url + '/view?file=' + f.key + '&name=extra.html')
+  assert.match(
+    view.headers.get('content-security-policy'),
+    /sandbox allow-scripts/,
+  )
+  assert.equal(await view.text(), '<b>fixture</b>')
+  const request = url + '/run?file=' + f.key + '&seed=42&samples=3&mode=run'
+  assert.equal((await fetch(request, { method: 'POST' })).status, 403)
+  const headers = { 'X-Oracle-Preview': '1' }
+  assert.equal((await fetch(request, { method: 'POST', headers })).status, 200)
+  const [run] = (await ready(initial.key)).properties
+  const before = await load(run.key)
+  assert.equal(before.id, 'lint.owns')
+  assert.equal(run.issues, 0)
+  assert.ok(
+    before.rows.some((r) => r.source === 'constructed' && r.reached.length),
+  )
+  assert.ok(frames(before.rows[0]).length)
+  writeFileSync(join(root, 'helper.js'), '// simulate an edit in this worktree')
+  const [next] = (await ready(run.key)).properties
+  assert.equal(next.previous, run.key)
+  const after = await load(next.key)
+  assert.deepEqual(before.rows, after.rows)
+  after.rows[0].trace[0].checkpoint = 'edited'
+  assert.equal(
+    difference(before.rows[0], after.rows[0]).path,
+    'trace[0].checkpoint',
+  )
+  console.log(
+    'OK · discovery, inputs, sampling, live edit, comparison, HTML view and request guard',
+  )
+} finally {
+  if (child && child.exitCode === null) {
+    child.kill()
+    await once(child, 'exit')
+  }
+  rmSync(root, { recursive: true, force: true })
+}
