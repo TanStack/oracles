@@ -387,7 +387,7 @@ const LOCKFILES = [`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`]
  * package's lockfile (`lockfileFor`); a manifest or lockfile that does not
  * parse names nothing.
  */
-export const worldOf = ({ pkg, fs, hash, env }) => ({
+export const worldOf = ({ pkg, fs, hash, env, names }) => ({
   realpath: fs.realpath,
   manifest: (dir) => {
     try {
@@ -406,6 +406,7 @@ export const worldOf = ({ pkg, fs, hash, env }) => ({
   },
   hash,
   env,
+  names,
 })
 
 /**
@@ -454,6 +455,7 @@ export function sharedSet(codec, inputs) {
  *   pins()          the lockfile's pins (`lockfileIndex`)
  *   hash(key, at)   an input's raw hash now, as the read watch takes it
  *   env(name)       a variable's value now, or undefined
+ *   names()         the variables' names now
  *
  * `stored(inputs)` gives a run's `[key, hash]` inputs as the store keeps
  * them, one per stored key, in the order of their stored text;
@@ -548,44 +550,73 @@ export function storeView({ pkg, root, roots, world }) {
     hashes.set(dir, hash)
     return hash
   }
-  // A read above the repository: `above:<kind>:<name>`, or `above:ancestor`
-  // for a directory above it, or undefined for any other read.
+  /** The ancestors that have the name now, nearest first. */
+  const holders = (kind, name, at) => {
+    const known = nearest.get(`${kind}:${name}`)
+    if (known) return known
+    const found = ancestors.filter(
+      (dir) =>
+        world.hash(`${kind}:${pathPosix.join(dir, name)}`, at) !== `missing`,
+    )
+    nearest.set(`${kind}:${name}`, found)
+    return found
+  }
+  // A read above the repository, by its rank among the ancestors that have
+  // the name (decision by Kyle Mathews, 2026-12-22): `above:<kind>:<name>:<r>`
+  // for the r-th nearest that has it, also for a look past the last one,
+  // which finds none; `above:between` for a look between two, which the
+  // ranks already answer; `above:ancestor` for a directory above it; or
+  // undefined for any other read.
   const aboveOf = (key) => {
     const kind = /^(fs|stat|statx):/.exec(key)?.[1]
     if (kind === undefined) return undefined
     const at = pathPosix.normalize(key.slice(kind.length + 1))
     if (within(repoRoot, at)) return undefined
     if (ancestors.includes(at)) return `above:ancestor`
-    return ancestors.includes(pathPosix.dirname(at))
-      ? `above:${kind}:${pathPosix.basename(at)}`
-      : undefined
+    const dir = pathPosix.dirname(at)
+    if (!ancestors.includes(dir)) return undefined
+    const name = pathPosix.basename(at)
+    const found = holders(kind, name)
+    const rank = found.filter(
+      (each) => ancestors.indexOf(each) < ancestors.indexOf(dir),
+    ).length
+    return found.includes(dir) || rank === found.length
+      ? `above:${kind}:${name}:${rank}`
+      : `above:between`
   }
-  /** The nearest ancestor that has the name, by its path and what it holds. */
-  const nearestHash = (above, at) => {
-    if (nearest.has(above)) return nearest.get(above)
-    const [, kind, ...name] = above.split(`:`)
-    let hash = `missing`
-    for (const dir of ancestors) {
-      const file = pathPosix.join(dir, name.join(`:`))
-      const now = world.hash(`${kind}:${file}`, at)
-      if (now !== `missing`) {
-        hash = sha1(`${file}\0${now}`)
-        break
-      }
-    }
-    nearest.set(above, hash)
-    return hash
+  /** The r-th nearest ancestor's file of the name: its path and content. */
+  const rankHash = (above, at) => {
+    const [, kind, ...rest] = above.split(`:`)
+    const rank = Number(rest.pop())
+    const name = rest.join(`:`)
+    const dir = holders(kind, name, at)[rank]
+    if (dir === undefined) return `missing`
+    const file = pathPosix.join(dir, name)
+    return sha1(`${file}\0${world.hash(`${kind}:${file}`, at)}`)
   }
   const isGit = (key) =>
     /^(fs|stat|statx):/.test(key) && /(^|\/)\.git$/.test(key)
+  // A variable by its value, its repository paths named relative; a prefix
+  // (`VITE_*`) by the names the environment holds under it.
   const envHash = (name) => {
+    if (name.endsWith(`*`)) {
+      const prefix = name.slice(0, -1)
+      return sha1(
+        world
+          .names()
+          .filter((each) => each.startsWith(prefix))
+          .sort()
+          .join(`\0`),
+      )
+    }
     const value = world.env(name)
     return sha1(value === undefined ? `unset` : `=${codec.encode(value)}`)
   }
   /** What a stored key holds now. */
   const now = (key, at) => {
     if (key === `above:ancestor`) return `ancestor`
-    if (key.startsWith(`above:`)) return nearestHash(key, at)
+    if (key === `above:between`) return `between`
+    if (key.startsWith(`above:`)) return rankHash(key, at)
     if (key.startsWith(`dep:`)) return depHash(key.slice(4))
     if (key.startsWith(`env:`)) return envHash(key.slice(4))
     if (isGit(key))

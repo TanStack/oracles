@@ -415,7 +415,7 @@ export function watchReads(record) {
  * variable read by name is an input, and "shared sessions have to work").
  * A read by name (a property read, an `in` test, `Object.hasOwn` or a
  * descriptor read outside a listing's turn) records `env:<name>`. A listing of the names records
- * nothing, but opens: reads of every listed variable, in any order and in
+ * `env:<prefix>*` for each prefix (the names it saw under it), and opens: reads of every listed variable, in any order and in
  * its turn of the event loop, are a copy (a spread, `Object.entries`, a
  * launch's copy of the environment on any platform, Vite's `loadEnv`), which
  * records only its variables under `prefixes`, the ones Vite shows to tests.
@@ -475,6 +475,10 @@ export function environmentReader({
     },
     ownKeys(env) {
       close()
+      // The names it sees under each prefix (decision by Kyle Mathews,
+      // 2026-12-22), so a new VITE_ variable is seen; session variables carry
+      // no prefix, so sessions still share.
+      for (const prefix of prefixes) record(`env:${prefix}*`)
       const keys = Reflect.ownKeys(env)
       const names = keys.filter((key) => typeof key === `string`)
       listing = { names: new Set(names), read: new Set() }

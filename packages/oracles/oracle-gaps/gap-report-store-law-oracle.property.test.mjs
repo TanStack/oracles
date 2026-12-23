@@ -24,8 +24,9 @@
  * The parts. The roots: the repository, this CLI's package, and the package's
  * state directory, whose paths the stored text names by placeholders. The
  * counted inputs: a repository file by its path relative to the root and its
- * content, an installed package by its name, version and lockfile pin, a file
- * name looked for above the root by the nearest ancestor that has it, a
+ * content, a package the lockfile pins by its name, version and pin (any
+ * other by its files' text), each file of a name read above the root by its
+ * rank among the ancestors that have it, a
  * variable by its value with repository paths relative, and `.git` by its
  * existence. The check: a daemon keeps its view across checks, and each check
  * starts the view's answers again. The repository identity: its origin
@@ -424,9 +425,11 @@ const READS = [
   `.git`,
   `PWD`,
   `a variable`,
+  `a copy of the environment`,
   `a file outside the repository`,
   `the find-up search`,
   `a file read above the repository`,
+  `a cascade above the repository`,
 ]
 // The one change made before the second checkout's next check, and the
 // reads it touches. A find-up file is judged by the find-up rule instead.
@@ -461,6 +464,8 @@ const CHANGES = {
   'an edit to a file outside the repository': [`a file outside the repository`],
   'a change to a variable it read': [`a variable`],
   'a change to a variable it did not read': [],
+  'an edit to a farther cascade file': [`a cascade above the repository`],
+  'a new VITE_ variable': [`a copy of the environment`],
   'a find-up file nearer than any': [],
   'a find-up file farther than one found': [],
 }
@@ -510,12 +515,16 @@ const ancestorsOf = (dir) => {
     if (at === `/`) return out
   }
 }
-// The model's find-up rule: the nearest ancestor of a root that has the
-// name, among the find-up files on the machine, or none.
-const nearestOf = (root, files) =>
+// The model's rule for reads above the repository: every file of the name
+// that the ancestors of a root hold, nearest first (decision by Kyle
+// Mathews, 2026-12-22: each counts by its rank among the ancestors that have
+// it), among the files of that name on the machine.
+const ranked = (root, name, files) =>
   ancestorsOf(root)
-    .map((dir) => path.join(dir, `lerna.json`))
-    .find((file) => files.includes(file)) ?? `none`
+    .map((dir) => path.join(dir, name))
+    .filter((file) => files.includes(file))
+// A cascade's files: a config read in every directory above the repository.
+const CASCADE = [`/home/u/.editorconfig`, `/home/.editorconfig`]
 // The find-up files on the machine before and after the change.
 function findUpFiles(plan) {
   const before = plan.findUp === `shared` ? [SHARED_FIND_UP] : []
@@ -529,18 +538,28 @@ function findUpFiles(plan) {
 }
 // The model: a check in the second checkout reuses the run exactly when no
 // counted input it read differs from what the first checkout read: a read
-// the change touched, `.git`'s existence, or the nearest find-up file.
+// the change touched, `.git`'s existence, or the files of a name it read
+// above the repository, by their rank.
 function reuseModel(plan) {
   const { before, after } = findUpFiles(plan)
   const reads = (read) => plan.reads.includes(read)
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const sameAbove = (files) =>
-    nearestOf(plan.a.root, before) === nearestOf(plan.b.root, files)
+    same(
+      ranked(plan.a.root, `lerna.json`, before),
+      ranked(plan.b.root, `lerna.json`, files),
+    )
+  const sameCascade = same(
+    ranked(plan.a.root, `.editorconfig`, CASCADE),
+    ranked(plan.b.root, `.editorconfig`, CASCADE),
+  )
   const agrees = (files, touched) =>
     !touched.some(reads) &&
     !(
       reads(`.git`) && (plan.gitA === `missing`) !== (plan.gitB === `missing`)
     ) &&
-    !(reads(`the find-up search`) && !sameAbove(files))
+    !(reads(`the find-up search`) && !sameAbove(files)) &&
+    !(reads(`a cascade above the repository`) && !sameCascade)
   // Without a lockfile there is no pin to change, and every package counts
   // by its files' text; with one, the package at the machine's root counts
   // by its pin when the lockfile pins its version.
@@ -674,6 +693,7 @@ function machineOf(plan) {
   })
   put(`/node_modules/g/index.js`, { file: `export default 1` })
   put(`/etc/gap.conf`, { file: `gate=open` })
+  for (const file of CASCADE) put(file, { file: `root = false` })
   for (const file of findUpFiles(plan).before) put(file, { file: `{}` })
   // A checkout's lockfile, as its package manager writes it for the pins.
   const lock = (co, pins) =>
@@ -771,6 +791,8 @@ function readsIn(co, reads) {
   read(`.git`, `stat:${co.root}/.git`, `fs:${co.root}/.git`)
   read(`PWD`, `env:PWD`)
   read(`a variable`, `env:GATE`)
+  // A listing of the environment: the names it saw under a prefix.
+  read(`a copy of the environment`, `env:VITE_*`)
   read(`a file outside the repository`, `fs:/etc/gap.conf`)
   // Vite's search for a workspace root: every directory above the
   // repository, and the directory above it itself.
@@ -785,6 +807,14 @@ function readsIn(co, reads) {
   read(
     `a file read above the repository`,
     `fs:${path.join(path.dirname(co.root), `tsconfig.base.json`)}`,
+  )
+  // A config read in every directory above the repository (.editorconfig,
+  // a legacy ESLint config), each one by its rank.
+  read(
+    `a cascade above the repository`,
+    ...ancestorsOf(co.root).map(
+      (dir) => `fs:${path.join(dir, `.editorconfig`)}`,
+    ),
   )
   return keys
 }
@@ -848,8 +878,13 @@ function change(plan, { machine, put, pnpm }, envB, pinsB) {
     case `a change to a variable it read`:
       envB.GATE = `shut`
       return undefined
+    case `an edit to a farther cascade file`:
+      return put(CASCADE[1], { file: `root = true` })
     case `a change to a variable it did not read`:
       envB.OTHER = `changed`
+      return undefined
+    case `a new VITE_ variable`:
+      envB.VITE_NEW = `on`
       return undefined
     default:
       for (const file of findUpFiles(plan).after)
@@ -871,6 +906,7 @@ const viewIn = (co, machine, env) =>
       },
       hash: (key) => hashIn(machine, key),
       env: (name) => env[name],
+      names: () => Object.keys(env),
     }),
   })
 // A run's stored text in a checkout: its reads, each with the hash taken as
@@ -898,6 +934,7 @@ const HOOK_READS = [`PWD`]
 // node_modules, which the store keeps in one shared set.
 const SHARED_READS = [
   `a variable`,
+  `a copy of the environment`,
   `an installed package`,
   `a package lookup`,
   `a scoped package`,
@@ -1052,8 +1089,8 @@ oracleProperty({
   // decision, 2026-11-12).
   work: { ratio: 1 },
   law: {
-    statement: `For every run in one checkout of a repository and every change made before another checkout's next check, at any place on the machine, that check reuses the run exactly when no input the run read differs: a repository file, by its path relative to the root and its content; a package the lockfile pins, by its name, version and pin, and any other package under a node_modules (a committed fixture, one outside the repository), by its files' text; a file name looked for above the repository, by the nearest ancestor that has it; a variable, by its value with repository paths relative; .git, by its existence. A workspace link, a folder without a versioned manifest, the package's own files, and a file outside the repository count by their text. A daemon's next check judges the change as a fresh one does.`,
-    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21 ("A stored run is reused when every repository file it read has the same content, named by its path relative to the repository root, and every dependency package it loaded has the same lockfile version and integrity ... so a fresh clone and install at the same commit on the same machine reuses it"). Decisions of 2026-12-22: a read above the root counts as the nearest ancestor that has the name; only a variable read by name is an input; an installed package needs a versioned manifest that the lockfile pins (decision of 2026-12-22: a package the lockfile does not pin counts by its files' text); .git counts by existence.`,
+    statement: `For every run in one checkout of a repository and every change made before another checkout's next check, at any place on the machine, that check reuses the run exactly when no input the run read differs: a repository file, by its path relative to the root and its content; a package the lockfile pins, by its name, version and pin, and any other package under a node_modules (a committed fixture, one outside the repository), by its files' text; each file of a name read above the repository, by its rank among the ancestors that have it (a look past the last one, by finding none); a variable, by its value with repository paths relative; .git, by its existence. A workspace link, a folder without a versioned manifest, the package's own files, and a file outside the repository count by their text. A daemon's next check judges the change as a fresh one does.`,
+    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21 ("A stored run is reused when every repository file it read has the same content, named by its path relative to the repository root, and every dependency package it loaded has the same lockfile version and integrity ... so a fresh clone and install at the same commit on the same machine reuses it"). Decisions of 2026-12-22: a read above the root counts as the nearest ancestor that has the name, and then (decision of 2026-12-22) each file of a name read above the root counts by its rank among the ancestors that have it; only a variable read by name is an input; an installed package needs a versioned manifest that the lockfile pins (decision of 2026-12-22: a package the lockfile does not pin counts by its files' text); .git counts by existence.`,
     limits: `The reads are an input (the read watch's law); one change per history; the fixed machine above.`,
   },
   histories: {

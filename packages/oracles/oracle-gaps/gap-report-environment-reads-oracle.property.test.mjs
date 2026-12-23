@@ -151,12 +151,13 @@ function model(actions) {
     for (const name of held?.touched ?? []) byName(name)
     held = undefined
   }
-  // A copy: only its prefixed variables.
+  // A copy: only its prefixed variables, and the names it saw under them.
   const prefixed = () => {
     for (const name of PREFIXED) if (names.has(name)) byName(name)
   }
   const copied = () => {
     close()
+    listed()
     prefixed()
   }
   const touch = (name) => {
@@ -171,7 +172,12 @@ function model(actions) {
     close()
     byName(name)
   }
-  const listed = () => new Set(names.keys())
+  // A listing also records which names it saw under each prefix (decision
+  // by Kyle Mathews, 2026-12-22), so a new VITE_ variable is seen.
+  const listed = () => {
+    for (const prefix of [`VITE_`, `VITEST_`]) reads.add(`env:${prefix}*`)
+    return new Set(names.keys())
+  }
   for (const action of done) {
     if (action.kind === `read`) touch(action.name)
     // A descriptor read of a listed name is the listing's own (Object.keys
@@ -216,7 +222,7 @@ function model(actions) {
     // A child that lists its environment, reads one variable by name and
     // exits in that turn records the variable.
     child: done.some((action) => action.kind === `a child exits`)
-      ? [`env:${NAMES[0]}`]
+      ? [`env:${NAMES[0]}`, `env:VITEST_*`, `env:VITE_*`].sort()
       : [],
   }
 }
@@ -391,7 +397,7 @@ oracleProperty({
   id: `oracle-gaps.environment-reads`,
   owns: [`oracle-gaps/inputs.mjs#environmentReader`],
   law: {
-    statement: `For every sequence of reads of the watched environment, each read by name (a property read, an in test, and Object.hasOwn or a descriptor read outside a listing's turn) records that variable; a copy of the whole environment (every listed variable read, in any order, in its turn of the event loop: a spread, Object.entries, a launch's copy on any platform, Vite's loadEnv) records only its VITE_ and VITEST_ variables; a listing alone records nothing; reads of a listing's names that do not complete it by the end of its turn, or by the process's exit, are reads by name; a write or a delete records the variable as the reader's own.`,
+    statement: `For every sequence of reads of the watched environment, each read by name (a property read, an in test, and Object.hasOwn or a descriptor read outside a listing's turn) records that variable; a copy of the whole environment (every listed variable read, in any order, in its turn of the event loop: a spread, Object.entries, a launch's copy on any platform, Vite's loadEnv) records only its VITE_ and VITEST_ variables; every listing records which names it saw under each of those prefixes (env:VITE_*, env:VITEST_*), so a new prefixed variable is seen, and nothing else; reads of a listing's names that do not complete it by the end of its turn, or by the process's exit, are reads by name; a write or a delete records the variable as the reader's own.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: a variable is an input only where code reads it by name, a launch's copy is no read, and "shared sessions have to work", which a copy of every session variable prevents.`,
     limits: `One environment of six variables; a custom envPrefix is not generated; launches through spawnSync only (win32's sorted order by its own action). A descriptor read (Object.hasOwn) of a listed variable in its listing's turn is the listing's own, as Object.keys makes one per name, so it records nothing.`,
   },

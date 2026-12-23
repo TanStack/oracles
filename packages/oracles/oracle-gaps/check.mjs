@@ -630,6 +630,7 @@ export async function openSession(pkg, pause = noPause) {
       },
       hash: (key, at) => servedHash(key, at),
       env: (name) => (globalThis.__oracleGapsEnv ?? process.env)[name],
+      names: () => Object.keys(globalThis.__oracleGapsEnv ?? process.env),
     }),
   })
   const { codec } = view
