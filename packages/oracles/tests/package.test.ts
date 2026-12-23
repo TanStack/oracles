@@ -118,7 +118,7 @@ describe(`@tanstack/oracles`, () => {
       local.resolve(`typescript-for-tanstack-oracles/package.json`),
     )
     const libraries = readdirSync(join(compilerDirectory, `lib`)).filter(
-      (file) => file.startsWith(`lib`) && file.endsWith(`.d.ts`),
+      (file) => file.startsWith(`lib.`) && file.endsWith(`.d.ts`),
     )
     expect(
       packed
@@ -129,6 +129,20 @@ describe(`@tanstack/oracles`, () => {
         .map((file) => file.slice(`dist/typescript/lib/`.length))
         .sort(),
     ).toEqual(libraries.sort())
+    // Receiving witness for the component oracle's byte-preservation law:
+    // use the actual compiler, notices and every shipped standard library.
+    for (const [from, to] of [
+      [`lib/typescript.js`, `lib/typescript.cjs`],
+      [`LICENSE.txt`, `LICENSE.txt`],
+      [`ThirdPartyNoticeText.txt`, `ThirdPartyNoticeText.txt`],
+      ...libraries.map((file) => [`lib/${file}`, `lib/${file}`]),
+    ])
+      expect(
+        readFileSync(join(packageDirectory, `dist/typescript`, to!)).equals(
+          readFileSync(join(compilerDirectory, from!)),
+        ),
+        from,
+      ).toBe(true)
     // The browser-safe entry's ES module graph imports no Node built-in.
     const builtins: Array<string> = []
     const visit = (file: string, seen = new Set<string>()) => {
@@ -294,22 +308,29 @@ console.log(JSON.stringify(failed))`,
         expect(existsSync(join(installed, `dist/typescript`, file)), file).toBe(
           true,
         )
-      const writeFixture = (directory: string) => {
-        mkdirSync(join(directory, `src`))
-        mkdirSync(join(directory, `tests`))
+      const writeFixture = (directory: string, commonjs = false) => {
+        mkdirSync(join(directory, `src`), { recursive: true })
+        mkdirSync(join(directory, `tests`), { recursive: true })
         writeFileSync(
-          join(directory, `src/order.ts`),
-          `export function larger(a: number, b: number): number {\n  return a > b ? a : b\n}\n`,
+          join(directory, commonjs ? `src/order.cjs` : `src/order.ts`),
+          commonjs
+            ? `exports.larger = (a, b) => a > b ? a : b\n`
+            : `export function larger(a: number, b: number): number {\n  return a > b ? a : b\n}\n`,
         )
         writeFileSync(
-          join(directory, `tests/order-oracle.test.ts`),
+          join(
+            directory,
+            commonjs
+              ? `tests/order-oracle.test.mts`
+              : `tests/order-oracle.test.ts`,
+          ),
           [
             `import fc from 'fast-check'`,
             `import { differs, oracleProperty, pass } from '@tanstack/oracles'`,
-            `import { larger } from '../src/order'`,
+            `import { larger } from '../src/order${commonjs ? `.cjs` : ``}'`,
             `oracleProperty({`,
             `  id: 'scratch.larger',`,
-            `  owns: ['src/order.ts'],`,
+            `  owns: ['src/order.${commonjs ? `cjs` : `ts`}'],`,
             `  law: { statement: 'larger returns the larger argument.', authority: 'arithmetic', limits: 'small integers' },`,
             `  histories: { arbitrary: fc.tuple(fc.integer({ min: -3, max: 3 }), fc.integer({ min: -3, max: 3 })), runs: 20, fixedSeeds: [1] },`,
             `  model: ([a, b]: [number, number]) => Math.max(a, b),`,
@@ -320,7 +341,11 @@ console.log(JSON.stringify(failed))`,
           ].join(`\n`),
         )
       }
-      const analyze = (directory: string, name: string) => {
+      const analyze = (
+        directory: string,
+        name: string,
+        source = `src/order.ts`,
+      ) => {
         const out = join(scratch, name)
         run(
           process.execPath,
@@ -332,7 +357,7 @@ console.log(JSON.stringify(failed))`,
             `--package`,
             directory,
             `--source`,
-            `src/order.ts`,
+            source,
             `--contexts`,
             `1`,
             `--out`,
@@ -340,10 +365,17 @@ console.log(JSON.stringify(failed))`,
           ],
           directory,
         )
-        const { results } = JSON.parse(
+        const { results, baseline } = JSON.parse(
           readFileSync(join(out, `results.json`), `utf8`),
-        ) as { results: Array<unknown> }
+        ) as {
+          results: Array<unknown>
+          baseline: Array<{ passed: number; failed: number }>
+        }
         expect(results.length).toBeGreaterThan(0)
+        expect(baseline.length).toBeGreaterThan(0)
+        expect(
+          baseline.every((file) => file.passed > 0 && file.failed === 0),
+        ).toBe(true)
       }
       writeFixture(bare)
       analyze(bare, `out`)
@@ -401,12 +433,33 @@ console.log(program.getTypeChecker().typeToString(program.getTypeChecker().getTy
         `number[]`,
       ])
 
+      // Public ESM exports must still support an installed CommonJS project,
+      // its native .cjs config, and a CommonJS production source.
+      const manifestPath = join(bare, `package.json`)
+      const manifest = JSON.parse(readFileSync(manifestPath, `utf8`)) as Record<
+        string,
+        unknown
+      >
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({ ...manifest, type: `commonjs` }),
+      )
+      writeFixture(bare, true)
+      writeFileSync(
+        join(bare, `vitest.config.cjs`),
+        `module.exports = { test: { name: require('node:path').basename(__dirname), include: ['tests/**/*.test.mts'] } }\n`,
+      )
+      analyze(bare, `commonjs-out`, `src/order.cjs`)
+
       // The alias used to change these commands after the incremental install,
       // despite leaving the project's TypeScript package version alone.
       for (const version of [`5.4.5`, `6.0.3`]) {
         const owned = project(
           `owned-${version.replaceAll(`.`, `-`)}`,
           `typescript@${version}`,
+          `vitest@${versionOf(`vitest`)}`,
+          `fast-check@${versionOf(`fast-check`)}`,
+          `vite@${versionOf(`vite`)}`,
         )
         const unchanged = () => {
           expect(typescriptOf(owned)).toBe(version)

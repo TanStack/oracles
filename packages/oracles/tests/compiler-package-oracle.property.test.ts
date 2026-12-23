@@ -10,16 +10,19 @@
  * packageTypescript(source, output) // → exactly the current required files
  * packageTypescript(nextSource, output) // → removed libraries disappear
  * ```
- * A rebuild must forget an old library even when all of the new libraries
- * were already present. The source inventory decides what belongs in the
- * package; the previous output must not decide what survives.
+ * A rebuild must remove a stale library or empty command directory. The
+ * latest source inventory decides the entire output tree.
  *
  * For every compiler inventory, the selected files are the compiler (renamed
- * to .cjs), files named lib.d.ts or lib.<name>.d.ts, and the two notices.
+ * to .cjs), lib.d.ts or declarations with nonempty dot-separated lowercase
+ * alphanumeric names, and the two notices. Empty components and line
+ * terminators are not conventional TypeScript declaration names.
  * For every valid installed source and rebuild sequence, those files retain
- * their bytes, and the output contains no other file or compiler command.
+ * their bytes, and the output contains only those files and their lib/
+ * directory, with no other directory, file or compiler command.
  * Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: these packaging
- * laws and a five-second normal oracle budget. Each campaign has a 5 s limit.
+ * laws and a five-second normal oracle-file budget. A final budget property
+ * measures the cumulative file run; unit timeouts are only backstops.
  *
  * The model uses literal filename boundaries and the source bytes. It does
  * not import the production selector. Pure inventories include arbitrary
@@ -48,12 +51,28 @@ import fc from 'fast-check'
 import { compilerPackageFiles, packageTypescript } from '../compiler-package'
 import { differs, oracleProperty, pass } from '../src/index'
 
-const authority = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: package exactly the current compiler, standard-library declarations and notices, preserve their contents, expose no compiler commands, and keep the normal oracle within five seconds.`
+const fileStarted = performance.now()
+const withinFileBudget = `within 5000 ms`
+
+const authority = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: package conventional TypeScript declaration names (lib.d.ts or nonempty dot-separated lowercase alphanumeric components), preserve the required compiler and notice bytes, and replace the entire output tree including directories. Keep the normal oracle within five seconds. The private .cjs compiler name is the consumer contract in oracle-gaps/declarations.mjs.`
 
 // The independent rule is a literal filename boundary, not a regular
 // expression: a declaration must actually end with .d.ts.
-const isLibrary = (name: string) =>
-  name.startsWith(`lib.`) && name.endsWith(`.d.ts`)
+const isLibrary = (name: string) => {
+  const parts = name.split(`.`)
+  const words = parts.slice(1, -2)
+  const alphabet = `abcdefghijklmnopqrstuvwxyz0123456789`
+  return (
+    parts[0] === `lib` &&
+    parts.at(-2) === `d` &&
+    parts.at(-1) === `ts` &&
+    words.every(
+      (word) =>
+        word.length > 0 &&
+        [...word].every((letter) => alphabet.includes(letter)),
+    )
+  )
+}
 
 function expectedFiles(libraries: ReadonlyArray<string>) {
   const files = new Map([
@@ -91,9 +110,74 @@ const declarationName = anyName.map(
     return name.slice(4, -5)
   },
 )
-const inventory = fc.uniqueArray(fc.oneof(anyName, declarationName), {
-  maxLength: 16,
-})
+// Edit the frame, not only its middle: valid declarations and their one-edit
+// neighbors exercise every anchor, separator and suffix character.
+const frames: Array<readonly [string, string]> = [
+  [`lib.`, `.d.ts`],
+  [`lib`, `.d.ts`],
+]
+for (const frame of [...frames])
+  for (const side of [0, 1] as const) {
+    const word = frame[side]
+    const add = (edited: string) =>
+      frames.push(side === 0 ? [edited, frame[1]] : [frame[0], edited])
+    for (let at = 0; at <= word.length; at++)
+      for (const letter of [`x`, `_`]) {
+        add(word.slice(0, at) + letter + word.slice(at))
+        if (at < word.length)
+          add(word.slice(0, at) + letter + word.slice(at + 1))
+      }
+    for (let at = 0; at < word.length; at++)
+      add(word.slice(0, at) + word.slice(at + 1))
+  }
+const word = fc.array(
+  fc.constantFrom(...`abcdefghijklmnopqrstuvwxyz0123456789`),
+  { minLength: 1, maxLength: 16 },
+)
+const conventionalBody = fc.array(word, { minLength: 1, maxLength: 4 }).map(
+  (words) => words.map((letters) => letters.join(``)).join(`.`),
+  (name) => {
+    if (typeof name !== `string`) throw new Error(`not a declaration body`)
+    return name.split(`.`).map((part) => part.split(``))
+  },
+)
+function framedName(body: fc.Arbitrary<string>) {
+  return fc
+    .tuple(
+      body,
+      fc.oneof(
+        { weight: 2, arbitrary: fc.constant(0) },
+        {
+          weight: 1,
+          arbitrary: fc.integer({ min: 0, max: frames.length - 1 }),
+        },
+      ),
+    )
+    .map(
+      ([middle, frame]) => frames[frame]![0] + middle + frames[frame]![1],
+      (name) => {
+        if (typeof name !== `string`) throw new Error(`not a framed filename`)
+        for (const [index, [prefix, suffix]] of frames.entries())
+          if (
+            name.length >= prefix.length + suffix.length &&
+            name.startsWith(prefix) &&
+            name.endsWith(suffix)
+          ) {
+            const middle = name.slice(
+              prefix.length,
+              name.length - suffix.length,
+            )
+            if (body.canShrinkWithoutContext(middle))
+              return [middle, index] as [string, number]
+          }
+        throw new Error(`not a generated filename frame`)
+      },
+    )
+}
+const inventory = fc.uniqueArray(
+  fc.oneof(anyName, declarationName, framedName(conventionalBody)),
+  { maxLength: 24 },
+)
 const boundaries = `declaration filename boundaries`
 const filenameEdges = [
   `lib.d.ts`,
@@ -106,6 +190,11 @@ const filenameEdges = [
   `lib.a\nb.d.ts`,
   `lib.a\u2028b.d.ts`,
   `lib.d.tsx`,
+  `xlib.d.ts`,
+  `libxd.ts`,
+  `lib.xd.ts`,
+  `lib.dXts`,
+  `lib.dxts`,
 ]
 const unordered = (value: unknown) =>
   Array.isArray(value)
@@ -116,7 +205,7 @@ oracleProperty({
   id: `build.compiler-files`,
   owns: [`compiler-package.ts#compilerPackageFiles`],
   law: {
-    statement: `For every compiler inventory, select exactly the compiler renamed to .cjs, declarations named lib.d.ts or lib.<name>.d.ts, and the two notices.`,
+    statement: `For every compiler inventory, select exactly the compiler renamed to .cjs, conventional TypeScript standard-library declarations, and the two notices.`,
     authority,
     limits: `The inventory contains unique names; the copy order is free. Arbitrary strings are judged as names here, without filesystem interpretation.`,
   },
@@ -159,7 +248,10 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) => ({
           ...row,
-          value: [[`lib/tsc.js`, `bin/tsc`]],
+          value: [
+            ...(row.value as Array<unknown>),
+            [`lib/xlib.d.ts`, `lib/xlib.d.ts`],
+          ],
         })),
     },
   ],
@@ -171,32 +263,33 @@ type Snapshot = {
   license: Array<number>
   notice: Array<number>
   libraries: Files
+  directories: Array<string>
 }
 type History = { stale: Files | null; snapshots: Array<Snapshot> }
 
-const bytes = fc.array(fc.integer({ min: 0, max: 255 }), { maxLength: 8 })
+const bytes = fc.array(fc.integer({ min: 0, max: 255 }), { maxLength: 64 })
 const filename = fc.oneof(
-  fc
-    .array(fc.constantFrom(...`abcdefghijklmnopqrstuvwxyz0123456789._-`), {
-      maxLength: 24,
-    })
-    .map(
-      (letters) => `lib.${letters.join(``)}.d.ts`,
-      (name) => {
-        if (
-          typeof name !== `string` ||
-          !/^lib\.[a-z0-9._-]{0,24}\.d\.ts$/.test(name)
-        )
-          throw new Error(`not a generated declaration filename`)
-        return name.slice(4, -5).split(``)
-      },
-    ),
+  framedName(conventionalBody),
   fc.constantFrom(
     `lib.d.ts`,
     `lib.d.ts.map`,
     `libx.d.ts`,
     `tsc.js`,
     `package.json`,
+    `typescript.d.ts`,
+    `tsserverlibrary.d.ts`,
+    `tsserverlibrary.js`,
+    `_tsc.js`,
+    `_tsserver.js`,
+    `_typingsInstaller.js`,
+    `tsserver.js`,
+    `typingsInstaller.js`,
+    `watchGuard.js`,
+    `typesMap.json`,
+    `xlib.d.ts`,
+    `libxd.ts`,
+    `lib.xd.ts`,
+    `lib.dxts`,
   ),
 )
 const snapshot: fc.Arbitrary<Snapshot> = fc.record({
@@ -204,6 +297,26 @@ const snapshot: fc.Arbitrary<Snapshot> = fc.record({
   license: bytes,
   notice: bytes,
   libraries: fc.dictionary(filename, bytes, { maxKeys: 6 }),
+  directories: fc.uniqueArray(
+    fc.constantFrom(
+      `cs`,
+      `de`,
+      `es`,
+      `fr`,
+      `it`,
+      `ja`,
+      `ko`,
+      `pl`,
+      `pt-br`,
+      `ru`,
+      `tr`,
+      `zh-cn`,
+      `zh-tw`,
+    ),
+    {
+      maxLength: 3,
+    },
+  ),
 })
 const history: fc.Arbitrary<History> = fc.record({
   stale: fc.option(
@@ -237,23 +350,35 @@ function expectedPackages({ snapshots }: History): Array<Files> {
 }
 
 function writeFiles(directory: string, files: Files) {
+  const made = new Set<string>()
   for (const [file, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(directory, file)), { recursive: true })
+    const parent = dirname(join(directory, file))
+    if (!made.has(parent)) {
+      mkdirSync(parent, { recursive: true })
+      made.add(parent)
+    }
     writeFileSync(join(directory, file), Uint8Array.from(content))
   }
 }
 
-function readFiles(directory: string, prefix = ``): Files {
-  return Object.assign(
-    {},
-    ...readdirSync(directory, { withFileTypes: true }).map((entry) => {
-      const path = join(directory, entry.name)
-      const name = `${prefix}${entry.name}`
-      return entry.isDirectory()
-        ? readFiles(path, `${name}/`)
-        : { [name]: Array.from(readFileSync(path)) }
-    }),
-  )
+function readTree(
+  directory: string,
+  prefix = ``,
+): { files: Files; directories: Array<string> } {
+  const tree: { files: Files; directories: Array<string> } = {
+    files: {},
+    directories: [],
+  }
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name)
+    const name = `${prefix}${entry.name}`
+    if (entry.isDirectory()) {
+      const child = readTree(path, `${name}/`)
+      tree.directories.push(`${name}/`, ...child.directories)
+      Object.assign(tree.files, child.files)
+    } else tree.files[name] = Array.from(readFileSync(path))
+  }
+  return tree
 }
 
 // Real filesystem copies keep the byte-preservation law independent of an
@@ -274,6 +399,10 @@ function drivePackages(
     for (const [index, current] of snapshots.entries()) {
       rmSync(source, { recursive: true, force: true })
       mkdirSync(join(source, `lib`), { recursive: true })
+      for (const directory of current.directories)
+        writeFiles(join(source, `lib`, directory), {
+          'diagnosticMessages.generated.json': [123, 125],
+        })
       writeFiles(source, {
         'lib/typescript.js': current.compiler,
         'LICENSE.txt': current.license,
@@ -289,9 +418,11 @@ function drivePackages(
       })
       try {
         packageTypescript(source, destination)
-        observe(`package ${index}`, readFiles(destination))
+        observe(`package ${index}`, readTree(destination))
       } catch (error) {
-        observe(`package ${index}`, { error: String(error) })
+        observe(`package ${index}`, {
+          error: String(error).replaceAll(scratch, `<scratch>`),
+        })
       }
     }
   } finally {
@@ -303,11 +434,20 @@ const replacement = `a removed library and changed compiler on rebuild`
 const commands = `old compiler commands in the output`
 const emptyLibraries = `a compiler with no standard libraries`
 const firstBuild = `a first build without output`
+const changedLibrary = `a retained library with changed bytes`
+const largePayload = `a compiler payload longer than eight bytes`
 const campaigns = {
   arbitrary: history,
   runs: 25,
   fixedSeeds: [20261223],
-  states: [replacement, commands, emptyLibraries, firstBuild],
+  states: [
+    replacement,
+    commands,
+    emptyLibraries,
+    firstBuild,
+    changedLibrary,
+    largePayload,
+  ],
   constructed: [
     {
       name: replacement,
@@ -337,13 +477,48 @@ const campaigns = {
       enters: [emptyLibraries],
       build: (base: History): History => ({
         ...base,
-        snapshots: [{ ...base.snapshots[0]!, libraries: {} }],
+        snapshots: [{ ...base.snapshots[0]!, libraries: { 'tsc.js': [0] } }],
       }),
     },
     {
       name: firstBuild,
       enters: [firstBuild],
       build: (base: History): History => ({ ...base, stale: null }),
+    },
+    {
+      name: changedLibrary,
+      enters: [changedLibrary],
+      build: (base: History): History => ({
+        ...base,
+        snapshots: [
+          { ...base.snapshots[0]!, libraries: { 'lib.d.ts': [0] } },
+          { ...base.snapshots[0]!, libraries: { 'lib.d.ts': [255] } },
+        ],
+      }),
+    },
+    {
+      name: largePayload,
+      enters: [largePayload],
+      build: (base: History): History => ({
+        ...base,
+        snapshots: [
+          {
+            ...base.snapshots[0]!,
+            compiler: [
+              ...base.snapshots[0]!.compiler.slice(0, 55),
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+            ],
+          },
+        ],
+      }),
     },
   ],
 }
@@ -364,10 +539,28 @@ function reachedPackages({ stale, snapshots }: History) {
     ...(stale !== null && `bin/tsc` in stale && `package.json` in stale
       ? [commands]
       : []),
-    ...(snapshots.some((current) => Object.keys(current.libraries).length === 0)
+    ...(snapshots.some((current) =>
+      Object.keys(current.libraries).every((name) => !isLibrary(name)),
+    )
       ? [emptyLibraries]
       : []),
     ...(stale === null ? [firstBuild] : []),
+    ...(snapshots.some(
+      (current, index) =>
+        index > 0 &&
+        Object.entries(current.libraries).some(
+          ([name, content]) =>
+            isLibrary(name) &&
+            name in snapshots[index - 1]!.libraries &&
+            JSON.stringify(content) !==
+              JSON.stringify(snapshots[index - 1]!.libraries[name]),
+        ),
+    )
+      ? [changedLibrary]
+      : []),
+    ...(snapshots.some((current) => current.compiler.length > 8)
+      ? [largePayload]
+      : []),
   ]
 }
 
@@ -377,7 +570,7 @@ oracleProperty({
   law: {
     statement: `For every valid compiler installation and rebuild sequence, packaging preserves the bytes of every required compiler, standard-library declaration and notice.`,
     authority,
-    limits: `Readable files and writable independent directories; one to three builds, at most six library-directory files, each file zero to eight bytes; filesystem names are portable.`,
+    limits: `Selected entries are readable regular files and output directories are writable and independent. One to three builds, at most six library-directory files, each file zero to 64 bytes; filesystem names are portable. Non-declaration directories are ignored.`,
   },
   histories: campaigns,
   timeout: 5_000,
@@ -387,11 +580,11 @@ oracleProperty({
   check: (_plan, trace, expected) => {
     for (const [index, files] of expected.entries())
       for (const [file, content] of Object.entries(files)) {
-        const seen = trace[index]?.value as Files | undefined
+        const seen = trace[index]?.value as { files?: Files } | undefined
         const verdict = differs(
           `package ${index}`,
           `compiler contents`,
-          seen?.[file],
+          seen?.files?.[file],
           content,
         )
         if (verdict) return verdict
@@ -406,7 +599,13 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) => ({
           ...row,
-          value: { ...(row.value as Files), 'lib/typescript.cjs': [42] },
+          value: {
+            ...(row.value as { files: Files }),
+            files: {
+              ...(row.value as { files: Files }).files,
+              'lib/typescript.cjs': [42],
+            },
+          },
         })),
     },
   ],
@@ -416,7 +615,7 @@ oracleProperty({
   id: `build.compiler-replacement`,
   owns: [`compiler-package.ts`],
   law: {
-    statement: `For every valid compiler installation and rebuild sequence, the output contains exactly the current required files and no stale files, package manifest or compiler commands.`,
+    statement: `For every valid compiler installation and rebuild sequence, the output contains exactly the current required files and their lib/ directory, with no extra directories, files, package manifest or compiler commands.`,
     authority,
     limits: `The same bounded, portable filesystem histories as build.compiler-contents; permissions, symlinks, concurrent builds and failed-build recovery are outside the promise.`,
   },
@@ -427,12 +626,15 @@ oracleProperty({
   reached: reachedPackages,
   check: (_plan, trace, expected) => {
     for (const [index, files] of expected.entries()) {
-      const seen = trace[index]?.value
+      const seen = trace[index]?.value as
+        { files?: Files; directories?: Array<string> } | undefined
       const verdict = differs(
         `package ${index}`,
         `compiler replacement`,
-        Object.keys(seen ?? {}).sort(),
-        Object.keys(files).sort(),
+        seen?.directories
+          ? [...seen.directories, ...Object.keys(seen.files ?? {})].sort()
+          : undefined,
+        [`lib/`, ...Object.keys(files)].sort(),
       )
       if (verdict) return verdict
     }
@@ -446,8 +648,79 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) => ({
           ...row,
-          value: { ...(row.value as Files), 'bin/tsc': [42] },
+          value: {
+            ...(row.value as { files: Files }),
+            files: {
+              ...(row.value as { files: Files }).files,
+              'bin/tsc': [42],
+            },
+          },
         })),
+    },
+  ],
+})
+
+// Each file has one completion boundary. This enumerated receiving history
+// runs last, after every generated campaign, construction and calibration.
+// The observed clock spans the whole file, so several individually fast
+// units cannot silently exceed the aggregate budget. No delay is used to
+// test the deadline: the calibration supplies a late cumulative observation.
+oracleProperty<History, string>({
+  id: `build.compiler-file-budget`,
+  owns: [`compiler-package.ts`],
+  law: {
+    statement: `For every completed normal compiler-packaging oracle file, collection through the final packaging check finishes within 5000 ms in total.`,
+    authority,
+    limits: `This file's feedback loop, not the complete mutation sweep. Wall-clock load is part of the observation; a slow run must fail instead of silently passing.`,
+  },
+  histories: {
+    enumerated: [
+      {
+        stale: null,
+        snapshots: [
+          {
+            compiler: [1],
+            license: [2],
+            notice: [3],
+            libraries: { 'lib.d.ts': [4] },
+            directories: [],
+          },
+        ],
+      },
+    ],
+  },
+  timeout: 5_000,
+  model: () => withinFileBudget,
+  driver: (plan, observe) => {
+    drivePackages(plan, observe)
+    observe(
+      `file budget`,
+      performance.now() - fileStarted <= 5_000
+        ? withinFileBudget
+        : `over 5000 ms`,
+    )
+  },
+  check: (_plan, trace, expected) =>
+    differs(
+      `file budget`,
+      `file budget`,
+      trace.find((row) => row.checkpoint === `file budget`)?.value,
+      expected,
+    ) ?? pass,
+  calibrations: [
+    {
+      name: `three individually fast units exceed the cumulative budget`,
+      history: { enumerated: 0 },
+      law: `file budget`,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `file budget`
+            ? {
+                ...row,
+                value: `over 5000 ms: ${[2_000, 2_000, 2_000].reduce((sum, duration) => sum + duration, 0)} ms cumulative`,
+              }
+            : row,
+        ),
     },
   ],
 })

@@ -8,7 +8,7 @@ export function compilerPackageFiles(
   return [
     [`lib/typescript.js`, `lib/typescript.cjs`],
     ...libraries
-      .filter((file) => /^lib(?:\..*)?\.d\.ts$/s.test(file))
+      .filter((file) => /^lib(?:\.[a-z0-9]+)*\.d\.ts$/.test(file))
       .map((file) => [`lib/${file}`, `lib/${file}`] as const),
     [`LICENSE.txt`, `LICENSE.txt`],
     [`ThirdPartyNoticeText.txt`, `ThirdPartyNoticeText.txt`],

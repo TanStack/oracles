@@ -1,0 +1,219 @@
+# Compiler packaging oracle and review repairs
+
+The source paths below are relative to `packages/oracles`, except the CI workflow.
+The reviewed starting commit is `cc7f271dfed9c01b626f4349c198fcb507a95d01`.
+The base is `04bc120ddfa6d3ea66b759313d29ad0dda9e6d64`.
+
+## Approved promises
+
+Kyle Mathews (GitHub KyleAMathews), 2026-12-23, approved ESM-only public builds,
+compiler and notice byte preservation, exact replacement on rebuild, command
+isolation and a five-second normal oracle-file budget.
+
+During review, he rejected the earlier arbitrary-string filename interpretation:
+only conventional TypeScript declaration names are supported. The rule is
+`lib.d.ts` or `lib.<component>...d.ts`, where each intervening component is a
+nonempty lowercase ASCII alphanumeric word. Examples are `lib.es2020.array.d.ts`
+and `lib.decorators.legacy.d.ts`. Empty components, punctuation and embedded
+line terminators are rejected. He also identified an empty leftover `bin/`
+as a failure, so replacement now compares the complete output tree.
+
+The initial line-terminator interpretation and its 78/10,000 result were based
+on the superseded rule. They are not current defect or release-note claims.
+
+The private `typescript.cjs` destination preserves the existing receiving
+contract of `oracle-gaps/declarations.mjs#cliTypeScript`. It does not expose a
+public CommonJS build. CommonJS source/config analysis remains supported.
+
+## Reviewed source identities
+
+These Git blob IDs pin the repaired sources without requiring this evidence
+file to refer to its own future commit:
+
+| File                                             | Blob                                       |
+| ------------------------------------------------ | ------------------------------------------ |
+| `compiler-package.ts`                            | `b50aea3ab8dd2e41b55539f57b9274e5395747d7` |
+| `tests/compiler-package-oracle.property.test.ts` | `87089479bf9d05067f1990b64564d1f04c560b8f` |
+| `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
+| `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
+| `tests/package.test.ts`                          | `ea8a516f085ccc021096a218addb2a3a0309d625` |
+| `.github/workflows/pr.yml` (root)                | `b7d7af26c285b520391ec58c9ed6a3b67d185244` |
+
+## Design and histories
+
+The selector model splits names into components and validates their words;
+production uses a regular expression. The copy model builds a fresh file map
+from each current installation's bytes. No previous output is model state:
+removing a library and replacing bytes at an existing path are both decided
+by the latest source. A stateful model would retain irrelevant old output.
+
+The design-grammar triggers fired during review: three semantic gaps occurred
+in the selector, and the maintainer revised the filename and directory model.
+The parts are filename components, required source bytes, ignored source entries,
+and the completed output tree. Each has a witness: a wrong anchor/separator,
+corrupt bytes, a locale directory, and an empty stale command directory.
+Conventional names revise the old rule; exact directories strengthen the old
+file-only comparison. No owns list was narrowed.
+
+Pure inventories contain 0–24 unique names. They combine arbitrary UTF-16
+strings, wrapped declaration strings, valid conventional names, and single
+insertions/deletions/substitutions in the prefix or suffix. Framed neighbors
+vary their middle words instead of depending only on named counterexamples.
+A construction retains the original witnesses, including `xlib.d.ts`,
+`libxd.ts`, `lib.xd.ts`, `lib.dXts` and `lib.dxts`.
+
+Filesystem histories have 1–3 installations, 0–6 library-directory files,
+0–3 locale directories, and 0–64 bytes per file. They include every locale
+name and every non-compiler noise filename found in the actual installed
+TypeScript library directory. The compiler itself is a required source entry.
+All 100 actual declaration names fit the conventional word grammar.
+
+Fixed and random campaigns share generators and drivers. Seed 20261223 is fixed.
+The selector draws 100 inventories; each copy campaign draws 25 histories,
+plus five bases of every construction. Required states are filename boundaries,
+removed-library/changed-compiler rebuilds, stale commands, no standard libraries,
+absent output, changed bytes at a retained library name, and a payload above
+eight bytes. Every named state is forced five times in its own constructed unit
+in both campaigns. The no-standard-libraries construction contains `tsc.js`,
+so it is not merely an empty-directory case.
+
+Errors become plain observations with `<scratch>` replacing temporary paths.
+The normal file budget has its own final `oracleProperty`: its clock spans
+collection through the final packaging check. Unit timeouts are backstops.
+A bound calibration supplies a cumulative 6000 ms result from three 2000 ms
+units. Functional checks remain separate from the budget check.
+
+## RED, GREEN and semantic challenges
+
+The revised model failed on unchanged reviewed production before the selector
+was changed. The captured CLI stream from the 2026-12-23T18-18-41 run contains:
+
+```text
+oracle-gaps: baseline fail tests/compiler-package-oracle.property.test.ts: 6 of 51 tests failed
+oracle-gaps: baseline 1 of 1 oracle file failed (provisional)
+```
+
+The subsequent selector repair implements conventional names. The authored
+`accept-nonconventional-declarations` mutant restores the superseded selector
+and is rejected at the filename comparison.
+
+The three reviewers found missing near-miss frames, aggregate budget enforcement,
+range/receiving weaknesses and evidence issues. The supplied wrong selectors
+were verified as surviving the initial grammar. After the repairs, a seed-20261223
+sample of 10,000 inventories from the actual revised arbitrary distinguishes:
+
+| Wrong selector                       | Inventories that reject it |
+| ------------------------------------ | -------------------------: |
+| superseded nonconventional-name rule |                       7215 |
+| dropped start anchor                 |                        159 |
+| wildcard declaration separator       |                        136 |
+| wildcard TypeScript separator        |                        123 |
+| wildcard component separator         |                        394 |
+
+These are shares under this generator, not defect prevalence in compiler releases.
+All samples use the unchanged independent component model. The actual production
+selector rejects the reported near misses.
+
+Final focused run `b9862601b5ff` passed 60 tests twice, in 4.5 s and 4.1 s,
+with no nondeterministic or blocked tests. It considered 55 mutants:
+18 operator mutants and 14 authored mutants in owned code were all rejected;
+23 Vite configuration sites remain explicit uncovered warnings. There were
+zero gaps and zero production crashes. The final source set includes both
+`compiler-package.ts` and `vite.config.ts`.
+
+The authored challenges cover the revised old selector, source maps, commands,
+compiler renaming, both notices, wrong bytes with correct paths, retained stale
+output, four anchor/separator mistakes, an extra empty `bin/`, and truncation
+after eight bytes. They fail registered comparisons, rather than timing out or
+crashing outside a check. The source-selection calibration adds one wrong pair
+to an otherwise correct result. Byte and tree calibrations corrupt only their
+own promised observation.
+
+## Receiving checks and CI
+
+All five package tests pass. The real build/pack check now compares every byte
+of the compiler, both notices and all 100 declarations against the installed
+compiler. It also checks public ESM loading, export targets and declarations,
+the browser-safe route graph, and absence of CJS builds.
+
+The installed-tarball fixture additionally analyzes a project with
+`type: "commonjs"`, a native `vitest.config.cjs` that calls `require`, and a
+CommonJS production source. Its oracle imports the installed ESM package.
+The existing compiler-command preservation checks still cover incremental
+installs, `npm ci`, uninstall, and a pnpm-packed preview. The fixture uses
+the workspace's peer-tool versions, so floating peer resolution cannot
+silently change its dependency graph.
+
+CI now executes the authored mutant set through `oracle-gaps start/watch`.
+It stops a failing run by its recorded pid and rejects provisional evidence
+or any mutant outcome other than a registered kill. The exact CI wrapper
+was also executed locally and completed with zero gaps. Nine release-workflow
+tests and the 27-sample path-classifier check pass.
+
+Rerun from the repository root:
+
+```sh
+export pnpm_config_verify_deps_before_run=false
+export npm_config_verify_deps_before_run=false
+pnpm --filter @tanstack/oracles build
+node packages/oracles/oracle-gaps/index.mjs start \
+  --package packages/oracles \
+  --source compiler-package.ts,vite.config.ts --contexts 1 \
+  --mutants packages/oracles/tests/compiler-package-mutants
+# Use watch with the pid and log printed by start.
+pnpm --filter @tanstack/oracles exec vitest run tests/package.test.ts --maxWorkers=1
+```
+
+Grammar controls can be rerun with the existing fast-check dependency:
+
+```js
+const bytes = fc.array(fc.integer({ min: 0, max: 255 }), { maxLength: 64 })
+const snapshot = fc.record({
+  compiler: bytes,
+  license: bytes,
+  notice: bytes,
+  libraries: fc.dictionary(fc.constant('lib.d.ts'), bytes),
+  directories: fc.array(fc.constant('cs'), { maxLength: 3 }),
+})
+const history = fc.record({
+  stale: fc.constant(null),
+  snapshots: fc.array(snapshot, { minLength: 1, maxLength: 3 }),
+})
+history.canShrinkWithoutContext({ stale: null, snapshots: [] }) // false
+bytes.canShrinkWithoutContext([256]) // false
+```
+
+A probe against the actual test arbitrary also confirmed both refusals and
+accepted a valid one-installation history.
+
+## Scope and checklist
+
+Selected source entries must be readable regular files, and output directories
+must be writable and independent. Normal non-declaration directories are ignored.
+A directory named like a selected declaration violates the regular-file premise;
+native copying reports an error. Symlinks, permission failures, concurrent builds
+and failed-installation recovery have no adopted promise here.
+
+The Vite adapter, source/destination resolution and build/test configuration
+remain covered by the real build/pack check, as in the approved design.
+Their 23 uncovered mutation sites remain visible. No coverage claim includes
+route runtime behavior or arbitrary compiler API semantics.
+
+| Requirement | Evidence                                                                                                       |
+| ----------- | -------------------------------------------------------------------------------------------------------------- |
+| ORC-001     | Revised filename/tree decisions and retained byte/budget authority are recorded in every law and above.        |
+| ORC-002     | Component parsing and source-byte maps do not call production classification.                                  |
+| ORC-003     | Opening contract and adjacent prose separate model, histories, driver and comparisons.                         |
+| ORC-004     | Bounds, reconstruction, near-frame edits, source directories, byte ranges and exclusion controls are explicit. |
+| ORC-005     | The real selector and filesystem copier run; every completed tree or normalized error is observed.             |
+| ORC-006     | Four bound calibrations and 14 semantic mutants challenge the intended comparisons.                            |
+| ORC-007     | Fixed/random campaigns retain the same histories and replay support.                                           |
+| ORC-008     | No stateful model is introduced; the latest source independently determines each result.                       |
+| ORC-009     | Source inventory, copy pairs, file bytes and output directories map directly to the API.                       |
+| ORC-010     | Private temporary directories are removed; error observations retain stable context.                           |
+| ORC-011     | The model parses components independently of the regex and the real-host receiving check compares bytes.       |
+| ORC-012     | This record identifies reviewed source blobs, RED/GREEN, reach, challenges and limits.                         |
+| ORC-013     | Edited anchors/separators and larger payloads distinguish plausible nearby wrong rules.                        |
+| ORC-014     | Real installed compiler bytes, CommonJS analysis and tarball installs provide receiving witnesses.             |
+| ORC-015     | All seven named states have constructions; each has five forced entries per campaign.                          |
+| ORC-016     | Only oracleProperty registers oracle tests; package integration checks stay separate.                          |
