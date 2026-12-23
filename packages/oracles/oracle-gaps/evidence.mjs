@@ -769,7 +769,15 @@ export async function diskStore(
   mkdirSync(dir, { recursive: true })
   if (!sqlite()) return fileStore(dir, { keepMs, now, codec })
   let { db, generation } = openCurrent(dir, { now, note })
-  let statements = statementsOf(db)
+  // A file this store cannot use (a units table of another shape) is
+  // released before the error goes on, so a store that failed holds no file.
+  let statements
+  try {
+    statements = statementsOf(db)
+  } catch (error) {
+    db.close()
+    throw error
+  }
   // Moves to the current generation, closing the old handle once the new
   // store is open, so a directory that cannot be made again leaves a store
   // that the next flush retries.

@@ -43,8 +43,10 @@
  * written to the current generation, never a retired one's; a damaged file
  * keeps its bytes until it is stale; each open and each flush moves to the
  * current generation; an error other than a damaged file leaves the run
- * without reuse, with a note. Idle stores: the sweep removes exactly the
- * stores whose newest file is older than the keep window.
+ * without reuse, with a note. Unusable store: a cold run and a daemon that
+ * cannot use the store go on without reuse and hold no file of it open. Idle
+ * stores: the sweep removes exactly the stores whose newest file is older
+ * than the keep window.
  *
  * How it knows. The model replays the plan's actions on a state of
  * generations (their units, their last write, whether damaged, marked, or
@@ -961,6 +963,116 @@ oracleProperty({
         trace.map((row) =>
           row.checkpoint === `notes`
             ? { ...row, value: [damagedLine(1)] }
+            : row,
+        ),
+    },
+  ],
+})
+
+// ---------------------------------------------------------------------------
+// A store a run cannot use.
+
+const UNUSABLE = `unusable store`
+// What keeps a run from its store: a directory in its file's place, or a
+// file whose units table has another shape (another CLI's).
+const FAULTS = [
+  `a directory in the file's place`,
+  `a units table of another shape`,
+]
+const unusableArbitrary = fc.record({
+  opener: fc.constantFrom(`cold`, `daemon`),
+  fault: fc.constantFrom(...FAULTS),
+})
+// The model: the run goes on without reuse, told once, and holds no file of
+// the store open (no write-ahead log or shared memory beside it). Without
+// node:sqlite there is no database to fail.
+const unusableModel = () => ({
+  notes: hasSqlite ? [FAILED] : [],
+  open: [],
+})
+
+oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
+  id: `oracle-gaps.store-generations.unusable-store`,
+  owns: [`oracle-gaps/evidence.mjs#openDaemonStore`],
+  law: {
+    statement: `For every store a run cannot use (a directory in its file's place, or a file whose units table has another shape), a cold run and a daemon each go on without reuse, told once through a note, and hold no file of the store open.`,
+    authority: `The cold store's contract: a store error other than a corrupt file leaves the run without reuse, told once, and the handle is released whatever the failure, so a failed store leaves no file open. Decision by Kyle Mathews, 2026-12-23 (review R3-A3): a daemon whose store cannot open runs without reuse too. The review of #489 (CodeRabbit): the daemon kept the database open.`,
+    limits: `A file held open is seen by the write-ahead log and shared-memory files SQLite keeps beside it while it is open.`,
+  },
+  histories: {
+    arbitrary: unusableArbitrary,
+    fixedSeeds: [20261222],
+    runs: 8,
+    states: [`a cold run`, `a daemon`, ...FAULTS],
+    measured: [],
+    constructed: [`cold`, `daemon`].flatMap((opener) =>
+      FAULTS.map((fault) => ({
+        name: `a ${opener} store over ${fault}`,
+        enters: [opener === `cold` ? `a cold run` : `a daemon`, fault],
+        build: () => ({ opener, fault }),
+      })),
+    ),
+  },
+  model: unusableModel,
+  driver: async (plan, observe) => {
+    const scratch = mkdtempSync(join(tmpdir(), `gap-unusable-`))
+    const dir = join(scratch, `store`)
+    mkdirSync(dir, { recursive: true })
+    const notes = []
+    const note = (text) =>
+      notes.push(
+        text.startsWith(`the evidence store is not used by this check`)
+          ? FAILED
+          : text,
+      )
+    try {
+      const file = join(dir, `evidence.sqlite`)
+      if (plan.fault === FAULTS[0]) mkdirSync(file)
+      else if (hasSqlite) {
+        const { DatabaseSync } = createRequire(import.meta.url)(`node:sqlite`)
+        const db = new DatabaseSync(file)
+        db.exec(`CREATE TABLE units (id TEXT PRIMARY KEY, used_at INTEGER)`)
+        db.close()
+      }
+      const store = await (
+        plan.opener === `cold` ? coldStore : openDaemonStore
+      )(dir, { now, note })
+      store.put(`a`, variant(`a`))
+      await store.close()
+      observe(`notes`, notes)
+      observe(
+        `open`,
+        readdirSync(dir)
+          .filter((name) => /-(?:wal|shm)$/.test(name))
+          .sort(),
+      )
+    } catch (error) {
+      observe(`error`, error instanceof Error ? error.message : String(error))
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+    observe(`reach`, plan.opener === `cold` ? `a cold run` : `a daemon`)
+    observe(`reach`, plan.fault)
+  },
+  check: (_plan, trace, expected) =>
+    threw(UNUSABLE, trace) ??
+    differs(`notes`, UNUSABLE, seenOf(trace)(`notes`), expected.notes) ??
+    differs(`open`, UNUSABLE, seenOf(trace)(`open`), expected.open) ??
+    pass,
+  calibrations: [
+    {
+      // The daemon keeps the database open after it gave up on it.
+      name: `a handle left open`,
+      history: {
+        constructed: `a daemon store over a units table of another shape`,
+      },
+      law: UNUSABLE,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `open`
+            ? { ...row, value: [`evidence.sqlite-shm`, `evidence.sqlite-wal`] }
             : row,
         ),
     },
