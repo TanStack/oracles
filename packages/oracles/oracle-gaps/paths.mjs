@@ -33,12 +33,19 @@ export const posix = (path, platform = process.platform) =>
 /**
  * Writes `file` whole: a temporary file, then a rename, so a reader sees the
  * old text or the new, never a part (evidence.mjs writes its store the same
- * way). Both the CLI and the harness copy write their markers with it.
+ * way). Both the CLI and the harness copy write their markers with it. A
+ * write that fails leaves nothing beside the old file: its temporary file
+ * is removed before the error goes on.
  */
 export function writeWhole(file, text) {
   const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, text)
-  renameSync(temporary, file)
+  try {
+    writeFileSync(temporary, text)
+    renameSync(temporary, file)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
+  }
 }
 
 /**
@@ -61,8 +68,8 @@ export const countOf = (file) => countReadOf(file).count
 
 /**
  * The count in `file` and its file's identity (the inode, a file id on
- * win32), from one stat: `{ count: 0, id: undefined }` if the file does not
- * exist yet. Raises keep one file, so a reader that waits on a count compares
+ * win32), from one stat: `{ count: 0 }`, with no identity, if the file does
+ * not exist yet. Raises keep one file, so a reader that waits on a count compares
  * the identity across its reads: a changed identity means the count was
  * rewritten by a rename, the write that win32 refuses beside an open reader
  * (#211, #311). The stat is a bigint one, because a number cannot hold every
@@ -73,7 +80,7 @@ export function countReadOf(file) {
   try {
     stat = statSync(file, { bigint: true })
   } catch (error) {
-    if (error?.code === `ENOENT`) return { count: 0, id: undefined }
+    if (error.code === `ENOENT`) return { count: 0 }
     throw error
   }
   return { count: Number(stat.size), id: stat.ino }

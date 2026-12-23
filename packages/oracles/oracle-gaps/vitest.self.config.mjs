@@ -22,6 +22,7 @@ export default defineConfig({
       `gap-report-environment-reads-oracle.property.test.mjs`,
       `gap-report-store-place-oracle.property.test.mjs`,
       `gap-report-store-generations-oracle.property.test.mjs`,
+      `gap-report-count-file-oracle.property.test.mjs`,
     ],
     environment: `node`,
     coverage: { enabled: false },
