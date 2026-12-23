@@ -5295,7 +5295,9 @@ async function runVitest(
         },
         report,
         shellHead,
-        shellTail,
+        // Explicit files still obey real Vitest discovery. The persistent
+        // request needs the same generated-directory root as the CLI above.
+        shellTail: `${shellWord(`--dir=${directory}`)} ${shellTail ?? ``}`,
         oneProcess,
       })
   if (`error` in run && run.error) throw run.error
