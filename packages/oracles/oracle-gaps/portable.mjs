@@ -201,8 +201,11 @@ export function storeKeyOf(pkg) {
 const tokenOf = (name) => `<oracle-gaps:${name}>`
 
 /**
- * The codec between the text a check holds and the text a store keeps.
- * `roots` are [absolute path, name] pairs. `encode` names every path under a
+ * The codec between the JSON text a check holds and the text a store keeps.
+ * Every text it takes is JSON, so a root is spelled as JSON escapes it (a
+ * quote or a backslash in its name), and a placeholder reads back in that
+ * spelling in every checkout. `roots` are [absolute path, name] pairs.
+ * `encode` names every path under a
  * root by the root's placeholder (`<oracle-gaps:repo>/src/a.ts`). A root is
  * taken only as a whole path: at the start of a path (after a character that
  * no path holds, a JSON escape such as `\\n`, or `file://`, or `file:///`
@@ -214,11 +217,13 @@ const tokenOf = (name) => `<oracle-gaps:${name}>`
  * root is the directory `x` below a root). At one place the
  * longest root is taken, so a root inside another (this CLI inside the
  * repository) is named the same in every checkout where it is inside. A root
- * is also matched as a file URL's path with escapes and, on win32
+ * is also matched as a file URL's path with escapes (after `file://`, by its
+ * URL placeholder, which reads back with the escapes the current root needs)
+ * and, on win32
  * (`platform`), in its native spelling as JSON escapes it. `roots` holds at
  * least one root, none of them the file system's root. `decode` gives each placeholder the
  * current root. In one checkout, `decode(encode(text))` is `text` for any
- * text that holds no placeholder.
+ * JSON text that holds no placeholder.
  */
 export function pathCodec(roots, { platform = process.platform } = {}) {
   // What encode looks for, and what decode gives back: every spelling of each
@@ -228,53 +233,73 @@ export function pathCodec(roots, { platform = process.platform } = {}) {
   const pairs = []
   /** @type {Array<[string, string]>} */
   const spellings = []
+  // A root in a file URL's path, by its URL placeholder, also where its
+  // spelling needs no escape: in a checkout whose root a URL escapes (a
+  // space), it reads back escaped.
+  /** @type {Array<[string, string]>} */
+  const urls = []
+  const inJson = (text) => JSON.stringify(text).slice(1, -1)
   for (const [path, name] of roots) {
     const root = posix(path).replace(/\/+$/, ``)
+    const json = inJson(root)
     const url = encodeURI(root)
-    const native = JSON.stringify(root.replaceAll(`/`, `\\`)).slice(1, -1)
+    const native = inJson(root.replaceAll(`/`, `\\`))
     spellings.push(
-      [root, tokenOf(name)],
+      [json, tokenOf(name)],
       [url, tokenOf(`${name}:url`)],
       [native, tokenOf(`${name}:native`)],
     )
-    pairs.push([root, tokenOf(name)])
-    if (url !== root) pairs.push([url, tokenOf(`${name}:url`)])
+    pairs.push([json, tokenOf(name)])
+    urls.push([url, tokenOf(`${name}:url`)])
     if (platform === `win32`) pairs.push([native, tokenOf(`${name}:native`)])
   }
   const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
   const toToken = new Map(pairs)
+  const toUrl = new Map(urls)
   const toLiteral = new Map(
     spellings.map(([literal, token]) => [token, literal]),
   )
-  const alternatives = [...toToken.keys()]
-    .sort((a, b) => b.length - a.length)
-    .map(escape)
-    .join(`|`)
+  /** @param {Iterable<string>} literals */
+  const alternativesOf = (literals) =>
+    [...literals]
+      .sort((a, b) => b.length - a.length)
+      .map(escape)
+      .join(`|`)
+  const alternatives = alternativesOf(toToken.keys())
+  const urlAlternatives = alternativesOf(toUrl.keys())
   // Where a root ends: before a separator, a quote, or the end of the text.
   // Any other character (a space, `#`, `.`) may continue a sibling's name
   // (`repo copy`, `repo.bak`), which is no path under the root.
   const end = `(?=[/\\\\"'\`]|$)`
   const roots_ = new RegExp(
-    `(?<=^|[^\\w.~+@%/-]|file://|file:///|\\\\[nrt])(?:${alternatives})+${end}`,
+    `(?<=^|[^\\w.~+@%/-]|\\\\[nrt])(?:${alternatives})+${end}`,
     `g`,
   )
+  const inUrl = new RegExp(`(?<=file:///?)(?:${urlAlternatives})+${end}`, `g`)
   // A root inside a path that began at a root: Vite looks for an absolute id
   // under its root, which may be a directory below a root
   // (`<cli>/oracle-gaps` and then `/w/repo/packages/oracles/oracle-gaps`).
   // The path goes on through names and separators, a win32 one as JSON
-  // writes it (two backslashes); a JSON escape (`\\n`) ends it.
-  const nested = new RegExp(
-    `(?<=<oracle-gaps:[\\w:]+>(?:[\\w.~+@%/-]|\\\\\\\\)*)(?:${alternatives})+${end}`,
-    `g`,
-  )
+  // writes it (two backslashes); a JSON escape (`\\n`) ends it. In a file
+  // URL's path, the root is named by its URL placeholder.
+  const nestedAfter = (token, choices) =>
+    new RegExp(
+      `(?<=<oracle-gaps:${token}>(?:[\\w.~+@%/-]|\\\\\\\\)*)(?:${choices})+${end}`,
+      `g`,
+    )
+  const nested = nestedAfter(`\\w+(?::native)?`, alternatives)
+  const nestedInUrl = nestedAfter(`\\w+:url`, urlAlternatives)
   const one = new RegExp(alternatives, `g`)
+  const oneUrl = new RegExp(urlAlternatives, `g`)
   const tokens = new RegExp([...toLiteral.keys()].map(escape).join(`|`), `g`)
   const named = (run) => run.replace(one, (literal) => toToken.get(literal))
+  const namedInUrl = (run) =>
+    run.replace(oneUrl, (literal) => toUrl.get(literal))
   const encode = (text) => {
-    let next = text.replace(roots_, named)
+    let next = text.replace(inUrl, namedInUrl).replace(roots_, named)
     for (let before = ``; before !== next && next.includes(`<oracle-gaps:`);) {
       before = next
-      next = next.replace(nested, named)
+      next = next.replace(nested, named).replace(nestedInUrl, namedInUrl)
     }
     return next
   }
@@ -520,7 +545,8 @@ export function sharedSet(codec, inputs) {
  * - A read of a `.git` entry is judged by its existence: a clone's `.git`
  *   directory and a worktree's `.git` file are the same input.
  * - A variable's value is hashed with its repository paths relative
- *   (`codec.encode`), so PWD in one checkout matches PWD in another.
+ *   (`codec.encode` of its JSON), so PWD in one checkout matches PWD in
+ *   another.
  * - A read of a file name in a directory above `root` (a find-up search,
  *   such as Vite's for a workspace root) is one input per name and kind,
  *   `above:<kind>:<name>`: the nearest ancestor of `root` where the name
@@ -666,7 +692,9 @@ export function storeView({ pkg, root, roots, world }) {
       )
     }
     const value = world.env(name)
-    return sha1(value === undefined ? `unset` : `=${codec.encode(value)}`)
+    return sha1(
+      value === undefined ? `unset` : codec.encode(JSON.stringify(value)),
+    )
   }
   /** What a stored key holds now. */
   const now = (key, at) => {
@@ -710,7 +738,7 @@ export function storeView({ pkg, root, roots, world }) {
       // and one that moved since its read keeps it moved.
       const byText = new Map()
       const keep = (kept) => {
-        const text = codec.encode(kept[0])
+        const text = codec.encode(JSON.stringify(kept[0]))
         if (byText.get(text)?.[1] !== `moved`) byText.set(text, kept)
       }
       for (const input of inputs) {

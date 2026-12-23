@@ -2,8 +2,8 @@
   {
     "id": "pwd-raw",
     "source": "oracle-gaps/portable.mjs",
-    "find": "`=${codec.encode(value)}`",
-    "replace": "`=${value}`",
+    "find": "codec.encode(JSON.stringify(value))",
+    "replace": "value",
     "intent": "hash a variable's raw value, so PWD names the checkout (smoke-test bug)",
     "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
   },
@@ -18,8 +18,8 @@
   {
     "id": "sort-absolute",
     "source": "oracle-gaps/portable.mjs",
-    "find": "        const text = codec.encode(kept[0])",
-    "replace": "        const text = kept[0]",
+    "find": "        const text = codec.encode(JSON.stringify(kept[0]))",
+    "replace": "        const text = JSON.stringify(kept[0])",
     "intent": "order inputs by absolute path, which differs between checkouts (smoke-test bug)",
     "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
   },
@@ -42,8 +42,8 @@
   {
     "id": "win32-file-url",
     "source": "oracle-gaps/portable.mjs",
-    "find": "|file://|file:///|",
-    "replace": "|file://|",
+    "find": "(?<=file:///?)",
+    "replace": "(?<=file://)",
     "intent": "miss a drive-letter root after file:/// (RED)",
     "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
   },

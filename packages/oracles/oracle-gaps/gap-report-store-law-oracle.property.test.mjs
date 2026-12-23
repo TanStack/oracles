@@ -119,19 +119,32 @@ const threw = (law, trace) =>
 // Two checkouts of one repository on one machine.
 
 // The two checkouts' roots: beside each other, at two depths, one with a
-// space in its name (a file URL escapes it), or under another top directory.
+// space in its name (a file URL escapes it), first or second, under another
+// top directory, or
+// one whose name holds a quote and a backslash (JSON escapes them), first or
+// second. A win32 name holds neither: those two are posix only.
 const PLACES = {
   beside: [`/home/u/a/repo`, `/home/u/b/repo`],
   deeper: [`/home/u/a/repo`, `/home/u/b/c/clone`],
   shallower: [`/home/u/x/y/repo`, `/home/u/clone`],
   spaced: [`/home/u/a/my repo`, `/home/u/b/c/clone`],
+  spacedSecond: [`/home/u/a/repo`, `/home/u/b/my clone`],
   elsewhere: [`/home/u/a/repo`, `/w/clone`],
+  quotedFirst: [`/home/u/a/my"re\\po`, `/home/u/b/c/clone`],
+  quotedSecond: [`/home/u/a/repo`, `/home/u/b/it"s\\clone`],
 }
+const QUOTED = [`quotedFirst`, `quotedSecond`]
 // On win32 the same places on drives, as the CLI spells them.
 const onWin32 = (at) =>
   at.replace(/^\/home\/u/, `C:/Users/u`).replace(/^\/w/, `D:/w`)
 const placesArbitrary = fc.record({
   places: fc.constantFrom(...Object.keys(PLACES)),
+  cliInside: fc.boolean(),
+})
+const win32PlacesArbitrary = fc.record({
+  places: fc.constantFrom(
+    ...Object.keys(PLACES).filter((places) => !QUOTED.includes(places)),
+  ),
   cliInside: fc.boolean(),
 })
 // A checkout's roots: the repository, this CLI (inside it, or one install
@@ -190,12 +203,21 @@ const pieceArbitrary = fc.record({
   wrap: fc.constantFrom(...WRAPS),
   sibling: fc.constantFrom(...SIBLINGS),
 })
-const placeArbitrary = fc.record({
-  layout: placesArbitrary,
-  platform: fc.constantFrom(`posix`, `win32`),
-  pieces: fc.array(pieceArbitrary, { minLength: 1, maxLength: 6 }),
-  separator: fc.constantFrom(...SEPARATORS),
-})
+/**
+ * @param {string} platform
+ * @param {typeof placesArbitrary} layout
+ */
+const placeOn = (platform, layout) =>
+  fc.record({
+    layout,
+    platform: fc.constant(platform),
+    pieces: fc.array(pieceArbitrary, { minLength: 1, maxLength: 6 }),
+    separator: fc.constantFrom(...SEPARATORS),
+  })
+const placeArbitrary = fc.oneof(
+  placeOn(`posix`, placesArbitrary),
+  placeOn(`win32`, win32PlacesArbitrary),
+)
 // The path a piece names in a checkout: the model's rule, written from the
 // law (the same place under the checkout's own roots; any other path as it
 // is, taken from the first checkout).
@@ -214,19 +236,21 @@ function pieceIn(co, first, piece, platform) {
       : `/x${first.root}/${rel}`
   return platform === `win32` ? `D:/other/${rel}` : `/opt/other/${rel}`
 }
-// A piece as the text writes it. The native spelling names a root only on
-// win32: on posix a backslash is a name's character, so it is no path under
-// a root and reads back as it was.
+// A piece as the text writes it. The text is JSON, as every text a store
+// keeps is, so a path is spelled as JSON escapes it. The native spelling
+// names a root only on win32: on posix a backslash is a name's character, so
+// it is no path under a root and reads back as it was.
+const inJson = (at) => JSON.stringify(at).slice(1, -1)
 const wrapped = (wrap, at, platform) =>
   wrap === `key`
-    ? `fs:${at}`
+    ? `fs:${inJson(at)}`
     : wrap === `url`
       ? `file://${platform === `win32` ? `/` : ``}${encodeURI(at)}`
       : wrap === `json`
         ? JSON.stringify(at)
         : wrap === `native`
           ? JSON.stringify(at.replaceAll(`/`, `\\`))
-          : at
+          : inJson(at)
 const textIn = (co, first, plan) =>
   plan.pieces
     .map((piece) => {
@@ -250,11 +274,22 @@ const placeModel = (plan) => ({
   // Read back where it was stored, the text itself.
   inA: textIn(plan.a, plan.a, plan),
 })
+// The checkout whose root holds a quote and a backslash.
+const QUOTED_STATES = {
+  quotedFirst: `the first checkout's root with a quote and a backslash`,
+  quotedSecond: `the second checkout's root with a quote and a backslash`,
+}
+const quotedReach = (plan) =>
+  QUOTED.includes(plan.layout.places) ? [QUOTED_STATES[plan.layout.places]] : []
 const placeReach = (plan) => [
   ...new Set(plan.pieces.map((piece) => `a path ${piece.kind}`)),
   ...new Set(plan.pieces.map((piece) => `written ${piece.wrap}`)),
   `on ${plan.platform}`,
   ...(plan.layout.places === `spaced` ? [`a root with a space`] : []),
+  ...(plan.layout.places === `spacedSecond`
+    ? [`the second checkout's root with a space`]
+    : []),
+  ...quotedReach(plan),
   ...(plan.layout.cliInside ? [`the CLI inside the repository`] : []),
   ...new Set(
     plan.pieces
@@ -263,10 +298,18 @@ const placeReach = (plan) => [
   ),
   ...(plan.pieces.length > 1 ? [`pieces after ${plan.separator}`] : []),
 ]
+// A win32 history keeps no quoted root: no win32 name holds one.
+const layoutOn = (platform, layout) =>
+  platform === `win32` && QUOTED.includes(layout.places)
+    ? { ...layout, places: `deeper` }
+    : layout
 const placeOf = (overrides) => (base) => ({
   ...base,
   ...overrides,
-  layout: { ...base.layout, ...(overrides.layout ?? {}) },
+  layout: layoutOn(overrides.platform ?? base.platform, {
+    ...base.layout,
+    ...(overrides.layout ?? {}),
+  }),
   pieces: (overrides.pieces ?? base.pieces).map((piece) => ({
     sibling: `-2`,
     ...piece,
@@ -279,9 +322,9 @@ oracleProperty({
   id: `oracle-gaps.store-law.same-place`,
   owns: [`oracle-gaps/portable.mjs#pathCodec`],
   law: {
-    statement: `For every text a check holds in one checkout, the stored text read back in another checkout of the repository names each path under one of the first checkout's roots (the repository, this CLI, the state directory) at the same place under the second's, also where a root follows a root or a path that began at a root, as a key, a file URL, a whole JSON string, or on win32 in its native spelling, and leaves every other character as it was; read back in the first checkout, it is the text itself.`,
-    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: a repository file is named by its path relative to the repository root, so a fresh clone at the same commit reuses the store. Decision of 2026-12-22: the roots match only as whole paths, and a root after a path that began at a root is named too.`,
-    limits: `Up to six pieces from the fixed kinds above; win32 through the codec's platform and drive-letter roots. A root ends only before a slash, a backslash, a quote or the end of the text: a root followed by a space, a period or another character of prose, as in a sentence, reads back as it was, since it may name a sibling (\`repo copy\`, \`repo.bak\`). A text that already holds a placeholder is not generated.`,
+    statement: `For every JSON text a check holds in one checkout, the stored text read back in another checkout of the repository names each path under one of the first checkout's roots (the repository, this CLI, the state directory) at the same place under the second's, also where a root follows a root or a path that began at a root, as a key, a file URL, a whole JSON string, or on win32 in its native spelling, and leaves every other character as it was, also where a root's name holds a quote or a backslash, which JSON escapes; read back in the first checkout, it is the text itself.`,
+    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: a repository file is named by its path relative to the repository root, so a fresh clone at the same commit reuses the store. Decision of 2026-12-22: the roots match only as whole paths, and a root after a path that began at a root is named too. Decision of 2026-12-23 (review CR-4): a root that holds a quote or a backslash is matched and written back as JSON escapes it.`,
+    limits: `Up to six pieces from the fixed kinds above; win32 through the codec's platform and drive-letter roots. A root ends only before a slash, a backslash, a quote or the end of the text: a root followed by a space, a period or another character of prose, as in a sentence, reads back as it was, since it may name a sibling (\`repo copy\`, \`repo.bak\`). A text that already holds a placeholder is not generated. The text is JSON, as every text a store keeps is: a root holding a quote or a backslash inside a string escaped twice (JSON inside a JSON string) reads back as it was.`,
   },
   histories: {
     arbitrary: placeArbitrary,
@@ -293,6 +336,8 @@ oracleProperty({
       `on posix`,
       `on win32`,
       `a root with a space`,
+      `the second checkout's root with a space`,
+      ...Object.values(QUOTED_STATES),
       `the CLI inside the repository`,
       ...SIBLINGS.map((sibling) => `a sibling named with ${sibling}`),
       ...SEPARATORS.map((separator) => `pieces after ${separator}`),
@@ -363,6 +408,48 @@ oracleProperty({
           pieces: [{ kind: `repo`, rel: `src/a.ts`, wrap: `url` }],
         }),
       },
+      {
+        // A file URL stored where the root needs no escape, read back
+        // where it needs one.
+        name: `the second checkout's root with a space`,
+        enters: [
+          `the second checkout's root with a space`,
+          `written url`,
+          `a path repo`,
+          `on posix`,
+        ],
+        build: placeOf({
+          platform: `posix`,
+          layout: { places: `spacedSecond` },
+          pieces: [{ kind: `repo`, rel: `src/a.ts`, wrap: `url` }],
+        }),
+      },
+      // A root whose name JSON escapes, in either checkout: its paths
+      // as a whole JSON string, as a key, and inside a doubled root.
+      ...QUOTED.map((places) => ({
+        name: QUOTED_STATES[places],
+        enters: [
+          QUOTED_STATES[places],
+          `a path repo`,
+          `a path cli`,
+          `a path doubled`,
+          `written json`,
+          `written key`,
+          `written plain`,
+          `written url`,
+          `on posix`,
+        ],
+        build: placeOf({
+          platform: `posix`,
+          layout: { places, cliInside: true },
+          pieces: [
+            { kind: `repo`, rel: `src/a.ts`, wrap: `json` },
+            { kind: `cli`, rel: `x`, wrap: `key` },
+            { kind: `doubled`, rel: `x`, wrap: `plain` },
+            { kind: `repo`, rel: `x`, wrap: `url` },
+          ],
+        }),
+      })),
       {
         name: `the CLI inside the repository`,
         enters: [
@@ -648,6 +735,7 @@ const reuseReach = (plan) => [
   ...(plan.layout.places === `elsewhere`
     ? [`a checkout under another top directory`]
     : []),
+  ...quotedReach(plan),
   ...(plan.gitB === `file` ? [`a worktree's .git file`] : []),
   ...(plan.gitB === `missing` ? [`an export without .git`] : []),
   ...(plan.gitA === `missing` && plan.gitB === `missing`
@@ -1132,6 +1220,7 @@ const reuseOf = (overrides) => (base) => ({
   layout: { ...base.layout, ...(overrides.layout ?? {}) },
 })
 const LAYOUTS = [
+  ...Object.values(QUOTED_STATES),
   `two exports without .git`,
   `checkouts at different depths`,
   `a checkout under another top directory`,
@@ -1407,6 +1496,30 @@ oracleProperty({
           change: `no change`,
         }),
       },
+      // A root whose name JSON escapes, in either checkout: its paths in
+      // the stored text, PWD and the state directory's bundle are named
+      // by the root's placeholder too.
+      ...QUOTED.map((places) => ({
+        name: QUOTED_STATES[places],
+        enters: [
+          QUOTED_STATES[places],
+          `read: a repository file`,
+          `read: a module`,
+          `read: PWD`,
+          `read: a bundle in the state directory`,
+          `change: no change`,
+        ],
+        build: reuseOf({
+          layout: { places },
+          reads: [
+            `a bundle in the state directory`,
+            `a repository file`,
+            `a module`,
+            `PWD`,
+          ],
+          change: `no change`,
+        }),
+      })),
       {
         name: `a worktree's .git file`,
         enters: [`a worktree's .git file`, `read: .git`, `change: no change`],
