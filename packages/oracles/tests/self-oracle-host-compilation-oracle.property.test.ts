@@ -1,5 +1,5 @@
 /**
- * The real Vitest host refreshes changed receiving files and retains the
+ * The real Vitest host refreshes changed receiving files and imported helpers, retaining the
  * transforms of unchanged files. This oracle owns its compilation work:
  * repeating a request spends no additional transform of that file.
  *
@@ -15,11 +15,11 @@
  * compares changed registrations with the genuine CLI.
  *
  * The model counts changes in the supplied version sequence. The driver
- * rewrites one TypeScript file, runs it through the real host, and records
+ * rewrites a TypeScript test or its imported helper, runs it through the real host, and records
  * the Vite transform hook's count after each successful one-test run. The
  * repeated and restored versions exercise both cache reuse and invalidation.
  * An extra transform of an unchanged version calibrates the check.
- * Limits: five requests, three source transitions, installed Vitest's Node
+ * Limits: five requests, three source transitions for each of a test and an imported helper, installed Vitest's Node
  * environment and its normal worker isolation. This is a deterministic
  * transform budget; a process timeout is not its verdict.
  */
@@ -41,6 +41,7 @@ type Seen = {
     files: number
     errors: number
     tests: number
+    names: Array<string>
   }>
   error?: string
 }
@@ -50,12 +51,19 @@ oracleProperty({
   law: {
     statement: `For every receiving version sequence, the file is transformed once at its first request or source change, and zero additional times on an unchanged request.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: compile unchanged source once per real Vitest session.`,
-    limits: `Five requests, three source transitions, the installed Vitest Node host and normal worker isolation; counts the Vite transform hook, not elapsed time.`,
+    limits: `Five requests and three source transitions for a test file or its imported helper, the installed Vitest Node host and normal worker isolation; counts the Vite transform hook, not elapsed time.`,
   },
-  histories: [{ versions: [0, 0, 1, 1, 0] }],
-  label: () => `repeated and restored source`,
-  model: ({ versions }) =>
-    versions.map(
+  histories: [
+    { versions: [0, 0, 1, 1, 0], imported: false },
+    { versions: [0, 0, 1, 1, 0], imported: true },
+  ],
+  label: ({ imported }) =>
+    imported
+      ? `repeated and restored imported helper`
+      : `repeated and restored source`,
+  model: ({ versions }) => ({
+    names: versions.map((version) => `version ${version}`),
+    counts: versions.map(
       (_, at) =>
         versions
           .slice(0, at + 1)
@@ -63,15 +71,24 @@ oracleProperty({
             (value, index) => index === 0 || value !== versions[index - 1],
           ).length,
     ),
-  driver: async ({ versions }, observe) => {
+  }),
+  driver: async ({ versions, imported }, observe) => {
     const directory = mkdtempSync(join(root, `.self-oracle-compilation-`))
     const file = join(directory, `version.test.ts`)
+    const subject = imported ? join(directory, `helper.ts`) : file
     const seen: Seen = { counts: [], states: [] }
     try {
-      for (const [index, version] of versions.entries()) {
+      if (imported)
         writeFileSync(
           file,
-          `import {test} from 'vitest';const version:number=${version};test('version '+version,()=>{})`,
+          `import {test} from 'vitest';import {version} from './helper';test('version '+version,()=>{})`,
+        )
+      for (const [index, version] of versions.entries()) {
+        writeFileSync(
+          subject,
+          imported
+            ? `export const version:number=${version}`
+            : `import {test} from 'vitest';const version:number=${version};test('version '+version,()=>{})`,
         )
         const report = join(directory, `${index}.json`)
         const result = await runPersistentProcess({
@@ -81,10 +98,13 @@ oracleProperty({
           oneProcess: false,
         })
         const actual = JSON.parse(readFileSync(report, `utf8`)) as {
-          files: Array<{ errors: Array<unknown>; tests: Array<unknown> }>
+          files: Array<{
+            errors: Array<unknown>
+            tests: Array<{ name: string }>
+          }>
           unhandled: Array<unknown>
         }
-        seen.counts.push(result.transforms[normalizePath(file)])
+        seen.counts.push(result.transforms[normalizePath(subject)])
         seen.states.push({
           status: result.status,
           files: actual.files.length,
@@ -94,6 +114,9 @@ oracleProperty({
           tests: actual.files.reduce(
             (sum, module) => sum + module.tests.length,
             0,
+          ),
+          names: actual.files.flatMap((module) =>
+            module.tests.map((test) => test.name),
           ),
         })
       }
@@ -114,12 +137,17 @@ oracleProperty({
       ?.value as Seen | undefined
     return actual &&
       !actual.error &&
-      actual.states.length === expected.length &&
+      actual.states.length === expected.counts.length &&
       actual.states.every(
-        ({ status, files, errors, tests }) =>
-          status === 0 && files === 1 && errors === 0 && tests === 1,
+        ({ status, files, errors, tests, names }, index) =>
+          status === 0 &&
+          files === 1 &&
+          errors === 0 &&
+          tests === 1 &&
+          names.length === 1 &&
+          names[0] === expected.names[index],
       ) &&
-      JSON.stringify(actual.counts) === JSON.stringify(expected)
+      JSON.stringify(actual.counts) === JSON.stringify(expected.counts)
       ? pass
       : violation(
           `compiled`,

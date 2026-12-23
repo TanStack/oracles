@@ -20,18 +20,19 @@
  * exit reference. A second Worker calls actual request on the acting host.
  * Both use native-runtime's explicit fixture budget with separate cut logs;
  * neither alters the owning oracle's ambient context or registry. The supported
- * source-copy API binds the selected source and owner before Node strips its
- * TypeScript; native module substitution alone does not cover that format. The model
+ * source-copy API binds the selected source and owner, then the compiler emits
+ * JavaScript so every supported Node version can load the actual copy. The model
  * relates the reference exit to the caller exit or diagnostic. A lost cut
  * calibrates the check. Limits: one genuine budget cut and ordinary exits
  * 0/7/9, Node Workers; Vitest loading and other failure forms have receiving
  * owners. Exit timing and raw stack frames are not compared.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import ts from 'typescript-for-tanstack-oracles'
 import { pass, violation } from '../dist/esm/index.js'
 import { oracleProperty } from '../dist/esm/oracle-property.js'
 // Load the owned module through Vite before Node requests its native graph.
@@ -88,15 +89,25 @@ oracleProperty({
     const directory = mkdtempSync(join(tmpdir(), `self-oracle-native-exit-`))
     const copiedClient = join(
       dirname(fileURLToPath(client)),
-      `.${basename(directory)}.ts`,
+      `.${basename(directory)}.mjs`,
     )
     try {
-      // The normal copied-source API binds the actual owning scope before
-      // Node strips TypeScript. It copies original bytes outside a gap run.
+      // Bind the actual owning scope before emitting plain JavaScript. Node20
+      // cannot import TypeScript; outside a gap run the same API copies the
+      // original source before the same compiler step.
       runtimeSources.copyRuntimeSource(
         fileURLToPath(client),
         copiedClient,
         nativeRuntime.contextFor(undefined)?.manifest,
+      )
+      writeFileSync(
+        copiedClient,
+        ts.transpileModule(readFileSync(copiedClient, `utf8`), {
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2020,
+          },
+        }).outputText,
       )
       const action = (log: string) =>
         history.cut

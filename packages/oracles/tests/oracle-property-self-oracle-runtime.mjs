@@ -1,9 +1,9 @@
 // A warm real Vitest server owns collection, workers, clocks and reporting.
 // Each receiving request gets fresh test workers. Only Vite's unchanged-source
 // transforms survive; the current owning mutation context travels via inject.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { normalizePath, transformWithEsbuild } from 'vite'
@@ -66,6 +66,7 @@ export function createPersistentRunner() {
         const sources = context ? new Map(JSON.parse(manifestText)) : new Map()
         const reporter = new SelfOracleReporter()
         const transforms = new Map()
+        const versions = new Map()
         const vitest = await createVitest(
           'test',
           {
@@ -82,6 +83,10 @@ export function createPersistentRunner() {
             maxWorkers: oneProcess ? 1 : 2,
             ...(oneProcess ? { isolate: false, fileParallelism: false } : {}),
             ...options,
+            // Vitest5's filesystem cache omits the dynamic source graph.
+            // Reusing it across sessions can execute another context's code.
+            // Vite's per-session memory cache still retains unchanged sources.
+            fsModuleCache: false,
             reporters: [reporter],
           },
           {
@@ -92,6 +97,8 @@ export function createPersistentRunner() {
                 transform(_code, id) {
                   const file = normalizePath(id.split('?')[0])
                   transforms.set(file, (transforms.get(file) ?? 0) + 1)
+                  if (isAbsolute(file))
+                    versions.set(file, readFileSync(file, 'utf8'))
                 },
                 async load(id) {
                   const entry = sources.get(id.split('?')[0])
@@ -108,7 +115,7 @@ export function createPersistentRunner() {
           vitest,
           reporter,
           transforms,
-          version: createSourceCompiler((file) => vitest.invalidateFile(file)),
+          versions,
         }
         sessions.set(key, session)
       }
@@ -116,11 +123,18 @@ export function createPersistentRunner() {
       const { vitest, reporter } = session
       reporter.destination = env.SELF_ORACLE_REPORT
       reporter.output = env.SELF_ORACLE_OUTPUT
-      // With watch disabled, the caller reports receiving-file versions.
-      // Unchanged files retain Vite's transforms; changed bytes invalidate
-      // that file in every Vite environment before collection.
-      for (const file of files)
-        session.version(normalizePath(file), readFileSync(file, 'utf8'))
+      // Watch is disabled. Check every loaded disk source, including imported
+      // helpers absent from the requested file list. First transforms record
+      // their bytes, so an unchanged dependency incurs no invalidation.
+      for (const file of new Set([
+        ...files.map(normalizePath),
+        ...session.versions.keys(),
+      ])) {
+        const text = existsSync(file) ? readFileSync(file, 'utf8') : undefined
+        if (session.versions.has(file) && session.versions.get(file) !== text)
+          vitest.invalidateFile(file)
+        session.versions.set(file, text)
+      }
       // The host is a separate actor: reconciling its environment leaves the
       // outer oracle untouched, and fresh forks inherit actual absences.
       for (const project of vitest.projects) {
@@ -129,8 +143,9 @@ export function createPersistentRunner() {
       }
       if (pattern === undefined) vitest.resetGlobalTestNamePattern()
       else vitest.setGlobalTestNamePattern(pattern)
-      const selected = files.filter((file) =>
-        filter.every((part) => file.includes(part)),
+      const selected = files.filter(
+        (file) =>
+          filter.length === 0 || filter.some((part) => file.includes(part)),
       )
       const specifications = vitest.projects.flatMap((project) =>
         selected.map((file) => project.createSpecification(file)),
@@ -139,6 +154,10 @@ export function createPersistentRunner() {
       process.exitCode = 0
       let status
       try {
+        // Vitest5 reports setup failures as run results. Initialize its real,
+        // idempotent setup boundary explicitly so original thrown evidence
+        // reaches the same failure path as it does with Vitest4.
+        await vitest.initializeGlobalSetup(specifications)
         await vitest.runTestSpecifications(specifications)
         status = process.exitCode ?? 0
       } finally {

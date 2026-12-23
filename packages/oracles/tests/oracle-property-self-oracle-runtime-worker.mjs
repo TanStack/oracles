@@ -6,7 +6,12 @@ import {
   hostFailureContext,
 } from './oracle-property-self-oracle-host-failure.mjs'
 let runner
-parentPort.on('message', async (request) => {
+let pending = Promise.resolve()
+parentPort.on('message', (request) => {
+  pending = pending.then(() => handleRequest(request))
+})
+
+async function handleRequest(request) {
   try {
     if (request.close) {
       await runner?.close()
@@ -33,4 +38,4 @@ parentPort.on('message', async (request) => {
   } finally {
     request.port.close()
   }
-})
+}

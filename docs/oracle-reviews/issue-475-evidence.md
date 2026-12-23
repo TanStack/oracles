@@ -914,3 +914,62 @@ nondeterminism and kills all 39 mutants (37 automatic and both authored)
 through the registered `failure diagnostics` law. No production change was
 needed. ESLint and package TypeScript checking pass. This scoped result does
 not close the other host or full-framework gaps.
+
+## Receiving-host compatibility and isolation (parent 77e442f3)
+
+The installed Vitest 5.1.2 API exposed two compatibility failures: its default
+filesystem cache reused transformed code across distinct source graphs, and
+its run API converted original global-setup failures into run results. The
+original four-owner comparison failed 13 of 21 tests. Disabling cross-session
+filesystem caching and calling Vitest's own idempotent setup boundary restored
+21/21 passing tests twice, with zero nondeterminism. Vite's per-session memory
+cache remains enabled. A later Vitest 4.1.12 check passes those 21 plus six
+native-exit tests (`0ed039e5f32c`, baseline only).
+
+The diagnostic law now also owns the runtime setup call. The first authored
+compatibility check (`1e0c7596b8a3`) killed filesystem-cache restoration but did
+not judge setup-error loss because that ownership was missing. This is an
+open observation in that report, followed by widened ownership and a fresh
+check; it is not counted as a kill. Current combined mutation checks are
+pending at commit time.
+
+Three further receiving families now have RED/GREEN evidence under the same
+adopted host laws. Disjoint filename filters previously selected no file;
+the real CLI selected both. Two of six filter tests failed before OR selection,
+and all six pass afterward (`bd49b79f6786`). A helper-only source change
+previously kept executing version 0 throughout inputs 0,0,1,1,0. The compilation
+oracle retains the direct-file history and adds this imported-helper history,
+checking names as well as transforms. It fails only the new history before
+repair and passes all four tests afterward; received versions are 0,0,1,1,0
+and helper transform counts are 1,1,2,2,3. The host now checks all loaded disk
+sources before a receiving request.
+
+Overlapping requests previously returned success while losing the first
+report. Real sockets make the second request arrive while the first receiving
+test waits, then release that test. Three of four oracle tests fail before
+worker serialization; all four pass afterward, including a shared-worker
+failure followed by success. Each report retains its own test and console.
+The model fixes reported results while leaving scheduling free. Authored
+restorations of these defects are included in the pending checks.
+
+The native-exit driver now emits its actual selected, bound client copy to
+JavaScript using the existing compiler. On Node 20.20.2 the raw-TypeScript
+copy failed all six tests before RPC execution. The emitted copy passes all
+six twice and kills both selected native-cut mutants (`23c822fe3ae5`), with
+zero nondeterminism. The model, histories, native ownership and check are
+unchanged. Driver load failures are not mutant kills.
+
+All nine existing CI framework patterns select no test from the distinct
+`self-oracle.framework-wiring` law. Both version jobs now invoke that file
+explicitly on shard 9, retaining every existing shard command. The eight-
+partition consistency check passes. Package types, ESLint, formatting and
+whitespace checks pass for the edited files.
+
+The current five-source host check includes runtime, client, worker, active-host
+state and diagnostic formatting, and retains all earlier owners. A separate
+Vitest 5 check covers the new authored regressions. Their results are pending;
+the earlier four-source 149/174 result is not a current aggregate. Whole-
+framework timing, earlier uncovered design, and host liveness remain open.
+The real idle-exit probe confirms that a terminated cached worker is reused;
+no recovery or deadline fix is claimed. A numeric run/close deadline has not
+been adopted. The PR remains not ready.

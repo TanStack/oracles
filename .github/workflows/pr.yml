@@ -116,6 +116,10 @@ jobs:
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
+      # This distinct receiving law is outside the framework name partition.
+      - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs oracle-property-self-oracle-wiring.test.ts
+        if: matrix.shard == 9
+        working-directory: packages/oracles
   test-oracle-gaps-fast:
     name: Gap report oracles (${{ matrix.shard }}/5)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
@@ -203,6 +207,10 @@ jobs:
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
+      # Run the receiving witness once in this Vitest version too.
+      - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs oracle-property-self-oracle-wiring.test.ts
+        if: matrix.shard == 9
+        working-directory: packages/oracles
   preview:
     name: Publish preview
     # Only a commit that passes every check gets an installable preview. A job
