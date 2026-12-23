@@ -73,7 +73,9 @@ oracleProperty({
     ),
   }),
   driver: async ({ versions, imported }, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-compilation-`))
+    const directory = mkdtempSync(
+      join(root, `tests`, `self-oracle-compilation-`),
+    )
     const file = join(directory, `version.test.ts`)
     const subject = imported ? join(directory, `helper.ts`) : file
     const seen: Seen = { counts: [], states: [] }

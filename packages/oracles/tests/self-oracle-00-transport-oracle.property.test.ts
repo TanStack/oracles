@@ -59,7 +59,7 @@ oracleProperty({
   label: ({ kind, code, message }) => `${kind} ${code} ${message}`,
   model: (history) => history,
   driver: async (history, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-transport-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-transport-`))
     const file = join(directory, `receiving.test.ts`)
     const report = join(directory, `report.json`)
     const config = join(directory, `fault.config.mjs`)

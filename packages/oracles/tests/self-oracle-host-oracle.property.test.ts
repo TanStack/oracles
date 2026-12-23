@@ -106,7 +106,7 @@ oracleProperty({
         .flatMap((value, at) => (value === undefined ? [] : [`source-${at}`])),
     })),
   driver: async (history, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-host-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-host-`))
     const file = join(directory, `receiving.test.ts`)
     writeFileSync(
       file,

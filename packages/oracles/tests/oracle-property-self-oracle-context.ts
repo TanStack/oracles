@@ -100,7 +100,7 @@ export function registerHostContext({
           ),
       })),
     driver: async (history, observe) => {
-      const directory = mkdtempSync(join(root, `.self-oracle-context-`))
+      const directory = mkdtempSync(join(root, `tests`, `self-oracle-context-`))
       let stop: typeof stopPersistentRunner | undefined
       try {
         const { runPersistentProcess, stopPersistentRunner: close } =

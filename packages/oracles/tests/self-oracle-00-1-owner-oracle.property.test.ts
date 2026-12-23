@@ -48,7 +48,9 @@ const nativePath = fileURLToPath(
 beforeAll(async () => {
   // The starting actor belongs to the file's real background context. A gap
   // check that selects only one named case still creates this same premise.
-  const directory = mkdtempSync(join(root, `.self-oracle-bootstrap-start-`))
+  const directory = mkdtempSync(
+    join(root, `tests`, `self-oracle-bootstrap-start-`),
+  )
   const report = join(directory, `report.json`)
   try {
     await runPersistentProcess({
@@ -85,7 +87,7 @@ oracleProperty({
     errors: 0,
   }),
   driver: async (label, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-bootstrap-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-bootstrap-`))
     const file = join(directory, `receiving.test.ts`)
     const setup = join(directory, `setup.mjs`)
     const bootstrap = join(directory, `bootstrap.json`)

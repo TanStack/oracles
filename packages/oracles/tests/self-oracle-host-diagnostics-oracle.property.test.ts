@@ -87,7 +87,9 @@ oracleProperty({
     preparation: history.command !== undefined,
   }),
   driver: async (history, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-diagnostics-`))
+    const directory = mkdtempSync(
+      join(root, `tests`, `self-oracle-diagnostics-`),
+    )
     const file = join(directory, `receiving.test.ts`)
     const config = join(directory, `failure.config.mjs`)
     const setup = join(directory, `setup.mjs`)

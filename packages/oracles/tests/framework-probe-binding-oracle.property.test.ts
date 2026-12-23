@@ -88,7 +88,7 @@ for (const mode of [`enumerated`, `bound`, `unbound`, `agreement`] as const) {
         failed: mode === `bound` && name.startsWith(`determinism`),
       })),
     driver: async (_history, observe) => {
-      const directory = mkdtempSync(join(root, `.self-oracle-binding-`))
+      const directory = mkdtempSync(join(root, `tests`, `self-oracle-binding-`))
       const file = join(directory, `binding.test.ts`)
       const report = join(directory, `report.json`)
       let stop: typeof stopPersistentRunner | undefined

@@ -3,7 +3,7 @@
 // transforms survive; the current owning mutation context travels via inject.
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { normalizePath, transformWithEsbuild } from 'vite'
@@ -94,6 +94,16 @@ export function createPersistentRunner() {
         configurationEnvironment,
       ])
       let session = sessions.get(key)
+      if (
+        session &&
+        [...session.configuration].some(
+          ([file, version]) => currentSource(file) !== version,
+        )
+      ) {
+        sessions.delete(key)
+        await session.vitest.close()
+        session = undefined
+      }
       if (!session) {
         const sources = context
           ? new Map(
@@ -154,6 +164,14 @@ export function createPersistentRunner() {
           reporter,
           transforms,
           versions,
+          configuration: new Map(
+            vitest.projects.flatMap((project) =>
+              project.vite.config.configFileDependencies.map((file) => [
+                file,
+                currentSource(file),
+              ]),
+            ),
+          ),
         }
         sessions.set(key, session)
       }
@@ -181,36 +199,20 @@ export function createPersistentRunner() {
       }
       if (pattern === undefined) vitest.resetGlobalTestNamePattern()
       else vitest.setGlobalTestNamePattern(pattern)
-      const specifications = vitest.projects.flatMap((project) => {
-        const directory = project.config.dir || project.config.root
-        return files
-          .filter((file) => {
-            if (filter.length === 0) return true
-            const absolute = normalizePath(file)
-            const candidate = normalizePath(
-              relative(directory, file),
-            ).toLocaleLowerCase()
-            return filter.some((value) => {
-              const part =
-                process.platform === 'win32'
-                  ? value.replaceAll('\\', '/')
-                  : value
-              if (isAbsolute(part) && absolute.startsWith(part)) return true
-              const fromRoot = normalizePath(
-                relative(directory, resolve(packageDirectory, part)),
-              )
-              const path = part.endsWith('/') ? `${fromRoot}/` : fromRoot
-              return (
-                candidate.includes(part.toLocaleLowerCase()) ||
-                candidate.includes(path.toLocaleLowerCase())
-              )
-            })
-          })
-          .map((file) => project.createSpecification(file))
-      })
+      const requested = new Set(files.map(normalizePath))
+      for (const project of vitest.projects)
+        for (const file of requested) project.matchesTestGlob(file)
+      const specifications = (
+        await vitest.globTestSpecifications(filter)
+      ).filter((specification) =>
+        requested.has(normalizePath(specification.moduleId)),
+      )
       const previousExit = process.exitCode
       process.exitCode = 0
       let status
+      const hasGlobalSetup = vitest.projects.some(
+        (project) => project.config.globalSetup.length > 0,
+      )
       try {
         // Vitest5 reports setup failures as run results. Initialize its real,
         // idempotent setup boundary explicitly so original thrown evidence
@@ -219,6 +221,13 @@ export function createPersistentRunner() {
         await vitest.runTestSpecifications(specifications)
         status = process.exitCode ?? 0
       } finally {
+        // A CLI request owns one complete global-fixture lifecycle. Vitest's
+        // setup cache includes failed initializations, so neither a successful
+        // nor a failed fixture can be reused by the next receiving request.
+        if (hasGlobalSetup) {
+          sessions.delete(key)
+          await vitest.close()
+        }
         process.exitCode = previousExit
       }
       return {

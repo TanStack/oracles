@@ -88,7 +88,7 @@ oracleProperty({
         }
       : { checkpoint: `error`, value: null },
   driver: async (history, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-api-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-api-`))
     const file = join(directory, `receiving.test.ts`)
     const report = join(directory, `report.json`)
     const config = join(directory, `failure.config.mjs`)

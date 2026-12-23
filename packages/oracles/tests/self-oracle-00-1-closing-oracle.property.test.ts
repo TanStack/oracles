@@ -85,7 +85,7 @@ oracleProperty({
     ]
   },
   driver: async ({ fault, versions }, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-closing-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-closing-`))
     const file = join(directory, `receiving.test.ts`)
     const config = join(directory, `old.config.mjs`)
     const setup = join(directory, `setup.mjs`)
@@ -111,7 +111,7 @@ oracleProperty({
       )
       writeFileSync(
         config,
-        `export default {test:{globalSetup:[${JSON.stringify(setup)}]}}`,
+        `import teardown from ${JSON.stringify(setup)};export default {plugins:[{name:'closing-host-witness',apply:'serve',closeBundle:teardown()}]}`,
       )
       const request = {
         files: [file],

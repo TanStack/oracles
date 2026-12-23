@@ -100,7 +100,7 @@ oracleProperty({
     }
   },
   driver: async (filters, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-filters-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-filters-`))
     try {
       const files = names.map((name) => {
         const file = join(directory, `${name}.test.ts`)

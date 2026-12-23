@@ -54,7 +54,7 @@ oracleProperty({
   label: (destination) => destination,
   model: () => [...messages, ...messages].sort(),
   driver: async (destination, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-logs-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-logs-`))
     const marker = `${basename(directory)}:`
     const file = join(directory, `logging.test.ts`)
     const receivingContext = globalThis as typeof globalThis & {

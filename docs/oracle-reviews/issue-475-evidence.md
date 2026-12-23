@@ -1,14 +1,14 @@
 # Probe scope: record only the probes a property binds (#475)
 
-Current local integration: `e4041cda`, merging main `04bc120d` after the core
-witness commit `0805127d`. The changed core has 38 reproducibly passing tests
-and 54/54 registered changed-line/authored mutant kills. The broader eleven-source snapshot completes with 309 registered kills,
-102 gaps and 128 uncovered warnings. Six of those gap keys have later
-targeted kills, recorded separately below. Host/fixture coverage, a host
-error-policy question and the bulk feedback budget remain open; the PR is
-not claimed ready. The latest main commits change documentation and version metadata;
-all eleven checked subject/input/helper source files are unchanged after
-`56eed285`. The package was rebuilt and static integration checks pass.
+Current main integration: `ca869a6b`, merging main through `80e58a00`.
+This includes receiving-runtime changes as well as documentation and version
+metadata. The older `e4041cda` integration and its eleven-source totals below
+are historical. The published `d92cc43b` checkpoint has 245 selected host tests
+passing twice, with its five-source mutation check still running when this
+follow-up began. Its Vitest 5 check has 46 tests passing twice and nine of ten
+authored mutants killed; the surviving overlap adapter led to the strengthened
+receiving witness described below. No current whole-framework closure or fast
+feedback-budget claim is made. The PR is not ready.
 
 Historical implementation base: `442421d` (origin/main, after #473). The branch is `fix/475-unbound-probe-determinism`: `f453311` (the fix), `d92a99a` (the review follow-up), and `97df657` (the second bound probe, and the maintainer's decision on the late-call form).
 
@@ -1049,3 +1049,56 @@ been adopted. The absent-ambient-owner receiving attempt still measures an
 owner because the framework restores its context. Its three original keys
 remain open; the failed additive experiment is retained outside the repository,
 with every existing owner and history unchanged. The PR remains not ready.
+
+## Receiving configuration and fixture follow-up (2026-12-23)
+
+This follow-up uses the existing 2026-12-22 promise that persistent real
+Vitest preserves receiving registration, filtering, environments, errors and
+timing-dependent outcomes. No host timeout or output-size threshold is added.
+
+The configuration-environment driver now retains one report destination
+through alpha/beta/alpha. Its earlier changing destinations could force new
+sessions and hide a key that ignored only the selector. Three tests pass in
+each reproducible baseline, and both the ignore-all-environment and
+ignore-only-selector adapters are registered configuration-environment kills
+(`393245d497dc` and `config-env-selector`).
+
+The earlier overlap adapter survived on Vitest 5. Adding stdout observation
+alone also left it alive; changing the actual worker on disk gave the same
+result. The arrival receipt preceded preparation of the second session, so
+the driver could release the first test before the mutant touched shared
+output. The driver now warms the second configuration before the pair and
+observes each result's direct stdout as well as its report. The same two
+histories and bound calibration remain. Four tests pass twice and the
+concurrent-handler adapter is a registered request-isolation kill
+(`overlap-warm-second`). The receipt is installed by real configuration code,
+so the witness does not require a global fixture to outlive its request.
+The subsequent `overlap-config-receipt` run also records that kill.
+
+A real receiving probe confirmed that a second failed setup could silently
+succeed: one of two warm attempts ran the test, while both fresh CLI attempts
+failed. Two successful warm requests ran setup once and teardown only at host
+close, while the CLI ran two complete fixture lifecycles. The new fixture
+oracle fails four of five tests on unchanged production, including both
+primitive and Error retry histories and the successful fixture neighbor
+(`fixture-lifecycle-red`). Closing the actual Vitest session after requests
+with global fixtures gives five passing tests (`fixture-lifecycle-green`).
+Fixture-free bulk sessions retain their source transforms. Additional declared
+reach and current combined mutation evidence are pending.
+
+The same probe found that an explicitly excluded file still ran, and that
+one of three same-path configuration revisions used the prior setup. Rewriting
+an imported setup source was a passing neighbor. The discovery oracle varies
+direct/imported configuration and include/exclude eligibility, retaining all
+receiving test and setup bytes. Three of four tests fail on unchanged
+production (`discovery-red`). The host now refreshes changed configuration
+inputs recorded by Vite and delegates eligibility and positional filtering
+to installed Vitest; the same four tests pass (`discovery-green`). Authored
+original-defect mutants and current combined checks remain pending.
+
+Receiving probe directories now live under the configured tests directory,
+with ordinary names. Those histories previously relied on constructing
+specifications for files outside the discovery root. This changes only the
+driver's resource placement: histories, predictions, calibrations, seeds,
+runs, base budgets and ownership remain. Bulk framework requests already
+supply their explicit receiving directory. No test timeout is raised.

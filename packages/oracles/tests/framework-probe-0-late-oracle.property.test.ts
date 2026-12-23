@@ -55,7 +55,7 @@ oracleProperty({
     reports: history.bound ? history.calls : 0,
   }),
   driver: async (history, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-late-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-late-`))
     const file = join(directory, `late.test.ts`),
       report = join(directory, `report.json`),
       receipts = join(directory, `receipts.json`)

@@ -82,7 +82,7 @@ oracleProperty({
       tests: [{ name: `configuration ${value}`, state: `passed` }],
     })),
   driver: async (values, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-config-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-config-`))
     try {
       const config = join(directory, `receiving.config.mjs`)
       const file = join(directory, `receiving.test.ts`)
@@ -104,9 +104,9 @@ oracleProperty({
         file,
         `import{test}from'vitest';test('configuration '+globalThis.receivingConfigChoice,()=>{})`,
       )
-      for (const [index, value] of values.entries()) {
-        const persistentReport = join(directory, `${index}-persistent.json`)
-        const referenceReport = join(directory, `${index}-cli.json`)
+      const persistentReport = join(directory, `persistent.json`)
+      const referenceReport = join(directory, `cli.json`)
+      for (const value of values) {
         const env = { ...process.env, CONFIG_SELECTION: value }
         const result = await runPersistentProcess({
           files: [file],

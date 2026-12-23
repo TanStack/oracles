@@ -11,7 +11,8 @@
  * Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: persistent real
  * Vitest preserves registration, errors and output. Scheduling is free.
  *
- * A real first receiving test waits on a socket. Its global setup acknowledges
+ * The second configuration is warmed before the pair. A real first receiving
+ * test writes direct output, then waits on a socket. Configuration acknowledges
  * arrival of the second worker request over another socket before the driver
  * releases the first test. Thus overlap is causal rather than a timed guess.
  * The model predicts each report from the authored names, messages and failure.
@@ -49,6 +50,7 @@ const beforeReply = <T>(handshake: Promise<T>, request: Promise<unknown>) =>
 type Seen = {
   status: number | null
   errors: number
+  direct: Array<string>
   tests: Array<{
     name: string
     state: string
@@ -73,6 +75,9 @@ oracleProperty({
     [false, true].map((second) => ({
       status: !second && failFirst ? 1 : 0,
       errors: 0,
+      direct: second
+        ? [`HOST_DIRECT_second`]
+        : [`HOST_DIRECT_first_start`, `HOST_DIRECT_first_end`],
       tests: [
         {
           name: second ? `second` : `first`,
@@ -83,7 +88,7 @@ oracleProperty({
       ],
     })),
   driver: async (history, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-overlap-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-overlap-`))
     const gate = createServer()
     const receipt = createServer()
     let firstSocket: Socket | undefined
@@ -112,15 +117,15 @@ oracleProperty({
       )
       writeFileSync(
         config,
-        `export default {test:{globalSetup:[${JSON.stringify(setup)}]}}`,
+        `import install from ${JSON.stringify(setup)};install();export default {test:{}}`,
       )
       writeFileSync(
         files[0]!,
-        `import {test} from 'vitest';import {connect} from 'node:net';test('first',async()=>{const socket=connect(${gatePort},'127.0.0.1');await new Promise(resolve=>socket.once('data',resolve));socket.destroy();console.log('first output');${history.failFirst ? `throw new Error('first failure')` : ``}})`,
+        `import {test} from 'vitest';import {connect} from 'node:net';test('first',async()=>{await new Promise(resolve=>process.stdout.write('HOST_DIRECT_first_start\\n',resolve));const socket=connect(${gatePort},'127.0.0.1');await new Promise(resolve=>socket.once('data',resolve));socket.destroy();process.stdout.write('HOST_DIRECT_first_end\\n');console.log('first output');${history.failFirst ? `throw new Error('first failure')` : ``}})`,
       )
       writeFileSync(
         files[1]!,
-        `import {test} from 'vitest';test('second',()=>console.log('second output'))`,
+        `import {test} from 'vitest';test('second',()=>{process.stdout.write('HOST_DIRECT_second\\n');console.log('second output')})`,
       )
       const run = (index: number) =>
         runPersistentProcess({
@@ -131,6 +136,10 @@ oracleProperty({
           oneProcess: history.oneProcess,
           context: null,
         })
+      // A custom config includes the report path in its identity. Warm the
+      // second session so an unqueued handler reaches the shared output sink
+      // before acknowledging arrival, instead of awaiting server creation.
+      await run(1)
       const ready = once(gate, `connection`)
       const first = run(0)
       requests.push(first)
@@ -164,6 +173,7 @@ oracleProperty({
           errors:
             report.unhandled.length +
             report.files.reduce((count, file) => count + file.errors.length, 0),
+          direct: result.stdout.match(/HOST_DIRECT_[a-z_]+/g) ?? [],
           tests: report.files.flatMap((file) =>
             file.tests.map(({ name, state, console, errors }) => ({
               name,

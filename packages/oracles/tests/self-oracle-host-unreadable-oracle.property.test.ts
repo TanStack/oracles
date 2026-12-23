@@ -86,7 +86,9 @@ oracleProperty({
       tests: [{ name, state: `passed` }],
     })),
   driver: async (kind, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-unreadable-`))
+    const directory = mkdtempSync(
+      join(root, `tests`, `self-oracle-unreadable-`),
+    )
     const helper = join(directory, `helper.ts`)
     const source = join(directory, `source.test.ts`)
     const unrelated = join(directory, `unrelated.test.ts`)

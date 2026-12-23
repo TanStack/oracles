@@ -56,7 +56,7 @@ oracleProperty({
   label: (history) => JSON.stringify(history),
   model: (history) => ({ empty: history.empty }),
   driver: async (history, observe) => {
-    const directory = mkdtempSync(join(root, `.self-oracle-protocol-`))
+    const directory = mkdtempSync(join(root, `tests`, `self-oracle-protocol-`))
     const warm = join(directory, `warm.test.ts`)
     const file = join(directory, `receiving.test.ts`)
     const setup = join(directory, `setup.mjs`)
