@@ -750,7 +750,7 @@ async function serve(pkg) {
     ;({ parseArgs } = await import(`./args.mjs`))
     const {
       codecOf,
-      diskStore,
+      openDaemonStore,
       pruneIdleStores,
       removeLegacyStore,
       storeDirOf,
@@ -759,7 +759,7 @@ async function serve(pkg) {
     // 2026-12-21); this daemon's lock and socket stay its checkout's.
     removeLegacyStore(pkg)
     pruneIdleStores()
-    store = await diskStore(storeDirOf(pkg), {
+    store = await openDaemonStore(storeDirOf(pkg), {
       codec: codecOf(pkg),
       note: (text) => storeNotes.push(text),
     })

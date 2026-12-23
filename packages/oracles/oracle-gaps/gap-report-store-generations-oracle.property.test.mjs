@@ -7,8 +7,8 @@
  * checked on the store's files, on what a later run reads, and on the lines
  * a run prints. It owns `oracle-gaps/evidence.mjs#currentGeneration`,
  * `#retireGeneration`, `#pruneGenerations`, `#openCurrent`,
- * `#generationFile`, `#damagedLine`, `#pruneIdleStores`, `#newestIn` and
- * `#removeLegacyStore`.
+ * `#generationFile`, `#damagedLine`, `#openDaemonStore`, `#pruneIdleStores`,
+ * `#newestIn` and `#removeLegacyStore`.
  *
  * ```js
  * coldStore(dir)                       // → a damaged current file is marked, never removed, and the next one is current
@@ -50,7 +50,8 @@
  * generations (their units, their last write, whether damaged, marked, or
  * blocked by a directory) and the current number, and gives what each read
  * finds, which generations have a file, a damaged file or a mark, and the
- * lines. The driver runs the actions with the real `coldStore`, `diskStore`
+ * lines. The driver runs the actions with the real `coldStore`, the daemon's
+ * `openDaemonStore` (`diskStore`)
  * and `retireGeneration` in a scratch directory, with the store's clock
  * frozen at a whole second (no test reads the clock, so the gap check counts
  * each test's work), and makes time pass by making the files older.
@@ -88,7 +89,7 @@ import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
   coldStore,
-  diskStore,
+  openDaemonStore,
   pruneIdleStores,
   quietly,
   removeLegacyStore,
@@ -278,12 +279,20 @@ function generationsModel(plan) {
     if (ON_CURRENT.includes(action.kind) && current() === undefined) continue
     if (action.kind === `cold write` || action.kind === `daemon write`) {
       if (open()) write(action.unit)
-      else notes.push(FAILED)
+      else {
+        notes.push(FAILED)
+        if (action.kind === `daemon write`)
+          reach.add(`a daemon over a store it cannot open`)
+      }
     } else if (action.kind === `daemon write across a retirement`) {
       // The daemon flushes one unit, another run retires its file, and the
-      // daemon's next flush moves to the next one.
-      if (!open()) notes.push(FAILED)
-      else {
+      // daemon's next flush moves to the next one. A daemon whose store
+      // cannot open runs without reuse, and the other run still retires.
+      if (!open()) {
+        notes.push(FAILED)
+        retire(hint)
+        reach.add(`a daemon over a store it cannot open`)
+      } else {
         write(`a`)
         retire(hint)
         if (open()) write(action.unit)
@@ -488,9 +497,12 @@ async function generationsDriver(plan, observe) {
         : text,
     )
   }
+  // A daemon opens its store as daemon.mjs does: a store it cannot open is
+  // the daemon's to judge, so its error reaches the trace. An error at a
+  // flush is the check's, which the session reports.
   const daemon = async (body) => {
+    const store = await openDaemonStore(dir, { now, note })
     try {
-      const store = await diskStore(dir, { now, note })
       await body(store)
       await store.close()
     } catch {
@@ -630,6 +642,7 @@ const GENERATION_STATES = [
   `a stale current named`,
   `a marked generation skipped`,
   `the last generation number`,
+  `a daemon over a store it cannot open`,
 ]
 
 oracleProperty({
@@ -646,10 +659,11 @@ oracleProperty({
     `oracle-gaps/evidence.mjs#openCurrent`,
     `oracle-gaps/evidence.mjs#generationFile`,
     `oracle-gaps/evidence.mjs#damagedLine`,
+    `oracle-gaps/evidence.mjs#openDaemonStore`,
   ],
   law: {
-    statement: `For every sequence of cold runs, daemon flushes, damaged files, retirements by other processes, old writers and passing time on one store, a run reads exactly the units written to the current generation, never a retired one's; each damaged current file is marked and the next one named current, with no limit, and a run that set one aside prints one line with how many damaged files the store holds, adding past 3 that you should investigate what's wrong; a retirement never names an earlier file current; a current file that names no whole number reads as generation 0; each open and each flush moves to the current generation; a file older than the current one is removed once nothing of its generation was written for an hour, never before; and an error other than a damaged file leaves the run without reuse, with a note.`,
-    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22, approving the store law's design: a corrupt store file is marked and the next one named current, it is never removed under its writer, and an old generation goes after an hour unwritten. Decisions by Kyle Mathews, 2026-12-22: keep trying with no limit, "but list how many damaged files have accumulated so I'll know to investigate — after 3 say 'you should investigate what's wrong'" (the line prints only when the run set one aside, and counts the damaged files still in the store); a current file that names no whole number reads as generation 0 ("same"). The point of D-B (2026-12-04): a store is never removed under a live daemon. The cold store's contract: a store error other than a corrupt file leaves the run without reuse, told once through a note.`,
+    statement: `For every sequence of cold runs, daemon flushes, damaged files, retirements by other processes, old writers and passing time on one store, a run reads exactly the units written to the current generation, never a retired one's; each damaged current file is marked and the next one named current, with no limit, and a run that set one aside prints one line with how many damaged files the store holds, adding past 3 that you should investigate what's wrong; a retirement never names an earlier file current; a current file that names no whole number reads as generation 0; each open and each flush moves to the current generation; a file older than the current one is removed once nothing of its generation was written for an hour, never before; and an error other than a damaged file leaves the run without reuse, with a note, also a daemon's whose store cannot open.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22, approving the store law's design: a corrupt store file is marked and the next one named current, it is never removed under its writer, and an old generation goes after an hour unwritten. Decisions by Kyle Mathews, 2026-12-22: keep trying with no limit, "but list how many damaged files have accumulated so I'll know to investigate — after 3 say 'you should investigate what's wrong'" (the line prints only when the run set one aside, and counts the damaged files still in the store); a current file that names no whole number reads as generation 0 ("same"). The point of D-B (2026-12-04): a store is never removed under a live daemon. The cold store's contract: a store error other than a corrupt file leaves the run without reuse, told once through a note; decision by Kyle Mathews, 2026-12-23 (review R3-A3): a daemon whose store cannot open, such as a cache directory it cannot write, runs without reuse too.`,
     limits: `Actions one at a time in one process; three units; the store's clock frozen, and the files aged in steps of one or two hours.`,
   },
   histories: {
@@ -666,6 +680,39 @@ oracleProperty({
         enters: [`action: ${kind}`, `action: read`],
         build: only(step(kind, `b`), step(`read`)),
       })),
+      {
+        // A daemon whose store cannot open runs without reuse, as a cold
+        // run does (decision by Kyle Mathews, 2026-12-23, review R3-A3).
+        name: `a daemon over a store it cannot open`,
+        enters: [
+          `a daemon over a store it cannot open`,
+          `action: a directory in the file's place`,
+          `action: daemon write`,
+          `action: read`,
+        ],
+        build: only(
+          step(`a directory in the file's place`),
+          step(`daemon write`, `b`),
+          step(`read`),
+        ),
+      },
+      {
+        // Another run retires the file of a daemon that runs without a
+        // store; a cold run then writes to the next one (the random
+        // campaign's counterexample).
+        name: `a retirement under a daemon without a store`,
+        enters: [
+          `a daemon over a store it cannot open`,
+          `action: a directory in the file's place`,
+          `action: daemon write across a retirement`,
+          `action: cold write`,
+        ],
+        build: only(
+          step(`a directory in the file's place`),
+          step(`daemon write across a retirement`),
+          step(`cold write`),
+        ),
+      },
       {
         // A retired file that a directory holds the place of: the prune
         // cannot remove it, and its mark stays.
@@ -975,7 +1022,7 @@ oracleProperty({
   law: {
     statement: `For every set of stores in the cache, the sweep removes exactly the stores whose newest file is older than the keep window (two weeks), and keeps the rest, also a store exactly the window old; the CLI's own sweep reads the clock and the user's cache directory.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: the store is in the user's cache, which the OS does not clean, and a store nobody wrote for two weeks is swept, as each store prunes its units after two weeks.`,
-    limits: `Up to three stores of one or two files; ages in whole days; the CLI's own call on this machine's platform.`,
+    limits: `Up to three stores of one or two files; ages in whole days; the CLI's own call on this machine's platform. The sweep judges a store, then removes it: a store written in that instant may go, which costs its reuse only, never a result (decision by Kyle Mathews, 2026-12-23, review R4-A1: accepted).`,
   },
   histories: {
     arbitrary: sweepArbitrary,
@@ -1036,11 +1083,13 @@ oracleProperty({
       XDG_CACHE_HOME: process.env.XDG_CACHE_HOME,
       LOCALAPPDATA: process.env.LOCALAPPDATA,
     }
-    // A whole second, so a store exactly the window old is exactly that; the
-    // CLI's own call reads the clock a moment later, so its stores are made a
-    // second ahead.
+    // A whole second, so a store exactly the window old is exactly that. The
+    // CLI's own call reads the clock later, by however long a loaded machine
+    // takes to make the stores, so its stores are made an hour ahead: every
+    // age is a whole number of days, so each verdict is the same, and the
+    // exact edge is judged on the given clock.
     const now =
-      Math.floor(Date.now() / 1000) * 1000 + (plan.defaults ? 1000 : 0)
+      Math.floor(Date.now() / 1000) * 1000 + (plan.defaults ? HOUR : 0)
     try {
       for (const store of plan.stores) {
         const dir = join(root, store.name)

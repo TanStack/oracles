@@ -53,7 +53,8 @@
  *
  * Limits. GitHub-style origins of two spellings; one commit per repository; a
  * shallow clone is not made. The win32 cache directory is judged through its
- * `platform` input on this machine.
+ * `platform` input on this machine. A daemon keeps the cache directory of the
+ * environment that started it, until it restarts (a known limit, 2026-12-23).
  */
 import { execFileSync } from 'node:child_process'
 import {
@@ -539,7 +540,7 @@ oracleProperty({
   law: {
     statement: `For every environment and platform, the stores are in the user's cache directory: on win32 LOCALAPPDATA when it is set; else XDG_CACHE_HOME when it is an absolute path; else the home directory's .cache.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: ".cache sounds better for more permanent reuses"; XDG Base Directory specification (XDG_CACHE_HOME, absolute paths only).`,
-    limits: `Fixed home directories; the platform is an input.`,
+    limits: `Fixed home directories; the platform is an input. A daemon opens its store once, in the cache directory of the environment that started it: a later check whose XDG_CACHE_HOME or LOCALAPPDATA names another cache uses the daemon's until the daemon restarts (decision by Kyle Mathews, 2026-12-23, review R2-A1: a known limit).`,
   },
   histories: {
     arbitrary: cacheArbitrary,

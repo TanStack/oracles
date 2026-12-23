@@ -549,6 +549,11 @@ function transact(db, body) {
   }
 }
 
+// The note of a run whose store is not used: one stream line, whatever the
+// error's text holds (review CR-8 of #364).
+const withoutReuse = (error) =>
+  `the evidence store is not used by this check, and it runs without reuse: ${escapeControls(String(error?.message ?? error))}`
+
 /**
  * The store of a cold check (decisions D1 to D5, 2026-12-04), in the store
  * the daemons use. It differs from `diskStore` in two ways. It holds no unit
@@ -602,10 +607,7 @@ export async function coldStore(
     } catch {
       // A handle that cannot close is released with the process.
     }
-    // One stream line, whatever the error's text holds (review CR-8 of #364).
-    note(
-      `the evidence store is not used by this check, and it runs without reuse: ${escapeControls(String(error?.message ?? error))}`,
-    )
+    note(withoutReuse(error))
   }
   // Opens the current generation, closing the handle before it; `setAside`
   // counts a damaged file this run set aside first.
@@ -840,6 +842,21 @@ export async function diskStore(
     },
     release: () => db.close(),
   })
+}
+
+/**
+ * A daemon's store: `diskStore`, or, when it cannot open (an error other than
+ * a damaged file, such as a cache directory the daemon cannot write), a
+ * memory store, so the daemon runs without reuse, told through `note`, as a
+ * cold run is (decision by Kyle Mathews, 2026-12-23, review R3-A3).
+ */
+export async function openDaemonStore(dir, options = {}) {
+  try {
+    return await diskStore(dir, options)
+  } catch (error) {
+    options.note?.(withoutReuse(error))
+    return memoryStore()
+  }
 }
 
 /** A unit file's row, or undefined for one that is missing or does not parse. */
