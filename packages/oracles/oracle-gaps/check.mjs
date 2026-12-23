@@ -1451,12 +1451,21 @@ export default async (env) => {
       forceCancel(context)
       span(`run`, started, { ...profiled, timedOut: true })
       const earlyVerdicts = earlyVerdictsOf(capture)
+      const completed = existsSync(capture)
+        ? completedKeys(
+            [...captureLines(capture, { partial: true })].map((line) =>
+              JSON.parse(line),
+            ),
+            (key) => key,
+          )
+        : []
       rmSync(capture, { force: true })
       return {
         file,
         timedOut: true,
         seconds,
         cause: spun ? `spin` : `backstop`,
+        completed,
         earlyVerdicts,
         ...(spun
           ? { builtIn: cutVerdicts(JSON.parse(spun)), spin: true, spunBy }

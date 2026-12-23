@@ -10,8 +10,9 @@
  * A copy can finish five tests before the sixth waits past its limit.
  * Counting only earlier copies then reports zero. Capture rows are emitted
  * after a test finishes, including a failing test, so the cut copy already
- * carries the missing evidence. A background or skipped row is not a test
- * that ran. Copy keys must be mapped back before matching reaching keys.
+ * carries the missing evidence. Background, skipped and lifecycle records
+ * are not completed tests. Copy keys must be mapped back before matching
+ * reaching keys.
  *
  * For every sequence ending in an interrupted copy, the report counts each
  * reaching test once when an earlier copy ran it or a complete, non-skipped
@@ -25,8 +26,8 @@
  * its completed row witnesses it. The driver renders copy-prefixed rows
  * and calls both production functions. Histories vary partial completion,
  * earlier copies, non-reaching keys, duplicate records, background rows,
- * skipped and failing rows, and original-key mapping. Calibrations drop
- * partial progress or count the entire interrupted selection.
+ * skipped and failing rows, lifecycle signals, and original-key mapping.
+ * Calibrations drop partial progress or count the entire interrupted selection.
  *
  * Limits: up to twelve test identities and four earlier copies. Earlier
  * copies are complete; the final copy is interrupted. Capture transport
@@ -39,6 +40,7 @@ import { differs, oracleProperty, pass } from '../src/index.js'
 import { completedKeys, cutProgress } from './plan.mjs'
 
 const LAW = 'completed reaching tests'
+const SIGNALS = ['started', 'closed', 'idle', 'spin', 'early']
 const rowArbitrary = fc.record({
   reaches: fc.boolean(),
   selected: fc.boolean(),
@@ -50,6 +52,13 @@ const rowArbitrary = fc.record({
 const arbitrary = fc.record({
   copy: fc.integer({ min: 0, max: 99 }),
   repeatReaching: fc.boolean(),
+  signals: fc.array(
+    fc.record({
+      kind: fc.constantFrom(...SIGNALS),
+      index: fc.integer({ min: 0, max: 11 }),
+    }),
+    { maxLength: 8 },
+  ),
   rows: fc.array(rowArbitrary, { maxLength: 12 }),
   before: fc.array(fc.array(fc.boolean(), { maxLength: 12 }), {
     maxLength: 4,
@@ -67,6 +76,7 @@ const row = (overrides = {}) => ({
 const history = (rows, before = []) => ({
   copy: 17,
   repeatReaching: false,
+  signals: /** @type {Array<{kind: string, index: number}>} */ ([]),
   rows,
   before,
 })
@@ -75,6 +85,16 @@ const finished = (r) =>
   r.selected && r.finished && !r.background && r.state !== 'skip'
 /** @type {Array<[string, ReturnType<typeof history>]>} */
 const witnesses = [
+  ...SIGNALS.map(
+    (kind) =>
+      /** @type {[string, ReturnType<typeof history>]} */ ([
+        kind + ' is not a completion',
+        {
+          ...history([row(), row({ finished: true })]),
+          signals: [{ kind, index: 0 }],
+        },
+      ]),
+  ),
   [
     'repeated reaching keys',
     { ...history([row({ finished: true }), row()]), repeatReaching: true },
@@ -104,6 +124,10 @@ const witnesses = [
 const reached = (h) => {
   const selected = h.rows.filter((r) => r.selected)
   return [
+    ...SIGNALS.map((kind) => [
+      kind + ' is not a completion',
+      h.signals.some((s) => s.kind === kind),
+    ]),
     [
       'repeated reaching keys',
       h.repeatReaching && h.rows.some((r) => r.reaches),
@@ -186,15 +210,21 @@ oracleProperty({
   model,
   driver: (h, observe) => {
     const prefix = 'copy-' + h.copy + '.mjs'
-    const rows = h.rows.flatMap((r, i) =>
-      r.selected && r.finished
-        ? Array.from({ length: r.duplicate ? 2 : 1 }, () => ({
-            key: prefix + ' > history ' + i,
-            state: r.state,
-            background: r.background,
-          }))
-        : [],
-    )
+    const rows = [
+      ...h.signals.map((s) => ({
+        key: prefix + ' > history ' + s.index,
+        [s.kind]: true,
+      })),
+      ...h.rows.flatMap((r, i) =>
+        r.selected && r.finished
+          ? Array.from({ length: r.duplicate ? 2 : 1 }, () => ({
+              key: prefix + ' > history ' + i,
+              state: r.state,
+              background: r.background,
+            }))
+          : [],
+      ),
+    ]
     const completed = completedKeys(rows, (k) => k.replace(prefix, 'owner.mjs'))
     observe('result', {
       completed,

@@ -372,13 +372,22 @@ export function judgeSequence({
 export const MUTANT_LIMIT_MS = 10_000
 
 /**
- * Completed capture rows of a cut copy, mapped back to original test keys.
- * @param {Array<{key: string, background?: boolean, state?: string}>} rows
+ * Completed test rows of a cut capture, mapped to original test keys.
+ * @param {Array<{key: string, background?: boolean, state?: string, started?: boolean, closed?: boolean, idle?: boolean, spin?: boolean, early?: boolean}>} rows
  * @param {(key: string) => string} keyOf
  */
 export const completedKeys = (rows, keyOf) =>
   rows
-    .filter((row) => !row.background && row.state !== `skip`)
+    .filter(
+      (row) =>
+        !row.background &&
+        row.state !== `skip` &&
+        !row.started &&
+        !row.closed &&
+        !row.idle &&
+        !row.spin &&
+        !row.early,
+    )
     .map((row) => keyOf(row.key))
 
 /**

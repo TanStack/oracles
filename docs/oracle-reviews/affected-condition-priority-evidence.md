@@ -65,8 +65,8 @@ count, not a newly adopted performance threshold.
 
 The timeout report previously counted selections of completed copies and
 ignored complete capture rows inside the interrupted copy. `completedKeys`
-now projects those rows to original test identities, excluding background
-and skipped rows. The runner carries them through the interrupted unit.
+now projects those rows to original test identities, excluding background,
+skipped and lifecycle records. The runner carries them through the interrupted unit.
 `cutProgress` counts distinct reaching identities from earlier selections
 and the interrupted copy's completed keys. The `next` replay target still
 names the first test of the interrupted copy, as the existing README states.
@@ -110,8 +110,8 @@ The mutant still times out at ten seconds. Extracting the old arithmetic
 first preserved its output over 20,000 plans and passed the existing
 353-check baseline. The stronger pure count oracle then failed 12 of 34
 checks before the repair. A duplicate-reaching-key neighbor subsequently
-failed four checks before both counts normalized identities. Its current
-37-check baseline passes.
+failed four checks before both counts normalized identities. That
+37-check baseline passed before the standalone review below.
 
 The expanded receiving fixture exposed the bare determinism-name bug.
 Both pure sequence oracles gained that naming form and constructed
@@ -124,14 +124,15 @@ For an exact-file CLI RED, a private runtime uses `check.mjs` from
 oracle fails four of six checks. This isolates old wiring/report arithmetic;
 it is not a claim to rerun the whole old framework release.
 
-The current receiving oracle rejects all six authored runner controls:
+The current receiving oracle rejects all seven authored runner controls:
 
 - prepend an unaffected singleton before the proper sequence;
 - use the first baseline pass twice;
 - use the second baseline pass twice;
 - use the first group member's mutant for every group member;
 - drop completed keys when reading cut-copy capture rows;
-- drop completed keys while forwarding the interrupted unit.
+- drop completed keys while forwarding the interrupted unit;
+- drop completed keys only from a standalone timeout after batch-error recovery.
 
 Each produces a registered law violation at the intended comparison.
 No setup error, production crash or timeout is counted as a kill.
@@ -140,35 +141,85 @@ or `of`; the pure count oracle rejects both.
 
 ## Current verification
 
-The final pure planner run (`acfb8fac30ae`, seed 20261223) passes 386 checks:
-115 copies, 158 legacy plan, 76 priority and 37 cut-progress checks.
-It kills all 227 generated planner mutants and three authored controls
-(first-only membership, last-only membership, colon-only determinism),
-with zero gaps. No CLI integration oracle participates in that run.
-The separate duplicate-identity controls test the return-field decisions
-that automatic mutations do not target directly.
+The latest Arca planner run (`8bbd4ab150b1`, seed 20261223) passes 408 checks:
+115 copies, 158 legacy plan, 76 priority, 52 cut-progress and seven receiving
+checks. It kills all 237 generated planner mutants and five authored controls,
+with zero gaps. The authored controls cover first/last infection membership,
+the colon-only determinism recognizer and duplicate progress/total counts.
+The earlier pure-only run (`acfb8fac30ae`) independently killed all 227
+then-generated planner mutants and its three authored controls without the
+receiving oracle. The new lifecycle-filter decisions are killed by the pure
+`completed reaching tests` law.
 
-The remote five-file run (`26ec5fb81fbe`) passes 389 checks and kills the
-same 230 mutants. It predates only the repeated-reaching-key strengthening.
-The first remote wiring run (`536e221d1dba`) kills all six authored runner
-controls. The final wiring replay after the identity-count repair
-(`47e6d6782291`) also passes its six-check baseline and kills all six
-authored runner mutants. The final component baselines total 392 checks.
+The latest targeted runner run (`fbc7fb68e5ab`) passes its seven-check
+receiving baseline and kills all seven authored runner controls. It is an
+explicitly partial runner check, not the deferred all-owner mutation check.
+The original six controls still fail in batch mode. Dropping standalone
+completion keys fails the new standalone-recovery mode at the intended
+comparison. No run reports a baseline failure or nondeterministic exclusion.
 
 All edited oracle files use `// @ts-check` and pass a semantic TypeScript
 check. The initial `allowJs` check without `checkJs` or file directives did
 not check their bodies. ESLint, Prettier and `git diff --check` pass.
 The receiving fixture has a 30-second child backstop, explicitly gives
 Vitest tests a longer limit than the mutant watchdog, and releases its
-fixture in `afterAll`. Its remote evaluation costs about 15 seconds because
-it includes the real ten-second cutoff. This cost is materially higher
-than the original four-second fixture. Pure owners precede the integration
-in lexical order, but a full runner-phase cost comparison is still missing.
+fixtures in `afterAll`. Batch mode costs about 15 seconds remotely; the
+new standalone-recovery mode also includes a real ten-second cutoff. Both
+modes together took about 38.5 seconds in the local baseline. The child
+backstop applies separately to each mode, not to the oracle file. This cost
+is materially higher than the original four-second fixture. Pure owners
+precede the integration in lexical order, but a full runner-phase cost
+comparison is still missing.
 
 The claim that `openSession` ends near line 822 was refuted with TypeScript's
 top-level AST: on the reviewed commit it spans lines 601–3985 and contains
 the changed sequence call. The apparent export near 823 is template text.
 Ownership was not narrowed.
+
+## CodeRabbit standalone-completion repair
+
+CodeRabbit review 6482709796 covered `0cd2a425`. Its inline comment
+5035176760 found a missing transport path under the existing count law:
+an unattributed batch error triggers standalone retries through `runUnit`.
+If a retry times out, it discarded its capture without retaining completed
+keys. The receiving grammar now includes normal batches and controlled
+batch errors followed by standalone recovery. Baselines and standalone
+retries never emit the controlled error.
+
+RED on unchanged production: the recovery mode really ran standalone,
+finished five histories and reported `ran: 0, of: 10`; the model required
+`ran: 5, of: 10`. One of seven receiving checks failed. The original batch
+mode remained a passing neighbor. The repair reads complete capture lines
+before deleting the timed-out standalone capture and forwards completed
+original identities. Partial trailing lines are excluded by the existing
+capture reader. Standalone identities need no virtual-copy remapping.
+
+Raw standalone captures also carry lifecycle signals. The extended pure
+oracle failed 12 of 52 checks before those signals were excluded. Histories
+vary `started`, `closed`, `idle`, `spin` and `early` records beside completed,
+skipped, failing, background and duplicate rows. All 52 now pass. Generated
+mutants dropping each new filter are killed under `completed reaching tests`.
+
+The receiving driver originally grouped records only by file. Standalone
+copies reuse their file path, so successive selections merged and obscured
+the first-copy observation. Grouping by file and module-evaluation token
+restores the exact comparison for both owner and ordinary tests. The repaired
+driver still showed the standalone count RED before production changed.
+
+The review also suggested adding `completed` to normal `runUnit` returns.
+Those returns already contribute their selection keys: only the interrupted
+final unit consumes `completed`. A probe with an earlier unit selecting A
+and a final unit completing B reports `{ran: 2, of: 2}` whether the earlier
+unit's `completed` is empty or contains an unrelated key. No redundant
+normal-return metadata was added.
+
+The review's separate file-budget item is unresolved. The framework's
+120,000-ms per-test timeout does not enforce a budget on the whole oracle
+file. No agreed file-level threshold or enforcement law exists here. This
+is distinct from the removed planner-only timing assertion and from the
+approved deferral of full runner cost validation. No threshold was invented,
+and no file-level performance guarantee is claimed. This design item remains
+open for Kyle to decide; the existing production mutant limit is unchanged.
 
 ## Model and grammar controls
 
@@ -191,8 +242,10 @@ kind and unknown capture-state token are rejected.
 
 The progress grammar covers up to twelve identities and four earlier
 copies. It varies completion, reach, selection, skipped/failing/background
-rows, duplicate rows, repeated reaching keys and copy-key mapping.
-Ten constructed states enter the important regimes. A thirteenth identity
+rows, duplicate rows, repeated reaching keys, copy-key mapping and up to
+eight lifecycle signals with indices 0–11. Fifteen constructed states enter
+the important regimes. Removing lifecycle discrimination miscounts a signal
+for an unfinished test as completion. A thirteenth identity
 and an unknown state token are exclusion controls. Removing partial rows
 rebuilds the original bug; removing identity distinction overcounts
 repeated keys; removing background/skip filtering or key mapping changes
@@ -238,7 +291,7 @@ A full `check.mjs` mutation check with every existing owner has not
 completed. The prior all-owner baseline ran for 87 minutes without a
 verdict before it was stopped. The repository's weekly end-to-end workflow
 documents about 350 runner-minutes across shards before outer mutations.
-The bounded planner check and six authored wiring kills do not replace
+The bounded planner check and seven authored wiring kills do not replace
 that full check. Full runner-phase cost and a matched final Solid regression
 comparison also remain open. These are explicit evidence gaps, not kills
 or closed findings.
@@ -293,9 +346,9 @@ Documentation-only commits do not change these production observations.
 
 | File under `packages/oracles/oracle-gaps/`                 | Blob                                       |
 | ---------------------------------------------------------- | ------------------------------------------ |
-| `plan.mjs`                                                 | `e26a2a803da4911c9fce0650143befa8a2650258` |
-| `check.mjs`                                                | `83ad6bee01103020281be2417381daddd17ca75c` |
+| `plan.mjs`                                                 | `7daf1be979d4ab6f99849fe61d063be58538735c` |
+| `check.mjs`                                                | `1e45fe743f76a5d4307316a552264a58e3d1135e` |
 | `gap-report-plan-oracle.property.test.mjs`                 | `dc8bda195ce3e747715eabaf351534c1d63a0a46` |
 | `gap-report-plan-priority-oracle.property.test.mjs`        | `430f21c9146146d865091d7b5ee5dfe2f6667b20` |
-| `gap-report-plan-cut-progress-oracle.property.test.mjs`    | `41b5a8e1a17a80109aa6bdf10f2c03449fa6c9c0` |
-| `gap-report-plan-priority-wiring-oracle.property.test.mjs` | `c0920f8c195c606f38c10a837795911d29601710` |
+| `gap-report-plan-cut-progress-oracle.property.test.mjs`    | `5541ff848cf18d000b44d005256f30c89f9e2d32` |
+| `gap-report-plan-priority-wiring-oracle.property.test.mjs` | `4a46537caccae5e91054d295ac533d173ed32183` |
