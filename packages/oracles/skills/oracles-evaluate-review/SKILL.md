@@ -56,7 +56,9 @@ For each confirmed behavioral finding, decide which kind it is.
   obligation on a collaborator, two laws in conflict, or a rule with no
   authority. Give the developer the candidate law and its rival, the evidence,
   what each choice changes for callers, and your recommendation. Explain it
-  on one caller's example first, and ask what they make of it. Ask for the
+  on one caller's example first. If the example depends on order, hidden
+  state, work, or a set of histories, load `oracles-visualize` and draw it.
+  Ask what they make of it. Ask for the
   decision in a later message, after they reply, unless an earlier reply
   already showed that they understand this consequence; then ask now, and
   name that exchange. If they keep asking about it, or their reply shows

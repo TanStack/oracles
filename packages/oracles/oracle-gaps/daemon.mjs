@@ -374,50 +374,6 @@ const liveHolder = (text) => {
 export const lockHeld = (pkg) =>
   liveHolder(readText(join(stateDirOf(pkg), `daemon.lock`)))
 
-/**
- * Takes the package's lock for a cold run's reset of a corrupt store (D-B,
- * 2026-12-04): the lock a daemon takes to start, so no daemon can start while
- * the store is removed. Returns the grant: `held` tells whether the lock is
- * still this run's (a daemon may take a lock whose holder did not listen within
- * its grace), and `release` gives it back. Returns undefined when a live daemon
- * holds the lock, so the run runs without reuse.
- */
-export async function takeResetLock(pkg) {
-  // A live process that holds the lock is a daemon, listening or not (a daemon
-  // that lost its socket still runs, `stopDaemon`), so it is never taken over.
-  if (lockHeld(pkg)) return undefined
-  mkdirSync(stateDirOf(pkg), { recursive: true })
-  const lock = join(stateDirOf(pkg), `daemon.lock`)
-  // A daemon may take the lock after the check above and listen later than
-  // the grace: a live holder is refused here too, never taken over (review
-  // CR-2 of #364).
-  if (!(await takeLock(lock, socketOf(pkg), { refuseLive: true })))
-    return undefined
-  return {
-    held: () => readText(lock) === token,
-    // The lock is removed only while it holds this run's token: it is moved
-    // aside first, as `takeLock` moves a stale lock, and a daemon's lock that
-    // took its place meanwhile is put back (review of #364, the release race).
-    release: () => {
-      if (readText(lock) !== token) return
-      const claim = `${lock}.${process.pid}`
-      try {
-        renameSync(lock, claim)
-      } catch {
-        return
-      }
-      if (readText(claim) !== token)
-        try {
-          linkSync(claim, lock)
-        } catch {
-          // A third holder took the lock; the daemon whose lock this was
-          // stops serving when it sees that (`serve`).
-        }
-      rmSync(claim, { force: true })
-    },
-  }
-}
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // How long a CLI waits for a daemon to start or to finish closing, and for a
 // daemon that holds its check to send anything. The oracle shortens it
@@ -555,6 +511,9 @@ async function serve(pkg) {
   let failure
   let session
   let store
+  // The store's lines (a damaged file set aside), for the next check's
+  // output: a check's caller, not only daemon.log, hears them.
+  const storeNotes = []
   let code
   let codeIdentity
   let parseArgs
@@ -728,6 +687,8 @@ async function serve(pkg) {
               `oracle-gaps: note the evidence store did not write this check's evidence: ${error?.message ?? error}`,
             )
           })
+          for (const text of storeNotes.splice(0))
+            stderr.push(`oracle-gaps: note ${text}\n`)
           // The test-only hold of a done check's reply (`pauseAt`).
           await pauseAt(`daemon-reply`)
         } catch (error) {
@@ -787,8 +748,21 @@ async function serve(pkg) {
     codeIdentity = check.codeIdentity
     code = codeIdentity()
     ;({ parseArgs } = await import(`./args.mjs`))
-    const { diskStore } = await import(`./evidence.mjs`)
-    store = await diskStore(stateDirOf(pkg))
+    const {
+      codecOf,
+      openDaemonStore,
+      pruneIdleStores,
+      removeLegacyStore,
+      storeDirOf,
+    } = await import(`./evidence.mjs`)
+    // The store every checkout of the repository shares (the store law,
+    // 2026-12-21); this daemon's lock and socket stay its checkout's.
+    removeLegacyStore(pkg)
+    pruneIdleStores()
+    store = await openDaemonStore(storeDirOf(pkg), {
+      codec: codecOf(pkg),
+      note: (text) => storeNotes.push(text),
+    })
     session = await check.openSession(pkg, pauseAt)
   } catch (error) {
     // The requests already queued hear why, and the CLI that started this

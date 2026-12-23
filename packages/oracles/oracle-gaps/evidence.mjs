@@ -2,7 +2,11 @@
 //
 // The daemon and a cold run keep their units in one SQLite database on disk
 // (decision D1, 2026-12-04: a cold run uses the store too), so a daemon that
-// restarts, and a repeated cold run, reuse what an earlier run computed. A cold
+// restarts, and a repeated cold run, reuse what an earlier run computed. The
+// store is the repository's and the package's, not the checkout's (the store
+// law, decision by Kyle Mathews, 2026-12-21, `storeDirOf`): its text names
+// paths relative to their roots (`codecOf`), so a second worktree or a fresh
+// clone reuses it. A cold
 // run holds no unit in memory (`coldStore`): it serializes what it is given. A
 // cold run with --no-store keeps nothing (`memoryStore`), which is the reference
 // of incremental equals cold. The store is a cache over the evidence a check
@@ -20,10 +24,12 @@ import {
 } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join, posix, win32 } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { realPathOf, writeWhole } from './paths.mjs'
+import { pathCodec, repositoryOf, storeKeyOf } from './portable.mjs'
 import { escapeControls } from './stream.mjs'
-import { join } from 'node:path'
 
 // A package's key: its real path, which names the repository checkout too.
 const keyOf = (pkg) => createHash(`sha1`).update(pkg).digest(`hex`).slice(0, 12)
@@ -51,6 +57,141 @@ export const removeSocket = (socket) => {
  */
 export const stateDirOf = (pkg) =>
   join(temporaryDirectory(), `oracle-gaps-${keyOf(pkg)}`)
+
+/**
+ * The user's cache directory: `XDG_CACHE_HOME`, else `~/.cache`, and on
+ * win32 `LOCALAPPDATA`. Unlike the OS temp directory, it survives a reboot.
+ */
+export const cacheDirectoryOf = ({
+  env = globalThis.__oracleGapsEnv ?? process.env,
+  platform = process.platform,
+  home = homedir(),
+} = {}) => {
+  const paths = platform === `win32` ? win32 : posix
+  if (platform === `win32` && env.LOCALAPPDATA) return env.LOCALAPPDATA
+  if (env.XDG_CACHE_HOME && paths.isAbsolute(env.XDG_CACHE_HOME))
+    return env.XDG_CACHE_HOME
+  return paths.join(home, `.cache`)
+}
+
+/**
+ * A package's evidence store: its own directory in the user's cache
+ * (`cacheDirectoryOf`), `oracle-gaps/store/<key>`, keyed by the package's
+ * repository and its path in it, not by the checkout's location (the store
+ * law, decision by Kyle Mathews, 2026-12-21, portable.mjs). So every checkout
+ * of one repository on a machine, a second worktree or a fresh clone, shares
+ * one store, while each keeps its own daemon state (`stateDirOf`). It is in
+ * the cache, not the temp directory, so the store outlives a reboot and the
+ * OS's temp cleaning (decision by Kyle Mathews, 2026-12-22: ".cache sounds
+ * better for more permanent reuses"); the store prunes a unit no check used
+ * for two weeks, so it does not grow without bound.
+ */
+export const storeDirOf = (pkg) => join(storesDirectory(), storeKeyOf(pkg))
+const storesDirectory = () => join(cacheDirectoryOf(), `oracle-gaps`, `store`)
+
+/**
+ * The newest modification time of a path's files, at any depth: a store
+ * without node:sqlite keeps its units under `evidence/`, and reusing a unit
+ * touches its file, which leaves the directory's time as it was.
+ */
+const newestIn = (at) => {
+  const stat = statSync(at)
+  return stat.isDirectory()
+    ? Math.max(
+        stat.mtimeMs,
+        ...readdirSync(at).map((name) => newestIn(join(at, name))),
+      )
+    : stat.mtimeMs
+}
+
+/**
+ * Removes each store in the user's cache that no process wrote for `keepMs`
+ * (its files' newest modification time, at any depth), as each store prunes its units: a
+ * package outside git has a store of its own path, which no later check of
+ * another checkout opens again, and the cache is not cleaned by the OS.
+ * Best effort: a store in use on win32 stays to a later sweep.
+ */
+export function pruneIdleStores({
+  keepMs = KEEP_MS,
+  now = Date.now(),
+  root = storesDirectory(),
+} = {}) {
+  let names
+  try {
+    names = readdirSync(root)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const dir = join(root, name)
+    let newest
+    try {
+      newest = newestIn(dir)
+    } catch {
+      continue
+    }
+    if (newest < now - keepMs)
+      try {
+        rmSync(dir, { recursive: true })
+      } catch {
+        // In use: a later sweep removes it.
+      }
+  }
+}
+
+// This CLI's package directory, a root of the stored text (`codecOf`).
+const cliRoot = () =>
+  realPathOf(join(dirname(fileURLToPath(import.meta.url)), `..`))
+
+/**
+ * The codec of a package's stored text (portable.mjs `pathCodec`): a path
+ * under the repository, this CLI's package, or the package's state directory
+ * (its workspace bundles) is stored relative to it, and read back under the
+ * current checkout's.
+ */
+export const rootsOf = (pkg) => [
+  [repositoryOf(pkg).root, `repo`],
+  [cliRoot(), `cli`],
+  [stateDirOf(pkg), `state`],
+]
+export const codecOf = (pkg) => pathCodec(rootsOf(pkg))
+const plainCodec = { encode: (text) => text, decode: (text) => text }
+
+const LEGACY_STORE = [
+  `evidence.json`,
+  `evidence.sqlite`,
+  `evidence.sqlite-wal`,
+  `evidence.sqlite-shm`,
+  `evidence`,
+]
+
+/**
+ * The store files that a CLI before the store law kept in the package's
+ * state directory: removed once nothing wrote any of them for an hour
+ * (`STALE_MS`), since their units were keyed by absolute paths that no unit
+ * of this CLI names; a fresher one may be held by a running check of the
+ * earlier CLI (the point of D-B). Best effort.
+ */
+export function removeLegacyStore(pkg, { now = Date.now() } = {}) {
+  const dir = stateDirOf(pkg)
+  const newest = Math.max(
+    0,
+    ...LEGACY_STORE.map((name) => {
+      try {
+        return newestIn(join(dir, name))
+      } catch {
+        return 0
+      }
+    }),
+  )
+  if (newest > now - STALE_MS) return
+  for (const name of LEGACY_STORE)
+    try {
+      rmSync(join(dir, name), { recursive: true })
+    } catch {
+      // Absent, or in use (win32): the OS cleans it with the temp directory.
+    }
+}
 
 // A run keeps a few versions, newest first, each under the inputs it read,
 // as a build system keeps several verifying traces: an edit and its undo
@@ -254,51 +395,131 @@ function statementsOf(db) {
   }
 }
 
-// Test-only (ORACLE_GAPS_TEST_PAUSE_RESET, a directory): a cold run that holds
-// the reset grant for a corrupt store writes `paused` in the directory, then
-// holds until `go` exists, so a test can start a daemon in the window (D-B,
-// 2026-12-04). It fails loudly after 60 s, so a test that never releases it
-// does not hang. Unset in normal use.
-function pauseForTest() {
-  const gate = process.env.ORACLE_GAPS_TEST_PAUSE_RESET
-  if (gate === undefined) return
-  writeFileSync(join(gate, `paused`), `x`)
-  const wait = new Int32Array(new SharedArrayBuffer(4))
-  for (let waited = 0; !existsSync(join(gate, `go`)); waited += 20) {
-    if (waited >= 60_000)
-      throw new Error(`ORACLE_GAPS_TEST_PAUSE_RESET was not released in 60 s`)
-    Atomics.wait(wait, 0, 0, 20)
+// The store's generations (the store law's shared store, 2026-12-22). Every
+// checkout of a repository, each with its own daemon, and every cold run share
+// one store directory, so no one process can hold it alone, and a corrupt
+// file cannot be removed under the others (the point of D-B, 2026-12-04).
+// Instead a process that finds a file is no database marks it
+// (`evidence-<n>.corrupt`), and the current file is the first one, at or
+// after the number `current` names (0 when absent), that is not marked:
+// `evidence-<n>.sqlite`, or `evidence.sqlite` for 0. So a file's name is
+// never used twice, and no writer moves the store back. Each process reads `current` when it
+// opens the store and at each flush, and moves to the current file. A file
+// older than the current one is removed once no process has written it for
+// an hour (`STALE_MS`), so it is never removed under its writer. A process
+// sets aside every damaged file it meets, with no limit, and then prints how
+// many the store holds (decision by Kyle Mathews, 2026-12-22: "just keep
+// trying but list how many damaged files have accumulated so I'll know to
+// investigate — after 3 say 'you should investigate what's wrong'").
+const STALE_MS = 60 * 60_000
+// The first generation keeps the name the store has always had.
+const generationFile = (dir, n) =>
+  join(dir, n === 0 ? `evidence.sqlite` : `evidence-${n}.sqlite`)
+
+/**
+ * The store's current generation: the first one at or after the whole number
+ * `current` names (0 for a store that names none, or a `current` damaged
+ * outside the CLI: decision by Kyle Mathews, 2026-12-22) that is not marked.
+ * A marked generation is never current, so a process that names an older
+ * number (it read `current` before another retired a file) moves no one
+ * back. The number found is named in `current` again, before an open prunes
+ * the marks it skipped.
+ */
+export function currentGeneration(dir) {
+  let named
+  try {
+    const n = Number(readFileSync(join(dir, `current`), `utf8`))
+    named = Number.isSafeInteger(n) ? Math.max(n, 0) : 0
+  } catch {
+    named = 0
+  }
+  let n = named
+  while (existsSync(join(dir, `evidence-${n}.corrupt`))) {
+    n += 1
+    if (!Number.isSafeInteger(n))
+      throw new Error(`the evidence store has no generation number left`)
+  }
+  if (n > named) writeWhole(join(dir, `current`), `${n}\n`)
+  return n
+}
+
+/** Marks generation `n` damaged: no process takes it as current again. */
+export function retireGeneration(dir, n) {
+  writeFileSync(join(dir, `evidence-${n}.corrupt`), ``)
+}
+
+/** The line a run prints when it set a damaged file aside. */
+export const damagedLine = (count) =>
+  `the evidence store holds damaged files set aside: ${count}${count > 3 ? `; you should investigate what's wrong` : ``}`
+
+/**
+ * Removes each generation older than `current` whose files no process wrote
+ * for `STALE_MS` before `now`. A file still open on win32 stays to a later
+ * open.
+ */
+function pruneGenerations(dir, current, now) {
+  const files = new Map()
+  for (const name of readdirSync(dir)) {
+    const match =
+      /^evidence(?:-(\d+))?\.(?:sqlite(?:-wal|-shm)?|corrupt)$/.exec(name)
+    const n = Number(match?.[1] ?? 0)
+    if (!match || n >= current) continue
+    files.set(n, [...(files.get(n) ?? []), join(dir, name)])
+  }
+  for (const list of files.values()) {
+    if (list.some((file) => statSync(file).mtimeMs > now - STALE_MS)) continue
+    // The mark stays: no process takes the generation as current again,
+    // also one that names an older number later.
+    for (const file of list)
+      if (!file.endsWith(`.corrupt`))
+        try {
+          rmSync(file)
+        } catch {
+          // Open on win32, or a directory: a later open removes what it can.
+        }
   }
 }
 
 /**
- * Removes a store's database file, with its journal files, and opens a new
- * one. It runs only under a grant that still holds: the lock a cold run took
- * before the reset (`takeResetLock`, daemon.mjs), re-checked here after any
- * wait, so no daemon can start in between (D-B, 2026-12-04). A daemon holds
- * the lock for its whole life, so its reset is always granted.
+ * Opens the store's current file, setting aside each generation that is no
+ * database, with no limit: each one names a new file, and a new file is a
+ * database. A run that set one aside (`setAside`, also one it set aside
+ * before this open) is told how many the store holds, through `note`. Any
+ * other error is thrown. Returns the handle and its generation.
  */
-function resetStore(file, grant) {
-  if (!grant.held())
-    throw new Error(`a live daemon took the store, so it is not reset`)
-  for (const suffix of [``, `-wal`, `-shm`])
-    rmSync(`${file}${suffix}`, { force: true })
-  return openStore(file)
-}
-
-// A daemon's grant: it holds the package's lock while it lives.
-const DAEMON_GRANT = { held: () => true, release: () => {} }
-
-/**
- * Opens a daemon's store. A file that is no database is started again, as a
- * daemon has always started a corrupt store over.
- */
-function openDaemonStore(file) {
+function openCurrent(dir, { now, note, setAside = 0 }) {
+  let aside = setAside
   try {
-    return openStore(file)
-  } catch (error) {
-    if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
-    return resetStore(file, DAEMON_GRANT)
+    for (;;) {
+      const generation = currentGeneration(dir)
+      // Before the open, which writes the current generation's log: what is
+      // stale is what no process wrote, the current file included.
+      try {
+        pruneGenerations(dir, generation, now())
+      } catch {
+        // Best effort: a file another process removed first; a later open
+        // prunes again.
+      }
+      try {
+        return { db: openStore(generationFile(dir, generation)), generation }
+      } catch (error) {
+        if (!NOT_A_DATABASE.includes(error.errcode)) throw error
+        retireGeneration(dir, generation)
+        aside += 1
+      }
+    }
+  } finally {
+    // The damaged files the store still holds: each mark whose file is
+    // there.
+    if (aside > 0)
+      note(
+        damagedLine(
+          readdirSync(dir).filter((name) => {
+            const n = /^evidence-(\d+)\.corrupt$/.exec(name)?.[1]
+            return n !== undefined && existsSync(generationFile(dir, Number(n)))
+          }).length,
+        ),
+      )
   }
 }
 
@@ -328,19 +549,27 @@ function transact(db, body) {
   }
 }
 
+// The note of a run whose store is not used: one stream line, whatever the
+// error's text holds (review CR-8 of #364).
+const withoutReuse = (error) =>
+  `the evidence store is not used by this check, and it runs without reuse: ${escapeControls(String(error?.message ?? error))}`
+
 /**
- * The store of a cold check (decisions D1 to D5, 2026-12-04), in the same file
- * the daemon uses. It differs from `diskStore` in three ways. It holds no unit
+ * The store of a cold check (decisions D1 to D5, 2026-12-04), in the store
+ * the daemons use. It differs from `diskStore` in two ways. It holds no unit
  * object: `put` keeps the unit's versions as a serialized string until the
  * flush, or until what it keeps passes `pendingLimit` characters, when it
- * writes them at once, and `get` reads the row again, so no object the check gave the store
- * is reachable after its call (the retention law). It resets a corrupt store
- * only under `resetGrant`, which the caller grants by taking the package's
- * lock (a live daemon refuses it). Any other store error leaves this run
- * without reuse: the run is told once, through `note`, and its results are
- * unaffected. A store that is not written loses only reuse, never a result.
- * Without `node:sqlite` the run is memory-only and silent (D-A, 2026-12-04):
- * the platform has no store, and that is not a failure.
+ * writes them at once, and `get` reads the row again, so no object the check
+ * gave the store is reachable after its call (the retention law). And a store
+ * error other than a corrupt file leaves this run without reuse: the run is
+ * told once, through `note`, and its results are unaffected. A store that is
+ * not written loses only reuse, never a result. A corrupt file is retired and
+ * the next generation opened (`openCurrent`), at the open and at a flush, which
+ * is no failure: the note tells only how many damaged files the store holds
+ * (`damagedLine`). Without `node:sqlite` the run is
+ * memory-only and silent (D-A, 2026-12-04): the platform has no store, and that
+ * is not a failure. `codec` maps the text a check holds to the stored text
+ * (`codecOf`).
  */
 export async function coldStore(
   dir,
@@ -349,18 +578,17 @@ export async function coldStore(
     now = Date.now,
     pendingLimit = PENDING_LIMIT,
     note = /** @type {(text: string) => void} */ (() => {}),
-    // Grants a reset: an async function that returns a grant (`held`, and
-    // `release`) or undefined when a live daemon holds the store.
-    resetGrant = /** @type {() => Promise<any>} */ (async () => undefined),
+    codec = plainCodec,
   } = {},
 ) {
   if (!sqlite()) return memoryStore()
-  // The serialized variants of each unit written since the flush (a string,
+  // The serialized variants of each unit written since the flush (stored text,
   // never the object), and their length in all.
   const pending = new Map()
   let pendingLength = 0
   const used = new Set()
   let db = null
+  let generation = 0
   let statements = null
   let failed = false
   const fail = (error) => {
@@ -379,73 +607,85 @@ export async function coldStore(
     } catch {
       // A handle that cannot close is released with the process.
     }
-    // One stream line, whatever the error's text holds (review CR-8 of #364).
-    note(
-      `the evidence store is not used by this check, and it runs without reuse: ${escapeControls(String(error?.message ?? error))}`,
-    )
+    note(withoutReuse(error))
+  }
+  // Opens the current generation, closing the handle before it; `setAside`
+  // counts a damaged file this run set aside first.
+  const reopen = (setAside = 0) => {
+    const previous = db
+    db = null
+    statements = null
+    try {
+      previous?.close()
+    } catch {
+      // A handle over a file that is no database may not close.
+    }
+    mkdirSync(dir, { recursive: true })
+    ;({ db, generation } = openCurrent(dir, { now, note, setAside }))
+    statements = statementsOf(db)
   }
   try {
-    mkdirSync(dir, { recursive: true })
-    const file = join(dir, `evidence.sqlite`)
-    try {
-      db = openStore(file)
-    } catch (error) {
-      if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
-      // A corrupt store: it is started again only under a grant, which a live
-      // daemon refuses (D3, corrected 2026-12-04). Recovery is not a failure,
-      // so no note is written for it.
-      const grant = await resetGrant()
-      if (grant === undefined)
-        throw new Error(
-          `the file is not a database, and a live daemon holds the package's lock, so it is not reset`,
-        )
-      try {
-        pauseForTest()
-        // Another run may have started the store again before this grant (a
-        // cold run's reset, or a daemon's): a file that opens now is kept, and
-        // only a file still corrupt is removed (review CR-4 of #364).
-        try {
-          db = openStore(file)
-        } catch (error) {
-          if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
-          db = resetStore(file, grant)
-        }
-      } finally {
-        grant.release()
-      }
-    }
-    statements = statementsOf(db)
+    reopen()
   } catch (error) {
     fail(error)
   }
   const read = (id) => {
     const row = pending.get(id)
-    if (row !== undefined) return { id, variants: JSON.parse(row) }
+    if (row !== undefined)
+      return { id, variants: JSON.parse(codec.decode(row)) }
     if (statements === null) return undefined
     try {
       const found = statements.select.get(id)
       const variants =
-        found === undefined ? undefined : decodeVariants(found.variants)
+        found === undefined
+          ? undefined
+          : decodeVariants(codec.decode(found.variants))
       if (variants === undefined) return undefined
       used.add(id)
       return { id, variants }
     } catch (error) {
+      // A file that became no database is retired; this lookup is a miss.
+      if (NOT_A_DATABASE.includes(error?.errcode))
+        try {
+          retireGeneration(dir, generation)
+          reopen(1)
+          return undefined
+        } catch (next) {
+          fail(next)
+          return undefined
+        }
       fail(error)
       return undefined
     }
   }
+  const writeNow = () => {
+    const at = now()
+    transact(db, () => {
+      for (const [id, row] of pending) statements.upsert.run(id, at, row)
+      for (const id of used) if (!pending.has(id)) statements.touch.run(at, id)
+      statements.prune.run(at - keepMs)
+    })
+  }
   // Writes what is pending in one transaction and forgets it, or fails the
-  // store (a note), so no write error reaches the check.
+  // store (a note), so no write error reaches the check. A flush goes to the
+  // current generation: another process may have retired this one, or the OS
+  // may have cleaned the directory.
   const write = () => {
     try {
       if (statements !== null && (pending.size > 0 || used.size > 0)) {
-        const at = now()
-        transact(db, () => {
-          for (const [id, row] of pending) statements.upsert.run(id, at, row)
-          for (const id of used)
-            if (!pending.has(id)) statements.touch.run(at, id)
-          statements.prune.run(at - keepMs)
-        })
+        if (
+          currentGeneration(dir) !== generation ||
+          !existsSync(generationFile(dir, generation))
+        )
+          reopen()
+        try {
+          writeNow()
+        } catch (error) {
+          if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
+          retireGeneration(dir, generation)
+          reopen(1)
+          writeNow()
+        }
       }
     } catch (error) {
       fail(error)
@@ -462,7 +702,7 @@ export async function coldStore(
       // noted at once like the others, and the check's results stand (D5).
       let row
       try {
-        row = JSON.stringify(withVersion(read(id), variant))
+        row = codec.encode(JSON.stringify(withVersion(read(id), variant)))
       } catch (error) {
         fail(error)
         return
@@ -495,60 +735,82 @@ export async function coldStore(
 }
 
 /**
- * A store in `<dir>/evidence.sqlite`: one row per unit id, holding when a
- * check last used it and its versions as JSON. One JSON file for the whole
- * store failed once it passed V8's string limit of about 512 MB, which a
- * package with one large oracle file reaches in two checks (issue #179): a
- * unit keeps every capture row of its run, about 4 MB for a file of 800
- * tests. A flush is one transaction: the changed units, the use times of the
- * reused ones, the deletion of every unit no check used for `keepMs`, and a
- * vacuum of the pages they freed, so the store does not grow without bound.
- * The store is a cache, never the record: a file that is not a database, or
- * is corrupt, is removed and started again, when the store opens and when a
- * flush finds it so, and a state directory the OS cleaned while the store was
- * open is made again at the next flush (an open handle would otherwise write
- * to an unlinked file). Any other error is the environment's and is thrown.
- * The earlier single file, `evidence.json`, is removed when found: its units
- * were keyed by a CLI whose code this change replaced, so none would be
- * reused. Without `node:sqlite`, the store is one JSON file per unit with the
- * same retention (`fileStore`). A daemon's store holds its units in memory
+ * A store in `<dir>/evidence-<n>.sqlite`, the current generation: one row per
+ * unit id, holding when a check last used it and its versions as JSON. One
+ * JSON file for the whole store failed once it passed V8's string limit of
+ * about 512 MB, which a package with one large oracle file reaches in two
+ * checks (issue #179): a unit keeps every capture row of its run, about 4 MB
+ * for a file of 800 tests. A flush is one transaction: the changed units, the
+ * use times of the reused ones, the deletion of every unit no check used for
+ * `keepMs`, and a vacuum of the pages they freed, so the store does not grow
+ * without bound. The store is a cache, never the record: a file that is not a
+ * database, or is corrupt, is retired and the next generation started, when
+ * the store opens and when a flush finds it so; a flush also moves to the
+ * generation another process started, and a directory the OS cleaned while
+ * the store was open is made again (an open handle would otherwise write to
+ * an unlinked file). Any other error is the environment's and is thrown.
+ * Without `node:sqlite`, the store is one JSON file per unit with the same
+ * retention (`fileStore`). A daemon's store holds its units in memory
  * (`cachedStore`) until a flush: a lost version (a cold run's and the
  * daemon's flushes of one unit) costs reuse only, never a result, since every
- * lookup rechecks the inputs (D-D, 2026-12-04). `keepMs` and `now` are knobs
- * for the store's own test.
+ * lookup rechecks the inputs (D-D, 2026-12-04). `codec` maps the units in
+ * memory to the stored text (`codecOf`). `keepMs` and `now` are knobs for the
+ * store's own test.
  */
 export async function diskStore(
   dir,
-  { keepMs = KEEP_MS, now = Date.now } = {},
+  {
+    keepMs = KEEP_MS,
+    now = Date.now,
+    codec = plainCodec,
+    note = /** @type {(text: string) => void} */ (() => {}),
+  } = {},
 ) {
   mkdirSync(dir, { recursive: true })
-  rmSync(join(dir, `evidence.json`), { force: true })
-  if (!sqlite()) return fileStore(dir, { keepMs, now })
-  const file = join(dir, `evidence.sqlite`)
-  let db = openDaemonStore(file)
-  let statements = statementsOf(db)
-  // The store's files are removed and the store is started again, keeping
-  // the handle's statements current.
-  const reset = () => {
+  if (!sqlite()) return fileStore(dir, { keepMs, now, codec })
+  let { db, generation } = openCurrent(dir, { now, note })
+  // A file this store cannot use (a units table of another shape) is
+  // released before the error goes on, so a store that failed holds no file.
+  let statements
+  try {
+    statements = statementsOf(db)
+  } catch (error) {
+    db.close()
+    throw error
+  }
+  // Moves to the current generation, closing the old handle once the new
+  // store is open, so a directory that cannot be made again leaves a store
+  // that the next flush retries.
+  const reopen = (setAside = 0) => {
+    const previous = db
+    mkdirSync(dir, { recursive: true })
+    ;({ db, generation } = openCurrent(dir, { now, note, setAside }))
+    statements = statementsOf(db)
     try {
-      db.close()
+      previous.close()
     } catch {
       // A handle over a file that is no database may not close; the file
-      // goes anyway.
+      // is retired anyway.
     }
-    db = resetStore(file, DAEMON_GRANT)
-    statements = statementsOf(db)
   }
   const write = (changed, reused) => {
     const at = now()
     transact(db, () => {
       for (const row of changed)
-        statements.upsert.run(row.id, at, JSON.stringify(row.variants))
+        statements.upsert.run(
+          row.id,
+          at,
+          codec.encode(JSON.stringify(row.variants)),
+        )
       // A reused unit whose row is gone (pruned while unused in memory, or
       // a store made again) is written back, so a restart finds it.
       for (const row of reused)
         if (statements.touch.run(at, row.id).changes === 0)
-          statements.upsert.run(row.id, at, JSON.stringify(row.variants))
+          statements.upsert.run(
+            row.id,
+            at,
+            codec.encode(JSON.stringify(row.variants)),
+          )
       statements.prune.run(at - keepMs)
     })
   }
@@ -557,33 +819,32 @@ export async function diskStore(
       try {
         const found = statements.select.get(id)
         const variants =
-          found === undefined ? undefined : decodeVariants(found.variants)
+          found === undefined
+            ? undefined
+            : decodeVariants(codec.decode(found.variants))
         return variants === undefined ? undefined : { id, variants }
       } catch {
         return undefined
       }
     },
     save(changed, reused) {
-      if (!existsSync(file)) {
-        // The old handle closes once the new store is open, so a directory
-        // that cannot be made again leaves a store that the next flush retries.
-        const previous = db
-        mkdirSync(dir, { recursive: true })
-        db = openDaemonStore(file)
-        statements = statementsOf(db)
-        previous.close()
-      }
+      if (
+        currentGeneration(dir) !== generation ||
+        !existsSync(generationFile(dir, generation))
+      )
+        reopen()
       try {
         write(changed, reused)
       } catch (error) {
         // A store that is no database any more (overwritten, or corrupt)
-        // while this store holds it is removed and started again, and the
-        // flush is made once more into the new file: the store is a cache,
-        // and the units in memory come back to it as later checks reuse
-        // them. Any other error (a full disk) is the environment's and is
-        // thrown; the units stay marked, so the next flush retries them.
+        // while this store holds it is retired, and the flush is made once
+        // more into the next generation: the store is a cache, and the units
+        // in memory come back to it as later checks reuse them. Any other
+        // error (a full disk) is the environment's and is thrown; the units
+        // stay marked, so the next flush retries them.
         if (!NOT_A_DATABASE.includes(error?.errcode)) throw error
-        reset()
+        retireGeneration(dir, generation)
+        reopen(1)
         write(changed, reused)
       }
     },
@@ -591,10 +852,25 @@ export async function diskStore(
   })
 }
 
-/** A unit file's row, or undefined for one that is missing or does not parse. */
-const readUnit = (path) => {
+/**
+ * A daemon's store: `diskStore`, or, when it cannot open (an error other than
+ * a damaged file, such as a cache directory the daemon cannot write), a
+ * memory store, so the daemon runs without reuse, told through `note`, as a
+ * cold run is (decision by Kyle Mathews, 2026-12-23, review R3-A3).
+ */
+export async function openDaemonStore(dir, options = {}) {
   try {
-    return JSON.parse(readFileSync(path, `utf8`))
+    return await diskStore(dir, options)
+  } catch (error) {
+    options.note?.(withoutReuse(error))
+    return memoryStore()
+  }
+}
+
+/** A unit file's row, or undefined for one that is missing or does not parse. */
+const readUnit = (path, codec = plainCodec) => {
+  try {
+    return JSON.parse(codec.decode(readFileSync(path, `utf8`)))
   } catch {
     return undefined
   }
@@ -609,7 +885,10 @@ const readUnit = (path) => {
  * the database. Exported for the store's own test; the daemon opens
  * `diskStore`.
  */
-export function fileStore(dir, { keepMs = KEEP_MS, now = Date.now } = {}) {
+export function fileStore(
+  dir,
+  { keepMs = KEEP_MS, now = Date.now, codec = plainCodec } = {},
+) {
   const units = join(dir, `evidence`)
   mkdirSync(units, { recursive: true })
   const fileOf = (id) => join(units, `${id}.json`)
@@ -621,20 +900,20 @@ export function fileStore(dir, { keepMs = KEEP_MS, now = Date.now } = {}) {
     }
   }
   return cachedStore({
-    load: (id) => readUnit(fileOf(id)),
+    load: (id) => readUnit(fileOf(id), codec),
     save(changed, reused) {
       // The OS may have cleaned the temp directory that holds the store.
       mkdirSync(units, { recursive: true })
       const at = now()
       for (const row of changed) {
-        writeWhole(fileOf(row.id), JSON.stringify(row))
+        writeWhole(fileOf(row.id), codec.encode(JSON.stringify(row)))
         touch(fileOf(row.id), at)
       }
       // A reused unit whose file is gone is written back, as the database
       // backend writes back a reused unit whose row is gone.
       for (const row of reused) {
         if (!existsSync(fileOf(row.id)))
-          writeWhole(fileOf(row.id), JSON.stringify(row))
+          writeWhole(fileOf(row.id), codec.encode(JSON.stringify(row)))
         touch(fileOf(row.id), at)
       }
       for (const name of readdirSync(units)) {
@@ -654,11 +933,12 @@ export function fileStore(dir, { keepMs = KEEP_MS, now = Date.now } = {}) {
 
 /**
  * Every unit a package's store holds, for the CLI's own oracle: the rows of
- * `<dir>/evidence.sqlite`, or the files of `<dir>/evidence/` that parse. A
- * store that was never written is empty.
+ * the current `<dir>/evidence-<n>.sqlite`, or the files of `<dir>/evidence/`
+ * that parse, as stored (placeholders for the roots, `codecOf`). A store that
+ * was never written is empty.
  */
 export function storedUnits(dir) {
-  const file = join(dir, `evidence.sqlite`)
+  const file = generationFile(dir, currentGeneration(dir))
   if (sqlite() && existsSync(file)) {
     const db = new (sqlite().DatabaseSync)(file, { readOnly: true })
     try {

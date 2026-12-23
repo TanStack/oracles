@@ -1,5 +1,11 @@
 # @tanstack/oracles
 
+## 0.0.10
+
+### Patch Changes
+
+- Prioritize deterministic reaching tests when baseline evidence shows that forcing the condition changes its truth value. Retain other reaching tests as fallback within each test kind, with the existing coarse timing rules and ten-second mutant limit. Count completed tests in interrupted copies and run enumerated determinism checks after generated units. ([#492](https://github.com/TanStack/oracles/pull/492))
+
 ## 0.0.9
 
 ### Patch Changes
