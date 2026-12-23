@@ -215,8 +215,8 @@ jobs:
     name: Publish preview
     # Only a commit that passes every check gets an installable preview. A job
     # that a path gate skipped counts as passed. `always()` keeps a skipped
-    # need from skipping this job, and the condition blocks the preview only
-    # on a failed or cancelled need. release.yml calls this workflow when a
+    # need from skipping this job. `!cancelled()` lets a superseded queued
+    # preview stop. release.yml calls this workflow when a
     # Changesets version PR is merged (a closed pull_request event); that run
     # publishes to npm, so it gets no preview, and a pkg.pr.new failure there
     # must not block the release.
@@ -234,6 +234,7 @@ jobs:
       - windows-gap-cli
     if: >-
       always() &&
+      !cancelled() &&
       !(github.event_name == 'pull_request' && github.event.action == 'closed') &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
