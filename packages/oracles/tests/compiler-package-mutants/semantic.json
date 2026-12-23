@@ -1,0 +1,66 @@
+[
+  {
+    "id": "lost-line-terminator-declarations",
+    "find": "/^lib(?:\\..*)?\\.d\\.ts$/s",
+    "replace": "/^lib(?:\\..*)?\\.d\\.ts$/",
+    "intent": "Original defect: declarations with embedded line terminators disappear.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "include-declaration-maps",
+    "find": "/^lib(?:\\..*)?\\.d\\.ts$/s",
+    "replace": "/^lib(?:\\..*)?\\.d\\.ts/s",
+    "intent": "A declaration source map is mistaken for a declaration.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "include-compiler-commands",
+    "find": ".filter((file) => /^lib(?:\\..*)?\\.d\\.ts$/s.test(file))",
+    "replace": ".filter(() => true)",
+    "intent": "Compiler executables and metadata from lib leak into the output.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "unrenamed-compiler",
+    "find": "[`lib/typescript.js`, `lib/typescript.cjs`]",
+    "replace": "[`lib/typescript.js`, `lib/typescript.js`]",
+    "intent": "The private compiler is copied with the ESM-interpreted extension.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "drop-license",
+    "find": "    [`LICENSE.txt`, `LICENSE.txt`],\n",
+    "replace": "\n",
+    "intent": "The private compiler omits its license.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "drop-third-party-notice",
+    "find": "    [`ThirdPartyNoticeText.txt`, `ThirdPartyNoticeText.txt`],\n",
+    "replace": "\n",
+    "intent": "The private compiler omits third-party notices.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "wrong-file-contents",
+    "find": "copyFileSync(join(source, from), join(destination, to))",
+    "replace": "copyFileSync(join(source, `LICENSE.txt`), join(destination, to))",
+    "intent": "Preserve every output path while copying the wrong source bytes.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "keep-stale-output",
+    "find": "  rmSync(destination, { recursive: true, force: true })\n",
+    "replace": "\n",
+    "intent": "A rebuild leaves removed libraries and old compiler commands behind.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  }
+]

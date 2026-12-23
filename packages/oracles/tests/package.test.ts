@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import * as oracles from '../src/index'
 import * as route from '../src/route'
-import { commonJsForRouteOnly } from '../vite.config'
 
 // The public surface, as a consumer imports it. An added or removed export
 // changes this list on purpose.
@@ -61,13 +60,12 @@ describe(`@tanstack/oracles`, () => {
     )
   })
 
-  it(`offers the main entry as ES modules only`, async () => {
-    // The main entry imports Vitest, which refuses require(), so a CommonJS
-    // condition would only advertise a build that cannot load.
+  it(`offers the main and route entries as ES modules only`, async () => {
     const { default: manifest } = await import(`../package.json`, {
       with: { type: `json` },
     })
-    expect(Object.keys(manifest.exports[`.`])).toEqual([`import`])
+    for (const entry of [`.`, `./route`] as const)
+      expect(Object.keys(manifest.exports[entry])).toEqual([`import`])
     expect(manifest.main).toBe(manifest.module)
   })
 
@@ -82,45 +80,10 @@ describe(`@tanstack/oracles`, () => {
     expect(route.oracleFixedSeed).toBe(oracles.oracleFixedSeed)
   })
 
-  // Each build of the CommonJS output, including each rebuild in watch mode,
-  // holds exactly the modules the route entry reaches in that build.
-  // Watch mode is not driven here; two builds call the plugin's hook in turn.
-  it(`prunes each CommonJS build by that build's own imports`, () => {
-    const plugin = commonJsForRouteOnly()
-    const generate = plugin.generateBundle as (
-      output: { format: string },
-      bundle: Record<string, { type: string; imports?: Array<string> }>,
-    ) => void
-    const chunk = (...imports: Array<string>) => ({ type: `chunk`, imports })
-    const first = {
-      'cjs/route.cjs': chunk(`cjs/oracle-route.cjs`),
-      'cjs/oracle-route.cjs': chunk(),
-      'cjs/index.cjs': chunk(`cjs/oracle-route.cjs`),
-    }
-    generate({ format: `cjs` }, first)
-    expect(Object.keys(first).sort()).toEqual([
-      `cjs/oracle-route.cjs`,
-      `cjs/route.cjs`,
-    ])
-    const second = {
-      'cjs/route.cjs': chunk(`cjs/oracle-environment.cjs`),
-      'cjs/oracle-environment.cjs': chunk(),
-      'cjs/oracle-route.cjs': chunk(),
-      'cjs/index.cjs': chunk(),
-    }
-    generate({ format: `cjs` }, second)
-    expect(Object.keys(second).sort()).toEqual([
-      `cjs/oracle-environment.cjs`,
-      `cjs/route.cjs`,
-    ])
-  })
-
-  // The tarball is what a consumer installs, so every runtime module in it
-  // library module must load under its own module system (an ES module by import, a
-  // CommonJS module by require()), every CommonJS module must be reachable
-  // from a `require` export, and every path the exports map names must ship.
+  // The tarball is what a consumer installs: every library module must load
+  // as ESM, no CommonJS build ships, and every export target must ship.
   // The package builds first, so the check reads this commit's build.
-  it(`packs only loadable, reachable modules, and every export target`, () => {
+  it(`packs only loadable ES modules and every export target`, () => {
     const packageDirectory = dirname(dirname(fileURLToPath(import.meta.url)))
     const local = createRequire(import.meta.url)
     const vite = join(
@@ -186,51 +149,33 @@ describe(`@tanstack/oracles`, () => {
       JSON.stringify(exports).match(/"\.\/dist\/[^"]+"/g) ?? []
     ).map((target) => (JSON.parse(target) as string).slice(2))
     expect(targets.filter((target) => !packed.includes(target))).toEqual([])
-    // A CommonJS declaration file describes a module that ships.
     expect(
       packed.filter(
-        (path) =>
-          path.endsWith(`.d.cts`) &&
-          !packed.includes(path.replace(/\.d\.cts$/, `.cjs`)),
+        (path) => path.startsWith(`dist/cjs/`) || path.endsWith(`.d.cts`),
       ),
     ).toEqual([])
     // The CLI's private compiler is loaded by the installed-tarball test below.
-    const modules = packed.filter((path) =>
-      /^dist\/(?:esm|cjs)\/.*\.c?js$/.test(path),
-    )
-    const required = targets.filter((target) => target.endsWith(`.cjs`))
-    // One Node process loads every module, then requires the `require`
-    // targets alone, and prints the modules that failed and the CommonJS
-    // modules those targets never reached.
+    const modules = packed.filter((path) => /^dist\/esm\/.*\.js$/.test(path))
+    // One Node process imports every library module and prints any failures.
     const load = spawnSync(
       process.execPath,
       [
         `--input-type=module`,
         `-e`,
-        `import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
-const require = createRequire(import.meta.url)
-const failed = []
+        `const failed = []
 for (const path of ${JSON.stringify(modules)}) {
   try {
-    if (path.endsWith('.cjs')) require('./' + path)
-    else await import('./' + path)
+    await import('./' + path)
   } catch (error) {
     failed.push(path + ': ' + String(error.message).split('\\n')[0])
   }
 }
-for (const key of Object.keys(require.cache)) delete require.cache[key]
-for (const path of ${JSON.stringify(required)}) require('./' + path)
-const reached = new Set(Object.keys(require.cache))
-const unreached = ${JSON.stringify(modules)}.filter(
-  (path) => path.endsWith('.cjs') && !reached.has(resolve(path)),
-)
-console.log(JSON.stringify({ failed, unreached }))`,
+console.log(JSON.stringify(failed))`,
       ],
       { cwd: packageDirectory, encoding: `utf8` },
     )
     expect(load.status, load.stderr).toBe(0)
-    expect(JSON.parse(load.stdout)).toEqual({ failed: [], unreached: [] })
+    expect(JSON.parse(load.stdout)).toEqual([])
   }, 60_000)
 
   // Test the installed tarball: npm must neither add compiler commands nor
