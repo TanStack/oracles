@@ -58,7 +58,12 @@ export function matrix(view, rows) {
   return { cells, byRow }
 }
 
-export function caseChart(container, rows, view, { compare, pick, limit }) {
+export function caseChart(
+  container,
+  rows,
+  view,
+  { compare, pick, limit, compact },
+) {
   let grid
   try {
     grid = matrix(view, rows)
@@ -103,13 +108,14 @@ export function caseChart(container, rows, view, { compare, pick, limit }) {
     <div class="map-key"><span>${included}${points.length !== all.length ? ' · – means no examples' : ''}</span>${compare && points.some((t) => !t.generated) ? '<span class="key-gap">Constructed only</span>' : ''}</div>
   </div>
   <div class="trail-label"></div><p>${esc(view.note)}</p>`
-  comparisonHeader(container.querySelector('.summary-slot'), compare, limit)
+  if (!compact)
+    comparisonHeader(container.querySelector('.summary-slot'), compare, limit)
   container.querySelectorAll('td button').forEach((b, i) => {
     const t = all[i]
     t.element = b
     b.onclick = () => choose(t)
   })
-  if (compare)
+  if (compare && !compact)
     showCoverage(
       container.querySelector('.coverage-count'),
       points,

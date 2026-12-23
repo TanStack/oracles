@@ -35,6 +35,7 @@
           <circle cx="15" cy="15" r="1.5" fill="currentColor" />
         </svg>
         Oracle Devtools
+        <button id="files-toggle" aria-expanded="false">Browse files</button>
       </header>
       <input
         id="find"
@@ -42,6 +43,16 @@
         placeholder="Find a file or property…"
         aria-label="Find a file or property"
       />
+      <div class="file-modes">
+        <button id="allFiles" aria-pressed="true">All files</button
+        ><button
+          id="changedFiles"
+          aria-pressed="false"
+          title="Files whose test source or sample changed since their preceding run"
+        >
+          Changed
+        </button>
+      </div>
       <div id="sidebar"></div>
       <footer id="connection" role="status">Connecting…</footer>
     </aside>

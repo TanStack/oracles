@@ -19,13 +19,34 @@ Try a narrower first session in an installed TanStack DB checkout with its works
 pnpm devtools --match 'cleanup-queue-oracle|btree-map-oracle' ../db/packages/db
 ```
 
-- **Overview** shows reach as histories containing a state, split by source. Click a nonzero cell to see the witnesses. A state can be required and reachable yet never occur in the sampled draws.
+- **Overview** leads with the law and the statechart. Click an arrow to inspect a matching step. Purple dashes mean that only constructed histories took the transition. Red marks violations with a unique recorded destination. The counts on red labels include both sources. The chart shows observed behavior. It cannot establish which unobserved paths are legal.
+- **Changes** compares the current sample to the preceding one or a pinned baseline. Click counts in either column to see the original recordings.
+- **Histories** shows inputs, resolved plans, observations and model results. **Definition** shows the law, ownership, transformed functions and declared calibrations.
+- **More** contains the full chart controls, statistics, input distributions and experiments.
+
+### Review a change
+
+Try the following command, then open the observer property.
+
+```sh
+pnpm devtools --samples 200 --seed 42 --match live-query-observer-hydration-oracle \
+  --property live-query-observer.hydration-terminal ../db/packages/db
+```
+
+Use **Pin baseline** before an agent starts editing. The reference stays in this tab for that property across successive saves. **Unpin baseline** returns to comparing the last two samples. The sidebar's **Changed** filter always compares the last two runs of each file and includes test source edits or changes to the recorded sample. It can include sampling noise. A fraction next to an ID counts required states reached by generated histories. A violation is reported separately.
+
+Use **Before** or **Pinned** and **Now** to switch recordings. **Changes** shows edits to the sampled test file, differences in reach, and the first changed field for each matched input. Inputs must have the same source, name and displayed history. Ambiguous duplicates and clipped inputs are skipped. Results are bounded and can hide further changes. A changed seed, sample size or generator can change the population. Earlier inputs are not replayed.
+
+The local server captures test files up to 1 MiB at the start of each run. The patch covers the whole test file, including other properties. Imported helpers and production source are outside this patch. The worker may see a later edit if the file changes during sampling. Editing a projection redraws both samples through the current projection.
+
+For a property with no temporal projection, the overview looks for changing production fields across repeated steps. A suitable field is marked **Inferred**. A case matrix takes priority when available. Otherwise the browser shows named state reach or a few actual inputs if the oracle only reports an assertion. The chart omits fixed and sweep inputs when generated draws exist. The table includes every source.
+
+### Detailed views
+
 - **Distributions** uses generated draws when available. Inspect field distributions, action frequencies and adjacent pairs. Click a bar or a matrix cell to filter histories. Action recognition looks for arrays with a string `type`, `kind`, `op` or `command`. Missing pairs can be illegal.
 - **Statechart** shows traffic between recorded states. Pick a field and click an arrow to step through a matching history. Use [the comparison](#compare-draws-with-constructions) to find paths missing from the draws. For non-temporal projections, **Cases** shows a clickable matrix.
 - **Experiments** compares two observations within a history or plots a response against a numeric input. [Try a controlled sweep](#paired-experiments-and-response-curves).
 - **Histories** shows inputs, resolved plans, production observations and model results. Scrub the recorded checkpoints. Equal-length result arrays can be paired by index, including nested arrays such as `cuts`. The UI marks this inference. Many commands may lead to one observation. Some drivers only report an assertion judgment.
-- **Changes** compares the last two recordings. Reuse the seed to spot drift. It matches source, example name and displayed input, then groups by the first changed field. Equal seeds across changed generators do not guarantee identical histories.
-- **Definition** shows the law, ownership, transformed functions and declared calibrations.
 - **Views** appears when an agent drops self-contained HTML beside the test. For `tests/cart.test.ts` use `tests/cart.test.ts.views/totals.html`. Each view runs in a sandboxed frame with inline scripts and styles, no shared origin, and no automatic access to the recordings. Include the visualization's data in the file.
 
 ## Sampling and watching
@@ -86,7 +107,7 @@ pnpm devtools --seed 42 --samples 48 \
   ../db/packages/db
 ```
 
-In **Statechart**, choose **Generated + constructed**. This is the default when both sources are present. The slider takes the first N generated draws from the current recording and keeps one witness per construction. The comparison excludes fixed and enumerated examples. Use the source filters to inspect those separately.
+In **More → Statechart**, choose **Generated + constructed**. This is the default when both sources are present. The slider takes the first N generated draws from the current recording and keeps one witness per construction. The comparison excludes fixed and enumerated examples. Use the source filters to inspect those separately.
 
 - **Solid arrows** carry generated traffic. Counts and widths use distinct draws by default, or generated traversals if selected. A construction never increases an arrow's weight.
 - **Dashed arrows** have constructed witnesses and zero generated hits. Click one to inspect its first occurrence, or click the constructed-only count to cycle through gaps. Gold tracks the selected step. A gold dashed arrow still has zero generated hits.
@@ -117,7 +138,7 @@ For a functional oracle, export a default `Matrix` with `kind: 'matrix'`. Return
 
 ## Paired experiments and response curves
 
-Try two functional DB properties with the **Experiments** tab.
+Try two functional DB properties under **More → Experiments**.
 
 ```sh
 pnpm devtools --samples 48 --seed 42 --match comparison-oracle \
@@ -152,7 +173,7 @@ pnpm devtools --seed 42 --samples 48 --match btree-map-oracle \
   --property btree-map.total-number-history ../db/packages/db
 ```
 
-Open **Statechart** and select `Production.size`. The overview groups values into up to four states. Split at 8 to see how often the tree grows past eight keys and how often it comes back. Try switching from generated draws to constructed examples. Only adjacent recorded values contribute transitions. A missing arrow might be rare, impossible or absent from the generator.
+Open **More → Statechart** and select `Production.size`. The overview groups values into up to four states. Split at 8 to see how often the tree grows past eight keys and how often it comes back. Try switching from generated draws to constructed examples. Only adjacent recorded values contribute transitions. A missing arrow might be rare, impossible or absent from the generator.
 
 The app names states from the field and its values. For a generic size, count or length, it borrows a unit when exactly one neighboring array matches every observed pair. For example, BTree's size matches the length of its entries. Arrows describe observed effects. If every crossing also has a command aligned by position, the chart lists the inferred commands. A single entry can disappear through either `clear` or `delete`. For `cleanup-queue.history`, one command can produce several checkpoints, so the timer chart labels only the change in timer count.
 

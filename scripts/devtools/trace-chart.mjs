@@ -317,7 +317,7 @@ const histories = (n) => n + (n === 1 ? ' history' : ' histories')
 const ink = ['#7be4d3', '#94caff', '#d1b5ff', '#ffcf8a']
 const shorten = (text, n) =>
   text.length > n ? text.slice(0, n - 1) + '…' : text
-function diagram(root, graph, visits, onPick) {
+export function diagram(root, graph, visits, onPick) {
   const { nodes, edges } = graph
   const n = nodes.length
   const count = (e) =>
@@ -332,6 +332,8 @@ function diagram(root, graph, visits, onPick) {
   const width = (e) => (count(e) ? 1 + 10 * Math.sqrt(count(e) / max) : 2.5)
   const targets = []
   const hit = (target, cls, contents, description) => {
+    if (!target.first.size)
+      return `<g class="${cls}" opacity=".48">${contents}</g>`
     const id = targets.push(target) - 1
     if (graph.compare && !target.generated) cls += ' gap'
     const hint = esc(target.label + ' · ' + description)
@@ -376,17 +378,36 @@ function diagram(root, graph, visits, onPick) {
       ? `M${x(a) - 88} ${py} h176`
       : `M${start} ${y} V${py + bend} Q${start} ${py} ${start + bend} ${py} H${end - bend} Q${end} ${py} ${end} ${py + bend} V${y - sign * 11}`
     const sub =
-      !loop && (!count(e) ? e.first.size + ' constructed' : e.commands)
+      !loop && e.failed
+        ? e.failed.size + ' of ' + e.first.size + ' failed'
+        : !loop &&
+          (e.lost
+            ? 'Previously ' + e.lost
+            : e.gained
+              ? 'New in draws'
+              : !count(e)
+                ? e.first.size + ' constructed'
+                : e.commands)
     const main = (loop ? '↻ ' : '') + shorten(e.effect, 15)
     const h = sub ? 43 : 26
     const w = Math.max(
       main.length * 8 + String(count(e)).length * 9 + 36,
       sub ? Math.min(18, sub.length) * 7.5 + 12 : 0,
     )
-    const title = e.effect + (e.commands ? ' · inferred ' + e.commands : '')
+    const title =
+      e.effect +
+      (e.commands ? ' · inferred ' + e.commands : '') +
+      (e.failed ? ' · ' + e.failed.size + ' violations' : '')
     return hit(
       e,
-      'edge',
+      'edge' +
+        (e.failed
+          ? ' violation'
+          : e.lost
+            ? ' lost'
+            : e.gained
+              ? ' gained'
+              : ''),
       `<path d="${d}" fill="none" stroke="transparent" stroke-width="22"/>
       <path d="${d}" fill="none" stroke="#0c304e" stroke-width="${width(e) + 5}" pointer-events="none"/>
       <path class="flow" d="${d}" fill="none" stroke-width="${width(e)}" ${loop ? '' : 'marker-end="url(#tip)"'}/>
@@ -415,7 +436,7 @@ function diagram(root, graph, visits, onPick) {
         'box',
         `<rect x="${x(i) - 98}" y="${mid - 52}" width="196" height="104" rx="9" style="stroke:${ink[i]}"/>
       <text x="${x(i)}" y="${mid - 23}" fill="${ink[i]}" font-size="15">${label}</text>
-      <text x="${x(i)}" y="${mid - 3}" fill="#c1d9e8" font-weight="400" font-size="13">${graph.compare ? (node.generated ? node.generated + ' generated' : node.first.size + ' constructed only') : histories(node.first.size)}</text>`,
+      <text x="${x(i)}" y="${mid - 3}" fill="#c1d9e8" font-weight="400" font-size="13">${!node.first.size ? 'Not seen' : graph.compare ? (node.generated ? node.generated + ' generated' : node.first.size + ' constructed only') : histories(node.first.size)}</text>`,
         graph.compare ? sourceCounts(node) : histories(node.first.size),
       )
     })

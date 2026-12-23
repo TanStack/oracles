@@ -90,6 +90,18 @@ const notify = () => {
   for (const res of subscribers) res.write('data: ' + version + '\n\n')
 }
 const keyFor = (p) => join(cache, String(p))
+// Share a single immutable string between all properties from a run. Symbols
+// keep source out of the SSE catalog and --once summaries.
+const testSource = Symbol('test source')
+const priorSource = Symbol('previous test source')
+function snapshot(path) {
+  try {
+    if (realpathSync(path) === path && statSync(path).size <= 1024 * 1024)
+      return readFileSync(path, 'utf8')
+  } catch {
+    // A worktree edit may have removed the file between scan and preview.
+  }
+}
 const watch = !values.once && !values['no-watch']
 
 // Only ship modules from this checkout or paths explicitly supplied by the
@@ -203,6 +215,7 @@ function pump() {
   const out = keyFor(++sequence)
   const fd = openSync(out, 'wx+')
   const prior = record.properties
+  const source = values.once ? undefined : snapshot(record.path)
   const results = []
   Object.assign(record, {
     status: 'running',
@@ -250,14 +263,26 @@ function pump() {
               console.error(record.file, property.id, property.error)
             const key = ++sequence
             const prev = prior.find((p) => p.id === property.id)
+            const serialized = JSON.stringify(property)
             const item = {
+              [testSource]: source,
+              [priorSource]: prev?.[testSource],
+              priorTime: prev?.time,
+              priorSettings: prev?.settings,
+              sourceChanged:
+                prev?.[testSource] !== undefined &&
+                source !== undefined &&
+                prev[testSource] !== source,
+              updated: prev
+                ? readFileSync(keyFor(prev.key), 'utf8') !== serialized
+                : prior.length > 0,
               ...summary(property),
               key,
               previous: prev?.key,
               settings,
               time: Date.now(),
             }
-            writeFileSync(keyFor(key), JSON.stringify(property))
+            writeFileSync(keyFor(key), serialized)
             results.push(item)
             record.properties = [
               ...results,
@@ -292,7 +317,14 @@ function pump() {
       failure =
         'No samples received. Check imports, file filters and the installed Oracles version.\n' +
         failure
-    if (results.length) record.properties = results
+    if (results.length) {
+      record.properties = results
+      record.removed = failure
+        ? []
+        : prior
+            .filter((p) => !results.some((q) => q.id === p.id))
+            .map((p) => p.id)
+    }
     if (results.length)
       for (const p of prior) {
         if (p.previous) rmSync(keyFor(p.previous), { force: true })
@@ -340,6 +372,9 @@ if (!values.once) {
     ['/charts.mjs', 'charts.mjs'],
     ['/experiments.mjs', 'experiments.mjs'],
     ['/infer.mjs', 'infer.mjs'],
+    ['/browse.mjs', 'browse.mjs'],
+    ['/review.mjs', 'review.mjs'],
+    ['/source-diff.mjs', 'source-diff.mjs'],
     ['/coverage.mjs', 'coverage.mjs'],
   ])
   const server = createServer((req, res) => {
@@ -410,9 +445,16 @@ if (!values.once) {
       }
       if (pathname === '/data' && record) {
         const id = Number(q.get('id'))
-        if (!record.properties.some((p) => p.key === id || p.previous === id))
-          return reject(404)
-        return send(readFileSync(keyFor(id)))
+        const property = record.properties.find(
+          (p) => p.key === id || p.previous === id,
+        )
+        if (!property) return reject(404)
+        const bytes = readFileSync(keyFor(id))
+        if (q.get('source') !== '1') return send(bytes)
+        const source = property[property.key === id ? testSource : priorSource]
+        return send(
+          JSON.stringify({ ...JSON.parse(bytes), sourceText: source }),
+        )
       }
       if (pathname === '/view' && record) {
         const view = q.get('name')

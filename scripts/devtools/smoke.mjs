@@ -16,6 +16,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { difference, frames } from './charts.mjs'
+import { charts } from './browse.mjs'
+import { review } from './review.mjs'
+import { sourceDiff } from './source-diff.mjs'
 import { inferExperiments } from './infer.mjs'
 import { measure } from './experiments.mjs'
 import { matrix } from './coverage.mjs'
@@ -24,6 +27,59 @@ import {
   projections,
   traffic,
 } from './trace-chart.mjs'
+
+// A generator can lose a path while every sample still passes.
+const recording = (xs, source = 'generated') => ({
+  source,
+  name: 'case',
+  history: xs,
+  verdict: { kind: 'pass' },
+  reached: xs.map(String),
+  trace: xs.map((size, i) => ({ checkpoint: String(i), value: { size } })),
+})
+const prior = {
+  id: 'timeline',
+  rows: [recording([0, 1, 2]), recording([0, 1, 2], 'constructed')],
+}
+const current = {
+  id: 'timeline',
+  rows: [recording([0, 1, 1]), recording([0, 1, 2], 'constructed')],
+}
+const delta = review(prior, current)
+assert.equal(delta.matched, 1)
+assert.equal(delta.changed.length, 0)
+assert.deepEqual(delta.lost, ['2'])
+const maps = charts(current, prior, [])
+assert.equal(maps.lost.length, 1)
+assert.equal(maps.gained.length, 1)
+assert.equal(maps.after.arrows.find((e) => e.lost).first.size, 1)
+assert.equal(
+  charts({ id: 'pair', rows: [recording([0, 1])] }, undefined, []),
+  undefined,
+)
+const bad = structuredClone(current)
+bad.rows[0].verdict = { kind: 'violation', checkpoint: '2' }
+assert.equal(
+  charts(bad, current, [])
+    .after.arrows.find((e) => e.failed)
+    .failed.get(bad.rows[0]),
+  2,
+)
+assert.equal(review(current, bad).changed.length, 1)
+const clippedRow = { ...current.rows[0], history: ['… (clipped)'] }
+assert.equal(
+  review(current, { ...current, rows: [clippedRow] }).skippedAfter.length,
+  1,
+)
+assert.equal(
+  review(current, { ...current, rows: [current.rows[0], current.rows[0]] })
+    .matched,
+  0,
+)
+assert.deepEqual(
+  sourceDiff('a\nb\nc', 'a\nx\nc').map((l) => l.kind),
+  ['same', 'remove', 'add', 'same'],
+)
 
 // Pair by checkpoint within a single recording. Extra sources must not
 // influence suggestions. A clipped string cannot establish equality.
@@ -313,6 +369,19 @@ try {
   assert.equal(next.previous, run.key)
   const after = await load(next.key)
   assert.deepEqual(before.rows, after.rows)
+  assert.equal(next.updated, false)
+  const withSource = (key) =>
+    fetch(url + '/data?file=' + f.key + '&id=' + key + '&source=1').then((r) =>
+      r.json(),
+    )
+  const snapshot = (await withSource(next.key)).sourceText
+  assert.ok(snapshot && !before.sourceText)
+  writeFileSync(join(root, test), snapshot + '\n// review edit\n')
+  const [revision] = (await ready(next.key)).properties
+  assert.equal(revision.sourceChanged, true)
+  assert.equal((await withSource(next.key)).sourceText, snapshot)
+  assert.match((await withSource(revision.key)).sourceText, /review edit/)
+  assert.ok(!JSON.stringify(await catalog()).includes('review edit'))
   after.rows[0].trace[0].checkpoint = 'edited'
   assert.equal(
     difference(before.rows[0], after.rows[0]).path,

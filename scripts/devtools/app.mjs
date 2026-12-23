@@ -1,8 +1,9 @@
+import { browse, charts, changes, reviewLine } from './browse.mjs'
+import { review } from './review.mjs'
 import { experiments } from './experiments.mjs'
 import { caseChart } from './coverage.mjs'
 import { traceChart } from './trace-chart.mjs'
 import {
-  difference,
   esc,
   json,
   uniq,
@@ -24,6 +25,26 @@ let chart,
   jump,
   hit,
   fieldSettings = {}
+const pins = new Map()
+let latest,
+  last,
+  delta,
+  summary,
+  settingsChanged,
+  changedOnly = false
+const pinId = () => JSON.stringify([file?.key, meta?.id])
+const pin = () => pins.get(pinId())
+const earlier = () => !!previous && data === previous && data !== latest
+const baseline = () =>
+  pin() ?? { data: last, time: meta?.priorTime, settings: meta?.priorSettings }
+function compare() {
+  const base = baseline()
+  previous = base.data
+  delta = review(previous, latest)
+  settingsChanged =
+    previous && JSON.stringify(base.settings) !== JSON.stringify(meta.settings)
+  summary = charts(latest, previous, views)
+}
 let catalog,
   file,
   selected,
@@ -48,36 +69,87 @@ const time = (t) => new Date(t).toLocaleTimeString()
 const code = (value) => `<pre>${json(value)}</pre>`
 const btn = (label, k, active) =>
   `<button data-tab="${k}" class="${active ? 'selected' : ''}">${label}</button>`
-const link = (html, rows, label, cls) =>
-  `<button class="${cls}" data-group="${links.push({ rows, label }) - 1}" title="Inspect ${rows.length} histories · ${esc(label)}">${html}</button>`
+const link = (html, rows, label, cls, prior = false) =>
+  `<button class="${cls}" data-group="${links.push({ rows, label, prior }) - 1}" title="Inspect ${rows.length} histories · ${esc(label)}">${html}</button>`
 
 function sidebar() {
   const query = $('#find').value.trim().toLowerCase()
-  const files = catalog.files.filter((f) =>
-    [f.file, f.cwd, ...f.properties.map((p) => p.id)]
-      .join(' ')
-      .toLowerCase()
-      .includes(query),
+  const edited = (f) =>
+    f.properties.some((p) => p.updated || p.sourceChanged) || f.removed?.length
+  const count = catalog.files.filter(edited).length
+  $('#changedFiles').textContent = 'Changed · ' + count
+  $('#changedFiles').setAttribute('aria-pressed', String(changedOnly))
+  $('#allFiles').setAttribute('aria-pressed', String(!changedOnly))
+  const files = catalog.files.filter(
+    (f) =>
+      (!changedOnly || edited(f)) &&
+      [f.file, f.cwd, ...f.properties.map((p) => p.id)]
+        .join(' ')
+        .toLowerCase()
+        .includes(query),
   )
+  const prop = (f, p) => {
+    const flag = p.error || p.issues ? '!' : p.updated ? 'Δ' : ''
+    const n =
+      p.required && p.draws && !p.settings.inputs
+        ? p.drawnStates + '/' + p.required
+        : ''
+    return `<button class="sub ${p.key === meta?.key ? 'active' : ''}" data-file="${f.key}" data-id="${esc(p.id)}" title="${esc(p.id)} · ${p.draws} draws${n ? ' · ' + n + ' required states in draws' : ''}"><span>${flag ? '<b>' + flag + '</b> ' : ''}${esc(p.id)}</span>${n ? '<small>' + n + '</small>' : ''}</button>`
+  }
   $('#sidebar').innerHTML =
     uniq(files.map((f) => f.cwd))
       .map((cwd) => {
         const list = files.filter((f) => f.cwd === cwd)
-        return `<h4 title="${esc(cwd)}">${short(cwd)} <span>${list.length}</span></h4>${list
-          .map(
-            (
-              f,
-            ) => `<button class="file ${f.key === file?.key ? 'active' : ''}" data-file="${f.key}" title="${esc(f.file)}"><i class="dot ${f.status}"></i><span>${esc(name(f.file))}</span><b>${f.properties.length || ''}</b></button>
-   ${f.key === file?.key || query ? f.properties.map((p) => `<button class="sub ${p.key === meta?.key ? 'active' : ''}" data-file="${f.key}" data-id="${esc(p.id)}">${p.issues || p.error ? '! ' : ''}${esc(p.id)}</button>`).join('') : ''}`,
-          )
-          .join('')}`
+        return (
+          `<h4 title="${esc(cwd)}">${short(cwd)} <span>${list.length}</span></h4>` +
+          list
+            .map((f) => {
+              const shown = f.key === file?.key || query || changedOnly
+              const matches =
+                query &&
+                !f.file.toLowerCase().includes(query) &&
+                !f.cwd.toLowerCase().includes(query)
+              const subs = shown
+                ? f.properties
+                    .filter(
+                      (p) => !matches || p.id.toLowerCase().includes(query),
+                    )
+                    .map((p) => prop(f, p))
+                    .join('')
+                : ''
+              return `<button class="file ${f.key === file?.key ? 'active' : ''}" data-file="${f.key}" title="${esc(f.file)}"><i class="dot ${f.status}"></i><span>${esc(name(f.file))}</span><b>${edited(f) ? 'Δ ' : ''}${f.properties.length || ''}</b></button>${subs}`
+            })
+            .join('')
+        )
       })
-      .join('') || '<p>No matching files</p>'
+      .join('') ||
+    '<p>' +
+      (changedOnly
+        ? 'No changed files in the latest samples.'
+        : 'No matching files.') +
+      '</p>'
+}
+$('#allFiles').onclick = () => {
+  changedOnly = false
+  sidebar()
+}
+$('#changedFiles').onclick = () => {
+  changedOnly = true
+  sidebar()
 }
 $('#find').oninput = sidebar
+$('#files-toggle').onclick = () => {
+  $('#files-toggle').setAttribute(
+    'aria-expanded',
+    String($('aside').classList.toggle('open')),
+  )
+}
 $('#sidebar').onclick = (e) => {
   const b = e.target.closest('button')
-  if (b) choose(+b.dataset.file, b.dataset.id)
+  if (b) {
+    if ($('aside').classList.contains('open')) $('#files-toggle').click()
+    choose(+b.dataset.file, b.dataset.id)
+  }
 }
 $('#dice').onclick = () => {
   form.elements.seed.value = Math.floor(Math.random() * 2147483647)
@@ -136,14 +208,19 @@ async function choose(key, id, refresh = false) {
     (f.error
       ? `<details class="alert" open><summary>Preview incomplete ${m ? '· results below may be stale' : ''}</summary><pre>${esc(f.error)}</pre></details>`
       : '')
+  if (f.removed?.length)
+    $('#status').innerHTML +=
+      '<p class="note">Properties no longer registered · ' +
+      f.removed.map(esc).join(', ') +
+      '</p>'
   if (refresh && m?.key === meta?.key && !changed) {
     sidebar()
     if (viewsChanged && data) render()
     return
   }
   const sameProperty = !changed && selected === m?.id
-  const priorRow = sameProperty ? row : null
-  const priorSource = sameProperty ? group?.source : null
+  const priorRow = sameProperty && !earlier() ? row : null
+  const priorSource = sameProperty && !earlier() ? group?.source : null
   if (!sameProperty) fieldSettings = {}
   hit = null
   clearInterval(timer)
@@ -166,19 +243,20 @@ async function choose(key, id, refresh = false) {
   }
   page.innerHTML = '<p>Loading sample…</p>'
   const read = async (n) => {
-    const res = await fetch('/data?file=' + f.key + '&id=' + n)
+    const res = await fetch('/data?file=' + f.key + '&id=' + n + '&source=1')
     if (!res.ok) throw new Error('Sample expired. Select the file again.')
     return res.json()
   }
   try {
-    const [current, last] = await Promise.all([
+    const [current, prior] = await Promise.all([
       read(m.key),
       m.previous ? read(m.previous) : null,
     ])
     if (meta?.key !== m.key) return
-    data = current
+    data = latest = current
     if (priorSource) group = sourceGroup(priorSource)
-    previous = last
+    last = prior
+    compare()
     if (priorRow)
       row = current.rows.find(
         (r) =>
@@ -220,22 +298,64 @@ function render() {
   links = []
   if (tab === 'Cases' || tab === 'Statechart')
     tab = matrixView() ? 'Cases' : 'Statechart'
-  const tabs = [
-    'Overview',
-    'Distributions',
+  const tabs = ['Overview', 'Changes', 'Histories', 'Definition']
+  const extra = [
     matrixView() ? 'Cases' : 'Statechart',
+    'Distributions',
     'Experiments',
-    'Histories',
-    'Changes',
-    'Definition',
+    'Statistics',
   ]
-  if (file.views.length) tabs.push('Views')
-  if (!tabs.includes(tab)) tab = 'Overview'
-  page.innerHTML = `<div class="between"><small>${meta.settings.inputs ? 'Inputs only' : 'Driver preview'} · seed ${meta.settings.seed} · ${time(meta.time)}</small><small>${meta.issues ? meta.issues + ' to inspect' : 'Sample · no campaign verdict'}</small></div>
- <h1>${esc(data.id)}</h1><p class="law">${esc(data.law?.statement ?? '')}</p>
- <nav>${tabs.map((t) => btn(t + (t === 'Histories' ? ' · ' + data.rows.length : ''), t, tab === t)).join('')}</nav>
- ${data.error ? '<pre class="alert">' + esc(data.error) + '</pre>' : ''}${data.limit ? '<p class="note">' + esc(data.limit) + '</p>' : ''}
- <section id="body"></section>`
+  if (file.views.length) extra.push('Views')
+  if (![...tabs, ...extra].includes(tab)) tab = 'Overview'
+  const prior = earlier()
+  const info = prior ? baseline() : meta
+  const stats = uniq(data.rows.map((r) => r.source))
+    .map((s) => data.rows.filter((r) => r.source === s).length + ' ' + esc(s))
+    .join(' · ')
+  const issueCount = data.rows.filter(problem).length
+  const subtitle = reviewLine(
+    delta,
+    settingsChanged ? null : summary,
+    previous?.sourceText !== undefined &&
+      latest.sourceText !== undefined &&
+      previous.sourceText !== latest.sourceText,
+    settingsChanged,
+  )
+  const title = data.law?.statement ?? ''
+  const reviewBar =
+    previous && (subtitle || prior || pin() || tab === 'Changes')
+      ? `<div class="review-strip ${prior ? 'prior' : ''}">
+    <div class="switch"><button data-version="before" aria-pressed="${prior}">${pin() ? 'Pinned' : 'Before'}</button><button data-version="now" aria-pressed="${!prior}">Now</button></div>
+    <span>${prior ? 'Viewing the earlier sample · ' + time(info.time) : esc(subtitle || 'No detected changes in this sample')}</span>
+    ${prior || tab === 'Changes' ? '' : btn('Review changes →', 'Changes', false)}</div>`
+      : ''
+  page.innerHTML = `<div class="between intro"><small>${info.settings.inputs ? 'Inputs only' : 'Preview'} · seed ${info.settings.seed} · ${time(info.time)}</small><span>${stats} ${issueCount ? ' · <b>' + issueCount + ' to inspect</b>' : ''}</span></div>
+   <h1>${esc(data.id)}</h1><div class="law-wrap ${fieldSettings.expanded ? '' : 'folded'}"><p class="law">${esc(title)}</p>${title.length > 200 ? '<button id="readLaw" class="text">' + (fieldSettings.expanded ? 'Less' : 'Full law') + '</button>' : ''}</div>
+   <nav>${tabs.map((t) => btn(t + (t === 'Changes' && subtitle ? ' •' : ''), t, t === tab)).join('')}
+   <select id="more" aria-label="More views" class="${extra.includes(tab) ? 'current' : ''}"><option value="" disabled ${extra.includes(tab) ? '' : 'selected'}>More</option>${extra.map((t) => '<option ' + (t === tab ? 'selected' : '') + '>' + t + '</option>').join('')}</select>
+   <button id="pin" title="Keep this sample as a reference across saves in this browser tab" ${prior && !pin() ? 'disabled' : ''}>${pin() ? 'Unpin baseline' : 'Pin baseline'}</button></nav>
+   ${data.error ? '<pre class="alert">' + esc(data.error) + '</pre>' : ''}${data.limit ? '<p class="note">' + esc(data.limit) + '</p>' : ''}
+   ${reviewBar}<section id="body"></section>`
+  if ($('#readLaw')) {
+    const law = $('.law')
+    $('#readLaw').hidden =
+      !fieldSettings.expanded && law.scrollHeight <= law.clientHeight
+    $('#readLaw').onclick = () => {
+      fieldSettings.expanded = !fieldSettings.expanded
+      render()
+    }
+  } else $('.law-wrap').classList.remove('folded')
+  $('#more').onchange = (e) => navigate(e.target.value)
+  $('#pin').onclick = () => {
+    if (pin()) pins.delete(pinId())
+    else
+      pins.set(pinId(), {
+        data: latest,
+        settings: meta.settings,
+        time: meta.time,
+      })
+    version(false)
+  }
   const body = $('#body')
   if (tab === 'Views')
     body.innerHTML = file.views
@@ -245,9 +365,44 @@ function render() {
       )
       .join('')
   else if (tab === 'Definition') body.innerHTML = definition()
-  else if (tab === 'Changes') body.innerHTML = changes()
+  else if (tab === 'Changes')
+    body.innerHTML = changes(
+      previous,
+      latest,
+      delta,
+      summary,
+      link,
+      settingsChanged,
+    )
   else if (!data.rows.length) body.textContent = 'No histories recorded.'
-  else if (tab === 'Overview') body.innerHTML = overview(data, link)
+  else if (tab === 'Overview')
+    browse(body, data, {
+      summary,
+      earlier: prior,
+      matrix: matrixView(),
+      link,
+      pick: (filter) => {
+        fieldSettings = {
+          field: summary?.title,
+          expanded: fieldSettings.expanded,
+        }
+        group = data.rows.some((r) => r.source === 'generated')
+          ? sourceGroup('compare')
+          : null
+        hit = filter
+        if (filter.failed)
+          for (const [r, i] of filter.failed) filter.first.set(r, i)
+        row =
+          filter.failed?.keys().next().value ??
+          filter.rows.find(problem) ??
+          filter.rows[0]
+        step = filter.failed?.get(row) ?? filter.first.get(row)
+        tab = 'Histories'
+        render()
+        $('nav').scrollIntoView({ block: 'nearest' })
+      },
+    })
+  else if (tab === 'Statistics') body.innerHTML = overview(data, link)
   else if (tab === 'Distributions') body.innerHTML = distributions(data, link)
   else if (tab === 'Experiments') {
     try {
@@ -280,50 +435,29 @@ function definition() {
  ${data.calibrations.map((c) => `<p>${esc(c.name)} · ${esc(c.law)}</p>`).join('')}`
 }
 
-function changes() {
-  if (!previous)
-    return '<h2>Compare two samples</h2><p>Sample the file again, or save an edit while watching. Reuse the same seed to compare draws.</p>'
-  const a = previous.rows,
-    b = data.rows
-  const key = (r) => JSON.stringify([r.source, r.name, r.history])
-  const old = new Map(a.map((r) => [key(r), r]))
-  const matched = b.filter((r) => old.has(key(r)))
-  const differences = new Map()
-  for (const r of matched) {
-    const change = difference(old.get(key(r)), r)
-    if (change) differences.set(r, change)
-  }
-  const changed = [...differences.keys()]
-  const fields = uniq(changed.map((r) => differences.get(r).path))
-  const fresh = b.filter((r) => !old.has(key(r)))
-  const diff = uniq([
-    ...previous.states,
-    ...data.states,
-    ...a.concat(b).flatMap((r) => r.reached),
-  ])
-    .map((s) => [
-      s,
-      ...[a, b].map((rs) => rs.filter((r) => r.reached.includes(s))),
-    ])
-    .filter(([, x, y]) => x.length !== y.length)
-  return `<h2>Previous sample → current sample</h2><p>${a.length} → ${b.length} histories. ${matched.length} share the same source, name and displayed input. Values can be clipped. This compares recordings, without replaying old inputs.</p>
- ${changed.length ? link(changed.length + ' matching inputs with changed records →', changed, 'Changed records', 'insight') : '<p class="note">No differences among matched records.</p>'}
- ${fresh.length ? link(fresh.length + ' unmatched current inputs →', fresh, 'New inputs', 'insight') : ''}
- ${
-   fields.length
-     ? `<h2>First changed field <span>Open a row to compare both recordings</span></h2><div class="scroll"><table><thead><tr><th>Field</th><th>First example</th><th>Histories</th></tr></thead><tbody>${fields
-         .slice(0, 32)
-         .map((path) => {
-           const rows = changed.filter((r) => differences.get(r).path === path)
-           const { before, after } = differences.get(rows[0])
-           return `<tr><td><code>${esc(path)}</code></td><td>${json(before).slice(0, 100)} → ${json(after).slice(0, 100)}</td><td>${link(rows.length + ' →', rows, 'Changed records', 'text')}</td></tr>`
-         })
-         .join('')}</tbody></table></div>`
-     : ''
- }
- <h2>Reach changes <span>All sources · counts</span></h2>${diff.length ? `<table><thead><tr><th>State</th><th>Previous</th><th>Current</th></tr></thead><tbody>${diff.map(([s, x, y]) => `<tr><td>${esc(s)}</td><td>${x.length}</td><td>${y.length ? link(y.length + ' →', y, s, 'text') : 0}</td></tr>`).join('')}</tbody></table>` : '<p>No changes in state counts.</p>'}`
+function version(before) {
+  data = before ? previous : latest
+  if (tab === 'Changes' && before) tab = 'Overview'
+  group = null
+  hit = null
+  row = null
+  step = 0
+  compare()
+  render()
 }
-
+function navigate(next) {
+  const viewing = (t) => ['Statechart', 'Cases', 'Histories'].includes(t)
+  if (next === 'Changes') data = latest
+  if (!viewing(tab) || !viewing(next)) {
+    hit = null
+    group = ['Statechart', 'Cases'].includes(next)
+      ? sourceGroup('compare')
+      : null
+  }
+  tab = next
+  render()
+  if ($('nav').getBoundingClientRect().top < 0) $('nav').scrollIntoView()
+}
 function histories(body) {
   const full = tab === 'Statechart' || tab === 'Cases'
   const compare = group?.source === 'compare' ? group : null
@@ -422,13 +556,8 @@ function draw() {
   clearInterval(timer)
   const cuts = frames(row)
   step = Math.max(0, Math.min(step, cuts.length - 1))
-  const old = previous?.rows.find(
-    (r) =>
-      r.name === row.name &&
-      r.source === row.source &&
-      JSON.stringify(r.history) === JSON.stringify(row.history),
-  )
-  const change = old && difference(old, row)
+  const old = !earlier() && delta?.matches.get(row)
+  const change = old && delta.differences.get(row)
   const acts = commands(row)
   $('#detail').innerHTML =
     `${cuts.length > 1 ? `<div class="slider"><button id="play">Play</button><button id="prev" aria-label="Previous checkpoint">←</button><input aria-label="Checkpoint" id="step" type="range" min="0" max="${cuts.length - 1}" value="${step}"><button id="next" aria-label="Next checkpoint">→</button><code id="counter"></code></div>` : ''}
@@ -501,17 +630,11 @@ page.onclick = (e) => {
   if (d.group !== undefined) {
     hit = null
     group = links[+d.group]
+    if (group.prior) data = previous
     tab = 'Histories'
-  } else if (d.tab) {
-    const viewing = (t) => ['Statechart', 'Cases', 'Histories'].includes(t)
-    if (!viewing(tab) || !viewing(d.tab)) {
-      hit = null
-      group = ['Statechart', 'Cases'].includes(d.tab)
-        ? sourceGroup('compare')
-        : null
-    }
-    tab = d.tab
-  } else if (b.id === 'unpick') hit = null
+  } else if (d.tab) return navigate(d.tab)
+  else if (d.version) return version(d.version === 'before')
+  else if (b.id === 'unpick') hit = null
   else if (d.source !== undefined || b.id === 'all' || b.id === 'clear') {
     hit = null
     group = d.source ? sourceGroup(d.source) : null
@@ -562,7 +685,10 @@ events.onmessage = async () => {
     catalog.files.length +
     (catalog.files.length === 1 ? ' file' : ' files') +
     ' · local'
-  if (edited && data) render()
+  if (edited && data) {
+    compare()
+    render()
+  }
   choose(file?.key, selected, true)
 }
 events.onerror = () => {
