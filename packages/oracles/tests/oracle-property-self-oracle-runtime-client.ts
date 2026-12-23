@@ -179,7 +179,6 @@ export async function runPersistentProcess({
       describeHostFailure(error, {
         operation: `run receiving tests`,
         files,
-        config: undefined,
       }),
     )
   }

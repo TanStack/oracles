@@ -140,5 +140,9 @@ oracleProperty({
       },
     },
   ],
-  owns: [`tests/oracle-property-self-oracle-runtime.mjs`],
+  owns: [
+    `tests/oracle-property-self-oracle-runtime.mjs`,
+    `tests/oracle-property-self-oracle-runtime-client.ts`,
+    `tests/oracle-property-self-oracle-runtime-worker.mjs`,
+  ],
 })

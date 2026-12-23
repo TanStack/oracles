@@ -3,6 +3,10 @@ import { fileURLToPath } from 'node:url'
 
 // Keep the diagnostic as text across the worker boundary: structured-cloning
 // Error objects drops custom fields, and arbitrary thrown values need not clone.
+/**
+ * @param {*} error
+ * @param {{operation: string, files: string[], config?: string}} context
+ */
 export function describeHostFailure(error, { operation, files, config }) {
   const original = inspect(error, {
     depth: null,

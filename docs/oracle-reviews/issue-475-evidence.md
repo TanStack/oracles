@@ -613,3 +613,36 @@ package typechecking, eight-partition shard consistency and whitespace checks.
 After distinguishing cleanup diagnostics, the nine receiving/preparation tests
 pass again through the gap check. This changes no production source after the
 combined authored-mutant result.
+
+### Completed diagnostic-host snapshot and empty-reply receiving witness
+
+Arca run `d4e3e6636b5c` completes with all **120 baseline tests passing**,
+zero nondeterminism. It judges **166 mutants** across the formatter, client
+and worker against four selected owners: **114 registered kills**, **52 gaps**
+(26 timeout, 14 survived, 12 unreached), and zero production crashes. Mutation
+judging takes 475.046 seconds. Exit 0 means the check completed, not closure.
+This three-source report supersedes its queued status above. It does not
+include every other existing host owner or establish whole-framework Green.
+
+A subsequent real Node/Vitest probe installs a parentPort listener from config
+or global setup. A warm request succeeds; the next can publish an empty reply
+before Vitest's result. The host correctly reports its missing-result failure,
+actual config/test paths and absent original source. The new protocol oracle
+retains that guard and varies explicit config, shared/default config and
+isolated/default config, with a healthy two-request neighbor and a missing-
+context calibration. Six tests pass twice, zero nondeterminism, and all
+**seven missing-result mutants** are registered `reply fidelity` kills
+(`empty-reply-gaps`, `a75ffd9616e1`). Baseline workload is 19.1/19.1 seconds;
+mutation judging takes 14.4 seconds. This is targeted later evidence, not a
+fresh aggregate gap total. Production is unchanged for that extension.
+
+The preparation diagnostic's explicit `config: undefined` field is removed
+because only the helper's destructured value is read; property presence has
+no owner-visible checkpoint. The helper's input type now says config is
+optional. No internal hasOwn invariant is added. The existing compilation law
+now lists client and worker alongside runtime, since fresh host/session
+creation also spends compilation. Its inputs, model and check are unchanged.
+A combined check includes all existing self-oracle owners of the three changed
+sources and the four authored mutants. It is running on managed arcapool-7;
+no manual VM lifecycle or deadline action was needed. Earlier framework
+gaps, uncovered design and bulk timing remain open; nothing is pushed.
