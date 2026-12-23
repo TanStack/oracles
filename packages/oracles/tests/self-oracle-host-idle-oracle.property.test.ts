@@ -144,7 +144,19 @@ oracleProperty({
     } finally {
       try {
         for (const worker of workers) await worker.terminate()
-        await stopPersistentRunner()
+        const closing = clock
+          .capture(() => stopPersistentRunner())
+          .then(
+            () => undefined,
+            (error: unknown) => {
+              observe(
+                `cleanup failure`,
+                String(error).replaceAll(directory, `<case>`),
+              )
+            },
+          )
+        await clock.advance(240_000)
+        await closing
       } catch (error) {
         observe(
           `cleanup failure`,

@@ -45,7 +45,7 @@ type Outcome =
   | { kind: `pending` }
   | { kind: `result`; value: unknown }
   | { kind: `failure`; context: boolean; deadline: boolean; missing: boolean }
-const body = `const{parentPort}=require('node:worker_threads');let pending;parentPort.on('message',message=>{if(message.port){pending=message.port;parentPort.postMessage('accepted')}else if(message.release){pending.postMessage({result:${JSON.stringify(reply)}});pending.close()}})`
+const body = `const{parentPort}=require('node:worker_threads');let pending;parentPort.on('message',message=>{if(message.release){pending.postMessage({result:${JSON.stringify(reply)}});pending.close()}else{pending=message.port;parentPort.postMessage('accepted')}})`
 
 oracleProperty({
   id: `self-oracle.host-deadline`,
@@ -114,7 +114,7 @@ oracleProperty({
     try {
       let outcome: Outcome = { kind: `pending` }
       const accepted = once(worker, `message`)
-      const first = capture(() => request(worker, input)).then(
+      const first = Promise.resolve(capture(() => request(worker, input))).then(
         (value) => {
           outcome = { kind: `result`, value }
         },
@@ -155,7 +155,9 @@ oracleProperty({
       const recovering = replacement ?? worker
       const receipt = once(recovering, `message`)
       let recovery: Outcome = { kind: `pending` }
-      const next = capture(() => request(recovering, input)).then(
+      const next = Promise.resolve(
+        capture(() => request(recovering, input)),
+      ).then(
         (value) => {
           recovery = { kind: `result`, value }
         },
@@ -168,6 +170,8 @@ oracleProperty({
       recovering.postMessage({ release: true })
       await next
       observe(`recovery`, recovery)
+    } catch (error) {
+      observe(`driver failure`, String(error))
     } finally {
       await terminate()
       await replacement?.terminate()
