@@ -447,11 +447,13 @@ const pathOfKey = (key) => {
  * `package-lock.json` or `yarn.lock` from the package up, by `exists`.
  */
 export function lockfileFor(pkg, exists) {
-  for (let dir = pkg; ; dir = pathPosix.dirname(dir)) {
+  // The package's directory, then each above it, down to the file system's
+  // root: on a drive, `C:/`, never `C:` or the current directory.
+  for (const dir of [pkg, ...ancestorsAbove(pkg)]) {
     const name = LOCKFILES.find((file) => exists(pathPosix.join(dir, file)))
     if (name !== undefined) return pathPosix.join(dir, name)
-    if (pathPosix.dirname(dir) === dir) return undefined
   }
+  return undefined
 }
 const LOCKFILES = [`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`]
 

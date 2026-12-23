@@ -49,7 +49,10 @@
  * daemon's next check. Stale allowed: an edit inside an installed package
  * that keeps its version and pin is reused. Store key: one store for one
  * repository identity and package path. Lockfile pins: the pin of each
- * `name@version` is its lockfile integrity, else its resolution. One
+ * `name@version` is its lockfile integrity, else its resolution. Lockfile
+ * walk: a package's lockfile is the nearest one from its directory up to
+ * the file system's root, also on a win32 drive, never the current
+ * directory's. One
  * reading: each lookup gives the package's repository (its root and
  * identity), and a package read again costs no more git (a speed promise,
  * owed a cost law: maintainer decision, 2026-11-12). Shared sets (decision
@@ -85,6 +88,7 @@ import {
   ancestorsAbove,
   globalKeyOf,
   identityOf,
+  lockfileFor,
   lockfileIndex,
   packagePathIn,
   pathCodec,
@@ -2859,6 +2863,166 @@ oracleProperty({
                   `.`,
                 ],
               }
+            : row,
+        ),
+    },
+  ],
+})
+// ---------------------------------------------------------------------------
+// The lockfile walk.
+
+const LOCKFILE_NAMES = [`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`]
+// A package: posix, or on a win32 drive as the CLI spells it, at some depth;
+// one lockfile in one of the directories from it up to the file system's
+// root (by its index, nearest first; -1 for none), and maybe one in the
+// process's current directory, which is no directory of the package.
+const lockfileWalkArbitrary = fc.record({
+  drive: fc.constantFrom(``, `C:`),
+  parts: fc.array(fc.constantFrom(`home`, `u`, `pkg`), {
+    minLength: 1,
+    maxLength: 3,
+  }),
+  at: fc.integer({ min: -1, max: 3 }),
+  name: fc.constantFrom(...LOCKFILE_NAMES),
+  inCwd: fc.boolean(),
+})
+// The directories from the package up to the file system's root, nearest
+// first, and a file's path in one of them.
+const walkDirsOf = (plan) =>
+  plan.parts
+    .map(
+      (_, i, all) => `${plan.drive}/${all.slice(0, all.length - i).join(`/`)}`,
+    )
+    .concat([`${plan.drive}/`])
+const inDir = (dir, name) =>
+  dir.endsWith(`/`) ? `${dir}${name}` : `${dir}/${name}`
+const lockAtOf = (plan) => {
+  const dirs = walkDirsOf(plan)
+  return plan.at < 0
+    ? undefined
+    : inDir(dirs[Math.min(plan.at, dirs.length - 1)], plan.name)
+}
+// The model: the lockfile is the one in the nearest of those directories
+// that holds one, else none; no path outside them is asked.
+const lockfileWalkModel = (plan) => ({
+  found: lockAtOf(plan) ?? null,
+  outside: [],
+})
+const LOCKFILE_WALK = `lockfile walk`
+
+oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
+  id: `oracle-gaps.store-law.lockfile-walk`,
+  owns: [`oracle-gaps/portable.mjs#lockfileFor`],
+  law: {
+    statement: `For every package, posix or on a win32 drive, the lockfile that pins its packages is the one in the nearest directory, from the package's own up to the file system's root (\`/\`, or the drive's root such as \`C:/\`), that holds one, else none; no path outside those directories is asked, so a lockfile in the process's current directory pins nothing.`,
+    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: a dependency package counts by "the same lockfile version and integrity", the checkout's lockfile; the review of #489 (CodeRabbit): a walk up stops at the drive's root. Found on Windows, 2026-12-23: the walk asked \`C:\` and then the current directory.`,
+    limits: `Up to three path parts; drive C:; one lockfile of one format above the package, so which of two formats in one directory wins is not judged.`,
+  },
+  histories: {
+    arbitrary: lockfileWalkArbitrary,
+    fixedSeeds: [20261222],
+    runs: 60,
+    states: [
+      `a posix package`,
+      `a package on a drive`,
+      `no lockfile above`,
+      `a lockfile at the file system's root`,
+      `a lockfile in the current directory`,
+    ],
+    measured: [],
+    constructed: [
+      {
+        // A win32 package with no lockfile above it, run from a directory
+        // that holds one.
+        name: `a lockfile in the current directory`,
+        enters: [
+          `a package on a drive`,
+          `no lockfile above`,
+          `a lockfile in the current directory`,
+        ],
+        build: () => ({
+          drive: `C:`,
+          parts: [`home`, `pkg`],
+          at: -1,
+          name: `pnpm-lock.yaml`,
+          inCwd: true,
+        }),
+      },
+      {
+        name: `a lockfile at the drive's root`,
+        enters: [
+          `a package on a drive`,
+          `a lockfile at the file system's root`,
+        ],
+        build: () => ({
+          drive: `C:`,
+          parts: [`home`, `pkg`],
+          at: 3,
+          name: `yarn.lock`,
+          inCwd: false,
+        }),
+      },
+      {
+        name: `a posix package`,
+        enters: [`a posix package`, `a lockfile at the file system's root`],
+        build: () => ({
+          drive: ``,
+          parts: [`pkg`],
+          at: 3,
+          name: `package-lock.json`,
+          inCwd: true,
+        }),
+      },
+    ],
+  },
+  model: lockfileWalkModel,
+  driver: guarded((plan, observe) => {
+    const dirs = walkDirsOf(plan)
+    const lockAt = lockAtOf(plan)
+    const inside = new Set(
+      dirs.flatMap((dir) => LOCKFILE_NAMES.map((name) => inDir(dir, name))),
+    )
+    const asked = []
+    const found = lockfileFor(dirs[0], (path) => {
+      asked.push(path)
+      return path === lockAt || (plan.inCwd && path === plan.name)
+    })
+    observe(`found`, found ?? null)
+    observe(
+      `outside`,
+      asked.filter((path) => !inside.has(path)),
+    )
+    observe(
+      `reach`,
+      plan.drive === `` ? `a posix package` : `a package on a drive`,
+    )
+    if (lockAt === undefined) observe(`reach`, `no lockfile above`)
+    else if (lockAt === inDir(dirs.at(-1), plan.name))
+      observe(`reach`, `a lockfile at the file system's root`)
+    if (plan.inCwd) observe(`reach`, `a lockfile in the current directory`)
+  }),
+  check: (_plan, trace, expected) =>
+    threw(LOCKFILE_WALK, trace) ??
+    differs(`found`, LOCKFILE_WALK, seenOf(trace)(`found`), expected.found) ??
+    differs(
+      `outside`,
+      LOCKFILE_WALK,
+      seenOf(trace)(`outside`),
+      expected.outside,
+    ) ??
+    pass,
+  calibrations: [
+    {
+      // The current directory's lockfile pins a package with none above it.
+      name: `the current directory's lockfile`,
+      history: { constructed: `a lockfile in the current directory` },
+      law: LOCKFILE_WALK,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `found`
+            ? { ...row, value: `pnpm-lock.yaml` }
             : row,
         ),
     },
