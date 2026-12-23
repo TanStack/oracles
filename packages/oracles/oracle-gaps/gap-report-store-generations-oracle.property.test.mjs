@@ -229,8 +229,7 @@ function generationsModel(plan) {
       // as current again); a directory is no file the store removes.
       for (const [n, old] of generations)
         if (n < hint && old.last <= now - 1 && old.file) {
-          if (old.blocked)
-            generations.set(n, { ...old, units: new Set(), marked: false })
+          if (old.blocked) generations.set(n, { ...old, units: new Set() })
           else
             generations.set(n, {
               ...old,
@@ -646,6 +645,43 @@ oracleProperty({
         enters: [`action: ${kind}`, `action: read`],
         build: only(step(kind, `b`), step(`read`)),
       })),
+      {
+        // A retired file that a directory holds the place of: the prune
+        // cannot remove it, and its mark stays.
+        name: `a retired directory left an hour`,
+        enters: [
+          `action: a directory in the file's place`,
+          `action: retire elsewhere`,
+          `action: an hour`,
+          `action: read`,
+        ],
+        build: only(
+          step(`a directory in the file's place`),
+          step(`retire elsewhere`),
+          step(`an hour`),
+          step(`read`),
+        ),
+      },
+      {
+        // The same, with a unit written first and a read between.
+        name: `a retired directory over a unit, left an hour`,
+        enters: [
+          `action: cold write`,
+          `action: a directory in the file's place`,
+          `action: retire elsewhere`,
+          `action: an hour`,
+          `action: read`,
+        ],
+        build: only(
+          step(`cold write`),
+          step(`a directory in the file's place`),
+          step(`read`),
+          step(`retire elsewhere`),
+          step(`an hour`),
+          step(`cold write`, `b`),
+          step(`read`),
+        ),
+      },
       {
         name: `a read after a corruption`,
         enters: [

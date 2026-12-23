@@ -444,6 +444,11 @@ export function environmentReader({
     listing = undefined
   }
   onExit(close)
+  const wrote = (name, done) => {
+    if (!done || typeof name !== `string`) return
+    own.add(name)
+    record(`env:${name}`, true)
+  }
   // A property read of a variable, or a descriptor read outside a listing.
   const read = (name) => {
     if (typeof name !== `string`) return
@@ -452,8 +457,10 @@ export function environmentReader({
       if (!own.has(name)) record(`env:${name}`)
       return
     }
+    // A read is the reader's own only after its write, with no read of the
+    // name before it in the listing.
+    if (own.has(name) && !listing.read.has(name)) listing.own.add(name)
     listing.read.add(name)
-    if (own.has(name)) listing.own.add(name)
     if (listing.read.size < listing.names.size) return
     const { names } = listing
     listing = undefined
@@ -496,20 +503,17 @@ export function environmentReader({
       return keys
     },
     // A write goes to the environment itself, which keeps its own rules
-    // (a value is a string). A variable the reader set is its own output.
+    // (a value is a string; one with none throws and changes nothing). A
+    // variable the reader set or deleted is its own output.
     set(env, name, value) {
-      if (typeof name === `string`) {
-        own.add(name)
-        record(`env:${name}`, true)
-      }
-      return Reflect.set(env, name, value)
+      const done = Reflect.set(env, name, value)
+      wrote(name, done)
+      return done
     },
     deleteProperty(env, name) {
-      if (typeof name === `string`) {
-        own.add(name)
-        record(`env:${name}`, true)
-      }
-      return Reflect.deleteProperty(env, name)
+      const done = Reflect.deleteProperty(env, name)
+      wrote(name, done)
+      return done
     },
   }
 }

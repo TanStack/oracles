@@ -89,6 +89,7 @@ const ACTIONS = [
   `prefix scan`,
   `stop early`,
   `write`,
+  `failed write`,
   `delete`,
   `symbol read`,
   `symbol in`,
@@ -170,10 +171,13 @@ function model(actions) {
     listed()
     prefixed()
   }
+  // A held read is the reader's own only when it came after the write and
+  // no read of that name came before it in the listing.
   const touch = (name) => {
     if (held?.names.has(name)) {
+      if (writes.has(`env:${name}`) && !held.touched.has(name))
+        held.own.add(name)
       held.touched.add(name)
-      if (writes.has(`env:${name}`)) held.own.add(name)
       if (held.touched.size === held.names.size) {
         held = undefined
         prefixed()
@@ -228,7 +232,9 @@ function model(actions) {
     } else if (action.kind === `delete`) {
       writes.add(`env:${action.name}`)
       names.delete(action.name)
-    } else if (!action.kind.startsWith(`symbol`)) close()
+    } else if ([`turn`, `exit`].includes(action.kind)) close()
+    // A symbol key is no variable, a failed write changes nothing, and a
+    // child runs in its own process, within this turn.
   }
   close()
   return {
@@ -274,6 +280,9 @@ function resultOf(env, action) {
     case `write`:
       env.set(action.name, `changed`)
       return null
+    // A value with no string form: the write throws and changes nothing.
+    case `failed write`:
+      return `threw`
     case `delete`:
       env.delete(action.name)
       return true
@@ -294,6 +303,17 @@ function resultOf(env, action) {
   }
 }
 
+// An object that keeps its variables as process.env does: a value is set as
+// its string form, and one with no string form throws and changes nothing.
+const environmentLike = (variables) =>
+  new Proxy(variables, {
+    set: (target, name, value) =>
+      Reflect.set(
+        target,
+        name,
+        typeof name === `string` ? String(value) : value,
+      ),
+  })
 // Runs one action on the watched environment, in the current turn of the
 // event loop; only a turn's end returns a promise, which the driver awaits.
 function act(env, action) {
@@ -338,6 +358,17 @@ function act(env, action) {
     case `write`:
       env[action.name] = `changed`
       return null
+    case `failed write`:
+      try {
+        env[action.name] = {
+          toString() {
+            throw new Error(`no string form`)
+          },
+        }
+        return `wrote`
+      } catch {
+        return `threw`
+      }
     case `delete`:
       return delete env[action.name]
     case `symbol read`:
@@ -438,6 +469,32 @@ const reachOf = (actions) => [
   )
     ? [`a read after its own delete`]
     : []),
+  ...(actions.some(
+    (action, index) =>
+      action.kind === `list` &&
+      actions[index + 1]?.kind === `read` &&
+      actions[index + 2]?.kind === `write` &&
+      actions[index + 2].name === actions[index + 1].name &&
+      actions[index + 3]?.kind === `read` &&
+      actions[index + 3].name === actions[index + 1].name,
+  )
+    ? [`a read before its own write in a listing`]
+    : []),
+  ...(actions.some(
+    (action, index) =>
+      action.kind === `failed write` &&
+      actions
+        .slice(index + 1)
+        .some((later) => later.kind === `read` && later.name === action.name),
+  )
+    ? [`a read after a failed write`]
+    : []),
+  ...(heldThen(
+    actions,
+    (next) => next?.kind === `read` && !NAMES.includes(next.name),
+  )
+    ? [`an unlisted read over held reads`]
+    : []),
 ]
 const only =
   (...actions) =>
@@ -467,6 +524,9 @@ oracleProperty({
       `a read of its own write in a listing`,
       `a copy over its own write`,
       `a read after its own delete`,
+      `a read before its own write in a listing`,
+      `a read after a failed write`,
+      `an unlisted read over held reads`,
     ],
     measured: [],
     constructed: [
@@ -553,6 +613,53 @@ oracleProperty({
         ),
       },
       {
+        // A held read of the variable's first value, then the reader's own
+        // write and a read of it, all in the listing's turn.
+        name: `a read before its own write in a listing`,
+        enters: [
+          `a read before its own write in a listing`,
+          `action: list`,
+          `action: read`,
+          `action: write`,
+          `action: turn`,
+        ],
+        build: only(
+          { kind: `list`, name: `HOME`, count: 1 },
+          { kind: `read`, name: `GATE`, count: 1 },
+          { kind: `write`, name: `GATE`, count: 1 },
+          { kind: `read`, name: `GATE`, count: 1 },
+          { kind: `turn`, name: `HOME`, count: 1 },
+        ),
+      },
+      {
+        // A read of a name the listing does not hold ends it: the listed
+        // names read after it are reads by name, never a copy.
+        name: `an unlisted read over held reads`,
+        enters: [
+          `an unlisted read over held reads`,
+          `action: list`,
+          `action: read`,
+        ],
+        build: only(
+          { kind: `list`, name: `HOME`, count: 1 },
+          { kind: `read`, name: `HOME`, count: 1 },
+          { kind: `read`, name: UNSET, count: 1 },
+          ...NAMES.slice(1).map((name) => ({ kind: `read`, name, count: 1 })),
+        ),
+      },
+      {
+        name: `a read after a failed write`,
+        enters: [
+          `a read after a failed write`,
+          `action: failed write`,
+          `action: read`,
+        ],
+        build: only(
+          { kind: `failed write`, name: `GATE`, count: 1 },
+          { kind: `read`, name: `GATE`, count: 1 },
+        ),
+      },
+      {
         name: `a read after its own delete`,
         enters: [
           `a read after its own delete`,
@@ -604,7 +711,7 @@ oracleProperty({
       let env
       try {
         env = new Proxy(
-          Object.fromEntries(ENV),
+          environmentLike(Object.fromEntries(ENV)),
           environmentReader({
             record: (key, write) => (write === true ? writes : reads).add(key),
           }),
@@ -663,6 +770,23 @@ oracleProperty({
         trace.map((row) =>
           row.checkpoint === `reads`
             ? { ...row, value: NAMES.map((name) => `env:${name}`).sort() }
+            : row,
+        ),
+    },
+    {
+      // The read of the variable's first value dropped by the write after it.
+      name: `a write hides the read before it`,
+      history: { constructed: `a read before its own write in a listing` },
+      law: READS,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `reads`
+            ? {
+                ...row,
+                value: /** @type {string[]} */ (row.value).filter(
+                  (key) => key !== `env:GATE`,
+                ),
+              }
             : row,
         ),
     },
