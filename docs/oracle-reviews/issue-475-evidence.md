@@ -796,3 +796,36 @@ values needed to be recorded without crashing the driver. Those draft runs
 are preserved and are not production RED evidence. The final baseline and
 calibration pass. A new combined check retains every receiving owner and all
 eleven authored mutants under the unchanged ten-second allowance.
+
+### Completed direct-RPC combination and native-cut witness
+
+At `4a9b856e`, run `aa2dec3f5e8e` passes **212 baseline tests twice**, zero
+nondeterminism, and judges 174 mutants: **147 registered kills**, **27 gaps**
+(22 timeout, four survived, one unreached). The seven new shared kills were
+prior timeouts; no earlier shared kill is lost. All eleven authored regressions
+remain killed. The mutation phase takes 559.241 seconds with three contexts.
+This remains the four-source host check, not whole-framework closure.
+
+A separate native-cut oracle puts the RPC caller in a real Worker, allowing
+the parent oracle to observe its termination. An independent unwrapped Worker
+supplies the native exit reference. The cut is genuine native-runtime work
+against an explicit fixture budget with a separate log, rather than just an
+exit bearing the reserved number. Ordinary exits 0/7/9 keep the error-reporting
+neighbor. No ambient owning context or hidden registry is changed.
+
+The first two drafts pass six tests twice but judge neither selected mutant:
+Node's TypeScript module format bypasses native ESM substitution. These are
+unreached trials, not coverage. The driver now uses the existing supported
+`copyRuntimeSource` API to bind the actually selected source and owning scope
+before Node's own TypeScript stripping. Relative imports retain their original
+directory; cleanup removes both the copy and its temporary log directory.
+
+`native-exit-gaps3` (`bbe17ef64ba9`) passes **six tests twice** in 4.3/4.2
+seconds, zero nondeterminism, and kills both the disabled cut condition and
+deleted cut propagation through registered **native exit handoff** violations.
+Mutation judging takes 7.5 seconds. Its lost-cut calibration passes. The earlier
+real Vitest receiving probe distinguishes the original swallowed exit (0 plus
+a fabricated failure) from preserved native exit 86; it is a receiving probe,
+not an extra registered kill. These two focused kills are not substituted for
+a new aggregate count; the next complete selected check keeps all prior owners
+and eleven authored mutants. Other framework gaps and timing remain open.
