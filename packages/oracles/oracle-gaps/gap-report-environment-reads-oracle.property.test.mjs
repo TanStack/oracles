@@ -162,16 +162,15 @@ function model(actions) {
       if (!held.own.has(name)) reads.add(`env:${name}`)
     held = undefined
   }
-  // A copy: only its prefixed variables, and the names it saw under them,
+  // A copy: only its prefixed variables among the names it listed (`seen`),
   // less those it read only after the reader's own write (`own`).
-  const prefixed = (own) => {
+  const prefixed = (seen, own) => {
     for (const name of PREFIXED)
-      if (names.has(name) && !own(name)) reads.add(`env:${name}`)
+      if (seen.has(name) && !own(name)) reads.add(`env:${name}`)
   }
   const copied = () => {
     close()
-    listed()
-    prefixed((name) => writes.has(`env:${name}`))
+    prefixed(listed(), (name) => writes.has(`env:${name}`))
   }
   // A held read is the reader's own only when it came after the write and
   // no read of that name came before it in the listing.
@@ -181,9 +180,9 @@ function model(actions) {
         held.own.add(name)
       held.touched.add(name)
       if (held.touched.size === held.names.size) {
-        const { own } = held
+        const { names: seen, own } = held
         held = undefined
-        prefixed((name) => own.has(name))
+        prefixed(seen, (name) => own.has(name))
       }
       return
     }
@@ -513,6 +512,21 @@ const reachOf = (actions) => [
   )
     ? [`a completed listing over a read before its own write`]
     : []),
+  ...(actions.some(
+    (action, index) =>
+      action.kind === `list` &&
+      actions[index + 1]?.kind === `read` &&
+      PREFIXED.includes(actions[index + 1].name) &&
+      actions[index + 2]?.kind === `delete` &&
+      actions[index + 2].name === actions[index + 1].name &&
+      NAMES.every((name) =>
+        actions
+          .slice(index + 1)
+          .some((later) => later.kind === `read` && later.name === name),
+      ),
+  )
+    ? [`a completed listing over a read before its own delete`]
+    : []),
 ]
 const only =
   (...actions) =>
@@ -546,6 +560,7 @@ oracleProperty({
       `a read after a failed write`,
       `an unlisted read over held reads`,
       `a completed listing over a read before its own write`,
+      `a completed listing over a read before its own delete`,
     ],
     measured: [],
     constructed: [
@@ -680,6 +695,26 @@ oracleProperty({
           { kind: `list`, name: `HOME`, count: 1 },
           { kind: `read`, name: `VITE_API`, count: 1 },
           { kind: `write`, name: `VITE_API`, count: 1 },
+          ...NAMES.filter((name) => name !== `VITE_API`).map((name) => ({
+            kind: `read`,
+            name,
+            count: 1,
+          })),
+        ),
+      },
+      {
+        // The listed variable deleted after its read: the copy still read it.
+        name: `a completed listing over a read before its own delete`,
+        enters: [
+          `a completed listing over a read before its own delete`,
+          `action: list`,
+          `action: read`,
+          `action: delete`,
+        ],
+        build: only(
+          { kind: `list`, name: `HOME`, count: 1 },
+          { kind: `read`, name: `VITE_API`, count: 1 },
+          { kind: `delete`, name: `VITE_API`, count: 1 },
           ...NAMES.filter((name) => name !== `VITE_API`).map((name) => ({
             kind: `read`,
             name,
