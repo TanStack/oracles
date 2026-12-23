@@ -111,9 +111,11 @@ oracleProperty({
         join(directory, `first.json`),
         join(directory, `second.json`),
       ]
+      // Closing diagnostics also carry file paths; only a receiving run owes
+      // this arrival receipt, while the receipt server is still listening.
       writeFileSync(
         setup,
-        `import {parentPort} from 'node:worker_threads';import {connect} from 'node:net';export default()=>{parentPort.on('message',message=>{if(message.files?.some(file=>file.endsWith('second.test.ts'))){const socket=connect(${receiptPort},'127.0.0.1',()=>socket.end('received'))}})}`,
+        `import {parentPort} from 'node:worker_threads';import {connect} from 'node:net';export default()=>{parentPort.on('message',message=>{if(!message.close&&message.files?.some(file=>file.endsWith('second.test.ts'))){const socket=connect(${receiptPort},'127.0.0.1',()=>socket.end('received'))}})}`,
       )
       writeFileSync(
         config,
