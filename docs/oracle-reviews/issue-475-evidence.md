@@ -646,3 +646,40 @@ A combined check includes all existing self-oracle owners of the three changed
 sources and the four authored mutants. It is running on managed arcapool-7;
 no manual VM lifecycle or deadline action was needed. Earlier framework
 gaps, uncovered design and bulk timing remain open; nothing is pushed.
+
+### Expanded-owner result and fast cold-failure coverage
+
+The completed expanded-owner report `3b565266bbb4` passes **172 baseline tests
+twice**, zero nondeterminism. It judges **165 mutants**, with **124 registered
+kills** and **41 gaps** (32 timeout, seven survived, two unreached), in
+788.421 seconds of mutation judging. Ten owner files execute; sixteen are
+discovered. This supersedes its running status above. It establishes no
+whole-framework or complete host closure.
+
+The cold-failure owner then covers clone, invalid-prefix and actual CLI-parser
+failures before a receiving test runs. Native structuredClone and installed
+parseCLI supply independent original error references. An initial unknown-flag
+probe did not reach a CLI failure, because parseCLI accepts unknown options;
+the validated `--api=x --api.port=1` case produces the same TypeError in both
+the reference and host. This failed probe premise is not counted as a defect
+or a kill.
+
+A repeated twelve-request CLI-error probe has no warnings on the baseline.
+Removing either worker unsubscribe preserves all twelve errors but adds a
+Node MaxListenersExceededWarning. The cold owner compares warnings with the
+same native reference sequence, reusing the existing receiving-warning law.
+It adds no private listener-count or buffer invariant. One of the five authored
+histories exposes each of these two mutations; that is an adversarial bounded
+enumeration, not a user-input frequency estimate. Warnings still reach stderr
+and the gap output log. Event-loop turns drain the warning receipts without
+wall-clock delays or a fake clock.
+
+`cold-warning-gaps` (`e8f583adb364`) passes **seven tests twice** in
+**4.6/4.5 seconds**, zero nondeterminism, and rejects all **seven targeted
+automatic mutants** through registered `cold failure diagnostics`, zero gaps.
+They cover request context loss, discarded error replies, the empty-worker
+close guard, the cold-runner guard, both unsubscriptions and the complete
+reply cleanup call. Mutation judging takes 13.5 seconds. Production is
+unchanged for this extension. This targeted result is not a new aggregate gap
+count. A fresh combined check includes all previous owners and this cold owner
+to verify the complete selected source set; other framework gaps remain open.
