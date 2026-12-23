@@ -391,3 +391,11 @@ child-delay probe observed no process timeout before the change. With the
 configured 60000 ms deadline scaled to 30 ms for the probe, Node reports
 `ETIMEDOUT` and the build-status assertion fails. The control uses no
 minute-long wait. Normal package checks pass with the real build.
+
+Final receiving verification at `d5a1e79f` passes all five package tests on
+Windows 11 ARM64 under Vitest 4.1.12 (58.05 s) and Vitest 5.1.2 (35.06 s).
+Both runs enforce the strict killed-only outcome assertion for every analysis
+fixture. Independent filesystem watchers and before/after content/timestamp
+fingerprints record zero workspace-output changes. The same repaired package
+tests pass on macOS (17.17 s). The owning compiler oracle, its histories, and
+its complete 32-mutant evidence remain unchanged.
