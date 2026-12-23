@@ -182,7 +182,7 @@ export function drawRegions(
         pairs.set(pair, move)
         moves.push(move)
       }
-      if (R > 1) move.group.push(j)
+      move.group.push(j)
     }
     const tuplesAt = new Map<number, Array<number>>()
     const seenAt = new Map<number, Array<Array<string>>>()
@@ -287,6 +287,7 @@ export function drawRegions(
     const steps: Array<ChartStep> = []
     for (const [k, a] of arrows.entries())
       steps.push({
+        stepIds: moves[k].group,
         from: objectOf[moves[k].f].path,
         to: objectOf[moves[k].t].path,
         label: a.label,

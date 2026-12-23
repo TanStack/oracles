@@ -28,7 +28,7 @@ echo "$out"
 
 Open each `index.html`. Choose the broken rule, use the arrow keys, and inspect which variables changed. Step back to **Searching** and take **Reply** instead of **Cancel**. Click a box for a path from an initial state, then try other concrete states behind the same label. Open **Selected history as JSON** for the prefix through the current step.
 
-Use `pnpm statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]`. The defaults are the sibling `SPEC.cfg`, labels made from all variable values, and `SPEC-chart`. Use a fresh output directory for every run. To attach the result to a local oracle, use a path such as `--out ../project/tests/search.test.ts.views/cancellation`. **Views** picks up the HTML. Re-run explicitly after a model change. Keep generated files out of commits unless requested.
+Use `pnpm statechart SPEC.tla [--config FILE] [--view FILE] [--histories FILE] [--out DIR]`. The defaults are the sibling `SPEC.cfg`, labels made from all variable values, and `SPEC-chart`. Use a fresh output directory for every run. To attach the result to a local oracle, use a path such as `--out ../project/tests/search.test.ts.views/cancellation`. **Views** picks up the HTML. Re-run explicitly after a model change. Keep generated files out of commits unless requested.
 
 ## Check the model
 
@@ -51,6 +51,26 @@ Write a small, deterministic ES module. See [the cancellation view](example/view
 Aim for a chart a reader can trace in one sitting. Merge states that act alike. Split a label if it mixes a failure and a working state (`mayBreak`) and hides the decisive distinction. The compiler can fall back from parallel regions to parents if regions would suggest impossible combinations. Open the report for this explanation. Adjust the local [blueprint stylesheet](blueprint.css) in a scratch copy for custom styling.
 
 For an agent, `graph.json` links each node to its state IDs. Start with a state marked `start`, then follow `steps` by matching the exact `from` ID to the previous `to`. Keep the action and destination at each step. Values are TLA+ display strings. For a complete graph, select among the recorded outgoing transitions to construct alternate paths. Never concatenate arrows just because two boxes have the same label. Check `scope` and skip states marked `past` for in-bounds walks. With `VIEW` or `SYMMETRY`, the checker can store a representative of several states. Validate candidate paths against the original model.
+
+## Overlay recorded histories
+
+Pass `--histories FILE` to import a JSON array. Each entry has a name and a sequence of frames. For example, the [BTree adapter](example/btree/map.mjs) translates adjacent driver observations into changes in occupancy. See the [local walkthrough](../devtools/README.md#compare-with-a-bounded-model).
+
+```json
+[
+  {
+    "name": "First insertion",
+    "frames": [
+      { "action": "Init", "vars": { "size": "0" } },
+      { "action": "Grow", "vars": { "size": "1" } }
+    ]
+  }
+]
+```
+
+Start with `Init`, then supply the exact action names from `graph.json`. Use optional `vars` to identify the destination by a subset of its variables, with values as printed TLA+ strings. Each frame must have a unique in-bounds match from the preceding concrete state. The importer rejects missing or ambiguous steps, incomplete graphs and configurations using `VIEW` or `SYMMETRY`. Document any assumptions about unobserved steps or actors. Only claim coverage for the histories that actually map.
+
+The HTML viewer weights paths by distinct histories or total traversals in the first N entries. Click an arrow to inspect a witness or a dashed arrow for a model-only path. Replay a model-only path against the driver before treating it as a legal test input. The concrete count includes in-bounds steps hidden by the view. Drawn arrows can merge many steps or show one step in several regions. The SVG and Mermaid files retain the base drawing.
 
 ## Hand off
 

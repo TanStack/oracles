@@ -8,7 +8,8 @@ import { checkView } from './compiler/frontends/view.ts'
 import { compile } from './compiler/pipeline.ts'
 import { check, messageOf } from './compiler/run.ts'
 
-const [stage, specFile, configFile, viewFile] = process.argv.slice(2)
+const [stage, specFile, configFile, viewFile, historiesFile] =
+  process.argv.slice(2)
 
 try {
   const view = checkView(
@@ -30,7 +31,7 @@ try {
       fs.closeSync(fd)
     }
   }
-  publish(draft, result, compiled, path.basename(configFile))
+  publish(draft, result, compiled, path.basename(configFile), historiesFile)
   fs.renameSync(draft, path.join(stage, 'done'))
   process.exit(exit)
 } catch (error) {

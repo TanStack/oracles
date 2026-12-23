@@ -16,6 +16,23 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { difference, frames } from './charts.mjs'
+import { projections, traffic } from './trace-chart.mjs'
+
+// One path crosses twice. A missing observation must not create a third crossing.
+const paths = [
+  [0, 1, 0, 1],
+  [0, undefined, 1],
+  [0, 1],
+].map((steps) => ({
+  trace: steps.map((size) => ({ checkpoint: 'cut', value: { size } })),
+}))
+const [size] = projections(paths)
+const counts = traffic(size, [0, 1])
+assert.equal(counts.included.size, 2)
+assert.equal(counts.edges[0][1].visits, 3)
+assert.equal(counts.edges[0][1].first.size, 2)
+assert.equal(counts.edges[0][1].first.get(paths[0]), 1)
+assert.equal(counts.edges[1][0].first.get(paths[0]), 2)
 
 const root = mkdtempSync(join(tmpdir(), 'oracle-preview-test-'))
 const project = fileURLToPath(

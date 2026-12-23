@@ -101,8 +101,14 @@ const MARK_STYLES = {
   mayBreak: 'fill:#fff3e6,stroke:#e8730c,stroke-width:2.5px,color:#b85a06',
 }
 
-export function mermaidLines(chart: Chart, nodes?: Map<string, ChartState>) {
+export function mermaidLines(
+  chart: Chart,
+  nodes?: Map<string, ChartState>,
+  edges?: Map<string, Array<number>>,
+) {
   let next = 0
+  // Pele numbers transitions in source order, including initial arrows.
+  let edge = 0
   const marks: Array<string> = []
   const used = new Set<string>()
   const rules = { breaks: new Set<string>(), mayBreak: new Set<string>() }
@@ -164,11 +170,18 @@ export function mermaidLines(chart: Chart, nodes?: Map<string, ChartState>) {
       }
     }
     tree([], '  ', r.states)
-    for (const s of r.states) if (s.start) out.push(`  [*] --> ${idOf(s.path)}`)
-    for (const s of r.steps)
+    for (const s of r.states) {
+      if (!s.start) continue
+      out.push(`  [*] --> ${idOf(s.path)}`)
+      edge++
+    }
+    for (const s of r.steps) {
+      edges?.set(`edge${edge}`, s.stepIds)
+      edge++
       out.push(
         `  ${idOf(s.from)} --> ${idOf(s.to)}: ${esc(s.label + (s.when ? ` [${s.when}]` : ''))}`,
       )
+    }
     return out
   }
   let body: Array<string>

@@ -16,10 +16,20 @@ const cwd = mkdtempSync(join(tmpdir(), 'statechart-smoke-'))
 const cli = join(import.meta.dirname, 'statechart.ts')
 const read = (out, file) => readFileSync(join(cwd, out, file), 'utf8')
 
-function run(config, out, expected, view = 'view.mjs') {
+function run(config, out, expected, view = 'view.mjs', extra = []) {
   const result = spawnSync(
     process.execPath,
-    [cli, 'Request.tla', '--config', config, '--view', view, '--out', out],
+    [
+      cli,
+      'Request.tla',
+      '--config',
+      config,
+      '--view',
+      view,
+      '--out',
+      out,
+      ...extra,
+    ],
     { cwd, encoding: 'utf8', timeout: 30000 },
   )
   if (result.error) throw result.error
@@ -30,7 +40,36 @@ function run(config, out, expected, view = 'view.mjs') {
 try {
   cpSync(join(import.meta.dirname, 'example'), cwd, { recursive: true })
   run('Request.cfg', 'broken', 1)
-  run('safe.cfg', 'safe', 0)
+  const recording = join(cwd, 'sample.json')
+  const overlay = ['--histories', recording]
+  const path = {
+    name: 'A',
+    frames: [
+      { action: 'Init' },
+      { action: 'Send' },
+      { action: 'Cancel' },
+      { action: 'Reply', vars: { visible: 'FALSE' } },
+    ],
+  }
+  writeFileSync(recording, JSON.stringify([path, { ...path, name: 'B' }]))
+  run('safe.cfg', 'safe', 0, 'view.mjs', overlay)
+  const graph = JSON.parse(read('safe', 'graph.json'))
+  assert.equal(graph.histories.length, 2)
+  const [first, second] = graph.histories
+  assert.deepEqual(first.steps, second.steps)
+  assert.deepEqual(
+    first.steps.map((id) => graph.steps[id].action),
+    ['Send', 'Cancel', 'Reply'],
+  )
+  assert.equal(Object.keys(graph.edges).length, 4)
+  assert.ok(
+    first.steps.every((id) => Object.values(graph.edges).flat().includes(id)),
+  )
+  assert.match(
+    run('Request.cfg', 'mismatch', 2, 'view.mjs', overlay),
+    /frame 3 has no in-bounds match/,
+  )
+  assert.equal(existsSync(join(cwd, 'mismatch')), false)
   for (const out of ['broken', 'safe']) {
     assert.match(read(out, 'chart.mmd'), /stateDiagram-v2/)
     assert.match(read(out, 'chart.svg'), /<svg\b/)

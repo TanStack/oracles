@@ -712,3 +712,181 @@ iframe {
   width: 100%;
   height: 70vh;
 }
+
+.filter.chosen,
+#unpick {
+  background: #daf3ed;
+  color: #07594f;
+  border-color: #93d2c4;
+}
+#unpick {
+  font-size: 12px;
+  padding: 4px 10px;
+}
+.explore.wide {
+  display: block;
+}
+.explore.wide .list {
+  display: none;
+}
+.inspect {
+  min-width: 0;
+  padding: 14px;
+}
+#historyChoice {
+  max-width: 60%;
+}
+.inspect #detail {
+  padding: 0;
+}
+.map-tools,
+.map-key,
+.trail-label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.map-tools {
+  margin: 10px 0;
+}
+.map-tools label {
+  margin-left: auto;
+  color: var(--mute);
+}
+.map-tools select {
+  padding: 5px;
+  max-width: 100%;
+}
+.map-tools input {
+  max-width: 105px;
+}
+.blueprint {
+  border-radius: 9px;
+  background-color: #0c304e;
+  overflow: hidden;
+  color: #c6dbec;
+}
+.map-scroll {
+  overflow: auto;
+  background-image:
+    linear-gradient(#8dcaff10 1px, transparent 1px),
+    linear-gradient(90deg, #8dcaff10 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.map-scroll svg {
+  display: block;
+  width: 100%;
+  min-width: 620px;
+  max-height: 312px;
+  text-anchor: middle;
+  font: 600 13px var(--mono);
+}
+.map-scroll [data-witness] {
+  cursor: pointer;
+}
+.map-scroll .edge rect {
+  fill: #173f61;
+  stroke: #7199b6;
+}
+.map-scroll .box rect {
+  fill: #103755;
+  stroke-width: 1.7;
+}
+.map-scroll .edge text {
+  fill: #f0f8ff;
+}
+.map-scroll .flow {
+  stroke: #98c4e2;
+}
+.map-scroll .taken .flow {
+  stroke: #ffcf71;
+  filter: drop-shadow(0 0 4px #ffe49b55);
+}
+.map-scroll .taken .flow[marker-end] {
+  marker-end: url(#lit);
+}
+.map-scroll .taken rect {
+  fill: #ffcf71;
+  stroke: #ffcf71;
+}
+.map-scroll .taken text {
+  fill: #112a44;
+}
+.map-scroll .here rect,
+.map-scroll [data-witness]:is(:hover, :focus-visible) rect {
+  stroke: #fff !important;
+  stroke-width: 3;
+  fill: #21557e;
+  filter: drop-shadow(0 0 5px #c6f2ff50);
+}
+.map-scroll [data-witness]:hover text {
+  fill: white;
+}
+.map-key,
+.trail-label {
+  justify-content: space-between;
+}
+.map-key {
+  font-size: 11px;
+  padding: 8px 14px;
+  background: #0a2944;
+}
+.trail-label {
+  color: var(--mute);
+  margin: 12px 0 5px;
+  overflow-wrap: anywhere;
+}
+.trail-label b {
+  font: 600 13px var(--mono);
+  color: #143751;
+}
+.trail {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  overflow: auto;
+  padding-bottom: 5px;
+}
+.trail button {
+  border: 0;
+  border-bottom: 4px solid var(--state);
+  border-radius: 3px;
+  white-space: nowrap;
+  padding: 6px 8px;
+  background: #f2f5f8;
+  font: 600 12px var(--mono);
+}
+.trail small {
+  font-size: 10px;
+  opacity: 0.65;
+}
+.trail button.current,
+.trail button:hover {
+  background: #123550;
+  color: white;
+}
+#detail .slider {
+  margin: 6px 0 12px;
+}
+#counter {
+  white-space: nowrap;
+}
+#play {
+  min-width: 64px;
+}
+@media (max-width: 760px) {
+  .inspect {
+    padding: 10px;
+  }
+  .map-tools label {
+    margin-left: 0;
+  }
+  .map-key {
+    gap: 2px;
+  }
+  .map-scroll svg {
+    min-width: 480px;
+  }
+}

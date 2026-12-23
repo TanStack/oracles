@@ -237,6 +237,8 @@ export type Arrow = {
 }
 
 export type ChartStep = {
+  // Indices into Graph.steps, retained when several moves share one arrow.
+  stepIds: Array<number>
   from: Array<string>
   to: Array<string>
   label: string

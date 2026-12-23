@@ -34,7 +34,11 @@ export function liftToParents(
     for (const group of groups.values()) {
       if (under < 2 || group.length < under) continue
       for (const s of group) removed.add(s)
-      lifted.push({ ...group[0], from: unkey(prefix) })
+      lifted.push({
+        ...group[0],
+        from: unkey(prefix),
+        stepIds: group.flatMap((s) => s.stepIds),
+      })
     }
   }
   const kept: Array<ChartStep> = []
@@ -71,8 +75,10 @@ export function lift(chart: Chart): Chart {
           ? f * 2 ** 26 + t
           : `${f},${t}:${s.when}`
       const prior = merged.get(k)
-      if (prior) prior.label += ` or ${s.label}`
-      else merged.set(k, { ...s })
+      if (prior) {
+        prior.label += ` or ${s.label}`
+        for (const id of s.stepIds) prior.stepIds.push(id)
+      } else merged.set(k, { ...s, stepIds: [...s.stepIds] })
     }
     regions.push({ ...r, steps: [...merged.values()] })
   }

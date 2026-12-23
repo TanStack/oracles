@@ -75,7 +75,8 @@ export function compile(result: CheckResult, view: CheckedView) {
   const text = report(result, found, chart, stories)
   const files = new Map<string, Iterable<string | Uint8Array>>()
   const nodes = new Map<string, ChartState>()
-  if (chart) files.set('chart.mmd', inParts(mermaidLines(chart, nodes)))
+  const edges = new Map<string, Array<number>>()
+  if (chart) files.set('chart.mmd', inParts(mermaidLines(chart, nodes, edges)))
   files.set('report.md', [text])
   files.set('tlc.out', plainText(result.messages))
   const drawn = new Set<string>()
@@ -91,6 +92,7 @@ export function compile(result: CheckResult, view: CheckedView) {
     chart,
     found,
     nodes,
+    edges,
     ids: walked.ids,
     report: text,
     files,

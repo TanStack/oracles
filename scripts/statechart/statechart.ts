@@ -6,7 +6,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { messageOf } from './compiler/run.ts'
 
-const USAGE = `Usage: statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]
+const USAGE = `Usage: statechart SPEC.tla [--config FILE] [--view FILE] [--histories FILE] [--out DIR]
 
 Checks SPEC.tla with TLC and draws its state graph as Mermaid. Above 500 states, the chart
 draws only the paths to the rules that break, and with no rule broken there is no chart.mmd.
@@ -15,6 +15,7 @@ draws only the paths to the rules that break, and with no rule broken there is n
                  group(vars), colors, and title. state() returns a string for a flat chart, an
                  array for parent states, or an object for regions. Default: each state's values.
                  colors gives each group blue, orange, purple, yellow, teal, tan, or pink.
+  --histories FILE  Overlay recorded paths from a JSON array of named frame sequences.
   --out DIR      Where to write index.html, graph.json, report.md, chart.mmd, chart.svg,
                  tlc.out, and tlc-RULE.out for each
                  property that breaks and each rule that breaks off the chart. The folder must
@@ -44,6 +45,7 @@ try {
     options: {
       config: { type: 'string' },
       view: { type: 'string' },
+      histories: { type: 'string' },
       out: { type: 'string' },
     },
   })
@@ -106,7 +108,8 @@ try {
         stage,
         specFile,
         configFile,
-        ...(flags.view ? [flags.view] : []),
+        flags.view ?? '',
+        flags.histories ?? '',
       ],
       {
         detached: process.platform !== 'win32',

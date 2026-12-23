@@ -5,7 +5,10 @@ const states = new Map(
 )
 const nodes = new Map(g.nodes.map((n) => [n.id, n]))
 for (const n of g.nodes) for (const id of n.states) states.get(id).nodes.push(n)
-for (const edge of g.steps) states.get(edge.from).out.push(edge)
+for (const [id, edge] of g.steps.entries()) {
+  edge.id = id
+  states.get(edge.from).out.push(edge)
+}
 const name = (id) =>
   states
     .get(id)
@@ -92,7 +95,7 @@ for (const id of queue)
     incoming.set(edge.to, edge)
     queue.push(edge.to)
   }
-function toState(id) {
+function pathTo(id) {
   const frames = []
   while (incoming.get(id)) {
     const edge = incoming.get(id)
@@ -100,21 +103,25 @@ function toState(id) {
     id = edge.from
   }
   frames.push({ state: id, action: incoming.has(id) ? 'Init' : 'State' })
-  choose(frames.reverse())
+  return frames.reverse()
+}
+function toState(id) {
+  choose(pathTo(id))
 }
 
-let route, index, witness
-function choose(frames, bug) {
+let route, index, witness, pathLabel
+function choose(frames, bug, at = frames.length - 1, label) {
+  pathLabel = label
   route = frames
   witness = bug
-  step(frames.length - 1)
+  step(at)
 }
 function step(i) {
   index = i
   const s = states.get(route[i].state)
   const prior = i ? states.get(route[i - 1].state) : null
   el('path').textContent =
-    (witness ? 'Witness' : 'Path') +
+    (pathLabel ?? (witness ? 'Witness' : 'Path')) +
     ' · Step ' +
     i +
     ' of ' +
@@ -136,6 +143,7 @@ function step(i) {
   el('verdict').className = 'bad'
   for (const n of canvas.querySelectorAll('.selectable'))
     n.classList.toggle('active', s.nodes.includes(nodes.get(n.dataset.id)))
+  highlight(prior, route[i])
   el('track').replaceChildren()
   for (const [j, frame] of route.entries()) {
     const button = line(el('track'), 'button', j + ' ' + frame.action)
@@ -143,6 +151,9 @@ function step(i) {
     button.setAttribute('aria-pressed', String(i === j))
     button.onclick = () => step(j)
   }
+  const active = el('track').children[i]
+  el('track').scrollTop =
+    active.offsetTop - el('track').clientHeight / 2 + active.offsetHeight / 2
   const member = el('member')
   member.replaceChildren()
   // Each region can hide several concrete states.
@@ -228,7 +239,7 @@ function step(i) {
 el('prev').onclick = () => step(index - 1)
 el('next').onclick = () => step(index + 1)
 document.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'SELECT' || !route) return
+  if (['SELECT', 'INPUT'].includes(e.target.tagName) || !route) return
   if (e.key === 'ArrowRight') el('next').click()
   if (e.key === 'ArrowLeft') el('prev').click()
 })
@@ -265,6 +276,200 @@ if (held.length) {
 }
 if (!g.rules.length) line(rules, 'p', 'No rules selected.')
 
+// Match concrete graph step indices to drawn arrows. One transition can
+// update several regions; it still counts only once in concrete coverage.
+const edgeViews = []
+function highlight(prior, active) {
+  const transition =
+    prior &&
+    prior.out.find((e) => e.to === active.state && e.action === active.action)
+  for (const item of edgeViews) {
+    const selected = transition && item.steps.has(transition.id)
+    item.group.classList.toggle('on-route', !!selected)
+    item.label?.classList.toggle('on-route', !!selected)
+  }
+}
+function linkArrows() {
+  for (const [key, indices] of Object.entries(g.edges)) {
+    const group = drawing.querySelector(
+      '.pele-transition[data-id="' + key + '"]',
+    )
+    const path = group?.querySelector('path:not(.pele-marker)')
+    if (!path) continue
+    const label = drawing.querySelector(
+      '.pele-edge-label[data-id="' + key + '"]',
+    )
+    path.classList.add('route')
+    const item = { group, path, label, steps: new Set(indices) }
+    edgeViews.push(item)
+    if (!g.histories) continue
+    const target = path.cloneNode()
+    target.setAttribute('class', 'hit')
+    group.prepend(target)
+    group.classList.add('link')
+    group.setAttribute('role', 'button')
+    group.setAttribute('tabindex', '0')
+    if (label) {
+      // Place the count on a separate line so it doesn't change edge layout.
+      const rect = label.querySelector('rect')
+      const badge = document.createElementNS(drawing.namespaceURI, 'text')
+      badge.setAttribute(
+        'x',
+        +rect.getAttribute('x') + Number(rect.getAttribute('width')) / 2,
+      )
+      badge.setAttribute('y', +rect.getAttribute('y') - 3)
+      badge.setAttribute('text-anchor', 'middle')
+      badge.setAttribute('class', 'frequency')
+      label.append(badge)
+      label.classList.add('label-hit')
+      item.badge = badge
+      label.onclick = () => group.onclick()
+    }
+    group.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        group.onclick()
+      }
+    }
+  }
+}
+function overlay() {
+  const runs = g.histories
+  const select = el('sample')
+  const prefix = el('prefix')
+  const weight = el('weight')
+  const hint = el('instruction')
+  el('total').textContent = 'of ' + runs.length
+  const all = el('all')
+  const number = el('sampled')
+  el('coverage').hidden = false
+  prefix.value = prefix.max = number.value = number.max = runs.length
+  let filter
+  const eligible = g.steps.filter((e) => !states.get(e.to).past)
+  const visible = Object.values(g.edges).filter((steps) =>
+    steps.some((id) => !states.get(g.steps[id].to).past),
+  )
+  const meter = (n, total, text) => {
+    const card = line(el('meters'), 'div', '')
+    line(card, 'b', n + ' / ' + total)
+    card.append(text)
+    line(line(card, 'i', ''), 'em', '').style.width =
+      (total ? (100 * n) / total : 0) + '%'
+  }
+  function load() {
+    const run = runs[+select.value]
+    const start = filter ? filter.hits.get(run) : Math.min(1, run.steps.length)
+    const frames = run.states.map((state, i) => ({
+      state,
+      action: i ? g.steps[run.steps[i - 1]].action : 'Init',
+    }))
+    choose(frames, undefined, start, run.name)
+  }
+  function focus(item) {
+    filter = item
+    all.hidden = !item
+    select.replaceChildren()
+    const limit = +prefix.value
+    for (let j = 0; j < limit; j++) {
+      const run = runs[j]
+      if (!item || item.hits.has(run))
+        line(select, 'option', run.name).value = j
+    }
+    select.hidden = !select.options.length
+    if (!item)
+      hint.textContent =
+        'Click an arrow to follow its histories. Dashed arrows have no matches.'
+    else if (item.hits.size)
+      hint.textContent =
+        item.hits.size +
+        ' of ' +
+        limit +
+        ' histories · ' +
+        item.count +
+        (item.count === 1 ? ' traversal. ' : ' traversals. ') +
+        'Showing the first match in each history.'
+    else {
+      // Provide a model-only path to a missed arrow for targeted experiments.
+      const target = eligible.find(
+        (e) => item.steps.has(e.id) && incoming.has(e.from),
+      )
+      hint.textContent = target
+        ? 'No matching history. Showing a path allowed by the model.'
+        : 'This arrow ends outside the exploration bounds.'
+      if (target)
+        choose(
+          [...pathTo(target.from), { action: target.action, state: target.to }],
+          undefined,
+          undefined,
+          'Model only',
+        )
+    }
+    if (!select.hidden) load()
+  }
+  function recalculate() {
+    const limit = +prefix.value
+    const counts = new Map()
+    const histories = new Map()
+    for (const run of runs.slice(0, limit)) {
+      for (const [i, id] of run.steps.entries()) {
+        counts.set(id, (counts.get(id) ?? 0) + 1)
+        if (!histories.has(id)) histories.set(id, new Map())
+        const first = histories.get(id)
+        if (!first.has(run)) first.set(run, i + 1)
+      }
+    }
+    el('meters').replaceChildren()
+    meter(
+      visible.filter((ids) => ids.some((id) => counts.has(id))).length,
+      visible.length,
+      'Drawn arrows',
+    )
+    meter(counts.size, eligible.length, 'Concrete transitions')
+    for (const item of edgeViews) {
+      item.hits = new Map()
+      item.count = 0
+      for (const id of item.steps) {
+        item.count += counts.get(id) ?? 0
+        for (const [run, step] of histories.get(id) ?? [])
+          item.hits.set(run, Math.min(item.hits.get(run) ?? Infinity, step))
+      }
+      item.value = weight.selectedIndex ? item.count : item.hits.size
+    }
+    const max = Math.max(1, ...edgeViews.map((item) => item.value))
+    for (const item of edgeViews) {
+      const { group, path, value, badge } = item
+      path.style.strokeWidth = 1.5 + 8 * Math.sqrt(value / max)
+      path.style.strokeDasharray = value ? 'none' : '5 5'
+      group.classList.toggle('missing', !value)
+      if (badge) badge.textContent = value
+      const label =
+        item.label?.querySelector('text')?.textContent ?? 'Transition'
+      const text =
+        label +
+        ' · ' +
+        item.hits.size +
+        ' histories · ' +
+        item.count +
+        ' traversals'
+      group.setAttribute('aria-label', text)
+      group.onclick = () => focus(item)
+    }
+    focus(filter)
+  }
+  prefix.oninput = () => {
+    number.value = prefix.value
+    recalculate()
+  }
+  number.onchange = () => {
+    prefix.value = number.value
+    prefix.oninput()
+  }
+  select.onchange = load
+  weight.onchange = recalculate
+  all.onclick = () => focus()
+  recalculate()
+}
+
 const drawing =
   svg &&
   shape(new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement)
@@ -289,6 +494,7 @@ if (drawing) {
     )
     item.remove()
   }
+  linkArrows()
   const box = drawing.getBBox()
   drawing.setAttribute(
     'viewBox',
@@ -335,7 +541,9 @@ if (drawing) {
   line(canvas, 'pre', mmd || report)
 }
 const first = g.witnesses[0]
+if (g.histories) overlay()
 if (first) choose(first.frames, first)
-else if (queue.length) toState(queue[0])
-else el('inspector').hidden = true
+else if (queue.length) {
+  if (!g.histories) toState(queue[0])
+} else el('inspector').hidden = true
 if (!drawing || g.scope !== 'graph') el('details').open = true

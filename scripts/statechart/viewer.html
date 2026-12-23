@@ -251,6 +251,108 @@
         white-space: pre-wrap;
         overflow-wrap: anywhere;
       }
+      #sampled {
+        font: bold 15px var(--mono);
+        width: 72px;
+        border: 1px solid var(--border);
+        color: var(--aqua);
+        background: #102c43;
+        border-radius: 4px;
+        padding: 4px;
+      }
+      .pele .frequency {
+        font-weight: bold;
+        fill: #8af1db;
+        paint-order: stroke;
+        stroke: #0d3455;
+        stroke-width: 6;
+        stroke-linejoin: round;
+      }
+      .pele .missing .route {
+        stroke: #93abc0;
+      }
+      .pele .on-route .route {
+        stroke-width: 5;
+      }
+      #coverage {
+        padding-bottom: 15px;
+        margin-bottom: 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      #coverage p {
+        font-size: 13px;
+        margin: 10px 0;
+      }
+      #coverage .line {
+        margin-bottom: 6px;
+      }
+      #coverage select {
+        max-width: 72%;
+        font: 13px var(--mono);
+      }
+      #prefix {
+        width: 100%;
+        accent-color: var(--aqua);
+        margin: 1px 0 13px;
+        cursor: pointer;
+      }
+      #meters {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      #meters div {
+        font: 12px var(--mono);
+        color: #abc8dd;
+      }
+      #meters b {
+        font-size: 18px;
+        display: block;
+        color: white;
+      }
+      #meters i {
+        background: #244360;
+        height: 5px;
+        border-radius: 5px;
+        display: block;
+        margin-top: 6px;
+      }
+      #meters em {
+        background: var(--aqua);
+        height: 100%;
+        border-radius: 5px;
+        display: block;
+      }
+      .pele .link {
+        cursor: pointer;
+      }
+      .pele .link .hit {
+        stroke: transparent;
+        stroke-width: 20;
+      }
+      .pele .link:hover .route,
+      .pele .link:focus-visible .route {
+        stroke: white;
+      }
+      .pele .on-route .route {
+        stroke: #ffd26e;
+        filter: drop-shadow(0 0 4px #ffce7c);
+      }
+      .pele .on-route .pele-marker {
+        fill: #ffd26e;
+      }
+      .pele .on-route text {
+        fill: #ffd26e;
+        font-weight: 700;
+      }
+      .pele .label-hit {
+        cursor: pointer;
+      }
+      #track {
+        max-height: 164px;
+        overflow: auto;
+        position: relative;
+      }
       @media (max-width: 900px) {
         main {
           display: block;
@@ -295,6 +397,37 @@
         <div id="legend"></div>
       </article>
       <aside>
+        <section id="coverage" hidden>
+          <div class="line">
+            <small>Imported paths</small
+            ><select id="weight" aria-label="Width by">
+              <option>Histories</option>
+              <option>Traversals</option>
+            </select>
+          </div>
+          <div class="line">
+            <label for="prefix"
+              >First
+              <input
+                type="number"
+                min="1"
+                id="sampled"
+                aria-label="History limit"
+              />
+              <span id="total"></span> histories</label
+            >
+          </div>
+          <input type="range" min="1" id="prefix" />
+          <div id="meters"></div>
+          <p id="instruction">
+            Choose an arrow to see matching histories. Dashed paths have no
+            matches in this sample.
+          </p>
+          <div class="line">
+            <select id="sample" aria-label="Imported history"></select
+            ><button id="all" hidden>Clear filter</button>
+          </div>
+        </section>
         <small>Rules in this configuration</small>
         <div id="rules"></div>
         <section id="inspector">

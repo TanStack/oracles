@@ -21,6 +21,7 @@ pnpm devtools --match 'cleanup-queue-oracle|btree-map-oracle' ../db/packages/db
 
 - **Overview** shows reach as histories containing a state, split by source. Click a nonzero cell to see the witnesses. A state can be required and reachable yet never occur in the sampled draws.
 - **Distributions** uses generated draws when available. Inspect field distributions, action frequencies and adjacent pairs. Click a bar or a matrix cell to filter histories. Action recognition looks for arrays with a string `type`, `kind`, `op` or `command`. Missing pairs can be illegal.
+- **Statechart** shows traffic between recorded states. Pick a field and click an arrow to step through a matching history. See [Statecharts](#statecharts) for a DB example.
 - **Histories** shows inputs, resolved plans, production observations and model results. Scrub the recorded checkpoints. Equal-length result arrays can be paired by index, including nested arrays such as `cuts`. The UI marks this inference. Many commands may lead to one observation. Some drivers only report an assertion judgment.
 - **Changes** compares the last two recordings. Reuse the seed to spot drift. It matches source, example name and displayed input, then groups by the first changed field. Equal seeds across changed generators do not guarantee identical histories.
 - **Definition** shows the law, ownership, transformed functions and declared calibrations.
@@ -69,6 +70,32 @@ This loads an existing ESLint plugin oracle in a disposable consumer, checks inp
 
 ## Statecharts
 
-Open **Statechart** after sampling a driver that records multiple checkpoints. Choose a production field or an aligned model field and split its values into two groups. For example, move the size threshold in a BTree history. Each arrow counts distinct histories with that transition. Click it to inspect those histories. A missing arrow is a question about this sample. It cannot establish that a transition is illegal.
+Start with a driver that records several checkpoints. Try this from the Oracles checkout.
 
-For a checked TLA+ model, see the [statechart command and agent workflow](../statechart/SKILL.md). Write the output to a fresh directory under `TEST_FILE.views/`. The **Views** tab picks up the self-contained HTML as soon as it appears. No TLA+ code runs during sampling. The formal chart displays only the model and configuration you checked. It does not infer a correspondence with the sampled driver.
+```sh
+pnpm devtools --seed 42 --samples 48 --match btree-map-oracle \
+  --property btree-map.total-number-history ../db/packages/db
+```
+
+Open **Statechart** and select `Production.size`. The overview groups values into up to four states. Split at 8 to see how often the tree grows past eight keys and how often it comes back. Try switching from generated draws to constructed examples. Only adjacent recorded values contribute transitions. A missing arrow might be rare, impossible or absent from the generator.
+
+Width defaults to **Histories**, counting each row once per arrow. Switch to **Traversals** to include repetitions. Width scales with the square root of the count relative to the busiest arrow. Loops include changes within a group. Click an arrow to filter to its histories and jump to the first match. Play or scrub the history to move the gold highlight and compare production and model observations below it. The app labels inferred command and model alignment.
+
+### Compare with a bounded model
+
+The [BTree example](../statechart/example/btree/) models key counts from 0 to 43. It classifies changes in size, so a drop from one to zero always counts as losing one key. This model permits sequences the input generator might never produce. Its six boxes use fixed boundaries so that the drawing stays the same as the sample grows.
+
+With the driver preview above complete, run these commands in another terminal. Substitute the printed loopback URL if needed.
+
+```sh
+d=scripts/statechart/example/btree
+out=$(mktemp -d)
+node "$d/map.mjs" http://127.0.0.1:4317 > "$out/histories.json" &&
+  pnpm statechart "$d/BTreeOccupancy.tla" --view "$d/view.mjs" \
+    --histories "$out/histories.json" --out "$out/chart"
+echo "$out/chart/index.html"
+```
+
+Open the HTML. Move the slider to compare prefixes of the generated sample. Click a dashed arrow to get a model path through a transition with no sampled witness. Compare **Drawn arrows** with **Concrete transitions**. Merging states can hide many unvisited steps, even with every arrow lit up.
+
+The live chart works directly from checkpoints. The checked chart is a snapshot and needs an explicit [mapping to the model](../statechart/SKILL.md#overlay-recorded-histories). To browse it inside devtools, write to a fresh directory under `TEST_FILE.views/` and open **Views**. Rebuild after changing the model or sample.

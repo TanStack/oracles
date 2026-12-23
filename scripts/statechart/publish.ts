@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { render } from 'pele'
+import { mapHistories } from './histories.ts'
 import { hasSection, show } from './compiler/ir.ts'
 import type { CheckResult } from './compiler/ir.ts'
 import type { compile } from './compiler/pipeline.ts'
@@ -14,16 +15,29 @@ export function publish(
   result: CheckResult,
   compiled: ReturnType<typeof compile>,
   config: string,
+  historiesFile: string,
 ) {
   const write = (name: string, text: string) =>
     writeFileSync(join(draft, name), text, { flag: 'wx' })
   const { chart, found, nodes, ids, report } = compiled
+  const representatives = hasSection(result.spec, 'VIEW', 'SYMMETRY')
+  if (historiesFile && (representatives || result.paths || result.drawing))
+    throw new Error(
+      'Overlay requires a full state graph without VIEW or SYMMETRY. Use a smaller, unreduced configuration.',
+    )
   const graph = {
+    edges: Object.fromEntries(compiled.edges),
+    histories: historiesFile
+      ? mapHistories(
+          JSON.parse(readFileSync(historiesFile, 'utf8')),
+          result.graph,
+        )
+      : undefined,
     model: result.spec.module,
     config,
     title: chart?.title,
     scope: result.paths ? 'paths' : result.drawing ? 'partial' : 'graph',
-    representatives: hasSection(result.spec, 'VIEW', 'SYMMETRY'),
+    representatives,
     checked: result.states,
     rules: [...result.rules, ...result.properties].map(({ rule, outcome }) => ({
       ...rule,

@@ -15,6 +15,11 @@ import {
 const $ = (s) => document.querySelector(s)
 const page = $('#page')
 const form = $('#run')
+let chart,
+  timer,
+  jump,
+  hit,
+  fieldSettings = {}
 let catalog,
   file,
   selected,
@@ -89,6 +94,7 @@ form.onsubmit = async (e) => {
 async function choose(key, id, refresh = false) {
   const f = catalog.files.find((x) => x.key === key) ?? catalog.files[0]
   if (!f) {
+    clearInterval(timer)
     file = null
     meta = null
     data = null
@@ -133,6 +139,10 @@ async function choose(key, id, refresh = false) {
   }
   const sameProperty = !changed && selected === m?.id
   const priorRow = sameProperty ? row : null
+  const priorSource = sameProperty ? group?.source : null
+  if (!sameProperty) fieldSettings = {}
+  hit = null
+  clearInterval(timer)
   selected = m?.id
   meta = m
   data = null
@@ -163,6 +173,7 @@ async function choose(key, id, refresh = false) {
     ])
     if (meta?.key !== m.key) return
     data = current
+    if (priorSource) group = sourceGroup(priorSource)
     previous = last
     if (priorRow)
       row = current.rows.find(
@@ -177,7 +188,13 @@ async function choose(key, id, refresh = false) {
   }
 }
 
+function sourceGroup(source) {
+  const rows = data.rows.filter((r) => r.source === source)
+  return rows.length ? { source, label: source, rows } : null
+}
 function render() {
+  clearInterval(timer)
+  chart = null
   links = []
   const tabs = [
     'Overview',
@@ -207,14 +224,6 @@ function render() {
   else if (!data.rows.length) body.textContent = 'No histories recorded.'
   else if (tab === 'Overview') body.innerHTML = overview(data, link)
   else if (tab === 'Distributions') body.innerHTML = distributions(data, link)
-  else if (tab === 'Statechart')
-    traceChart(body, data, (rows, label) => {
-      group = { rows, label }
-      row = null
-      step = 0
-      tab = 'Histories'
-      render()
-    })
   else histories(body)
 }
 
@@ -277,24 +286,26 @@ function changes() {
 }
 
 function histories(body) {
-  const rows = group?.rows ?? data.rows
+  const full = tab === 'Statechart'
+  const cohort = group?.rows ?? data.rows
+  const rows = hit?.rows ?? cohort
   if (!rows.includes(row)) {
     row = rows.find(problem) ?? rows[0]
-    step = 0
+    step = hit?.first.get(row) ?? 0
   }
-  body.innerHTML = `<div class="filters">${group ? `<button id="clear">${esc(group.label)} ×</button>` : ''}
+  body.innerHTML = `<div class="filters">
+ <button class="filter ${!group ? 'chosen' : ''}" id="all">All sources</button>
  ${uniq(data.rows.map((r) => r.source))
-   .map((s) =>
-     link(
-       s,
-       data.rows.filter((r) => r.source === s),
-       s,
-       'filter',
-     ),
+   .map(
+     (s) =>
+       `<button data-source="${esc(s)}" class="filter ${group?.source === s ? 'chosen' : ''}">${esc(s)}</button>`,
    )
    .join('')}
- <span>${rows.length} histories</span></div>
- <div class="explore"><div class="list">${rows
+ ${group && !group.source ? `<button id="clear">${esc(group.label)} ×</button>` : ''}
+ <span>${cohort.length} histories</span>
+ ${hit ? `<button id="unpick" title="Clear transition filter">${esc(hit.label)} · ${rows.length} ×</button>` : ''}
+ </div>
+ <div class="explore ${full ? 'wide' : ''}"><div class="list">${rows
    .map(
      (
        r,
@@ -309,13 +320,49 @@ function histories(body) {
    .join('')}</div></button>`,
    )
    .join('')}</div>
- <div id="detail"></div></div>`
+ <div class="inspect">
+   <div class="between"><select id="historyChoice" aria-label="Choose a history">${rows.map((r, i) => `<option value="${i}" ${row === r ? 'selected' : ''}>${esc(r.name)} · ${esc(r.source)}</option>`).join('')}</select>
+   <button class="text" data-tab="${full ? 'Histories' : 'Statechart'}">${full ? 'Show history list' : 'Expand chart'} →</button></div>
+   <div id="motion"></div><div id="detail"></div>
+ </div></div>`
+  $('#historyChoice').onchange = (e) => selectRow(e.target.selectedIndex)
+  chart = traceChart($('#motion'), cohort, fieldSettings, {
+    pick: (filter) => {
+      hit = filter
+      row = filter.rows.includes(row) ? row : filter.rows[0]
+      step = filter.first.get(row)
+      render()
+    },
+    seek: (i) => jump(i),
+    reset: (threshold) => {
+      if (threshold && !hit) return
+      hit = null
+      render()
+    },
+  })
+  if (!chart && full)
+    $('#motion').innerHTML =
+      '<p class="note">' +
+      (cohort.every((r) => r.verdict.kind === 'input')
+        ? 'Sample with the driver to record observations.'
+        : 'No adjacent observations share a field. A final result alone cannot show a path.') +
+      '</p>'
   draw()
 }
 function hue(s) {
   return [...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 182)
 }
+function selectRow(i) {
+  links = []
+  row = (hit?.rows ?? group?.rows ?? data.rows)[i]
+  step = hit?.first.get(row) ?? 0
+  $('#historyChoice').selectedIndex = i
+  $('.list .selected')?.classList.remove('selected')
+  $('.list').children[i].classList.add('selected')
+  draw()
+}
 function draw() {
+  clearInterval(timer)
   const cuts = frames(row)
   step = Math.max(0, Math.min(step, cuts.length - 1))
   const old = previous?.rows.find(
@@ -327,7 +374,9 @@ function draw() {
   const change = old && difference(old, row)
   const acts = commands(row)
   $('#detail').innerHTML =
-    `<div class="between"><h3>${esc(row.name)}</h3><code>${esc(row.verdict.kind)}</code></div>
+    `${cuts.length > 1 ? `<div class="slider"><button id="play">Play</button><button id="prev" aria-label="Previous checkpoint">←</button><input aria-label="Checkpoint" id="step" type="range" min="0" max="${cuts.length - 1}" value="${step}"><button id="next" aria-label="Next checkpoint">→</button><code id="counter"></code></div>` : ''}
+ <div id="frame"></div>
+ <div class="between"><h3>History details</h3><code>${esc(row.verdict.kind)}</code></div>
  ${problem(row) ? `<pre class="alert">${json(row.verdict)} ${row.missed?.length ? 'Missed ' + esc(row.missed) : ''}</pre>` : ''}
  ${change ? `<details open><summary>First change · ${esc(change.path)}</summary><div class="pairing"><div><h4>Previous</h4>${code(change.before)}</div><div><h4>Current</h4>${code(change.after)}</div></div></details>` : ''}
  <div class="tags">${row.reached
@@ -341,18 +390,19 @@ function draw() {
    )
    .join('')}</div>
  ${acts.length ? `<h4>Recognized actions · ${acts.length}</h4><div class="actions">${acts.map((x, i) => `<code style="border-bottom:3px solid hsl(${hue(action(x))} 52% 53%)" title="${esc(JSON.stringify(x))}">${i + 1} ${esc(action(x))}</code>`).join('')}</div>` : ''}
- ${cuts.length > 1 ? `<div class="slider"><button id="prev" aria-label="Previous checkpoint">←</button><input aria-label="Checkpoint" id="step" type="range" min="0" max="${cuts.length - 1}" value="${step}"><button id="next" aria-label="Next checkpoint">→</button></div>` : ''}
- <div id="frame"></div>
  <details ${cuts.length ? '' : 'open'}><summary>Generated input</summary>${code(row.history)}</details>
  ${row.plan === undefined ? '' : `<details><summary>Resolved plan</summary>${code(row.plan)}</details>`}
  ${row.trace ? `<details><summary>Full observation trace</summary>${code(row.trace)}</details><details><summary>Full model result</summary>${code(row.expected)}</details>` : ''}
  ${change ? `<details><summary>Previous recording</summary>${code(old)}</details>` : ''}`
   const set = (i) => {
     step = Math.max(0, Math.min(i, cuts.length - 1))
+    chart?.show(row, step)
     if (!cuts.length) return
     const frame = cuts[step]
     if ($('#step')) {
       $('#step').value = step
+      $('#counter').textContent = step + 1 + ' / ' + cuts.length
+      if (step === cuts.length - 1) stop()
       $('#prev').disabled = step === 0
       $('#next').disabled = step === cuts.length - 1
     }
@@ -361,11 +411,25 @@ function draw() {
    <p>${frame.inferred ? 'Paired by index from equal-length sequences. Alignment is inferred.' : frame.model?.kind === 'pass' ? 'Only an assertion result is available here.' : 'Model result applies to the whole history.'}</p>
    <div class="pairing"><div><h4>Production observation</h4>${code(frame.value)}</div><div><h4>Model ${frame.inferred ? 'at index' : 'result'}</h4>${code(frame.model)}</div></div>`
   }
+  const stop = () => {
+    clearInterval(timer)
+    if ($('#play')) $('#play').textContent = 'Play'
+  }
+  jump = (i) => {
+    stop()
+    set(i)
+  }
   set(step)
   if ($('#step')) {
-    $('#step').oninput = (e) => set(+e.target.value)
-    $('#prev').onclick = () => set(step - 1)
-    $('#next').onclick = () => set(step + 1)
+    $('#step').oninput = (e) => jump(+e.target.value)
+    $('#prev').onclick = () => jump(step - 1)
+    $('#next').onclick = () => jump(step + 1)
+    $('#play').onclick = () => {
+      if ($('#play').textContent === 'Pause') return stop()
+      if (step === cuts.length - 1) set(0)
+      $('#play').textContent = 'Pause'
+      timer = setInterval(() => set(step + 1), 800)
+    }
   }
 }
 page.onclick = (e) => {
@@ -376,23 +440,22 @@ page.onclick = (e) => {
     form.requestSubmit()
     return
   }
-  if (d.row !== undefined) {
-    links.length = uniq(data.rows.map((r) => r.source)).length
-    row = (group?.rows ?? data.rows)[+d.row]
-    step = 0
-    $('.list .selected')?.classList.remove('selected')
-    b.classList.add('selected')
-    draw()
-    return
-  }
+  if (d.row !== undefined) return selectRow(+d.row)
   if (d.group !== undefined) {
+    hit = null
     group = links[+d.group]
     tab = 'Histories'
   } else if (d.tab) {
+    const viewing = (t) => t === 'Statechart' || t === 'Histories'
+    if (!viewing(tab) || !viewing(d.tab)) {
+      hit = null
+      group = d.tab === 'Statechart' ? sourceGroup('generated') : null
+    }
     tab = d.tab
-    group = null
-  } else if (b.id === 'clear') {
-    group = null
+  } else if (b.id === 'unpick') hit = null
+  else if (d.source !== undefined || b.id === 'all' || b.id === 'clear') {
+    hit = null
+    group = d.source ? sourceGroup(d.source) : null
   } else return
   render()
   if ($('nav').getBoundingClientRect().top < 0) $('nav').scrollIntoView()
