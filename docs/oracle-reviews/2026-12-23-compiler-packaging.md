@@ -39,7 +39,7 @@ file to refer to its own future commit:
 | `tests/compiler-package-oracle.property.test.ts` | `fcc5837f8a48a265d1965bd889ba29fd30b04fdd` |
 | `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
 | `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
-| `tests/package.test.ts`                          | `7e85fb8fcce5a573fe085b1507fb61e32b2da7aa` |
+| `tests/package.test.ts`                          | `c097f130d4866f0a3725f628de090e9632dbf1e3` |
 | `.github/workflows/pr.yml` (root)                | `110969d149f95992d1674b950c4dbb43335a0186` |
 
 ## Design and histories
@@ -253,7 +253,7 @@ removes competing file workers from the installed-package feedback loop.
 The final metadata-preserving fixture passes all five package tests on macOS
 and Windows/Vitest 5, with the shared output guard and zero filesystem changes.
 Typechecking, ESLint, formatting, nine release-workflow checks and all 27
-path-classifier samples pass. No product law or generated campaign changed
+path-classifier samples pass. No compiler-packaging law or generated campaign changed
 while repairing collection and CI setup.
 
 The review's repeated release-boundary warning follows the existing ESM-only
@@ -360,3 +360,34 @@ route runtime behavior or arbitrary compiler API semantics.
 | ORC-014     | Real installed compiler bytes, CommonJS analysis and tarball installs provide receiving witnesses.             |
 | ORC-015     | All seven named states have constructions; each has five forced entries per campaign.                          |
 | ORC-016     | Only oracleProperty registers oracle tests; package integration checks stay separate.                          |
+
+## Receiving mutation outcomes and build deadline
+
+CodeRabbit review `6486834929` identified that the installed-package helper
+accepted nonempty mutation output without requiring a registered kill. The
+stronger check first failed on the unchanged CommonJS example: it produced
+one surviving boundary mutant and no kills. The CLI reported that result;
+the max-valued example supplied no distinguishing observed value at equality.
+
+The temporary input program now returns a strict-comparison flag. Its model
+uses the sign of the input difference. Equal arguments and a larger first
+argument are both forced from varied bases, with the existing generated runs,
+fixed seed and random campaign retained. Block bodies expose a return mutation
+in both module formats. These temporary programs and their arithmetic laws
+are CLI input data; the package's approved laws and owning compiler oracle
+are unchanged.
+
+The receiving check requires nonempty results and exactly the `killed` outcome
+set. All four actual receiving runs now reject both the comparison boundary
+and the return mutation. No survivor allowance was added. In a seed-1 sample
+of 10,000 inputs from the actual tuple arbitrary, 1477 equal-argument inputs
+distinguish the strict boundary. Required constructions guarantee that state
+independently of random frequency. The materialized generated oracle also
+passes TypeScript checking against the built framework's types.
+
+The private Vite subprocess now receives `timeout: 60000`, matching its existing
+hook backstop, and reports `build.error` for timeout diagnostics. A controlled
+child-delay probe observed no process timeout before the change. With the
+configured 60000 ms deadline scaled to 30 ms for the probe, Node reports
+`ETIMEDOUT` and the build-status assertion fails. The control uses no
+minute-long wait. Normal package checks pass with the real build.

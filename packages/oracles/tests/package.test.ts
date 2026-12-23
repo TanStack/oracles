@@ -107,8 +107,9 @@ describe(`@tanstack/oracles`, () => {
     const build = spawnSync(process.execPath, [vite, `build`], {
       cwd: packageDirectory,
       encoding: `utf8`,
+      timeout: 60_000,
     })
-    expect(build.status, build.stderr).toBe(0)
+    expect(build.status, build.error?.message ?? build.stderr).toBe(0)
   }, 60_000)
 
   afterAll(() => {
@@ -412,14 +413,16 @@ console.log(JSON.stringify(failed))`,
         expect(existsSync(join(installed, `dist/typescript`, file)), file).toBe(
           true,
         )
+      // Distinct comparison answers make the equality boundary observable.
+      // Block bodies expose a return mutation in both module formats.
       const writeFixture = (directory: string, commonjs = false) => {
         mkdirSync(join(directory, `src`), { recursive: true })
         mkdirSync(join(directory, `tests`), { recursive: true })
         writeFileSync(
           join(directory, commonjs ? `src/order.cjs` : `src/order.ts`),
           commonjs
-            ? `exports.larger = (a, b) => a > b ? a : b\n`
-            : `export function larger(a: number, b: number): number {\n  return a > b ? a : b\n}\n`,
+            ? `exports.larger = (a, b) => { return a > b ? 1 : 0 }\n`
+            : `export function larger(a: number, b: number): number {\n  return a > b ? 1 : 0\n}\n`,
         )
         writeFileSync(
           join(
@@ -435,10 +438,18 @@ console.log(JSON.stringify(failed))`,
             `oracleProperty({`,
             `  id: 'scratch.larger',`,
             `  owns: ['src/order.${commonjs ? `cjs` : `ts`}'],`,
-            `  law: { statement: 'larger returns the larger argument.', authority: 'arithmetic', limits: 'small integers' },`,
-            `  histories: { arbitrary: fc.tuple(fc.integer({ min: -3, max: 3 }), fc.integer({ min: -3, max: 3 })), runs: 20, fixedSeeds: [1] },`,
-            `  model: ([a, b]: [number, number]) => Math.max(a, b),`,
+            `  law: { statement: 'larger returns one exactly when the first argument is larger, and zero otherwise.', authority: 'arithmetic', limits: 'integers from -3 to 3' },`,
+            `  histories: {`,
+            `    arbitrary: fc.tuple(fc.integer({ min: -3, max: 3 }), fc.integer({ min: -3, max: 3 })), runs: 20, fixedSeeds: [1],`,
+            `    states: ['equal arguments', 'larger first argument'],`,
+            `    constructed: [`,
+            `      { name: 'equal arguments', enters: ['equal arguments'], build: ([a]: [number, number]) => [a, a] },`,
+            `      { name: 'larger first argument', enters: ['larger first argument'], build: ([a]: [number, number]) => [Math.min(a, 2) + 1, Math.min(a, 2)] },`,
+            `    ],`,
+            `  },`,
+            `  model: ([a, b]: [number, number]) => Number(Math.sign(a - b) === 1),`,
             `  driver: ([a, b]: [number, number], observe) => observe('larger', larger(a, b)),`,
+            `  reached: ([a, b]: [number, number]) => a === b ? ['equal arguments'] : a > b ? ['larger first argument'] : [],`,
             `  check: (_plan, trace, expected) => differs('larger', 'larger', trace[0]?.value, expected) ?? pass,`,
             `})`,
             ``,
@@ -472,10 +483,13 @@ console.log(JSON.stringify(failed))`,
         const { results, baseline } = JSON.parse(
           readFileSync(join(out, `results.json`), `utf8`),
         ) as {
-          results: Array<unknown>
+          results: Array<{ outcome: string }>
           baseline: Array<{ passed: number; failed: number }>
         }
         expect(results.length).toBeGreaterThan(0)
+        expect(new Set(results.map(({ outcome }) => outcome))).toEqual(
+          new Set([`killed`]),
+        )
         expect(baseline.length).toBeGreaterThan(0)
         expect(
           baseline.every((file) => file.passed > 0 && file.failed === 0),
