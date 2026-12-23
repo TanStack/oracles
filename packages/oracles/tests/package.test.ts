@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -7,19 +8,116 @@ import {
   readdirSync,
   readlinkSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire, isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import * as oracles from '../src/index'
 import * as route from '../src/route'
 
 // The public surface, as a consumer imports it. An added or removed export
 // changes this list on purpose.
 describe(`@tanstack/oracles`, () => {
+  const sourcePackage = dirname(dirname(fileURLToPath(import.meta.url)))
+  const repository = dirname(dirname(sourcePackage))
+  let buildScratch: string | undefined
+  let packageDirectory: string
+  const workspaceOutput = () => {
+    const files: Array<readonly [string, number, number]> = []
+    const visit = (directory: string) => {
+      if (!existsSync(directory)) return
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const path = join(directory, entry.name)
+        if (entry.isDirectory()) visit(path)
+        else {
+          const { size, mtimeMs } = statSync(path)
+          files.push([relative(sourcePackage, path), size, mtimeMs])
+        }
+      }
+    }
+    visit(join(sourcePackage, `dist`))
+    return files.sort(([left], [right]) => left.localeCompare(right))
+  }
+  let originalOutput: ReturnType<typeof workspaceOutput> | undefined
+
+  // Other workers import the workspace build during collection. Build a
+  // private copy, including any existing output, so integration checks retain
+  // incremental-build coverage without replacing another worker's modules.
+  beforeAll(() => {
+    originalOutput = workspaceOutput()
+    buildScratch = mkdtempSync(join(tmpdir(), `oracles-package-build-`))
+    const fixtureRepository = join(buildScratch, `repo`)
+    packageDirectory = join(fixtureRepository, `packages/oracles`)
+    mkdirSync(packageDirectory, { recursive: true })
+    const local = createRequire(import.meta.url)
+    const manifest = local(`../package.json`) as { files: Array<string> }
+    for (const entry of [
+      ...manifest.files.filter((file) => !file.startsWith(`!`)),
+      `compiler-package.ts`,
+      `vite.config.ts`,
+      `package.json`,
+      `tsconfig.json`,
+    ]) {
+      const source = join(sourcePackage, entry)
+      if (entry === `dist` && !existsSync(source)) continue
+      cpSync(source, join(packageDirectory, entry), {
+        recursive: true,
+        filter: (path) =>
+          !relative(sourcePackage, path)
+            .split(sep)
+            .some(
+              (part) => part === `node_modules` || part.startsWith(`.scratch-`),
+            ),
+      })
+    }
+    cpSync(
+      join(repository, `tsconfig.json`),
+      join(fixtureRepository, `tsconfig.json`),
+    )
+    const { packageManager } = local(`../../../package.json`) as {
+      packageManager: string
+    }
+    writeFileSync(
+      join(fixtureRepository, `package.json`),
+      JSON.stringify({ private: true, type: `module`, packageManager }),
+    )
+    for (const [from, to] of [
+      [repository, fixtureRepository],
+      [sourcePackage, packageDirectory],
+    ])
+      symlinkSync(
+        join(from!, `node_modules`),
+        join(to!, `node_modules`),
+        `junction`,
+      )
+    const vite = join(
+      dirname(local.resolve(`vite/package.json`)),
+      `bin/vite.js`,
+    )
+    const build = spawnSync(process.execPath, [vite, `build`], {
+      cwd: packageDirectory,
+      encoding: `utf8`,
+    })
+    expect(build.status, build.stderr).toBe(0)
+  }, 60_000)
+
+  afterAll(() => {
+    try {
+      // A rebuild at the workspace path can reproduce identical bytes and
+      // still remove modules during collection. Timestamps catch that write.
+      if (originalOutput !== undefined)
+        expect(workspaceOutput()).toEqual(originalOutput)
+    } finally {
+      if (buildScratch !== undefined)
+        rmSync(buildScratch, { recursive: true, force: true })
+    }
+  })
+
   it(`exports the framework's parts, configuration, failure fidelity, and replay witness`, () => {
     expect(Object.keys(oracles).sort()).toEqual(
       [
@@ -82,19 +180,9 @@ describe(`@tanstack/oracles`, () => {
 
   // The tarball is what a consumer installs: every library module must load
   // as ESM, no CommonJS build ships, and every export target must ship.
-  // The package builds first, so the check reads this commit's build.
+  // The private package builds first, so the check reads this commit's build.
   it(`packs only loadable ES modules and every export target`, () => {
-    const packageDirectory = dirname(dirname(fileURLToPath(import.meta.url)))
     const local = createRequire(import.meta.url)
-    const vite = join(
-      dirname(local.resolve(`vite/package.json`)),
-      `bin/vite.js`,
-    )
-    const build = spawnSync(process.execPath, [vite, `build`], {
-      cwd: packageDirectory,
-      encoding: `utf8`,
-    })
-    expect(build.status, build.stderr).toBe(0)
     const pack = spawnSync(
       `npm`,
       [`pack`, `--dry-run`, `--json`, `--ignore-scripts`],
@@ -195,7 +283,6 @@ console.log(JSON.stringify(failed))`,
   // Test the installed tarball: npm must neither add compiler commands nor
   // replace an existing project's commands, including incremental installs.
   it(`installs with npm without exposing a compiler, preserving project commands`, () => {
-    const packageDirectory = dirname(dirname(fileURLToPath(import.meta.url)))
     const local = createRequire(import.meta.url)
     const versionOf = (name: string) =>
       (local(`${name}/package.json`) as { version: string }).version
@@ -219,14 +306,6 @@ console.log(JSON.stringify(failed))`,
       return ran
     }
     try {
-      run(
-        process.execPath,
-        [
-          join(dirname(local.resolve(`vite/package.json`)), `bin/vite.js`),
-          `build`,
-        ],
-        packageDirectory,
-      )
       run(
         `npm`,
         [`pack`, `--ignore-scripts`, `--pack-destination`, scratch],

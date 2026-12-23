@@ -39,7 +39,7 @@ file to refer to its own future commit:
 | `tests/compiler-package-oracle.property.test.ts` | `fcc5837f8a48a265d1965bd889ba29fd30b04fdd` |
 | `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
 | `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
-| `tests/package.test.ts`                          | `ea8a516f085ccc021096a218addb2a3a0309d625` |
+| `tests/package.test.ts`                          | `dad7cbe3385c49e6a7c979a0a8064f9ea0069957` |
 | `.github/workflows/pr.yml` (root)                | `4da572655837015f8476aa8c7cd08e44453ccedc` |
 
 ## Design and histories
@@ -207,6 +207,34 @@ wiring sites remain explicit. Sequential host verification avoids competing
 with the Windows VM during a macOS timing run. Concurrent-host probes that
 crossed five seconds remained provisional; the five-second limit was retained.
 The final Windows source also rejects the controlled 21000 ms import advance.
+
+## Parallel collection and integration builds
+
+CodeRabbit review `6486143122`, on `2305325d`, identified a collection race:
+the oracle imports the built framework while two integration tests rebuilt
+that same workspace output. An actual Vite build was paused immediately after
+its filesystem removal operation and a reader imported the missing framework
+module. Node reported `ERR_MODULE_NOT_FOUND` for `dist/esm/oracle-property.js`.
+This was a collection/runtime failure, not a registered oracle kill.
+
+The integration file now builds once in a private package copy. It copies the
+manifest's declared package files, including existing output when present,
+plus build configuration, and links installed development dependencies. Thus
+the real Vite build and incremental-output checks remain, but every build
+write targets the private copy. Both npm and pnpm package that copied result.
+The fixture is removed after the file, including when a check fails.
+
+A permanent guard compares the workspace output's paths, sizes and modification
+times before and after the integration file. Rebuilding identical bytes still
+changes timestamps and is rejected. A controlled wrong build destination
+reproduced that assertion failure; the same selected test passes without the
+control. All five macOS package tests pass in 19.12 s. An independent watcher
+and content/timestamp comparison observed zero workspace output changes over
+the full run. The existing real-compiler byte comparisons and installed
+CommonJS project witness remain in those same tests.
+
+The review's repeated release-boundary warning follows the existing ESM-only
+decision and pre-1.0 patch policy; it does not change either contract.
 
 ## Receiving checks and CI
 
