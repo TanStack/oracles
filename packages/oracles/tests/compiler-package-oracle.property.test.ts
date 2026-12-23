@@ -715,7 +715,7 @@ oracleProperty<History, string>({
     ) ?? pass,
   calibrations: [
     {
-      name: `three individually fast units exceed the cumulative budget`,
+      name: `six individually fast units exceed the cumulative budget`,
       history: { enumerated: 0 },
       law: `file budget`,
       corrupt: (trace) =>
@@ -723,7 +723,7 @@ oracleProperty<History, string>({
           row.checkpoint === `file budget`
             ? {
                 ...row,
-                value: `over ${fileBudget} ms: ${Array.from({ length: 3 }, () => fileBudget * 0.4).reduce((sum, duration) => sum + duration, 0)} ms cumulative`,
+                value: `over ${fileBudget} ms: ${Array.from({ length: 6 }, () => fileBudget * 0.2).reduce((sum, duration) => sum + duration, 0)} ms cumulative`,
               }
             : row,
         ),

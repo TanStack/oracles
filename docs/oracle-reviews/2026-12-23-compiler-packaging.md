@@ -36,7 +36,7 @@ file to refer to its own future commit:
 | File                                             | Blob                                       |
 | ------------------------------------------------ | ------------------------------------------ |
 | `compiler-package.ts`                            | `b50aea3ab8dd2e41b55539f57b9274e5395747d7` |
-| `tests/compiler-package-oracle.property.test.ts` | `ecd9b186c4946504dd2e48cad2a49eb5aa6065cb` |
+| `tests/compiler-package-oracle.property.test.ts` | `fcc5837f8a48a265d1965bd889ba29fd30b04fdd` |
 | `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
 | `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
 | `tests/package.test.ts`                          | `ea8a516f085ccc021096a218addb2a3a0309d625` |
@@ -85,8 +85,9 @@ The normal file budget has its own final `oracleProperty`: its clock spans
 dependency loading and collection through the final packaging check. Vitest's
 `vi.hoisted` captures the start before this file's static imports evaluate.
 Unit timeouts are backstops.
-A bound calibration supplies three units, each 40% of the platform budget,
-whose cumulative 120% exceeds the same whole-file boundary. Functional checks remain separate from the budget check.
+A bound calibration supplies six units, each 20% of the platform budget,
+whose cumulative 120% exceeds the same whole-file boundary. Each unit
+remains below the five-second per-test backstop on both platforms. Functional checks remain separate from the budget check.
 
 ## RED, GREEN and semantic challenges
 
