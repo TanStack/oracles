@@ -68,11 +68,11 @@
  * predecessor is gone may take the inode that file had. The real sleep is
  * judged by the time that passed, so a scheduler pause could stand in for a
  * sleep that never ran. A failed write is made by a missing directory, a
- * directory in the target's or the temporary file's place, and a path only
- * a template accepts.
+ * directory in the target's or the temporary file's place, a path only a
+ * template accepts, and a failure while writing, through the write's seam
+ * (as a full disk makes it).
  */
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import {
   closeSync,
   fstatSync,
@@ -360,11 +360,20 @@ oracleProperty({
     const reader = spawn(process.execPath, [`-e`, READER, file], {
       stdio: [`ignore`, `pipe`, `ignore`],
     })
-    const exited = once(reader, `exit`)
+    // The reader's end: its exit, or a launch that failed (no exit follows).
+    const ended = new Promise((resolve) => {
+      reader.once(`exit`, resolve)
+      reader.once(`error`, resolve)
+    })
     try {
       let raises = 0
       let reads = 0
       await new Promise((resolve, reject) => {
+        // A reader that ends before the raises are made ends the wait too.
+        reader.once(`error`, reject)
+        reader.once(`exit`, (code) =>
+          reject(new Error(`the reader ended (${code}) before the raises`)),
+        )
         reader.stdout.on(`data`, (chunk) => {
           reads += chunk.length
           if (raises >= plan.raises) return
@@ -388,7 +397,7 @@ oracleProperty({
       reader.kill()
       // The reader's handle closes once it has exited, so the directory can
       // be removed on win32.
-      await exited
+      await ended
       rmSync(dir, { recursive: true, force: true })
     }
   },
@@ -418,13 +427,14 @@ const waitArbitrary = fc.record({
   // The file before the hold's first read: none yet (-1), or with raises.
   start: fc.integer({ min: -1, max: 2 }),
   more: fc.integer({ min: 1, max: 3 }),
-  // The bound, in polls of 10 ms.
-  bound: fc.integer({ min: 0, max: 4 }),
+  // The bound and the step between polls, in ms: a bound that is no
+  // multiple of the step too.
+  boundMs: fc.integer({ min: 0, max: 40 }),
+  stepMs: fc.integer({ min: 1, max: 12 }),
   // The change to the file before each poll after the first.
   changes: fc.array(fc.constantFrom(...CHANGES), { maxLength: 6 }),
   clock: fc.constantFrom(`seam`, `real`),
 })
-const STEP_MS = 10
 // On the real clock no change comes: the hold waits out its bound.
 const resolveWait = (h) => (h.clock === `real` ? { ...h, changes: [] } : h)
 // The model: the file's state after each change, and the first poll that
@@ -435,9 +445,11 @@ function waitModel(plan) {
   let count = Math.max(plan.start, 0)
   const first = count
   let id = file
+  // Each poll after the first sleeps one step; the bound has passed once
+  // the steps slept reach it.
   const decided = (result, polls) => ({
     result,
-    slept: plan.clock === `seam` ? polls * STEP_MS : null,
+    slept: plan.clock === `seam` ? Array(polls).fill(plan.stepMs) : null,
     waitedTheBound: plan.clock === `real` ? true : null,
     by: polls > 0 ? plan.changes[polls - 1] : undefined,
   })
@@ -445,7 +457,7 @@ function waitModel(plan) {
     if (id === undefined) id = file
     else if (file !== id) return decided(`replaced`, polls)
     if (count >= first + plan.more) return decided(`reached`, polls)
-    if (polls >= plan.bound) return decided(`unreached`, polls)
+    if (polls * plan.stepMs >= plan.boundMs) return decided(`unreached`, polls)
     const change = plan.changes[polls] ?? `none`
     if (change === `raise`) {
       file ??= 0
@@ -466,12 +478,16 @@ const waitReach = (plan) => {
     ...(plan.start < 0 ? [`a hold before the file exists`] : []),
     ...(plan.clock === `real` ? [`the real clock`] : []),
     ...(result === `replaced` ? [`replaced by: ${by}`] : []),
+    ...(result === `unreached` && plan.boundMs % plan.stepMs !== 0
+      ? [`a bound that is no multiple of the step`]
+      : []),
   ]
 }
 const waitOf = (overrides) => () => ({
   start: 1,
   more: 2,
-  bound: 4,
+  boundMs: 40,
+  stepMs: 10,
   changes: [],
   clock: `seam`,
   ...overrides,
@@ -485,7 +501,7 @@ oracleProperty({
   law: {
     statement: `For every count file and every sequence of raises, replacements and removals while a hold polls it, the hold returns \`replaced\` at the first poll that finds another file than its first (one past the count, one below it, or none), else \`reached\` at the first poll whose count rose by its number since its first read, else \`unreached\` once it has waited its bound, on the real clock too; a hold that starts before the file exists takes the first file it finds.`,
     authority: `A hold released by a count (v21.2 R57): the hold waits by its reads alone, the identity is read before the count, and the bound only keeps a broken raiser from holding the reader forever.`,
-    limits: `The file changes between polls, through the hold's sleep seam; the real sleep is judged by the time that passed, so a scheduler pause could stand in for a sleep that never ran. Polls of 10 ms, a bound of up to four. One change between polls: two replacements between polls may give a file its predecessor's inode.`,
+    limits: `The file changes between polls, through the hold's sleep seam; the real sleep is judged by the time that passed, so a scheduler pause could stand in for a sleep that never ran. Steps of 1 to 12 ms, bounds up to 40 ms. One change between polls: two replacements between polls may give a file its predecessor's inode.`,
   },
   histories: {
     arbitrary: waitArbitrary,
@@ -500,13 +516,28 @@ oracleProperty({
       `replaced by: replace below`,
       `replaced by: remove`,
       `the real clock`,
+      `a bound that is no multiple of the step`,
     ],
     measured: [],
     constructed: [
       {
+        // The steps slept pass the bound before they reach it again.
+        name: `a bound that is no multiple of the step`,
+        enters: [
+          `outcome: unreached`,
+          `a bound that is no multiple of the step`,
+        ],
+        build: waitOf({ more: 1, boundMs: 6, stepMs: 4 }),
+      },
+      {
         name: `a hold before the file exists`,
         enters: [`outcome: reached`, `a hold before the file exists`],
-        build: waitOf({ start: -1, more: 1, bound: 3, changes: [`raise`] }),
+        build: waitOf({
+          start: -1,
+          more: 1,
+          boundMs: 30,
+          changes: [`raise`],
+        }),
       },
       ...[`replace past`, `replace below`, `remove`].map((change) => ({
         name: `replaced by: ${change}`,
@@ -516,7 +547,7 @@ oracleProperty({
       {
         name: `the real clock`,
         enters: [`outcome: unreached`, `the real clock`],
-        build: waitOf({ more: 1, bound: 3, clock: `real` }),
+        build: waitOf({ more: 1, boundMs: 30, clock: `real` }),
       },
     ],
   },
@@ -533,9 +564,9 @@ oracleProperty({
       if (plan.start === 0) writeFileSync(file, ``)
       const first = Math.max(plan.start, 0)
       let polls = 0
-      let slept = 0
+      const slept = []
       const sleep = (ms) => {
-        slept += ms
+        slept.push(ms)
         const change = plan.changes[polls] ?? `none`
         polls += 1
         if (change === `raise`) raiseCount(file)
@@ -546,8 +577,8 @@ oracleProperty({
       }
       const started = performance.now()
       const result = waitForCount(file, plan.more, {
-        boundMs: plan.bound * STEP_MS,
-        stepMs: STEP_MS,
+        boundMs: plan.boundMs,
+        stepMs: plan.stepMs,
         ...(plan.clock === `seam` ? { sleep } : {}),
       })
       const waited = performance.now() - started
@@ -556,7 +587,7 @@ oracleProperty({
       // On the real clock, the time the hold waited is at least its bound.
       observe(
         `waitedTheBound`,
-        plan.clock === `real` ? waited >= plan.bound * STEP_MS : null,
+        plan.clock === `real` ? waited >= plan.boundMs : null,
       )
     } catch (error) {
       observe(`error`, error instanceof Error ? error.message : String(error))
@@ -600,6 +631,7 @@ const TARGETS = [
   `a directory in its place`,
   `a directory in the temporary file's place`,
   `a path only a template accepts`,
+  `a failure while writing over a file`,
 ]
 const wholeArbitrary = fc.record({
   target: fc.constantFrom(...TARGETS),
@@ -609,7 +641,9 @@ const wholeArbitrary = fc.record({
 // directory by its entries.
 const before = (plan) => ({
   other: `kept`,
-  ...(plan.target === `a file` ? { target: `old` } : {}),
+  ...([`a file`, `a failure while writing over a file`].includes(plan.target)
+    ? { target: `old` }
+    : {}),
   ...(plan.target === `a directory in its place`
     ? { target: { inside: `` } }
     : {}),
@@ -638,31 +672,45 @@ const treeOf = (dir) =>
         ]
       }),
   )
-// The step that fails, taken alone: its own error.
+// The step that fails, taken alone in a twin directory with the same names:
+// its own error.
+const TEMPORARY = `target.${process.pid}.tmp`
 const stepError = (plan, twin) => {
   try {
     if (plan.target === `a missing directory`)
-      writeFileSync(join(twin, `gone`, `x`), ``)
+      writeFileSync(join(twin, `gone`, TEMPORARY), ``)
     else if (plan.target === `a directory in the temporary file's place`) {
-      mkdirSync(join(twin, `x`))
-      writeFileSync(join(twin, `x`), ``)
+      mkdirSync(join(twin, TEMPORARY))
+      writeFileSync(join(twin, TEMPORARY), ``)
     } else {
-      writeFileSync(join(twin, `x`), ``)
+      writeFileSync(join(twin, TEMPORARY), ``)
       if (plan.target === `a directory in its place`) {
-        mkdirSync(join(twin, `y`))
-        writeFileSync(join(twin, `y`, `inside`), ``)
-        renameSync(join(twin, `x`), join(twin, `y`))
-      } else renameSync(join(twin, `x`), /** @type {any} */ ({}))
+        mkdirSync(join(twin, `target`))
+        writeFileSync(join(twin, `target`, `inside`), ``)
+        renameSync(join(twin, TEMPORARY), join(twin, `target`))
+      } else
+        renameSync(
+          join(twin, TEMPORARY),
+          /** @type {any} */ ({ toString: () => `` }),
+        )
     }
   } catch (error) {
     return error
   }
   return undefined
 }
-const sameError = (a, b) =>
-  a?.constructor === b?.constructor &&
-  a?.code === b?.code &&
-  a?.syscall === b?.syscall
+// One error is another's when its class, code, call and message agree, with
+// each directory's path read as one name.
+const sameError = (a, b, dirs) => {
+  const message = (error, dir) =>
+    String(error?.message).replaceAll(dir, `<dir>`)
+  return (
+    a?.constructor === b?.constructor &&
+    a?.code === b?.code &&
+    a?.syscall === b?.syscall &&
+    message(a, dirs[0]) === message(b, dirs[1])
+  )
+}
 
 oracleProperty({
   // The feedback loop's budget: each campaign ends within 10 s.
@@ -670,9 +718,9 @@ oracleProperty({
   id: `oracle-gaps.count-file.whole-writes`,
   owns: [`oracle-gaps/paths.mjs#writeWhole`],
   law: {
-    statement: `For every write of a marker, the target afterwards holds the new text whole and nothing is left beside it; a write that cannot land (a missing directory, a directory in the target's or the temporary file's place, a path only a template accepts) throws the failing step's own error and leaves the directory as it was.`,
+    statement: `For every write of a marker, the target afterwards holds the new text whole and nothing is left beside it; a write that cannot land (a missing directory, a directory in the target's or the temporary file's place, a path only a template accepts, a failure after part of the text is written) throws the failing step's own error and leaves the directory as it was.`,
     authority: `The marker writes of paths.mjs (\`writeWhole\`): a temporary file, then a rename, so a reader sees the old text or the new, never a part. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: a write that fails throws its own error, and leaves the old file and nothing beside it (gap runs had left \`undefined.<pid>.tmp\` files in the package they checked).`,
-    limits: `One process writes; the failures named.`,
+    limits: `One process writes; the failures named. A failure while writing is made through the write's seam, as a full disk would make it.`,
   },
   histories: {
     arbitrary: wholeArbitrary,
@@ -693,7 +741,10 @@ oracleProperty({
     try {
       const at = plan.target === `a missing directory` ? join(dir, `gone`) : dir
       writeFileSync(join(dir, `other`), `kept`)
-      if (plan.target === `a file`) writeFileSync(join(at, `target`), `old`)
+      if (
+        [`a file`, `a failure while writing over a file`].includes(plan.target)
+      )
+        writeFileSync(join(at, `target`), `old`)
       for (const name of [
         ...(plan.target === `a directory in its place` ? [`target`] : []),
         ...(plan.target === `a directory in the temporary file's place`
@@ -709,15 +760,32 @@ oracleProperty({
         plan.target === `a path only a template accepts`
           ? { toString: () => join(at, `target`) }
           : join(at, `target`)
+      // A write that fails after the temporary file has part of the text,
+      // as a full disk makes it: the error is the write's own.
+      const failing = Object.assign(new Error(`no space left on device`), {
+        code: `ENOSPC`,
+        syscall: `write`,
+      })
+      const write =
+        plan.target === `a failure while writing over a file`
+          ? (/** @type {string} */ path, /** @type {string} */ text) => {
+              writeFileSync(path, text.slice(0, 1))
+              throw failing
+            }
+          : undefined
       let thrown
       try {
-        writeWhole(/** @type {any} */ (target), plan.text)
+        writeWhole(/** @type {any} */ (target), plan.text, { write })
       } catch (error) {
         thrown = error
       }
       observe(
         `ownError`,
-        thrown === undefined ? null : sameError(thrown, stepError(plan, twin)),
+        thrown === undefined
+          ? null
+          : write === undefined
+            ? sameError(thrown, stepError(plan, twin), [dir, twin])
+            : thrown === failing,
       )
       observe(`tree`, treeOf(dir))
     } catch (error) {

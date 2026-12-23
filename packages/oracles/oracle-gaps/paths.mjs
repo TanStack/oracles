@@ -37,12 +37,13 @@ export const posix = (path, platform = process.platform) =>
  * way). Both the CLI and the harness copy write their markers with it. A
  * write that fails throws its own error and leaves nothing beside the old
  * file: the temporary file it wrote is unlinked, and anything else in that
- * place (a directory) is not its own and stays.
+ * place (a directory) is not its own and stays. `write` is the write's seam,
+ * for its test.
  */
-export function writeWhole(file, text) {
+export function writeWhole(file, text, { write = writeFileSync } = {}) {
   const temporary = `${file}.${process.pid}.tmp`
   try {
-    writeFileSync(temporary, text)
+    write(temporary, text)
     renameSync(temporary, file)
   } catch (error) {
     try {
