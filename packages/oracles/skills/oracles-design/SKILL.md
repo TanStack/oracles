@@ -35,9 +35,10 @@ Before asking for a decision, check the existing promise. Probe a case
 where the possible answers change what a caller sees. If the developer
 questions an assumption, test it first. Then explain the promise on that
 case, even when it looks clear to you: an ordinary use next to the case
-the law decides, and what changes for the caller. Ask what they make of
-it. If the choice is easier
+the law decides, and what changes for the caller. If the case depends on
+order, hidden state, work, or a set of histories, or the choice is easier
 to see by changing that assumption, load `oracles-visualize` and draw it.
+Ask what they make of it.
 Ask for the decision in a later message, after they reply, unless an
 earlier reply already showed that they understand this consequence; then
 ask now, and name that exchange. If they keep

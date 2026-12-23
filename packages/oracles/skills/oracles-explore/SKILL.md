@@ -366,7 +366,8 @@ Use this shape:
 3. The smallest case, expected against observed, as a short snippet the
    developer can run. If a change was still pending when the results
    diverged, say what was in effect then. If the reader has to replay
-   events in their head, load `oracles-visualize` and draw it.
+   events in their head, or the case depends on order, hidden state, work,
+   or a set of histories, load `oracles-visualize` and draw it.
 4. **Why I think it's wrong:** the authority, quoted, with its file and line.
 5. **Why it matters:** who would hit it, and what would happen to them.
 6. **Why the tests miss it:** what the existing tests check instead.

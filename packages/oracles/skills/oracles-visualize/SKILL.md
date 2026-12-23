@@ -1,6 +1,6 @@
 ---
 name: oracles-visualize
-description: Draw an oracle question so the developer can see a relationship instead of replaying it in their head. Pick the form from the question they are asking, build every mark from a recorded run, and check the view before you show it. Use when the developer types /oracles-visualize, or asks for a visualization, diagram, chart, timeline, statechart, or interactive view of a history, a bug, a set of runs, or a law question. oracles-explain, oracles-explore, oracles-design, and oracles-evaluate-review load it before they draw more than a few lines of chat.
+description: Draw an oracle question so the developer can see a relationship instead of replaying it in their head. Pick the form from the question they are asking, build every mark from a record or label it as a simulation, and check the view before you show it. Use when the developer types /oracles-visualize, or asks for a picture, visualization, diagram, chart, timeline, statechart, or interactive view of an oracle history, a bug an oracle or probe found, a set of runs, or a law question. oracles-explain, oracles-explore, oracles-design, and oracles-evaluate-review load it when an explanation depends on order, hidden state, work, or a set of histories.
 ---
 
 # Visualize an oracle question
@@ -17,7 +17,7 @@ question suggest the form. A few lines in chat can be enough.
   they said what to show, start there. If they did not, draw the thing most
   recently on the table. If nothing is on the table yet, ask in one line
   what they want to see.
-- **Another oracle skill sent you here** because a difference depends on
+- **Another oracle skill sent you here** because an explanation depends on
   order, hidden state, work, or a set of histories. Draw, then return to
   the step that sent you. Do not tell the developer that you loaded this.
 - **Not for a fact lookup.** Answer a fact directly.
@@ -32,10 +32,10 @@ parts of their explanation that worked.
 
 Collect the records the view will draw: probe output, replayed histories,
 gap-check lines, and the contract or law text you will cite. If a record
-you need does not exist, run the probe or the replay first. Do not draw
-from memory or from a summary.
+you need does not exist, run the probe first, or the replay command that a
+failure printed. Do not draw from memory or from a summary.
 
-Make every mark answer to a record. A cell marked "reverted" needs an
+Make every mark answer to a record, or label it as a simulation. A cell marked "reverted" needs an
 observed edit, a return to the old value, and their order. A missing
 observation is not an absent row. Tell apart mixed results, untested
 settings, and combinations the generator cannot produce. Show denominators
@@ -45,8 +45,10 @@ users meet a problem.
 ## 2. Pick the form
 
 Start with the smallest view that shows the contrast: a few lines of
-chat, then a table, then a larger view. Make clear what runs real code,
-what replays a recording, and what is simulated.
+chat, then a table. Use a larger view only when it helps the developer
+test a premise. Label every outcome: measured, illustration, or predicted.
+Say which controls run real code, which select recorded runs, and which
+change only a simulation.
 
 Pick the relationship by what the developer is doing in their head:
 
@@ -59,8 +61,7 @@ Pick the relationship by what the developer is doing in their head:
   move the event they suspect and see the consequence change in place.
   Keep the original alongside it. If the history feels abstract, let them
   try the action in a small working example with the real API, or a
-  clearly labeled simulation. Say which controls run code, which select
-  recorded runs, and which change only the simulation.
+  clearly labeled simulation.
 - **They are trying to judge a repair.** Let them move from the whole set
   of changed histories to one familiar case without losing their place.
   Show the edit where its effect first appears. Follow it to the next
@@ -78,7 +79,7 @@ Then pick the view by the question they are asking:
 - **Could we avoid this work?** Put each key in a stable column and each
   pass in a row, so a repeated read and a read of new keys look different.
   Mark which keys reach the caller. Try the developer's shortcut on a case
-  that might break it, such as a tie. Keep apart the work measured, the
+  that might break it, such as a tie. Keep apart the work you counted, the
   work the test allows, and any proven minimum. Skipping a pass can move
   its cost to the next edit: keep that edit visible.
 - **Who actually feels the difference?** Follow one object from the caller
@@ -101,9 +102,9 @@ Then pick the view by the question they are asking:
   passed before.
 
 For a hard representation problem, find the difficulty in
-[When to consult Bret Victor's work](#when-to-consult-bret-victors-work).
+[Reference: Bret Victor's work](#reference-bret-victors-work).
 
-## When the same view has two futures
+### When the same view has two futures
 
 Can you find two moments that look identical to the reader, yet give
 different answers to the same next action? That pair can be the whole
@@ -138,11 +139,14 @@ no fork, show the evidence you have and leave the question open.
 - Generate the view from the records with a script, so a new run redraws
   it. Do not copy values into it by hand.
 - Label the marks where they appear. Label units and color in place. Use
-  failure styling only for a violated promise.
+  failure styling only for a violation.
 - Keep the essential contrast visible before any interaction: without
   hovering, animation, or memory of an earlier screen.
 - A larger view is one self-contained file that the developer can open,
-  with its data inside it. Say where it is and how to open it.
+  such as one HTML file with its data inside it. Write the script and the
+  view in a new directory outside the repository's tracked files, unless
+  the developer asks to keep them in the repository. Say where they are and
+  how to open the view.
 
 ## 4. Check it before you show it
 
@@ -161,7 +165,8 @@ Fix what fails, then show it.
 
 - In a sentence or two, say what the view shows, which parts are real,
   recorded, or simulated, and what it leaves open.
-- Ask in one line what they now expect, or invite a correction. When they
+- Ask in one line what they now expect, or invite a correction. If
+  another skill sent you here, ask its question instead, once. When they
   notice something unexpected, let that observation guide the next
   experiment or view. When the case changes, say which assumption changed,
   and check that earlier conclusions still apply.
@@ -169,7 +174,7 @@ Fix what fails, then show it.
   workflow that was running. If a decision is needed, that workflow asks
   for it.
 
-## When to consult Bret Victor's work
+## Reference: Bret Victor's work
 
 Pick the example that addresses the difficulty you have now. The applications
 to oracles below are suggestions. The linked works are optional.

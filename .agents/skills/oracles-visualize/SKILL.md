@@ -1,6 +1,6 @@
 ---
 name: oracles-visualize
-description: Draw an oracle question so the developer can see a relationship instead of replaying it in their head. Pick the form from the question they are asking, build every mark from a recorded run, and check the view before you show it. Use when the developer types /oracles-visualize, or asks for a visualization, diagram, chart, timeline, statechart, or interactive view of a history, a bug, a set of runs, or a law question. oracles-explain, oracles-explore, oracles-design, and oracles-evaluate-review load it before they draw more than a few lines of chat.
+description: Draw an oracle question so the developer can see a relationship instead of replaying it in their head. Pick the form from the question they are asking, build every mark from a record or label it as a simulation, and check the view before you show it. Use when the developer types /oracles-visualize, or asks for a picture, visualization, diagram, chart, timeline, statechart, or interactive view of an oracle history, a bug an oracle or probe found, a set of runs, or a law question. oracles-explain, oracles-explore, oracles-design, and oracles-evaluate-review load it when an explanation depends on order, hidden state, work, or a set of histories.
 ---
 
 Read `packages/oracles/skills/oracles-visualize/SKILL.md` in full, and follow it. This repository is
