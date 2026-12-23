@@ -136,8 +136,8 @@ const historyArbitrary = fc.array(actionArbitrary, {
 // The model: what each action records. A listing opens; property reads of
 // its names that cover every listed name in its turn, in any order, are a
 // copy, and a descriptor read of a listed name in that turn is the listing's.
-// Any other read, the end of the turn, or the process's exit turns the reads
-// it held into reads by name.
+// Any other read, a write of a name it read, the end of the turn, or the
+// process's exit turns the reads it held into reads by name.
 function model(actions) {
   const reads = new Set()
   const writes = new Set()
@@ -228,12 +228,14 @@ function model(actions) {
       close()
       held = { names: listed(), touched: new Set(), own: new Set() }
       for (const name of [...names.keys()].slice(0, action.count)) touch(name)
-    } else if (action.kind === `write`) {
+    } else if ([`write`, `delete`].includes(action.kind)) {
+      // A write of a variable the listing read ends the listing first, so
+      // its held reads count while the variable holds the value they read
+      // (decision by Kyle Mathews, 2026-12-23, review R4-2).
+      if (held?.touched.has(action.name)) close()
       writes.add(`env:${action.name}`)
-      names.set(action.name, `changed`)
-    } else if (action.kind === `delete`) {
-      writes.add(`env:${action.name}`)
-      names.delete(action.name)
+      if (action.kind === `write`) names.set(action.name, `changed`)
+      else names.delete(action.name)
     } else if ([`turn`, `exit`].includes(action.kind)) close()
     // A symbol key is no variable, a failed write changes nothing, and a
     // child runs in its own process, within this turn.
@@ -315,6 +317,22 @@ const environmentLike = (variables) =>
         name,
         typeof name === `string` ? String(value) : value,
       ),
+  })
+// The environment's values as the code reads them: the first of each since
+// the reader recorded it.
+const valuesRead = (target, read) =>
+  new Proxy(target, {
+    get(env, name, receiver) {
+      const value = Reflect.get(env, name, receiver)
+      if (typeof name === `string` && !read.has(name)) read.set(name, value)
+      return value
+    },
+    getOwnPropertyDescriptor(env, name) {
+      const found = Reflect.getOwnPropertyDescriptor(env, name)
+      if (typeof name === `string` && found && !read.has(name))
+        read.set(name, found.value)
+      return found
+    },
   })
 // Runs one action on the watched environment, in the current turn of the
 // event loop; only a turn's end returns a promise, which the driver awaits.
@@ -527,6 +545,20 @@ const reachOf = (actions) => [
   )
     ? [`a completed listing over a read before its own delete`]
     : []),
+  ...[`write`, `delete`].flatMap((kind) =>
+    actions.some(
+      (action, index) =>
+        action.kind === `list` &&
+        actions[index + 1]?.kind === kind &&
+        NAMES.every((name) =>
+          actions
+            .slice(index + 2)
+            .some((later) => later.kind === `read` && later.name === name),
+        ),
+    )
+      ? [`a completed listing over a ${kind} before its reads`]
+      : [],
+  ),
 ]
 const only =
   (...actions) =>
@@ -538,8 +570,8 @@ oracleProperty({
   id: `oracle-gaps.environment-reads`,
   owns: [`oracle-gaps/inputs.mjs#environmentReader`],
   law: {
-    statement: `For every sequence of reads of the watched environment, each read by name (a property read, an in test, and Object.hasOwn or a descriptor read outside a listing's turn) records that variable; a copy of the whole environment (every listed variable read, in any order, in its turn of the event loop: a spread, Object.entries, a launch's copy on any platform, Vite's loadEnv) records only its VITE_ and VITEST_ variables; every listing records which names it saw under each of those prefixes (env:VITE_*, env:VITEST_*), so a new prefixed variable is seen, and nothing else; reads of a listing's names that do not complete it by the end of its turn, or by the process's exit, are reads by name; a write or a delete records the variable as the reader's own.`,
-    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: a variable is an input only where code reads it by name, a launch's copy is no read, and "shared sessions have to work", which a copy of every session variable prevents.`,
+    statement: `For every sequence of reads of the watched environment, each read by name (a property read, an in test, and Object.hasOwn or a descriptor read outside a listing's turn) records that variable; a copy of the whole environment (every listed variable read, in any order, in its turn of the event loop: a spread, Object.entries, a launch's copy on any platform, Vite's loadEnv) records only its VITE_ and VITEST_ variables; every listing records which names it saw under each of those prefixes (env:VITE_*, env:VITEST_*), so a new prefixed variable is seen, and nothing else; reads of a listing's names that do not complete it by the end of its turn, by the process's exit, or by a write or a delete of a name it read, are reads by name; a write or a delete records the variable as the reader's own. Each read is recorded before the reader's write of that variable, while the variable holds the value the read returned.`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: a variable is an input only where code reads it by name, a launch's copy is no read, and "shared sessions have to work", which a copy of every session variable prevents. Decision of 2026-12-23 (review R4-2): a write of a variable a listing read ends the listing first.`,
     limits: `One environment of six variables; a custom envPrefix is not generated; launches through spawnSync only (win32's sorted order by its own action). A descriptor read (Object.hasOwn) of a listed variable in its listing's turn is the listing's own, as Object.keys makes one per name, so it records nothing.`,
   },
   histories: {
@@ -561,6 +593,8 @@ oracleProperty({
       `an unlisted read over held reads`,
       `a completed listing over a read before its own write`,
       `a completed listing over a read before its own delete`,
+      `a completed listing over a write before its reads`,
+      `a completed listing over a delete before its reads`,
     ],
     measured: [],
     constructed: [
@@ -646,6 +680,23 @@ oracleProperty({
           { kind: `spread`, name: `HOME`, count: 1 },
         ),
       },
+      // A write or a delete of a listed name before the listing read it
+      // leaves the listing open: the reads that follow complete it, a copy,
+      // and the written one is the reader's own.
+      ...[`write`, `delete`].map((kind) => ({
+        name: `a completed listing over a ${kind} before its reads`,
+        enters: [
+          `a completed listing over a ${kind} before its reads`,
+          `action: list`,
+          `action: ${kind}`,
+          `action: read`,
+        ],
+        build: only(
+          { kind: `list`, name: `HOME`, count: 1 },
+          { kind, name: `VITE_API`, count: 1 },
+          ...NAMES.map((name) => ({ kind: `read`, name, count: 1 })),
+        ),
+      })),
       {
         // A held read of the variable's first value, then the reader's own
         // write and a read of it, all in the listing's turn.
@@ -768,6 +819,11 @@ oracleProperty({
     const writes = new Set()
     // The records in the order the consumers get them.
     const stream = []
+    // A consumer hashes a variable when it gets its read: the value then,
+    // against the first value the code read of it since its last record.
+    const read = new Map()
+    const stale = new Set()
+    let variables
     const values = []
     let exited
     const child = new Set()
@@ -787,12 +843,17 @@ oracleProperty({
       }
       let env
       try {
+        variables = Object.fromEntries(ENV)
         env = new Proxy(
-          environmentLike(Object.fromEntries(ENV)),
+          valuesRead(environmentLike(variables), read),
           environmentReader({
             record: (key, write) => {
               ;(write === true ? writes : reads).add(key)
               stream.push([write === true, key])
+              const name = key.slice(`env:`.length)
+              if (write === true || !read.has(name)) return
+              if (read.get(name) !== variables[name]) stale.add(key)
+              read.delete(name)
             },
           }),
         )
@@ -841,6 +902,7 @@ oracleProperty({
       if (write) written.add(key)
       else if (written.has(key)) late.add(key)
     observe(`late`, [...late].sort())
+    observe(`stale`, [...stale].sort())
     observe(`values`, values)
     observe(`child`, [...child].sort())
     for (const state of reachOf(plan.actions)) observe(`reach`, state)
@@ -850,6 +912,7 @@ oracleProperty({
     differs(`reads`, READS, seenOf(trace)(`reads`), expected.reads) ??
     differs(`writes`, READS, seenOf(trace)(`writes`), expected.writes) ??
     differs(`late`, READS, seenOf(trace)(`late`), []) ??
+    differs(`stale`, READS, seenOf(trace)(`stale`), []) ??
     differs(`values`, READS, seenOf(trace)(`values`), expected.values) ??
     differs(`child`, READS, seenOf(trace)(`child`), expected.child) ??
     pass,
@@ -883,6 +946,40 @@ oracleProperty({
                 ),
               }
             : row,
+        ),
+    },
+    {
+      // The rule before review R4-2: the listing stays open across the
+      // write, so it completes as a copy.
+      name: `a write keeps the listing open`,
+      history: {
+        constructed: `a completed listing over a read before its own write`,
+      },
+      law: READS,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `reads`
+            ? {
+                ...row,
+                value: [
+                  `env:VITEST_*`,
+                  `env:VITEST_POOL`,
+                  `env:VITE_*`,
+                  `env:VITE_API`,
+                ].sort(),
+              }
+            : row,
+        ),
+    },
+    {
+      // A held read recorded after the write: its consumer hashes the
+      // value the write left, not the one the read returned.
+      name: `a held read recorded after the write`,
+      history: { constructed: `a read before its own write in a listing` },
+      law: READS,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `stale` ? { ...row, value: [`env:GATE`] } : row,
         ),
     },
     {

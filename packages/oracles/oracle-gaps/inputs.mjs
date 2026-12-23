@@ -432,21 +432,16 @@ export function environmentReader({
     process.once(`exit`, end)
   },
 }) {
-  // The open listing: its names, the ones read of them so far, those of
-  // them read only after the reader's own write, and the writes made while
-  // it is open.
+  // The open listing: its names, the ones read of them so far, and those of
+  // them read only after the reader's own write.
   let listing
   // The variables the reader wrote or deleted: its own output, so no later
   // read of one is an input.
   const own = new Set()
-  // Ends the open listing with the reads it counts, then its writes: a
-  // consumer drops a read that comes after the variable's write, so a read
-  // made before the write comes first.
+  // Ends the open listing with the reads it counts.
   const end = (found) => {
-    const { writes } = listing
     listing = undefined
     for (const name of found) record(`env:${name}`)
-    for (const name of writes) record(`env:${name}`, true)
   }
   const close = () => {
     if (listing === undefined) return
@@ -457,8 +452,7 @@ export function environmentReader({
   const wrote = (name, done) => {
     if (!done || typeof name !== `string`) return
     own.add(name)
-    if (listing === undefined) record(`env:${name}`, true)
-    else listing.writes.push(name)
+    record(`env:${name}`, true)
   }
   // A property read of a variable, or a descriptor read outside a listing.
   const read = (name) => {
@@ -468,9 +462,9 @@ export function environmentReader({
       if (!own.has(name)) record(`env:${name}`)
       return
     }
-    // A read is the reader's own only after its write, with no read of the
-    // name before it in the listing.
-    if (own.has(name) && !listing.read.has(name)) listing.own.add(name)
+    // A read after the reader's own write is its own: a write of a name
+    // the listing read has ended the listing (`set`), so none came before.
+    if (own.has(name)) listing.own.add(name)
     listing.read.add(name)
     if (listing.read.size < listing.names.size) return
     // A copy: its prefixed variables, less those it read only after the
@@ -514,7 +508,6 @@ export function environmentReader({
         names: new Set(names),
         read: new Set(),
         own: new Set(),
-        writes: [],
       }
       // Every listing of a turn has ended by its end.
       later(close)
@@ -522,13 +515,23 @@ export function environmentReader({
     },
     // A write goes to the environment itself, which keeps its own rules
     // (a value is a string; one with none throws and changes nothing). A
-    // variable the reader set or deleted is its own output.
+    // variable the reader set or deleted is its own output. A write of a
+    // variable the listing read ends the listing first, so its held reads
+    // reach the consumers while the variable holds the value they read
+    // (decision by Kyle Mathews, 2026-12-23): the value's string form
+    // comes first, so a write that throws ends nothing.
     set(env, name, value) {
+      if (typeof name === `string` && listing?.read.has(name)) {
+        const text = `${value}`
+        close()
+        value = text
+      }
       const done = Reflect.set(env, name, value)
       wrote(name, done)
       return done
     },
     deleteProperty(env, name) {
+      if (typeof name === `string` && listing?.read.has(name)) close()
       const done = Reflect.deleteProperty(env, name)
       wrote(name, done)
       return done
