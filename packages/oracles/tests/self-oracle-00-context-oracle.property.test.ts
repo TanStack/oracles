@@ -15,6 +15,7 @@
  *
  * The same source file is requested with no active change, an active change,
  * and no manifest, in both change orders, and with rewritten manifest contents.
+ * Each sequence supplies both native and Vite-normalized manifest paths.
  * Inputs alone predict its value and cumulative native hit tasks.
  * The real worker writes the report and
  * native telemetry; its normal result also retains signal, stderr and a
@@ -28,6 +29,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { normalizePath } from 'vite'
 import { pass, violation } from '../dist/esm/index.js'
 import { oracleProperty } from '../dist/esm/oracle-property.js'
 import type { stopPersistentRunner } from './oracle-property-self-oracle-runtime-client.js'
@@ -45,16 +47,19 @@ oracleProperty({
     { active: [null, `selected`, undefined], versions: [0, 0, 0] },
     { active: [`selected`, null, undefined], versions: [0, 0, 0] },
     { active: [null, null, null], versions: [0, 1, 0] },
-  ].map(({ active, versions, failure = false }) => ({
-    active,
-    versions,
-    failure,
-    site: `selected`,
-    manifestValue: `manifest string`,
-    diskValue: `wrong disk source`,
-  })),
-  label: ({ active, versions, failure }) =>
-    `active contexts ${JSON.stringify(active)}, source versions ${versions}, failure ${failure}`,
+  ].flatMap(({ active, versions, failure = false }) =>
+    [`native`, `vite`].map((paths) => ({
+      active,
+      versions,
+      failure,
+      site: `selected`,
+      manifestValue: `manifest string`,
+      diskValue: `wrong disk source`,
+      paths,
+    })),
+  ),
+  label: ({ active, versions, failure, paths }) =>
+    `active contexts ${JSON.stringify(active)}, source versions ${versions}, failure ${failure}${paths === `vite` ? `, Vite paths` : ``}`,
   model: (history) =>
     history.active.map((active, index) => ({
       status: history.failure ? 1 : 0,
@@ -96,6 +101,8 @@ oracleProperty({
       const sourceFile = join(directory, `source.test.ts`)
       const manifest = join(directory, `sources.json`)
       const sourceLog = join(directory, `source.log`)
+      const sourcePath = (file: string) =>
+        history.paths === `vite` ? normalizePath(file) : file
       writeFileSync(
         subject,
         `export const enabled = ${JSON.stringify(history.diskValue)}`,
@@ -113,7 +120,7 @@ oracleProperty({
           manifest,
           JSON.stringify([
             [
-              subject,
+              sourcePath(subject),
               {
                 code: `export const enabled = __hostBinding().m(${JSON.stringify(history.site)})`,
                 binding: `__hostBinding`,
@@ -122,7 +129,7 @@ oracleProperty({
               },
             ],
             [
-              companion,
+              sourcePath(companion),
               `export const companion = ${JSON.stringify(`${history.manifestValue}:${history.versions[index]}`)}`,
             ],
           ]),

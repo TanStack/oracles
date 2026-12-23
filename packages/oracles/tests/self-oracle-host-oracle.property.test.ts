@@ -28,7 +28,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pass, violation } from '../dist/esm/index.js'
 import { oracleProperty } from '../dist/esm/oracle-property.js'
@@ -68,7 +68,7 @@ const project = (
       ...value,
       files: value.files.map((file) => ({
         ...file,
-        file: file.file.slice(file.file.lastIndexOf(`/`) + 1),
+        file: basename(file.file),
       })),
     }
   })(),

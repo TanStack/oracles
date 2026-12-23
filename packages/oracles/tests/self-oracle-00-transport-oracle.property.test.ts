@@ -153,11 +153,11 @@ oracleProperty({
       trace[0]?.checkpoint === `failure` &&
       correct &&
       text.includes(`run receiving tests`) &&
-      text.includes(`<request>/receiving.test.ts`) &&
+      text.includes(join(`<request>`, `receiving.test.ts`)) &&
       text.includes(
         expected.kind === `clone`
           ? join(root, `vite.config.ts`)
-          : `<request>/fault.config.mjs`,
+          : join(`<request>`, `fault.config.mjs`),
       ) &&
       (expected.kind !== `exit` ||
         /(?:source|stack).*unavailable/i.test(text)) &&

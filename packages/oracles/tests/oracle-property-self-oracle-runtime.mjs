@@ -63,7 +63,14 @@ export function createPersistentRunner() {
       ])
       let session = sessions.get(key)
       if (!session) {
-        const sources = context ? new Map(JSON.parse(manifestText)) : new Map()
+        const sources = context
+          ? new Map(
+              JSON.parse(manifestText).map(([file, source]) => [
+                normalizePath(file),
+                source,
+              ]),
+            )
+          : new Map()
         const reporter = new SelfOracleReporter()
         const transforms = new Map()
         const versions = new Map()

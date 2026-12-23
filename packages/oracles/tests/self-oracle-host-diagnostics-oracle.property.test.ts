@@ -30,6 +30,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { normalizePath } from 'vite'
 import { pass, violation } from '../dist/esm/index.js'
 import { oracleProperty } from '../dist/esm/oracle-property.js'
 import type { stopPersistentRunner } from './oracle-property-self-oracle-runtime-client.js'
@@ -121,7 +122,10 @@ oracleProperty({
         // promised output. Preserve its identity consistently in the text and
         // input paths so determinism still checks every diagnostic field.
         const normalize = (value: string) => {
-          const normalized = value.replaceAll(directory, `<request>`)
+          const normalized = value
+            .replaceAll(directory, `<request>`)
+            .replaceAll(normalizePath(directory), `<request>`)
+            .replaceAll(`<request>\\`, `<request>/`)
           // Local validation stacks include the changing outer caller. Keep
           // every originating client frame. Remote setup stacks and pure
           // authored stacks remain checked without this frame projection.
