@@ -1216,3 +1216,52 @@ does not replace current component or automatic mutation evidence.
 The original broader host gaps, pure policy ownership and absent-owner source
 boundaries still block readiness. CI for `627aff91` is pending; superseded runs
 are historical. No output-size cap is adopted.
+
+## Terminal receiving observations and current automatic gaps
+
+Oracle-only follow-up `e72114d7` records a forwarded native delivery call and
+an independent host-exit event in the disposable native-exit caller. After a
+terminal observation, that caller explicitly exits instead of waiting for
+unrelated retained handles. Genuine native cuts still exit before this cleanup.
+The original four histories, model, comparison, calibration and ownership stay
+unchanged. The six selected cut/delivery/cancellation automatic mutants are
+registered kills when the native-exit and deadline owners run together
+(`099314e8cb6b`); both baselines pass all thirteen tests. This targeted result
+is separate from the complete component report.
+
+The full automatic three-source rerun on `e72114d7` is `c7f4473dd428`:
+296/296 baseline tests pass across 21 executed owner files, no nondeterminism.
+Of 167 automatic mutants, 124 are registered kills and 43 remain gaps:
+39 timeouts, three non-distinguished optional-owner accesses (client M74, M75,
+M76), and the configuration-type guard's untaken branch (client M100). The
+result JSON has SHA-256
+`ef3dec75d247874f3a2e779ee5b899570bcf6269076ff4e7c654bcdcf6db299e`.
+The preceding `627aff91` full run, `3fecd1331aa4`, has the same outcomes for
+every key. No gap closed and no new gap appeared in this full comparison.
+The targeted driver improvement therefore does not resolve the broader
+routing/cleanup problem. Another generic run of the same design is not evidence
+for closure and is not started.
+
+The missing-owner histories cannot currently supply an absent ambient owner
+while retaining the normal runner's registered attribution. Standalone calls
+work, but are not registered kills. Worker metadata and hidden registries are
+not changed to manufacture this premise. The configuration guard's non-string
+path is also unobserved by the current histories; no narrower ownership or
+accepted-survivor classification closes it. Timeout keys include request
+cleanup, delivery, close and host-selection paths. A separate isolated kill,
+such as client M3 under the deadline law, is not subtracted from their full-run
+timeouts. The next repair must address the feedback design, rather than repeat
+these component probes. The fast-budget and pure-policy ownership findings
+remain open, and the PR remains not ready.
+
+## Keep superseded CI previews cancellable
+
+An old `db03cca6` workflow had passing checks and a queued preview. Its
+`always()` preview condition kept that superseded run alive while newer PR
+workflows stayed pending without jobs. Cancelling only that obsolete workflow
+released the queue, after which the current workflow queued its first jobs.
+Commit `c6a57b99` adds `!cancelled()` to that preview condition, preserving
+skipped-needs and release-merge behavior. The existing workflow check gains the
+cancelled passing-PR case: 8/9 pass before the fix, 9/9 after it. Formatting and
+ESLint pass. This enforces the workflow's existing intent to cancel superseded
+PR runs, and changes no package law.
