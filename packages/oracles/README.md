@@ -72,7 +72,7 @@ The store belongs to the repository and the package, not to the checkout (the st
 
 - A stored run is reused when every repository file it read has the same content, named by its path relative to the repository root.
 - Every dependency package it loaded must have the same version and lockfile integrity (`pnpm-lock.yaml`, `package-lock.json` or `yarn.lock`). The files inside the package are not hashed again. So a change inside `node_modules` that the lockfile does not show can be reused stale.
-- A link to a directory outside every `node_modules`, such as a workspace package, is judged by its files' content.
+- A link to a directory outside every `node_modules`, such as a workspace package, is judged by its files' content. So is a package that the lockfile does not pin, such as a test fixture committed under `node_modules` or a package outside the repository.
 - A path under the repository inside a variable's value is named relative to the root too, so `PWD` in one checkout matches `PWD` in another.
 - A `.git` entry is judged by whether it exists: a clone's `.git` directory and a worktree's `.git` file match.
 - The store is in the user's cache directory, in `oracle-gaps/store/<key>`: `$XDG_CACHE_HOME`, else `~/.cache`, and `%LOCALAPPDATA%` on Windows. So it survives a reboot. A unit that no check used for two weeks is pruned, and so is a whole store that nothing wrote for two weeks. The key is the repository's identity (its normalized `origin` remote; without one, its root commit) and the package's path in it. A local clone (`git clone <path>`) has the identity of the repository at that path, through any chain of local clones. If that repository is gone, the clone uses its root commit.

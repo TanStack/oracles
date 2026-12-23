@@ -418,6 +418,7 @@ const READS = [
   `an absent package`,
   `a package at the machine's root`,
   `a workspace package`,
+  `a fixture under node_modules`,
   `a folder without a manifest`,
   `an unversioned manifest`,
   `.git`,
@@ -448,10 +449,13 @@ const CHANGES = {
     `an installed package`,
     `a package lookup`,
   ],
-  // Stale allowed: the packages' versions and pins stay.
-  'an edit inside a package it loaded': [],
+  // Stale allowed for the packages the lockfile pins (their versions and
+  // pins stay); the one at the machine's root is pinned by no lockfile, so
+  // it counts by its files' text (decision by Kyle Mathews, 2026-12-22).
+  'an edit inside a package it loaded': [`a package at the machine's root`],
   'an install of a package it looked for': [`an absent package`],
   'an edit to a workspace package': [`a workspace package`],
+  'an edit to a fixture under node_modules': [`a fixture under node_modules`],
   'an edit to a folder without a manifest': [`a folder without a manifest`],
   'an edit to an unversioned package': [`an unversioned manifest`],
   'an edit to a file outside the repository': [`a file outside the repository`],
@@ -485,6 +489,9 @@ const reuseArbitrary = fc.record({
   // A new version of a package installed in the first checkout while its
   // run read it, before the run is stored.
   duringRun: fc.boolean(),
+  // Whether the checkouts' lockfile pins the package installed at the
+  // machine's root (a version the repository also locks).
+  pinRoot: fc.boolean(),
 })
 const resolveReuse = (h) => {
   const place = (which) => {
@@ -534,16 +541,30 @@ function reuseModel(plan) {
       reads(`.git`) && (plan.gitA === `missing`) !== (plan.gitB === `missing`)
     ) &&
     !(reads(`the find-up search`) && !sameAbove(files))
-  // Without a lockfile there is no pin to change.
+  // Without a lockfile there is no pin to change, and every package counts
+  // by its files' text; with one, the package at the machine's root counts
+  // by its pin when the lockfile pins its version.
+  const pinnedRoot = plan.pinRoot === true && plan.lockfile !== `none`
   const touched =
-    plan.lockfile === `none` &&
-    plan.change === `a new lockfile pin of a package it loaded`
-      ? []
-      : CHANGES[plan.change]
-  // A run that read a package installed again before it was stored is no
-  // run to reuse (law 9: an input that moved during its run).
+    plan.lockfile !== `none`
+      ? CHANGES[plan.change].filter(
+          (read) => !(pinnedRoot && read === `a package at the machine's root`),
+        )
+      : plan.change === `a new lockfile pin of a package it loaded`
+        ? []
+        : plan.change === `an edit inside a package it loaded`
+          ? [
+              ...CHANGES[plan.change],
+              `an installed package`,
+              `a scoped package`,
+            ]
+          : CHANGES[plan.change]
+  // A run that read a pinned package installed again before it was stored
+  // is no run to reuse (law 9: an input that moved during its run); one the
+  // lockfile does not pin is kept by the text the run read.
   const moved =
     plan.duringRun === true &&
+    plan.lockfile !== `none` &&
     [`an installed package`, `a package lookup`].some(reads)
   return {
     // The daemon's check before the change.
@@ -574,7 +595,13 @@ const reuseReach = (plan) => [
   ...(plan.orderB === `reversed` ? [`reads in another order`] : []),
   `lockfile: ${plan.lockfile}`,
   `config reads: ${plan.configIn}`,
+  ...(plan.pinRoot === true &&
+  plan.lockfile !== `none` &&
+  plan.reads.includes(`a package at the machine's root`)
+    ? [`a pinned package at the machine's root`]
+    : []),
   ...(plan.duringRun === true &&
+  plan.lockfile !== `none` &&
   [`an installed package`, `a package lookup`].some((read) =>
     plan.reads.includes(read),
   )
@@ -627,6 +654,12 @@ function machineOf(plan) {
     put(`${co.root}/packages/lib/index.js`, { file: `export const lib = 1` })
     put(`${co.pkg}/node_modules/lib`, { link: `${co.root}/packages/lib` })
     put(`${co.root}/node_modules/bare/gate.json`, { file: `{"gate":"open"}` })
+    put(`${co.root}/test/fixtures/node_modules/fake/package.json`, {
+      file: `{"name":"fake","version":"1.0.0"}`,
+    })
+    put(`${co.root}/test/fixtures/node_modules/fake/index.js`, {
+      file: `export default 1`,
+    })
     put(`${co.root}/node_modules/unversioned/package.json`, {
       file: `{"name":"unversioned"}`,
     })
@@ -721,6 +754,12 @@ function readsIn(co, reads) {
     `/node_modules/g/index.js`,
   )
   read(`a workspace package`, `fs:${co.pkg}/node_modules/lib/index.js`)
+  // A package committed in the repository, with a version the lockfile does
+  // not pin (a test fixture).
+  read(
+    `a fixture under node_modules`,
+    `fs:${co.root}/test/fixtures/node_modules/fake/index.js`,
+  )
   read(
     `a folder without a manifest`,
     `fs:${co.root}/node_modules/bare/gate.json`,
@@ -788,6 +827,10 @@ function change(plan, { machine, put, pnpm }, envB, pinsB) {
       put(`${nope}/package.json`, { file: `{"name":"nope","version":"1.0.0"}` })
       return put(`${b.pkg}/node_modules/nope`, { link: nope })
     }
+    case `an edit to a fixture under node_modules`:
+      return put(`${b.root}/test/fixtures/node_modules/fake/index.js`, {
+        file: `export default 2`,
+      })
     case `an edit to a workspace package`:
       return put(`${b.root}/packages/lib/index.js`, {
         file: `export const lib = 2`,
@@ -861,6 +904,7 @@ const SHARED_READS = [
   `an absent package`,
   `a package at the machine's root`,
   `a workspace package`,
+  `a fixture under node_modules`,
   `a folder without a manifest`,
   `an unversioned manifest`,
 ]
@@ -915,7 +959,11 @@ const reuseDriver = guarded((plan, observe) => {
   const { machine } = world
   const envA = { PWD: plan.a.pkg, GATE: `open`, OTHER: `x` }
   const envB = { PWD: plan.b.pkg, GATE: `open`, OTHER: `x` }
-  const pinsA = new Map([[`foo@1.0.0`, `sha512-foo-1.0.0`]])
+  const pinsA = new Map([
+    [`foo@1.0.0`, `sha512-foo-1.0.0`],
+    [`@scope/bar@1.0.0`, `sha512-bar-1.0.0`],
+  ])
+  if (plan.pinRoot === true) pinsA.set(`g@1.0.0`, `sha512-g-1.0.0`)
   const pinsB = new Map(pinsA)
   world.lock(plan.a, pinsA)
   world.lock(plan.b, pinsB)
@@ -968,6 +1016,7 @@ const reuseCheck = (law) => (_plan, trace, expected) =>
 const reuseOf = (overrides) => (base) => ({
   ...base,
   duringRun: false,
+  pinRoot: false,
   ...overrides,
   layout: { ...base.layout, ...(overrides.layout ?? {}) },
 })
@@ -1003,8 +1052,8 @@ oracleProperty({
   // decision, 2026-11-12).
   work: { ratio: 1 },
   law: {
-    statement: `For every run in one checkout of a repository and every change made before another checkout's next check, at any place on the machine, that check reuses the run exactly when no input the run read differs: a repository file, by its path relative to the root and its content; an installed package, by its name, version and lockfile pin; a file name looked for above the repository, by the nearest ancestor that has it; a variable, by its value with repository paths relative; .git, by its existence. A workspace link, a folder without a versioned manifest, the package's own files, and a file outside the repository count by their text. A daemon's next check judges the change as a fresh one does.`,
-    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21 ("A stored run is reused when every repository file it read has the same content, named by its path relative to the repository root, and every dependency package it loaded has the same lockfile version and integrity ... so a fresh clone and install at the same commit on the same machine reuses it"). Decisions of 2026-12-22: a read above the root counts as the nearest ancestor that has the name; only a variable read by name is an input; an installed package needs a versioned manifest; .git counts by existence.`,
+    statement: `For every run in one checkout of a repository and every change made before another checkout's next check, at any place on the machine, that check reuses the run exactly when no input the run read differs: a repository file, by its path relative to the root and its content; a package the lockfile pins, by its name, version and pin, and any other package under a node_modules (a committed fixture, one outside the repository), by its files' text; a file name looked for above the repository, by the nearest ancestor that has it; a variable, by its value with repository paths relative; .git, by its existence. A workspace link, a folder without a versioned manifest, the package's own files, and a file outside the repository count by their text. A daemon's next check judges the change as a fresh one does.`,
+    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21 ("A stored run is reused when every repository file it read has the same content, named by its path relative to the repository root, and every dependency package it loaded has the same lockfile version and integrity ... so a fresh clone and install at the same commit on the same machine reuses it"). Decisions of 2026-12-22: a read above the root counts as the nearest ancestor that has the name; only a variable read by name is an input; an installed package needs a versioned manifest that the lockfile pins (decision of 2026-12-22: a package the lockfile does not pin counts by its files' text); .git counts by existence.`,
     limits: `The reads are an input (the read watch's law); one change per history; the fixed machine above.`,
   },
   histories: {
@@ -1020,9 +1069,24 @@ oracleProperty({
       `config reads: log`,
       `inputs many units read alike`,
       `a package installed during the run`,
+      `a pinned package at the machine's root`,
     ],
     measured: [],
     constructed: [
+      {
+        name: `a pinned package at the machine's root`,
+        enters: [
+          `a pinned package at the machine's root`,
+          `read: a package at the machine's root`,
+          `change: an edit inside a package it loaded`,
+        ],
+        build: reuseOf({
+          pinRoot: true,
+          lockfile: `pnpm 9`,
+          reads: [`a package at the machine's root`],
+          change: `an edit inside a package it loaded`,
+        }),
+      },
       {
         // The second checkout installs the same version: the stored run
         // read the version before it.
@@ -1034,6 +1098,7 @@ oracleProperty({
         ],
         build: reuseOf({
           duringRun: true,
+          lockfile: `pnpm 9`,
           reads: [`an installed package`],
           change: `a new version of a package it loaded`,
         }),
@@ -1246,17 +1311,23 @@ oracleProperty({
   owns: [`oracle-gaps/portable.mjs#storeView`],
   work: { ratio: 1 },
   law: {
-    statement: `For every run that loaded an installed package, an edit to that package's files that changes neither its version nor its lockfile pin leaves the run reused in another checkout of the repository: the package is judged by its name, version and pin, and its files are not hashed again.`,
+    statement: `For every run that loaded a package the lockfile pins, an edit to that package's files that changes neither its version nor its pin leaves the run reused in another checkout of the repository: the package is judged by its name, version and pin, and its files are not hashed again.`,
     authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: "A change inside node_modules that the lockfile does not show may be reused stale"; not hashing node_modules files again ("That's very expensive").`,
-    limits: `Packages in pnpm's layout and at the machine's root; the edit is to one file of each.`,
+    limits: `Packages in pnpm's layout, pinned by the checkout's lockfile; the edit is to one file of each.`,
   },
   histories: {
     arbitrary: reuseArbitrary.map(
       (h) => ({
         ...h,
         change: `an edit inside a package it loaded`,
+        // A lockfile pins the packages; the package at the machine's root
+        // is pinned by none (the reuse law judges it).
+        lockfile: h.lockfile === `none` ? `pnpm 9` : h.lockfile,
         reads: READS.filter(
-          (read) => read === `an installed package` || h.reads.includes(read),
+          (read) =>
+            read === `an installed package` ||
+            (h.reads.includes(read) &&
+              read !== `a package at the machine's root`),
         ),
       }),
       (/** @type {any} */ value) => {
@@ -1269,7 +1340,6 @@ oracleProperty({
     runs: 50,
     states: [
       `change: an edit inside a package it loaded`,
-      `read: a package at the machine's root`,
       `read: a scoped package`,
       `checkouts at different depths`,
     ],
@@ -1280,11 +1350,13 @@ oracleProperty({
       `config reads: log`,
       `inputs many units read alike`,
       `a package installed during the run`,
+      `a pinned package at the machine's root`,
       ...READS.filter(
         (read) =>
           read !== `a package at the machine's root` &&
           read !== `a scoped package`,
       ).map((read) => `read: ${read}`),
+      `lockfile: none`,
       ...LAYOUTS.filter((layout) => layout !== `checkouts at different depths`),
     ],
     constructed: [
@@ -1292,17 +1364,13 @@ oracleProperty({
         name: `an edit inside two packages, at another depth`,
         enters: [
           `change: an edit inside a package it loaded`,
-          `read: a package at the machine's root`,
           `read: a scoped package`,
           `checkouts at different depths`,
         ],
         build: reuseOf({
           layout: { places: `deeper` },
-          reads: [
-            `an installed package`,
-            `a scoped package`,
-            `a package at the machine's root`,
-          ],
+          lockfile: `pnpm 9`,
+          reads: [`an installed package`, `a scoped package`],
         }),
       },
     ],
@@ -1337,6 +1405,7 @@ const REMOTE_FORMS = [
   `scp`,
   `ssh port`,
   `upper host`,
+  `lower path`,
   `trailing`,
   `local`,
   `file url`,
@@ -1374,6 +1443,7 @@ const remoteOf = ({ repo, form }) =>
     scp: `git@github.com:${repo}.git`,
     'ssh port': `ssh://git@github.com:22/${repo}.git`,
     'upper host': `https://GitHub.com/${repo}`,
+    'lower path': `https://github.com/${repo.toLowerCase()}`,
     trailing: `https://github.com/${repo}.git/`,
     local: `/srv/git/${repo}.git`,
     'file url': `file:///srv/git/${repo}`,
@@ -1387,8 +1457,9 @@ const identityIn = (spec) =>
       ? { root: `/home/u/a/repo`, rootCommits: spec.commits }
       : { root: spec.root }
 // The model: which repository an identity names. Every form of one hosted
-// origin names one repository, whatever the host's case; a directory on this
-// machine names it by its path, whose case counts; without a remote, the
+// origin names one repository, whatever its case (decision by Kyle Mathews,
+// 2026-12-22); a directory on this machine names it by its path, whose case
+// counts; without a remote, the
 // first root commit by name; without git, the root itself.
 const repositoryNamed = (spec) => {
   if (spec.kind === `commits`) return `commit ${[...spec.commits].sort()[0]}`
@@ -1397,8 +1468,9 @@ const repositoryNamed = (spec) => {
     return `directory /srv/git/${spec.repo.toLowerCase()}`
   if (spec.form === `local` || spec.form === `file url`)
     return `directory /srv/git/${spec.repo}`
-  if (spec.form === `another host`) return `hosted gitlab.com ${spec.repo}`
-  return `hosted github.com ${spec.repo}`
+  if (spec.form === `another host`)
+    return `hosted gitlab.com ${spec.repo.toLowerCase()}`
+  return `hosted github.com ${spec.repo.toLowerCase()}`
 }
 const keyModel = (plan) => ({
   same:
@@ -1435,8 +1507,8 @@ oracleProperty({
     `oracle-gaps/portable.mjs#packagePathIn`,
   ],
   law: {
-    statement: `For every two checkouts, the store's key is the same exactly when they name one repository and one package path in it: every spelling of one hosted origin (protocol, user and token, scp colon, port, host case, .git suffix, trailing slash) names one repository; a remote in a directory on this machine names it by that path, whose case counts; without a remote, the first root commit by name; without git, the root's own path.`,
-    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: "The store is keyed by the repository and package, not the checkout's location". Decision of 2026-12-22: the identity is the normalized origin, else the root commit, else the path.`,
+    statement: `For every two checkouts, the store's key is the same exactly when they name one repository and one package path in it: every spelling of one hosted origin (protocol, user and token, scp colon, port, the case of its host and path, .git suffix, trailing slash) names one repository; a remote in a directory on this machine names it by that path, whose case counts; without a remote, the first root commit by name; without git, the root's own path.`,
+    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: "The store is keyed by the repository and package, not the checkout's location". Decision of 2026-12-22: the identity is the normalized origin, else the root commit, else the path; decision of 2026-12-22: a hosted origin is compared without case.`,
     limits: `GitHub-style remotes and /srv/git directories of two repositories; three root commits; three package paths.`,
   },
   histories: {
@@ -1470,6 +1542,16 @@ oracleProperty({
         build: keyOf({
           a: { kind: `remote`, repo: `TanStack/oracles`, form: `upper host` },
           b: { kind: `remote`, repo: `TanStack/oracles`, form: `https` },
+          pathA: `packages/app`,
+          pathB: `packages/app`,
+        }),
+      },
+      {
+        name: `one origin with its path in another case`,
+        enters: [`two forms of one origin`, `one store`],
+        build: keyOf({
+          a: { kind: `remote`, repo: `TanStack/oracles`, form: `lower path` },
+          b: { kind: `remote`, repo: `TanStack/oracles`, form: `scp` },
           pathA: `packages/app`,
           pathB: `packages/app`,
         }),

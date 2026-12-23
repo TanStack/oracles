@@ -48,7 +48,7 @@ const gitIn = (dir, args) => {
 /**
  * A remote URL with what differs between two clones of one repository taken
  * out: the protocol, the user and any token, an scp-style `host:` colon, a
- * port, the `.git` suffix, a trailing slash, and the host's case.
+ * port, the `.git` suffix, a trailing slash, and, for a hosted one, case.
  * `git@github.com:TanStack/oracles.git` and `https://github.com/TanStack/oracles`
  * name one repository. A remote that is a path on this machine (`/srv/git/x`,
  * `file:///srv/git/x`) names it by that path, whose case counts.
@@ -62,10 +62,10 @@ export function normalizeRemote(url) {
   // scp-style `host:path`, not a `host:port/` and not a drive letter.
   text = text.replace(/^([^/:]{2,}):(?!\d+(\/|$))/, `$1/`)
   text = text.replace(/\/+$/, ``).replace(/\.git$/, ``)
-  // The host is what comes before the first slash: none for a path on this
-  // machine, whose case then counts in full.
-  const [host, ...path] = text.split(`/`)
-  return [host.toLowerCase(), ...path].join(`/`)
+  // A hosted origin is compared without case (decision by Kyle Mathews,
+  // 2026-12-22: hosts treat a repository's path so); a path on this machine
+  // (no host before its first slash) keeps its case.
+  return text.startsWith(`/`) ? text : text.toLowerCase()
 }
 
 /**
@@ -496,10 +496,12 @@ export function storeView({ pkg, root, roots, world }) {
    * What is installed at `dir` now: `missing`, `other` (no installed
    * package), or a `package` with the name and version its manifest gives.
    * An installed package is a directory under a node_modules, by its real
-   * path, whose package.json names a name and a version, as a package
-   * manager writes it. A link to a directory outside every node_modules (a
-   * workspace package, or a checkout beside this one), a directory without
-   * such a manifest (`.pnpm`, `.bin`, `.vite`), and a file are no installed
+   * path, whose package.json names a name and a version that the lockfile
+   * pins, as a package manager installs it. A link to a directory outside
+   * every node_modules (a workspace package, or a checkout beside this one),
+   * a directory without such a manifest (`.pnpm`, `.bin`, `.vite`), a package
+   * the lockfile does not pin (a fixture in the repository, a package outside
+   * it: decision by Kyle Mathews, 2026-12-22), and a file are no installed
    * package: their files are judged by their text.
    */
   const installedAt = (dir) => {
@@ -508,12 +510,15 @@ export function storeView({ pkg, root, roots, world }) {
     const manifest = real?.includes(`/node_modules/`)
       ? world.manifest(real)
       : undefined
+    const spec = `${manifest?.name}@${manifest?.version}`
+    index ??= world.pins()
     const what =
       real === undefined
         ? { kind: `missing` }
         : typeof manifest?.name === `string` &&
-            typeof manifest.version === `string`
-          ? { kind: `package`, spec: `${manifest.name}@${manifest.version}` }
+            typeof manifest.version === `string` &&
+            index.has(spec)
+          ? { kind: `package`, spec }
           : { kind: `other` }
     found.set(dir, what)
     return what
@@ -536,10 +541,9 @@ export function storeView({ pkg, root, roots, world }) {
   const depHash = (dir) => {
     if (hashes.has(dir)) return hashes.get(dir)
     const what = installedAt(dir)
-    index ??= world.pins()
     const hash =
       what.kind === `package`
-        ? sha1(`${what.spec}\0${index.get(what.spec) ?? `unpinned`}`)
+        ? sha1(`${what.spec}\0${index.get(what.spec)}`)
         : what.kind
     hashes.set(dir, hash)
     return hash
