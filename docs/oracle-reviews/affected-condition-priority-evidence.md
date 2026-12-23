@@ -213,13 +213,14 @@ and a final unit completing B reports `{ran: 2, of: 2}` whether the earlier
 unit's `completed` is empty or contains an unrelated key. No redundant
 normal-return metadata was added.
 
-The review's separate file-budget item is unresolved. The framework's
-120,000-ms per-test timeout does not enforce a budget on the whole oracle
-file. No agreed file-level threshold or enforcement law exists here. This
-is distinct from the removed planner-only timing assertion and from the
-approved deferral of full runner cost validation. No threshold was invented,
-and no file-level performance guarantee is claimed. This design item remains
-open for Kyle to decide; the existing production mutant limit is unchanged.
+Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: add an
+oracle-file timing budget if it proves needed. This PR adds no such budget.
+The framework's 120,000-ms per-test timeout does not enforce a budget on the
+whole oracle file, and this review demonstrated no slowdown of the pure
+oracle. No file-level performance guarantee is claimed. Revisit the safeguard
+if evidence establishes the need. This decision is separate from the removed
+planner-only timing assertion and from the approved deferral of full runner
+cost validation. The production mutant limit is unchanged.
 
 ## Model and grammar controls
 
