@@ -69,15 +69,18 @@
  */
 import { createRequire } from 'node:module'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   rmSync,
   statSync,
   utimesSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -407,22 +410,40 @@ const HOUR_S = HOUR / 1000
 // the check can count a test's work); the files' times follow it.
 const CLOCK = Math.floor(Date.now() / 1000) * 1000
 const now = () => CLOCK
+// Bytes `from` to `to` of the open file `fd` overwritten with 0xff, every one
+// that another process may write: win32 refuses a write over a range that a
+// holder locked (EBUSY; SQLite locks bytes of its `-shm` while it has the
+// store open), so a refused range is split until only its locked bytes are
+// left. POSIX locks no byte against a write.
+function overwrite(fd, from, to) {
+  try {
+    writeSync(fd, Buffer.alloc(to - from, 0xff), 0, to - from, from)
+  } catch (error) {
+    if (error?.code !== `EBUSY`) throw error
+    if (to - from === 1) return
+    const middle = Math.floor((from + to) / 2)
+    overwrite(fd, from, middle)
+    overwrite(fd, middle, to)
+  }
+}
 // Generation n's files damaged, the database and its log, whoever holds
-// them; a directory in the file's place stays.
+// them, as another process damages them: in place, since win32 cannot
+// truncate a file that a holder maps (the `-shm`); a directory in the file's
+// place stays.
 function damageAt(dir, n) {
   const file = fileOf(dir, n)
   if (existsSync(file) && statSync(file).isDirectory()) return
-  for (const suffix of [``, `-wal`, `-shm`])
-    if (existsSync(`${file}${suffix}`) || suffix === ``)
-      writeFileSync(
-        `${file}${suffix}`,
-        Buffer.alloc(
-          existsSync(`${file}${suffix}`)
-            ? Math.max(4096, statSync(`${file}${suffix}`).size)
-            : 4096,
-          0xff,
-        ),
-      )
+  for (const suffix of [``, `-wal`, `-shm`]) {
+    const at = `${file}${suffix}`
+    const there = existsSync(at)
+    if (!there && suffix !== ``) continue
+    const fd = openSync(at, there ? `r+` : `w`)
+    try {
+      overwrite(fd, 0, there ? Math.max(4096, statSync(at).size) : 4096)
+    } finally {
+      closeSync(fd)
+    }
+  }
 }
 // A damaged file; a directory in its place stays.
 const garbage = (file) => {
