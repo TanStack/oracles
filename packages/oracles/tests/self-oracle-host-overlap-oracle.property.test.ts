@@ -39,6 +39,13 @@ import {
 import type { Socket } from 'node:net'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const beforeReply = <T>(handshake: Promise<T>, request: Promise<unknown>) =>
+  Promise.race([
+    handshake,
+    request.then(() => {
+      throw new Error(`receiving request completed before its handshake`)
+    }),
+  ])
 type Seen = {
   status: number | null
   errors: number
@@ -81,6 +88,8 @@ oracleProperty({
     const receipt = createServer()
     let firstSocket: Socket | undefined
     let receiptSocket: Socket | undefined
+    let released = false
+    const requests: Array<Promise<unknown>> = []
     try {
       gate.listen(0, `127.0.0.1`)
       receipt.listen(0, `127.0.0.1`)
@@ -124,11 +133,14 @@ oracleProperty({
         })
       const ready = once(gate, `connection`)
       const first = run(0)
-      ;[firstSocket] = (await ready) as [Socket]
+      requests.push(first)
+      ;[firstSocket] = (await beforeReply(ready, first)) as [Socket]
       const arrived = once(receipt, `connection`)
       const second = run(1)
-      ;[receiptSocket] = (await arrived) as [Socket]
-      firstSocket.write(`release`)
+      requests.push(second)
+      ;[receiptSocket] = (await beforeReply(arrived, second)) as [Socket]
+      firstSocket.end(`release`)
+      released = true
       const results = await Promise.all([first, second])
       for (const [index, result] of results.entries()) {
         if (!existsSync(reports[index]!)) {
@@ -165,6 +177,8 @@ oracleProperty({
     } catch (error) {
       observe(`error`, String(error).replaceAll(directory, `<request>`))
     } finally {
+      if (!released) firstSocket?.end(`release`)
+      await Promise.allSettled(requests)
       firstSocket?.destroy()
       receiptSocket?.destroy()
       gate.close()
@@ -203,6 +217,7 @@ oracleProperty({
     },
   ],
   owns: [
+    `tests/oracle-property-self-oracle-runtime-client.ts`,
     `tests/oracle-property-self-oracle-runtime-worker.mjs`,
     `tests/oracle-property-self-oracle-runtime.mjs`,
   ],

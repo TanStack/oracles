@@ -93,7 +93,14 @@ oracleProperty({
         const report = join(directory, `${index}.json`)
         const result = await runPersistentProcess({
           files: [file],
-          env: { ...process.env, SELF_ORACLE_REPORT: report },
+          env: {
+            ...Object.fromEntries(
+              index % 2 === 0
+                ? Object.entries(process.env)
+                : Object.entries(process.env).reverse(),
+            ),
+            SELF_ORACLE_REPORT: report,
+          },
           report,
           oneProcess: false,
         })

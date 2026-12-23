@@ -13,7 +13,8 @@
  * preserves filtering. The genuine CLI supplies the receiving reference.
  *
  * The histories vary empty, single, disjoint and absent matches among three
- * authored files. The model predicts the union from the input names. Both
+ * authored files. The checkout's name cannot select unrelated files. The
+ * model predicts the union from the input names. Both
  * entry points receive the same files and filters; the driver records their
  * names, states, errors and status. Losing one selected file calibrates the
  * law. Limits: substring filename filters, Node and installed Vitest; test-name
@@ -77,7 +78,7 @@ oracleProperty({
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: persistent real Vitest preserves filtering.`,
     limits: `Three files and empty, single, disjoint or absent substring matches; Node, installed Vitest and normal worker isolation.`,
   },
-  histories: [[], [`alpha`], [`alpha`, `beta`], [`absent`]],
+  histories: [[], [`alpha`], [`alpha`, `beta`], [`absent`], [basename(root)]],
   label: (filters) => `filename filters ${JSON.stringify(filters)}`,
   model: (filters): Seen => {
     const selected = new Set(

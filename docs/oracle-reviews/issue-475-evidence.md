@@ -922,7 +922,7 @@ filesystem cache reused transformed code across distinct source graphs, and
 its run API converted original global-setup failures into run results. The
 original four-owner comparison failed 13 of 21 tests. Disabling cross-session
 filesystem caching and calling Vitest's own idempotent setup boundary restored
-21/21 passing tests twice, with zero nondeterminism. Vite's per-session memory
+all 21 tests passing, with zero nondeterminism reported. Vite's per-session memory
 cache remains enabled. A later Vitest 4.1.12 check passes those 21 plus six
 native-exit tests (`0ed039e5f32c`, baseline only).
 
@@ -981,3 +981,71 @@ restoration, lost original setup failure, intersected filename filters,
 overlapping report destinations and ignored imported-helper changes. No
 production crash is credited. This is a targeted check, not the complete host
 or full-framework gap result. The five-source automatic check is still running.
+
+## Current-main and Windows receiving evidence
+
+Main through `80e58a00` is merged at `ca869a6b`, including affected-condition
+prioritization and the repository evidence store. The superseded five-source
+check was stopped and retained as partial evidence; it has no final aggregate.
+
+Real Windows 11 ARM64, Node 24.23.0 and Vitest 4.1.12 reproduce 18/25 failing
+tests on the old source (`415e9febb28c`). Manifest keys used native separators
+while Vite supplied normalized module IDs; receiving observations also assumed
+one path spelling. `f7a4616f` normalizes source keys and canonicalizes only known
+scratch-resource identities. The source/value/task/error expectations remain.
+Four additional Vite-path histories exercise the passing neighbor as well.
+
+The first repaired check passes every functional case but times out its single
+context determinism unit. It is not GREEN. `94b92623` allocates all eight
+context histories across two files sharing the original model, driver and
+check. The original calibration runs once in the native-path file; each
+history still gets its determinism repetitions. No timeout is increased.
+`8c814c085703` then passes all 30 tests in one Windows baseline with zero
+nondeterminism reported. These are 30 tests across five files, including the
+retained CLI comparison. The VM is ARM64; x64 CI is a separate witness. The
+three initial Windows path-check failures are resolved within these histories;
+the unrelated prior x64 native-process access violation remains an open event.
+
+## Configuration and invalidation receiving families
+
+The current review extends the same adopted host promises. A custom config
+selecting a setup from the request environment formerly kept the first setup
+on the second request. Real CLI and host agree on alpha initially, then the
+host still runs alpha while the CLI runs beta. `ed949c5464a0` fails two of three
+tests; `58cf42ed7b6e` passes all three after environment inputs participate in
+session selection. The fixed repository configs retain reuse across synthetic
+oracle variables and reporting destinations. Environment-key order is
+canonicalized; existing compilation histories now also reorder equal inputs.
+
+An old helper replaced by a directory formerly rejects a subsequent unrelated
+file with EISDIR. The real CLI still runs that file. `4a64f13f2bf9` fails that
+history while the missing-file neighbor passes; `7f9f21725761` passes all five
+tests after advisory source reads tolerate unavailable inputs. Actual import
+errors remain Vitest's responsibility. A checkout-name filter also formerly
+selects unrelated files; its new history fails before configured-relative
+matching and all seven filter tests pass afterward (`3cc05b8b6ff7`).
+
+An early request rejection could leave the overlap driver waiting for a socket
+that could never connect. The authored first-request failure reaches the
+backstop without a registered kill (`bbb6d3eabd74`). The driver now races
+receipts against request settlement and releases/awaits work in cleanup.
+`6bcd4c80dfe1` passes its four baseline tests twice and rejects both first- and
+second-request faults through the registered request-isolation law. No
+production deadline or driver timeout is added.
+
+The local framework command now builds the trusted artifact before invoking
+its existing test command. The build, package types, lint, formatting,
+whitespace and shard checks pass. Oracles used for verification are run
+through the gap check. The current five-source check passes 245 tests twice
+(35.6s and 34.6s), zero nondeterminism, before judging its automatic and 23
+authored mutants. The mutation result and updated Vitest 5 checks are pending;
+this baseline does not close a gap or supersede an earlier final gap count.
+
+Remaining policy cases are recorded without changing their laws. A real
+65 MiB output probe returns all bytes from the warm host while the original
+64 MiB wrapper returns ENOBUFS; the 1 MiB neighbor passes both. A stalled host
+can also wait without a deadline. No numeric run/close or output budget has
+been adopted. The absent-ambient-owner receiving attempt still measures an
+owner because the framework restores its context. Its three original keys
+remain open; the failed additive experiment is retained outside the repository,
+with every existing owner and history unchanged. The PR remains not ready.

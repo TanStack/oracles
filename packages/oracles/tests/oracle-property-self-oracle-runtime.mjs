@@ -1,9 +1,9 @@
 // A warm real Vitest server owns collection, workers, clocks and reporting.
 // Each receiving request gets fresh test workers. Only Vite's unchanged-source
 // transforms survive; the current owning mutation context travels via inject.
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { normalizePath, transformWithEsbuild } from 'vite'
@@ -16,6 +16,15 @@ const packageDirectory = dirname(dirname(fileURLToPath(import.meta.url)))
 const require = createRequire(import.meta.url)
 const runtimePath = require.resolve('../oracle-gaps/native-runtime.cjs')
 const contextKey = '@tanstack/oracles:self-oracle-owner'
+
+function currentSource(file) {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch {
+    // An unavailable cached input has no version. Vitest reports an error
+    // if the receiving request actually imports it.
+  }
+}
 
 // Binding code contains no request-specific owner. A cached module reads the
 // current request's provided context when its fresh worker first executes it.
@@ -55,11 +64,34 @@ export function createPersistentRunner() {
       const manifestText = context
         ? readFileSync(context.manifest, 'utf8')
         : undefined
+      // The fixed repository configs do not read synthetic-oracle variables.
+      // They belong to receiving tests and reporting, not config selection.
+      // Caller-selected configs can read every supplied variable.
+      const repositoryConfig =
+        !options.config ||
+        [
+          join(packageDirectory, 'vite.config.ts'),
+          join(
+            packageDirectory,
+            'tests/oracle-property-self-oracle-one-process.config.ts',
+          ),
+        ].includes(resolve(packageDirectory, options.config))
+      const configurationEnvironment = Object.keys(receivingEnv)
+        .filter(
+          (name) =>
+            !repositoryConfig ||
+            !['ORACLE_', 'SYNTH_ORACLE_', 'SELF_ORACLE_'].some((prefix) =>
+              name.startsWith(prefix),
+            ),
+        )
+        .sort()
+        .map((name) => [name, receivingEnv[name]])
       const key = JSON.stringify([
         oneProcess,
         options,
         context?.manifest,
         manifestText,
+        configurationEnvironment,
       ])
       let session = sessions.get(key)
       if (!session) {
@@ -104,8 +136,7 @@ export function createPersistentRunner() {
                 transform(_code, id) {
                   const file = normalizePath(id.split('?')[0])
                   transforms.set(file, (transforms.get(file) ?? 0) + 1)
-                  if (isAbsolute(file))
-                    versions.set(file, readFileSync(file, 'utf8'))
+                  if (isAbsolute(file)) versions.set(file, currentSource(file))
                 },
                 async load(id) {
                   const entry = sources.get(id.split('?')[0])
@@ -137,7 +168,7 @@ export function createPersistentRunner() {
         ...files.map(normalizePath),
         ...session.versions.keys(),
       ])) {
-        const text = existsSync(file) ? readFileSync(file, 'utf8') : undefined
+        const text = currentSource(file)
         if (session.versions.has(file) && session.versions.get(file) !== text)
           vitest.invalidateFile(file)
         session.versions.set(file, text)
@@ -150,13 +181,33 @@ export function createPersistentRunner() {
       }
       if (pattern === undefined) vitest.resetGlobalTestNamePattern()
       else vitest.setGlobalTestNamePattern(pattern)
-      const selected = files.filter(
-        (file) =>
-          filter.length === 0 || filter.some((part) => file.includes(part)),
-      )
-      const specifications = vitest.projects.flatMap((project) =>
-        selected.map((file) => project.createSpecification(file)),
-      )
+      const specifications = vitest.projects.flatMap((project) => {
+        const directory = project.config.dir || project.config.root
+        return files
+          .filter((file) => {
+            if (filter.length === 0) return true
+            const absolute = normalizePath(file)
+            const candidate = normalizePath(
+              relative(directory, file),
+            ).toLocaleLowerCase()
+            return filter.some((value) => {
+              const part =
+                process.platform === 'win32'
+                  ? value.replaceAll('\\', '/')
+                  : value
+              if (isAbsolute(part) && absolute.startsWith(part)) return true
+              const fromRoot = normalizePath(
+                relative(directory, resolve(packageDirectory, part)),
+              )
+              const path = part.endsWith('/') ? `${fromRoot}/` : fromRoot
+              return (
+                candidate.includes(part.toLocaleLowerCase()) ||
+                candidate.includes(path.toLocaleLowerCase())
+              )
+            })
+          })
+          .map((file) => project.createSpecification(file))
+      })
       const previousExit = process.exitCode
       process.exitCode = 0
       let status
