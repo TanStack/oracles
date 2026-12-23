@@ -29,6 +29,8 @@ export function projections(rows) {
   for (const row of rows) {
     const cuts = frames(row)
     if (cuts.length < 2) continue
+    const acts = commands(row)
+    const aligned = acts.length === cuts.length - 1
     let before = fieldsOf(cuts[0])
     for (let i = 1; i < cuts.length; i++) {
       const after = fieldsOf(cuts[i])
@@ -44,22 +46,45 @@ export function projections(rows) {
           })
         const f = fields.get(key)
         f.values.add(from).add(to)
-        f.pairs.push({ from, to, row, i })
+        f.pairs.push({
+          from,
+          to,
+          row,
+          i,
+          command: aligned ? action(acts[i - 1]) : undefined,
+        })
         if (from !== to) f.changes++
       }
       before = after
     }
   }
-  // Prefer fields with several visible states and actual movement.
+  // Prefer changing production fields to inferred model fields such as clocks.
   const rank = (f) =>
-    !f.changes
-      ? 3
-      : f.values.size <= 4
-        ? 1
-        : [...f.values].every(Number.isFinite)
-          ? 0
-          : 2
-  return [...fields.values()].sort((a, b) => rank(a) - rank(b))
+    (f.changes ? 0 : 4) +
+    (f.name.startsWith('Model.') ? 2 : 0) +
+    Number(f.values.size > 4 && ![...f.values].every(Number.isFinite))
+  const ordered = [...fields.values()].sort(
+    (a, b) => rank(a) - rank(b) || b.changes - a.changes,
+  )
+  // Give a generic size field a unit only when exactly one sibling array
+  // agrees on every recorded pair. Never guess the unit from an oracle ID.
+  for (const f of ordered) {
+    if (!/\.(size|count|length)$/.test(f.name)) continue
+    const parent = f.name.slice(0, f.name.lastIndexOf('.') + 1)
+    const matches = ordered.filter(
+      (other) =>
+        other.name.startsWith(parent) &&
+        /^\w+ · length$/.test(other.name.slice(parent.length)) &&
+        f.pairs.length === other.pairs.length &&
+        f.pairs.every(({ row, i, from, to }, j) => {
+          const p = other.pairs[j]
+          return p.row === row && p.i === i && p.from === from && p.to === to
+        }),
+    )
+    if (matches.length === 1)
+      f.unit = matches[0].name.slice(parent.length).split(' · ')[0]
+  }
+  return ordered
 }
 
 function partition(values, mode, cut) {
@@ -97,29 +122,105 @@ function partition(values, mode, cut) {
   return { labels, state: (v) => boundaries.filter((b) => v > b).length }
 }
 
+const human = (name) =>
+  name
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replaceAll('_', ' ')
+    .toLowerCase()
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+
+function captions(field, values) {
+  const key = field.name
+    .split('.')
+    .at(-1)
+    .replace(/ · length$/, '')
+  const noun = human(field.unit ?? key)
+  const counts = values.every((v) => Number.isSafeInteger(v) && v >= 0)
+  const plural =
+    counts &&
+    /[^sui]s$/.test(noun) &&
+    !/(^| )(series|species|news|ms)$/.test(noun)
+  const one = plural ? noun.replace(/ies$/, 'y').replace(/s$/, '') : ''
+  function state(label) {
+    if (plural) {
+      if (label === '0') return 'No ' + noun
+      if (label === '1') return '1 ' + one
+      if (label.startsWith('> '))
+        return Number(label.slice(2)) + 1 + '+ ' + noun
+      return label + ' ' + noun
+    }
+    const title =
+      capital(noun) + (field.name.endsWith(' · length') ? ' length' : '')
+    if (label === 'Other') return 'Other ' + noun
+    return title + (/^[>≤]/.test(label) ? ' ' : ' = ') + label
+  }
+  function effect(edge, same, destination) {
+    if (same) {
+      if (!edge.changed) return 'Unchanged'
+      return counts ? 'Within range' : 'Same group'
+    }
+    if (edge.zero && counts && edge.delta !== -1) return 'Drop to zero'
+    if (edge.delta === 1) return one ? capital(one) + ' added' : 'Increase by 1'
+    if (edge.delta === -1)
+      return one ? capital(one) + ' removed' : 'Decrease by 1'
+    if (edge.up) return 'Increase'
+    if (edge.down) return 'Decrease'
+    return 'To ' + destination
+  }
+  return { state, effect }
+}
+
 export function traffic(field, values, mode = 'auto', cut) {
   const { labels, state } = partition(values, mode, cut)
+  const names = captions(field, values)
   const target = (label) => ({ label, first: new Map(), visits: 0 })
-  const nodes = labels.map(target)
+  const nodes = labels.map((label) => target(names.state(label)))
   const edges = nodes.map((a) =>
-    nodes.map((b) => target(a.label + ' → ' + b.label)),
+    nodes.map((b) => ({
+      ...target(a.label + ' → ' + b.label),
+      actions: new Set(),
+      zero: true,
+      up: true,
+      down: true,
+      changed: false,
+    })),
   )
   const included = new Set()
   function hit(t, row, i) {
     t.visits++
     if (!t.first.has(row)) t.first.set(row, i)
   }
-  for (const { from, to, row, i } of field.pairs) {
+  for (const { from, to, row, i, command } of field.pairs) {
     const a = state(from),
       b = state(to)
     included.add(row)
     hit(nodes[a], row, i - 1)
     hit(nodes[b], row, i)
-    hit(edges[a][b], row, i)
+    const edge = edges[a][b]
+    const numeric = Number.isFinite(from) && Number.isFinite(to)
+    const delta = numeric ? to - from : null
+    if (!edge.visits) edge.delta = delta
+    else if (edge.delta !== delta) edge.delta = null
+    edge.changed ||= from !== to
+    edge.zero &&= to === 0
+    edge.up &&= numeric && to > from
+    edge.down &&= numeric && to < from
+    edge.actions.add(command)
+    hit(edge, row, i)
   }
+  edges.forEach((row, a) =>
+    row.forEach((edge, b) => {
+      if (!edge.visits) return
+      edge.effect = names.effect(edge, a === b, labels[b])
+      edge.commands = edge.actions.has(undefined)
+        ? ''
+        : [...edge.actions].sort().join(' / ')
+    }),
+  )
   return { nodes, edges, state, included }
 }
 
+const histories = (n) => n + (n === 1 ? ' history' : ' histories')
 const ink = ['#7be4d3', '#94caff', '#d1b5ff', '#ffcf8a']
 const shorten = (text, n) =>
   text.length > n ? text.slice(0, n - 1) + '…' : text
@@ -135,54 +236,88 @@ function diagram(root, graph, visits, onPick) {
     const hint = esc(target.label + ' · ' + description)
     return `<g class="${cls}" role="button" tabindex="0" aria-label="${hint}" data-witness="${id}"><title>${hint}</title>${contents}</g>`
   }
-  const mid = n < 3 ? 113 : 148
-  const x = (i) => (n === 1 ? 420 : 90 + (i * 660) / (n - 1))
+  // Give each span its own lane. The two overlapping two-state skips need
+  // separate lanes when both are present on the same side of the drawing.
+  const lanes = (sign) => {
+    const spans = new Set()
+    for (let dist = 1; dist < n; dist++)
+      for (let i = 0; i < n; i++)
+        if (edges[i][i + sign * dist]?.visits)
+          spans.add(dist === 1 ? 'adjacent' : i + '-' + dist)
+    return [...spans]
+  }
+  const above = lanes(1),
+    below = lanes(-1)
+  const extent = (side) => (side.length ? 90 + 54 * (side.length - 1) : 22)
+  const mid = 55 + extent(above)
+  const height = mid + 55 + extent(below)
+  const gap = n === 2 ? 390 : 250
+  const span = 240 + (n - 1) * gap
+  const x = (i) => 120 + i * gap
   function arrow(e, a, b) {
     if (!e.visits) return ''
-    const forward = b > a
-    const sign = forward ? -1 : 1
+    const sign = b > a ? 1 : -1
     const dist = Math.abs(b - a)
-    const start = x(a) - sign * (52 - (dist - 1) * 20)
-    const end = x(b) + sign * (52 - (dist - 1) * 20)
-    const y = mid + sign * 40
-    const h = dist === 0 ? 0 : n === 2 ? 52 : dist * 30
-    const cx = (start + end) / 2,
-      cy = y + sign * h
-    // Self transitions sit inside the box, where a large loop can't obscure other edges.
     const loop = a === b
+    const lane = (sign > 0 ? above : below).indexOf(
+      dist === 1 ? 'adjacent' : a + '-' + dist,
+    )
+    const port = sign * (2 - dist) * 28
+    const start = x(a) + port
+    const end = x(b) - port
+    const y = mid - sign * 55
+    const py = loop ? mid + 28 : y - sign * (55 + lane * 54)
+    // Keep a crossing between two long arrows away from the label.
+    const crossing = dist === 2 && edges[a + 1]?.[b + 1]?.visits
+    const px = (x(a) + x(b)) / 2 - (crossing ? 108 : 0)
+    const bend = sign * 22
     const d = loop
-      ? `M${x(a) - 58} ${mid + 20} h116`
-      : `M${start} ${y} Q${cx} ${y + sign * 2 * h} ${end} ${y}`
-    const px = loop ? x(a) : cx,
-      py = loop ? mid + 20 : cy
-    const size = width(e)
-    const badge = loop ? '↻ ' + count(e) : String(count(e))
-    const w = Math.max(36, badge.length * 8 + 10)
+      ? `M${x(a) - 88} ${py} h176`
+      : `M${start} ${y} V${py + bend} Q${start} ${py} ${start + bend} ${py} H${end - bend} Q${end} ${py} ${end} ${py + bend} V${y - sign * 11}`
+    const sub = !loop && e.commands
+    const main = (loop ? '↻ ' : '') + shorten(e.effect, 15)
+    const h = sub ? 43 : 26
+    const w = Math.max(
+      main.length * 8 + String(count(e)).length * 9 + 36,
+      sub ? Math.min(18, sub.length) * 7.5 + 12 : 0,
+    )
+    const title = e.effect + (e.commands ? ' · inferred ' + e.commands : '')
     return hit(
       e,
       'edge',
       `<path d="${d}" fill="none" stroke="transparent" stroke-width="22"/>
-      <path class="flow" d="${d}" fill="none" stroke-width="${size}" stroke-linecap="butt" ${loop ? '' : 'marker-end="url(#tip)"'}/>
-      <rect x="${px - w / 2}" y="${py - 11}" width="${w}" height="22" rx="6"/>
-      <text x="${px}" y="${py + 4.5}">${badge}</text>`,
-      e.first.size + ' histories · ' + e.visits + ' traversals',
+      <path d="${d}" fill="none" stroke="#0c304e" stroke-width="${width(e) + 5}" pointer-events="none"/>
+      <path class="flow" d="${d}" fill="none" stroke-width="${width(e)}" ${loop ? '' : 'marker-end="url(#tip)"'}/>
+      <rect x="${px - w / 2}" y="${py - h / 2}" width="${w}" height="${h}" rx="6"/>
+      <text x="${px}" y="${py + (sub ? -3 : 4.5)}">${esc(main)} · <tspan>${count(e)}</tspan></text>
+      ${sub ? `<text class="command" x="${px}" y="${py + 13}">${esc(shorten(sub, 18))}</text>` : ''}`,
+      title +
+        ' · ' +
+        histories(e.first.size) +
+        ' · ' +
+        e.visits +
+        (e.visits === 1 ? ' traversal' : ' traversals'),
     )
   }
   const boxes = nodes
     .map((node, i) => {
-      const label = esc(shorten(node.label, 15))
+      const label = esc(
+        node.label.length > 19
+          ? node.label.slice(0, 8) + '…' + node.label.slice(-10)
+          : node.label,
+      )
       return hit(
         node,
         'box',
-        `<rect x="${x(i) - 74}" y="${mid - 37}" width="148" height="74" rx="9" style="stroke:${ink[i]}"/>
-      <text x="${x(i)}" y="${mid - 15}" fill="${ink[i]}" font-size="16">${label}</text>
-      <text x="${x(i)}" y="${mid + 2}" fill="#c1d9e8" font-weight="400" font-size="12">${node.first.size} histories</text>`,
-        node.first.size + ' histories',
+        `<rect x="${x(i) - 98}" y="${mid - 52}" width="196" height="104" rx="9" style="stroke:${ink[i]}"/>
+      <text x="${x(i)}" y="${mid - 23}" fill="${ink[i]}" font-size="15">${label}</text>
+      <text x="${x(i)}" y="${mid - 3}" fill="#c1d9e8" font-weight="400" font-size="13">${histories(node.first.size)}</text>`,
+        histories(node.first.size),
       )
     })
     .join('')
-  root.innerHTML = `<svg viewBox="0 0 840 ${mid * 2}" role="group" aria-label="Transitions in this sample">
-    <defs>${['tip', 'lit'].map((id, i) => `<marker id="${id}" markerUnits="userSpaceOnUse" viewBox="0 0 14 14" refX="12" refY="7" markerWidth="17" markerHeight="17" orient="auto"><path d="M0 0 L14 7 L0 14Z" fill="${i ? '#ffcf71' : '#98c4e2'}"/></marker>`).join('')}</defs>
+  root.innerHTML = `<svg viewBox="0 0 ${span} ${height}" style="min-width:${span * 0.81}px;max-width:${span * 1.12}px" role="group" aria-label="Transitions in this sample">
+    <defs>${['tip', 'lit'].map((id, i) => `<marker id="${id}" markerUnits="userSpaceOnUse" viewBox="0 0 14 14" refX="3" refY="7" markerWidth="17" markerHeight="17" orient="auto"><path d="M0 0 L14 7 L0 14Z" fill="${i ? '#ffcf71' : '#98c4e2'}"/></marker>`).join('')}</defs>
     ${boxes}${edges.map((out, a) => out.map((e, b) => arrow(e, a, b)).join('')).join('')}
     </svg>`
   for (const item of root.querySelectorAll('[data-witness]')) {
@@ -249,7 +384,7 @@ export function traceChart(container, rows, settings, { pick, seek, reset }) {
       }),
     )
     find('.map-key').innerHTML =
-      `<span>${graph.included.size} of ${rows.length} histories · ${field.pairs.length} transitions</span><span>↻ Same group · Click an arrow to follow a history</span>`
+      `<span>${graph.included.size} of ${histories(rows.length)} · ${field.pairs.length} ${field.pairs.length === 1 ? 'transition' : 'transitions'}</span><span>${field.unit ? 'Unit inferred from ' + esc(field.unit) + ' · ' : ''}${field.pairs.some((p) => p.command) ? 'Commands inferred by position · ' : ''}Click an arrow to follow a history</span>`
     if (current) show(current, index)
   }
   draw(values[at])
@@ -277,7 +412,7 @@ export function traceChart(container, rows, settings, { pick, seek, reset }) {
         .map((v, k) => {
           const label = v === undefined ? '—' : JSON.stringify(v)
           const text = k && aligned ? action(acts[k - 1]) : cuts[k].label
-          return `<button data-cut="${k}" style="--state:${v === undefined ? '#b9c5ce' : ink[graph.state(v)]}" title="${esc(text + ' · ' + label)}"><small>${k}</small> ${esc(shorten(label, 11))}</button>`
+          return `<button data-cut="${k}" style="--state:${field.values.has(v) ? ink[graph.state(v)] : '#b9c5ce'}" title="${esc(text + ' · ' + label)}"><small>${k}</small> ${esc(shorten(label, 11))}</button>`
         })
         .join('')
       tape.onclick = (e) => {
@@ -290,8 +425,8 @@ export function traceChart(container, rows, settings, { pick, seek, reset }) {
     clear()
     const from = track.values[i - 1],
       to = track.values[i]
-    const a = from === undefined ? null : graph.state(from)
-    const b = to === undefined ? null : graph.state(to)
+    const a = field.values.has(from) ? graph.state(from) : null
+    const b = field.values.has(to) ? graph.state(to) : null
     if (b !== null) {
       graph.nodes[b]?.element.classList.add('here')
       const box = graph.nodes[b]?.element
@@ -320,8 +455,8 @@ export function traceChart(container, rows, settings, { pick, seek, reset }) {
     const summary = edge
       ? edge.first.size +
         ' / ' +
-        graph.included.size +
-        ' histories · ' +
+        histories(graph.included.size) +
+        ' · ' +
         edge.visits +
         (edge.visits === 1 ? ' traversal' : ' traversals')
       : i
@@ -330,7 +465,7 @@ export function traceChart(container, rows, settings, { pick, seek, reset }) {
     const value = (v) =>
       v === undefined ? '—' : shorten(JSON.stringify(v), 38)
     find('.trail-label').innerHTML =
-      `<span>${esc(label ?? 'No checkpoint')} &nbsp; <b>${esc((i ? value(from) + ' → ' : '') + value(to))}</b></span><span>${summary}</span>`
+      `<span>Step ${i} &nbsp; <b>${esc(edge?.effect ?? label ?? 'No checkpoint')}</b> &nbsp; ${esc((i ? value(from) + ' → ' : '') + value(to))}${edge && track.aligned ? ' · ' + esc(label) : ''}</span><span>${summary}</span>`
   }
   return { show }
 }

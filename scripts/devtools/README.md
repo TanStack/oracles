@@ -79,6 +79,8 @@ pnpm devtools --seed 42 --samples 48 --match btree-map-oracle \
 
 Open **Statechart** and select `Production.size`. The overview groups values into up to four states. Split at 8 to see how often the tree grows past eight keys and how often it comes back. Try switching from generated draws to constructed examples. Only adjacent recorded values contribute transitions. A missing arrow might be rare, impossible or absent from the generator.
 
+The app names states from the field and its values. For a generic size, count or length, it borrows a unit when exactly one neighboring array matches every observed pair. For example, BTree's size matches the length of its entries. Arrows describe observed effects. If every crossing also has a command aligned by position, the chart lists the inferred commands. A single entry can disappear through either `clear` or `delete`. For `cleanup-queue.history`, one command can produce several checkpoints, so the timer chart labels only the change in timer count.
+
 Width defaults to **Histories**, counting each row once per arrow. Switch to **Traversals** to include repetitions. Width scales with the square root of the count relative to the busiest arrow. Loops include changes within a group. Click an arrow to filter to its histories and jump to the first match. Play or scrub the history to move the gold highlight and compare production and model observations below it. The app labels inferred command and model alignment.
 
 ### Compare with a bounded model

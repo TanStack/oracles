@@ -770,16 +770,11 @@ iframe {
 }
 .map-scroll {
   overflow: auto;
-  background-image:
-    linear-gradient(#8dcaff10 1px, transparent 1px),
-    linear-gradient(90deg, #8dcaff10 1px, transparent 1px);
-  background-size: 20px 20px;
 }
 .map-scroll svg {
   display: block;
   width: 100%;
-  min-width: 620px;
-  max-height: 312px;
+  margin: 0 auto;
   text-anchor: middle;
   font: 600 13px var(--mono);
 }
@@ -787,8 +782,7 @@ iframe {
   cursor: pointer;
 }
 .map-scroll .edge rect {
-  fill: #173f61;
-  stroke: #7199b6;
+  fill: #0c304e;
 }
 .map-scroll .box rect {
   fill: #103755;
@@ -796,6 +790,15 @@ iframe {
 }
 .map-scroll .edge text {
   fill: #f0f8ff;
+}
+.map-scroll .edge tspan {
+  fill: #7be4d3;
+  font-weight: 700;
+}
+.map-scroll .command {
+  fill: #b3cde3;
+  font-weight: 400;
+  font-size: 12px;
 }
 .map-scroll .flow {
   stroke: #98c4e2;
@@ -811,7 +814,8 @@ iframe {
   fill: #ffcf71;
   stroke: #ffcf71;
 }
-.map-scroll .taken text {
+.map-scroll .taken text,
+.map-scroll .taken tspan {
   fill: #112a44;
 }
 .map-scroll .here rect,
@@ -821,7 +825,7 @@ iframe {
   fill: #21557e;
   filter: drop-shadow(0 0 5px #c6f2ff50);
 }
-.map-scroll [data-witness]:hover text {
+.map-scroll [data-witness]:is(:hover, :focus-visible) :is(text, tspan) {
   fill: white;
 }
 .map-key,
@@ -885,8 +889,5 @@ iframe {
   }
   .map-key {
     gap: 2px;
-  }
-  .map-scroll svg {
-    min-width: 480px;
   }
 }

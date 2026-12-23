@@ -34,6 +34,47 @@ assert.equal(counts.edges[0][1].first.size, 2)
 assert.equal(counts.edges[0][1].first.get(paths[0]), 1)
 assert.equal(counts.edges[1][0].first.get(paths[0]), 2)
 
+// A field can borrow a unit only from an unambiguous, matching list.
+// Keep both aligned commands for the same effect, including in model-free views.
+const series = (steps, acts, read) => ({
+  plan: acts.map((type) => ({ type })),
+  trace: steps.map((n) => ({ checkpoint: 'cut', value: read(n) })),
+})
+const tree = series(
+  [0, 1, 0, 1, 0],
+  ['put', 'clear', 'put', 'delete'],
+  (n) => ({ size: n, entries: Array(n) }),
+)
+const [occupancy] = projections([tree])
+const overlay = traffic(occupancy, [0, 1])
+assert.deepEqual(
+  overlay.nodes.map((n) => n.label),
+  ['No entries', '1 entry'],
+)
+assert.equal(overlay.edges[1][0].commands, 'clear / delete')
+assert.equal(overlay.edges[1][0].effect, 'Entry removed')
+assert.equal(overlay.edges[1][0].visits, 2)
+assert.equal(overlay.edges[1][0].first.size, 1)
+const ambiguous = series([0, 1], ['put'], (n) => ({
+  size: n,
+  entries: Array(n),
+  keys: Array(n),
+}))
+assert.equal(projections([ambiguous])[0].unit, undefined)
+const mismatched = series([0, 1], ['put'], (n) => ({ size: n, entries: [] }))
+assert.equal(projections([mismatched])[0].unit, undefined)
+
+// Extra cuts can be observations during one command. Use only the observed effect.
+const cleanup = series([0, 0, 1, 0], ['schedule', 'advance'], (timers) => ({
+  timers,
+}))
+const timers = traffic(projections([cleanup])[0], [0, 1])
+assert.equal(timers.edges[0][1].effect, 'Timer added')
+assert.equal(timers.edges[0][1].commands, '')
+assert.equal(timers.edges[0][0].effect, 'Unchanged')
+const split = traffic(occupancy, [0, 1], 'split', 1)
+assert.equal(split.edges[0][0].effect, 'Within range')
+
 const root = mkdtempSync(join(tmpdir(), 'oracle-preview-test-'))
 const project = fileURLToPath(
   new URL('../../packages/eslint-plugin-oracles', import.meta.url),
