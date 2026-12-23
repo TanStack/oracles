@@ -5,17 +5,10 @@
 // function each mutant belongs to. It reads only files, so the CLI's own
 // oracle checks it in-process.
 import { createHash } from 'node:crypto'
-import {
-  existsSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { packagePath } from './args.mjs'
-import { isWithin, posix, relativeWithin } from './paths.mjs'
+import { isWithin, posix, relativeWithin, writeWhole } from './paths.mjs'
 import { declarationsOf } from './declarations.mjs'
 import { Refusal } from './ending.mjs'
 import { ownership, splitEntry } from './owners.mjs'
@@ -241,8 +234,7 @@ function holdAnalysis(progress) {
     existsSync(mark)
   )
     return
-  writeFileSync(`${mark}.tmp`, `${process.pid}`)
-  renameSync(`${mark}.tmp`, mark)
+  writeWhole(mark, `${process.pid}`)
   if (at === `daemon-analysis-exit`) process.exit(7)
   const wait = new Int32Array(new SharedArrayBuffer(4))
   for (const began = Date.now(); !existsSync(release);) {

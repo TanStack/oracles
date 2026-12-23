@@ -11,9 +11,9 @@
  *
  * ```js
  * raiseCount(file); raiseCount(file); countOf(file) // → 2, and 0 before the first raise
- * countReadOf(file).id                              // → the same while raises append, another after a replacement
- * waitForCount(file, 2)                             // → `reached` once two raises land, `replaced` when the file is swapped, else `unreached` after the bound
- * writeWhole(file, text)                            // → file holds text; when it throws, the old file and nothing beside it
+ * countReadOf(file).id                              // → the file's inode while raises append, another after a replacement
+ * waitForCount(file, 2, { boundMs, stepMs })        // → `reached` once two raises land, `replaced` when the file is swapped, else `unreached` after the bound
+ * writeWhole(file, text)                            // → file holds text; when it throws, its own error, and the old file and nothing beside it
  * ```
  *
  * Why does a raise append a byte instead of writing the new number? On win32
@@ -21,7 +21,7 @@
  * beside a reader that polls the file would throw; the torn-row hold (#211)
  * and the sampler (#311) did, and CI left `batch-4948-1.polls.4948.tmp`
  * behind. And what does a failed marker write leave? A marker is written to
- * a temporary file and renamed over the target; when the rename fails (a
+ * a temporary file and renamed over the target; when the rename failed (a
  * directory in the target's place, or a mutated path that is `undefined`),
  * the temporary file stayed, and gap runs left `undefined.<pid>.tmp` files in
  * the package they checked.
@@ -35,33 +35,44 @@
  * The laws (the test hooks' counts, #211 and #311; a hold released by a
  * count, v21.2 R57; the marker writes of paths.mjs). Counts: for every
  * sequence of raises, replacements and reads, a read gives the number of
- * raises since the file was made (0 before it exists), the same identity
- * while raises append and another after a replacement, and a handle opened
- * on the file sees every later raise; a read that fails for another reason
- * than a missing file throws. Waiting: for every count file and every
- * sequence of raises, replacements and removals while a hold polls it, the
- * hold returns `replaced` at the first poll that finds another file (also
- * one already past the count, and none), else `reached` at the first poll
- * whose count rose by its number since the first read in one file, else
- * `unreached` once it has waited its bound, on the real clock too. Whole
- * writes: for every write, the target afterwards holds the new text and
- * nothing is left beside it; a write that fails throws its own error, and
+ * raises since the file was made (0 before it exists) and the file's own
+ * inode, the same one while raises append and another after a replacement,
+ * and a handle opened on the file sees every later raise; a read that fails
+ * for another reason than a missing file throws. Raises beside a reader: a
+ * raise beside another process that reads the file in a loop never throws,
+ * and each one counts. Waiting: for every count file and every sequence of
+ * raises, replacements and removals while a hold polls it, the hold returns
+ * `replaced` at the first poll that finds another file than its first (one
+ * past the count, one below it, or none), else `reached` at the first poll
+ * whose count rose by its number since its first read, else `unreached`
+ * once it has waited its bound, on the real clock too; a hold that starts
+ * before the file exists takes the first file it finds. Whole writes: for
+ * every write, the target afterwards holds the new text and nothing is left
+ * beside it; a write that fails throws the failing step's own error, and
  * leaves the directory as it was.
  *
  * How it knows. The counts model counts raises per file and follows which
- * file a held handle opened. The hold's model reads the file's state after
- * each poll and names the first poll that decides. The drivers run the real
+ * file a held handle opened; the driver checks each identity against the
+ * file's own stat. The hold's model reads the file's state after each poll
+ * and names the first poll that decides. The whole-write model gives the
+ * directory's tree after the write, and the driver takes the failing step
+ * alone in a twin directory to know its own error. The drivers run the real
  * functions on files in a scratch directory; the hold's sleep seam applies
  * the next change to the file, so no test waits on the clock, except the
- * one history that judges the real sleep, which checks only that the time
- * that passed is at least the bound (load can make it only longer).
+ * histories that judge the real sleep, which check only that the time that
+ * passed is at least the bound.
  *
- * Limits. Raises from one process: another process's reads are stood for by
- * a handle this process holds open. A file removed and made again may keep
- * its inode, so the counts law does not remove one between reads; the hold
- * sees a removal at the poll after it. A failed write is made by a
- * directory in the target's place, or a missing directory.
+ * Limits. A held handle is closed before a replacement: win32 refuses a
+ * rename onto a file a handle holds open, which is why counts append. Two
+ * replacements with no read between are not made: a file made after its
+ * predecessor is gone may take the inode that file had. The real sleep is
+ * judged by the time that passed, so a scheduler pause could stand in for a
+ * sleep that never ran. A failed write is made by a missing directory, a
+ * directory in the target's or the temporary file's place, and a path only
+ * a template accepts.
  */
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import {
   closeSync,
   fstatSync,
@@ -70,7 +81,9 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -86,6 +99,7 @@ import {
 } from './paths.mjs'
 
 const COUNTS = `counts`
+const BESIDE = `raises beside a reader`
 const WAITING = `waiting`
 const WHOLE = `whole writes`
 const seenOf = (trace) => (checkpoint) =>
@@ -108,67 +122,62 @@ const countsArbitrary = fc.record({
     { minLength: 1, maxLength: 10 },
   ),
 })
+// No two replacements without a read between (a file made after its
+// predecessor is gone may take that file's inode).
+const resolveCounts = (h) => {
+  let replacedSinceRead = false
+  const actions = []
+  for (const action of h.actions) {
+    if (action.kind === `replace`) {
+      if (replacedSinceRead) continue
+      replacedSinceRead = true
+    } else if (action.kind === `read`) replacedSinceRead = false
+    actions.push(action)
+  }
+  return { ...h, actions }
+}
 // The model: the file's count, and which file (by generation) each read and
-// the held handle see. A replacement is a new file; a held handle keeps the
-// file it opened, and sees that file's raises.
+// the held handle see. A replacement is a new file, and the held handle is
+// closed before it; a handle is held only on a file that exists.
 function countsModel(plan) {
   let count = 0
   let generation = -1
-  let heldAt
-  const counts = []
+  let held = false
   let last
   const reads = []
+  const reach = new Set()
+  let raisedUnderHold = false
   for (const action of plan.actions) {
+    reach.add(`action: ${action.kind}`)
     if (action.kind === `raise`) {
       if (generation < 0) generation = 0
       count += 1
-      counts[generation] = count
+      if (held) raisedUnderHold = true
     } else if (action.kind === `replace`) {
+      held = false
       generation += 1
       count = action.size
-      counts[generation] = count
     } else if (action.kind === `hold`) {
-      if (generation >= 0 && heldAt === undefined) heldAt = generation
+      if (generation >= 0) held = true
     } else if (action.kind === `read`) {
-      const file = generation < 0 ? undefined : generation
+      if (generation < 0) reach.add(`a read before the file exists`)
+      if (held && raisedUnderHold) reach.add(`a held handle across raises`)
       reads.push({
         count,
         id:
-          file === undefined
+          generation < 0
             ? `none`
             : last === undefined
               ? `first`
-              : last === file
+              : last === generation
                 ? `same`
                 : `another`,
-        held: heldAt === undefined ? null : counts[heldAt],
+        held: held ? count : null,
       })
-      if (file !== undefined) last = file
+      if (generation >= 0) last = generation
     } else reads.push({ misread: `throws` })
   }
-  return { reads }
-}
-const countsReach = (plan) => {
-  const at = (kinds) => {
-    const index = plan.actions.findIndex((action) =>
-      kinds.includes(action.kind),
-    )
-    return index < 0 ? Infinity : index
-  }
-  return [
-    ...new Set(plan.actions.map((action) => `action: ${action.kind}`)),
-    ...(at([`read`]) < at([`raise`, `replace`])
-      ? [`a read before the file exists`]
-      : []),
-    ...(plan.actions.some(
-      (action, i) =>
-        action.kind === `replace` &&
-        plan.actions.slice(0, i).some((before) => before.kind === `hold`) &&
-        plan.actions.slice(i).some((later) => later.kind === `read`),
-    )
-      ? [`a held handle over a replacement`]
-      : []),
-  ]
+  return { reads, reach: [...reach] }
 }
 const countsOf =
   (...actions) =>
@@ -185,9 +194,9 @@ oracleProperty({
     `oracle-gaps/paths.mjs#countReadOf`,
   ],
   law: {
-    statement: `For every sequence of raises, replacements and reads of a count file, a read gives the number of raises since the file was made (0 before it exists), the same identity while raises append and another after a replacement, and a handle opened on the file sees every later raise of it; a read that fails for another reason than a missing file throws.`,
-    authority: `The test hooks' counts (#211, #311): a raise appends one byte and never replaces the file, since win32 refuses a rename onto a file another process holds open; a count misread as 0 would release a hold by raises it never waited for (v21.2 R57).`,
-    limits: `Raises from one process; another process's reads are stood for by a handle this process holds open. No removal between reads: a file made again may keep its inode.`,
+    statement: `For every sequence of raises, replacements and reads of a count file, a read gives the number of raises since the file was made (0 before it exists) and the file's own inode, the same one while raises append and another after a replacement, and a handle opened on the file sees every later raise of it; a read that fails for another reason than a missing file throws.`,
+    authority: `The test hooks' counts (#211, #311): a raise appends one byte and never replaces the file, since win32 refuses a rename onto a file another process holds open; a count misread as 0 would release a hold by raises it never waited for (v21.2 R57); the identity is a bigint, since a number cannot hold every 64-bit win32 file id.`,
+    limits: `A held handle is closed before a replacement (win32 refuses the rename beside it). No two replacements without a read between: a file made after its predecessor is gone may take its inode.`,
   },
   histories: {
     arbitrary: countsArbitrary,
@@ -196,7 +205,7 @@ oracleProperty({
     states: [
       ...COUNT_ACTIONS.map((kind) => `action: ${kind}`),
       `a read before the file exists`,
-      `a held handle over a replacement`,
+      `a held handle across raises`,
     ],
     measured: [],
     constructed: [
@@ -205,7 +214,7 @@ oracleProperty({
         enters: [
           ...COUNT_ACTIONS.map((kind) => `action: ${kind}`),
           `a read before the file exists`,
-          `a held handle over a replacement`,
+          `a held handle across raises`,
         ],
         build: countsOf(
           step(`read`),
@@ -222,28 +231,37 @@ oracleProperty({
       },
     ],
   },
+  resolve: resolveCounts,
   model: countsModel,
   driver: (plan, observe) => {
     const dir = scratch(`counts`)
     const file = join(dir, `count`)
     let held
+    const release = () => {
+      if (held !== undefined) closeSync(held)
+      held = undefined
+    }
     try {
       const reads = []
       let last
       for (const action of plan.actions) {
         if (action.kind === `raise`) raiseCount(file)
-        // A replacement as a marker write makes it: a new file renamed over
-        // the count.
-        else if (action.kind === `replace`)
+        else if (action.kind === `replace`) {
+          // A replacement as a marker write makes it: a new file renamed
+          // over the count, with no handle held on it.
+          release()
           writeWhole(file, `.`.repeat(action.size))
-        else if (action.kind === `hold`) {
+        } else if (action.kind === `hold`) {
           if (held === undefined && countReadOf(file).id !== undefined)
             held = openSync(file, `r`)
         } else if (action.kind === `read`) {
           const { count, id } = countReadOf(file)
           if (countOf(file) !== count) throw new Error(`countOf disagrees`)
-          if (id !== undefined && typeof id !== `bigint`)
-            throw new Error(`an identity that is not a bigint`)
+          // The identity is the file's own inode, from a stat of its own.
+          const own =
+            id === undefined ? undefined : statSync(file, { bigint: true }).ino
+          if (id !== own)
+            throw new Error(`an identity that is not the file's inode`)
           reads.push({
             count,
             id:
@@ -272,10 +290,10 @@ oracleProperty({
     } catch (error) {
       observe(`error`, error instanceof Error ? error.message : String(error))
     } finally {
-      if (held !== undefined) closeSync(held)
+      release()
       rmSync(dir, { recursive: true, force: true })
     }
-    for (const state of countsReach(plan)) observe(`reach`, state)
+    for (const state of countsModel(plan).reach) observe(`reach`, state)
   },
   check: (_plan, trace, expected) =>
     threw(COUNTS, trace) ??
@@ -303,9 +321,99 @@ oracleProperty({
 })
 
 // ---------------------------------------------------------------------------
+// Raises beside a reader.
+
+// A second process reads the count file in a loop; each read it reports is
+// answered by a raise, so the raises overlap its reads, paced by a count,
+// never by a timer.
+const READER = `const fs = require('fs'); const read = () => { try { fs.readFileSync(process.argv[1]) } catch {} process.stdout.write('.') }; setInterval(read, 1)`
+
+oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
+  id: `oracle-gaps.count-file.raises-beside-a-reader`,
+  owns: [`oracle-gaps/paths.mjs#raiseCount`],
+  law: {
+    statement: `For every number of raises made beside another process that reads the count file in a loop, no raise throws, and the count is one more than the raises before the reader began, for each raise.`,
+    authority: `The test hooks' counts (#211, #311): a raise appends and never renames, so a reader that holds the file open never blocks it; CI run 45323185381 left \`batch-4948-1.polls.4948.tmp\` when a rename met such a reader on win32.`,
+    limits: `One reader process, from 10 to 60 raises.`,
+  },
+  histories: {
+    arbitrary: fc.record({ raises: fc.integer({ min: 10, max: 60 }) }),
+    fixedSeeds: [20261223],
+    runs: 4,
+    states: [`raises overlap a reader's reads`],
+    measured: [],
+    constructed: [
+      {
+        name: `raises overlap a reader's reads`,
+        enters: [`raises overlap a reader's reads`],
+        build: () => ({ raises: 40 }),
+      },
+    ],
+  },
+  model: (plan) => ({ count: plan.raises + 1 }),
+  driver: async (plan, observe) => {
+    const dir = scratch(`beside`)
+    const file = join(dir, `count`)
+    raiseCount(file)
+    const reader = spawn(process.execPath, [`-e`, READER, file], {
+      stdio: [`ignore`, `pipe`, `ignore`],
+    })
+    const exited = once(reader, `exit`)
+    try {
+      let raises = 0
+      let reads = 0
+      await new Promise((resolve, reject) => {
+        reader.stdout.on(`data`, (chunk) => {
+          reads += chunk.length
+          if (raises >= plan.raises) return
+          try {
+            raiseCount(file)
+          } catch (error) {
+            raises = plan.raises
+            reject(error)
+            return
+          }
+          raises += 1
+          if (raises === plan.raises) resolve(undefined)
+        })
+      })
+      observe(`count`, countOf(file))
+      if (reads >= plan.raises)
+        observe(`reach`, `raises overlap a reader's reads`)
+    } catch (error) {
+      observe(`error`, error instanceof Error ? error.message : String(error))
+    } finally {
+      reader.kill()
+      // The reader's handle closes once it has exited, so the directory can
+      // be removed on win32.
+      await exited
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+  check: (_plan, trace, expected) =>
+    threw(BESIDE, trace) ??
+    differs(`count`, BESIDE, seenOf(trace)(`count`), expected.count) ??
+    pass,
+  calibrations: [
+    {
+      // A raise lost to the reader.
+      name: `a raise lost beside the reader`,
+      history: { constructed: `raises overlap a reader's reads` },
+      law: BESIDE,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `count` ? { ...row, value: 40 } : row,
+        ),
+    },
+  ],
+})
+
+// ---------------------------------------------------------------------------
 // Waiting for a count.
 
-const CHANGES = [`none`, `raise`, `replace`, `remove`]
+const CHANGES = [`none`, `raise`, `replace past`, `replace below`, `remove`]
 const waitArbitrary = fc.record({
   // The file before the hold's first read: none yet (-1), or with raises.
   start: fc.integer({ min: -1, max: 2 }),
@@ -320,26 +428,31 @@ const STEP_MS = 10
 // On the real clock no change comes: the hold waits out its bound.
 const resolveWait = (h) => (h.clock === `real` ? { ...h, changes: [] } : h)
 // The model: the file's state after each change, and the first poll that
-// decides. A replacement writes a count past any the hold waits for.
+// decides. A replacement writes a count past the one the hold waits for, or
+// its first count, below it.
 function waitModel(plan) {
   let file = plan.start < 0 ? undefined : 0
   let count = Math.max(plan.start, 0)
   const first = count
   let id = file
+  const decided = (result, polls) => ({
+    result,
+    slept: plan.clock === `seam` ? polls * STEP_MS : null,
+    waitedTheBound: plan.clock === `real` ? true : null,
+    by: polls > 0 ? plan.changes[polls - 1] : undefined,
+  })
   for (let polls = 0; ; polls += 1) {
     if (id === undefined) id = file
-    else if (file !== id) return { result: `replaced`, slept: polls * STEP_MS }
-    if (count >= first + plan.more)
-      return { result: `reached`, slept: polls * STEP_MS }
-    if (polls >= plan.bound)
-      return { result: `unreached`, slept: polls * STEP_MS }
+    else if (file !== id) return decided(`replaced`, polls)
+    if (count >= first + plan.more) return decided(`reached`, polls)
+    if (polls >= plan.bound) return decided(`unreached`, polls)
     const change = plan.changes[polls] ?? `none`
     if (change === `raise`) {
       file ??= 0
       count += 1
-    } else if (change === `replace`) {
+    } else if (change.startsWith(`replace`)) {
       file = (file ?? 0) + 1
-      count = first + plan.more + 2
+      count = change === `replace past` ? first + plan.more + 2 : first
     } else if (change === `remove`) {
       file = undefined
       count = 0
@@ -347,20 +460,22 @@ function waitModel(plan) {
   }
 }
 const waitReach = (plan) => {
-  const decided = waitModel(plan)
-  const last = plan.changes[decided.slept / STEP_MS - 1]
+  const { result, by } = waitModel(plan)
   return [
-    `outcome: ${decided.result}`,
+    `outcome: ${result}`,
     ...(plan.start < 0 ? [`a hold before the file exists`] : []),
     ...(plan.clock === `real` ? [`the real clock`] : []),
-    ...(decided.result === `replaced` && last === `replace`
-      ? [`a replacement past the count`]
-      : []),
-    ...(decided.result === `replaced` && last === `remove`
-      ? [`a removed file`]
-      : []),
+    ...(result === `replaced` ? [`replaced by: ${by}`] : []),
   ]
 }
+const waitOf = (overrides) => () => ({
+  start: 1,
+  more: 2,
+  bound: 4,
+  changes: [],
+  clock: `seam`,
+  ...overrides,
+})
 
 oracleProperty({
   // The feedback loop's budget: each campaign ends within 10 s.
@@ -368,9 +483,9 @@ oracleProperty({
   id: `oracle-gaps.count-file.waiting`,
   owns: [`oracle-gaps/paths.mjs#waitForCount`],
   law: {
-    statement: `For every count file and every sequence of raises, replacements and removals while a hold polls it, the hold returns \`replaced\` at the first poll that finds another file than its first (also one already past the count, and none), else \`reached\` at the first poll whose count rose by its number since its first read, else \`unreached\` once it has waited its bound, on the real clock too; a hold that starts before the file exists takes the first file it finds.`,
+    statement: `For every count file and every sequence of raises, replacements and removals while a hold polls it, the hold returns \`replaced\` at the first poll that finds another file than its first (one past the count, one below it, or none), else \`reached\` at the first poll whose count rose by its number since its first read, else \`unreached\` once it has waited its bound, on the real clock too; a hold that starts before the file exists takes the first file it finds.`,
     authority: `A hold released by a count (v21.2 R57): the hold waits by its reads alone, the identity is read before the count, and the bound only keeps a broken raiser from holding the reader forever.`,
-    limits: `The file changes between polls, through the hold's sleep seam; the real sleep is judged once, by the time that passed. Polls of 10 ms, a bound of up to four.`,
+    limits: `The file changes between polls, through the hold's sleep seam; the real sleep is judged by the time that passed, so a scheduler pause could stand in for a sleep that never ran. Polls of 10 ms, a bound of up to four. One change between polls: two replacements between polls may give a file its predecessor's inode.`,
   },
   histories: {
     arbitrary: waitArbitrary,
@@ -381,8 +496,9 @@ oracleProperty({
       `outcome: replaced`,
       `outcome: unreached`,
       `a hold before the file exists`,
-      `a replacement past the count`,
-      `a removed file`,
+      `replaced by: replace past`,
+      `replaced by: replace below`,
+      `replaced by: remove`,
       `the real clock`,
     ],
     measured: [],
@@ -390,51 +506,25 @@ oracleProperty({
       {
         name: `a hold before the file exists`,
         enters: [`outcome: reached`, `a hold before the file exists`],
-        build: () => ({
-          start: -1,
-          more: 1,
-          bound: 3,
-          changes: [`raise`],
-          clock: `seam`,
-        }),
+        build: waitOf({ start: -1, more: 1, bound: 3, changes: [`raise`] }),
       },
-      {
-        name: `a replacement past the count`,
-        enters: [`outcome: replaced`, `a replacement past the count`],
-        build: () => ({
-          start: 1,
-          more: 2,
-          bound: 4,
-          changes: [`raise`, `replace`],
-          clock: `seam`,
-        }),
-      },
-      {
-        name: `a removed file`,
-        enters: [`outcome: replaced`, `a removed file`],
-        build: () => ({
-          start: 1,
-          more: 2,
-          bound: 4,
-          changes: [`remove`, `raise`, `raise`],
-          clock: `seam`,
-        }),
-      },
+      ...[`replace past`, `replace below`, `remove`].map((change) => ({
+        name: `replaced by: ${change}`,
+        enters: [`outcome: replaced`, `replaced by: ${change}`],
+        build: waitOf({ changes: [`raise`, change, `raise`] }),
+      })),
       {
         name: `the real clock`,
         enters: [`outcome: unreached`, `the real clock`],
-        build: () => ({
-          start: 1,
-          more: 1,
-          bound: 3,
-          changes: [],
-          clock: `real`,
-        }),
+        build: waitOf({ more: 1, bound: 3, clock: `real` }),
       },
     ],
   },
   resolve: resolveWait,
-  model: waitModel,
+  model: (plan) => {
+    const { result, slept, waitedTheBound } = waitModel(plan)
+    return { result, slept, waitedTheBound }
+  },
   driver: (plan, observe) => {
     const dir = scratch(`wait`)
     const file = join(dir, `count`)
@@ -449,8 +539,9 @@ oracleProperty({
         const change = plan.changes[polls] ?? `none`
         polls += 1
         if (change === `raise`) raiseCount(file)
-        else if (change === `replace`)
+        else if (change === `replace past`)
           writeWhole(file, `.`.repeat(first + plan.more + 2))
+        else if (change === `replace below`) writeWhole(file, `.`.repeat(first))
         else if (change === `remove`) rmSync(file, { force: true })
       }
       const started = performance.now()
@@ -461,14 +552,11 @@ oracleProperty({
       })
       const waited = performance.now() - started
       observe(`result`, result)
+      observe(`slept`, plan.clock === `seam` ? slept : null)
       // On the real clock, the time the hold waited is at least its bound.
       observe(
-        `slept`,
-        plan.clock === `seam`
-          ? slept
-          : waited >= plan.bound * STEP_MS
-            ? plan.bound * STEP_MS
-            : Math.floor(waited),
+        `waitedTheBound`,
+        plan.clock === `real` ? waited >= plan.bound * STEP_MS : null,
       )
     } catch (error) {
       observe(`error`, error instanceof Error ? error.message : String(error))
@@ -481,17 +569,22 @@ oracleProperty({
     threw(WAITING, trace) ??
     differs(`result`, WAITING, seenOf(trace)(`result`), expected.result) ??
     differs(`slept`, WAITING, seenOf(trace)(`slept`), expected.slept) ??
+    differs(
+      `waitedTheBound`,
+      WAITING,
+      seenOf(trace)(`waitedTheBound`),
+      expected.waitedTheBound,
+    ) ??
     pass,
   calibrations: [
     {
-      // The count read before the identity: a replacement past the count
-      // reads as reached.
-      name: `a replacement past the count reached`,
-      history: { constructed: `a replacement past the count` },
+      // A replacement below the count missed: the hold waits it out.
+      name: `a replacement below the count missed`,
+      history: { constructed: `replaced by: replace below` },
       law: WAITING,
       corrupt: (trace) =>
         trace.map((row) =>
-          row.checkpoint === `result` ? { ...row, value: `reached` } : row,
+          row.checkpoint === `result` ? { ...row, value: `unreached` } : row,
         ),
     },
   ],
@@ -503,28 +596,73 @@ oracleProperty({
 const TARGETS = [
   `a file`,
   `a new file`,
-  `a directory in its place`,
   `a missing directory`,
+  `a directory in its place`,
+  `a directory in the temporary file's place`,
+  `a path only a template accepts`,
 ]
 const wholeArbitrary = fc.record({
   target: fc.constantFrom(...TARGETS),
   text: fc.constantFrom(``, `1\n`, `a longer marker\n`),
 })
-// The model: a write to a file or a new file leaves the target with the
-// text and nothing beside it; a write that cannot land throws its own error
-// (where it failed) and leaves the directory as it was.
-const wholeModel = (plan) =>
-  plan.target === `a file` || plan.target === `a new file`
-    ? { threw: false, names: [`other`, `target`], text: plan.text }
-    : {
-        // The write's own error: the temporary file's, or the rename's.
-        threw: plan.target === `a missing directory` ? `open` : `rename`,
-        names:
-          plan.target === `a missing directory`
-            ? [`other`]
-            : [`other`, `target`],
-        text: null,
-      }
+// The directory before the write, as a tree: a file by its text, a
+// directory by its entries.
+const before = (plan) => ({
+  other: `kept`,
+  ...(plan.target === `a file` ? { target: `old` } : {}),
+  ...(plan.target === `a directory in its place`
+    ? { target: { inside: `` } }
+    : {}),
+  ...(plan.target === `a directory in the temporary file's place`
+    ? { [`target.${process.pid}.tmp`]: { inside: `` } }
+    : {}),
+})
+// The model: a write that can land leaves the tree with the target holding
+// the text; one that cannot throws the failing step's own error and leaves
+// the tree as it was.
+const lands = (plan) => plan.target === `a file` || plan.target === `a new file`
+const wholeModel = (plan) => ({
+  ownError: lands(plan) ? null : true,
+  tree: lands(plan) ? { ...before(plan), target: plan.text } : before(plan),
+})
+// A directory's tree, as `before` writes it.
+const treeOf = (dir) =>
+  Object.fromEntries(
+    readdirSync(dir)
+      .sort()
+      .map((name) => {
+        const at = join(dir, name)
+        return [
+          name,
+          statSync(at).isDirectory() ? treeOf(at) : readFileSync(at, `utf8`),
+        ]
+      }),
+  )
+// The step that fails, taken alone: its own error.
+const stepError = (plan, twin) => {
+  try {
+    if (plan.target === `a missing directory`)
+      writeFileSync(join(twin, `gone`, `x`), ``)
+    else if (plan.target === `a directory in the temporary file's place`) {
+      mkdirSync(join(twin, `x`))
+      writeFileSync(join(twin, `x`), ``)
+    } else {
+      writeFileSync(join(twin, `x`), ``)
+      if (plan.target === `a directory in its place`) {
+        mkdirSync(join(twin, `y`))
+        writeFileSync(join(twin, `y`, `inside`), ``)
+        renameSync(join(twin, `x`), join(twin, `y`))
+      } else renameSync(join(twin, `x`), /** @type {any} */ ({}))
+    }
+  } catch (error) {
+    return error
+  }
+  return undefined
+}
+const sameError = (a, b) =>
+  a?.constructor === b?.constructor &&
+  a?.code === b?.code &&
+  a?.syscall === b?.syscall
 
 oracleProperty({
   // The feedback loop's budget: each campaign ends within 10 s.
@@ -532,14 +670,14 @@ oracleProperty({
   id: `oracle-gaps.count-file.whole-writes`,
   owns: [`oracle-gaps/paths.mjs#writeWhole`],
   law: {
-    statement: `For every write of a marker, the target afterwards holds the new text whole and nothing is left beside it; a write that cannot land (a directory in the target's place, a missing directory) throws the write's own error and leaves the directory as it was.`,
-    authority: `The marker writes of paths.mjs (\`writeWhole\`): a temporary file, then a rename, so a reader sees the old text or the new, never a part. A failed write left its temporary file, so gap runs left \`undefined.<pid>.tmp\` files in the package they checked; Kyle Mathews (GitHub KyleAMathews), 2026-12-23, on that leftover: "Sounds like we're just fixing a bug".`,
-    limits: `Failures by a directory in the target's place and a missing directory; one process writes.`,
+    statement: `For every write of a marker, the target afterwards holds the new text whole and nothing is left beside it; a write that cannot land (a missing directory, a directory in the target's or the temporary file's place, a path only a template accepts) throws the failing step's own error and leaves the directory as it was.`,
+    authority: `The marker writes of paths.mjs (\`writeWhole\`): a temporary file, then a rename, so a reader sees the old text or the new, never a part. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: a write that fails throws its own error, and leaves the old file and nothing beside it (gap runs had left \`undefined.<pid>.tmp\` files in the package they checked).`,
+    limits: `One process writes; the failures named.`,
   },
   histories: {
     arbitrary: wholeArbitrary,
     fixedSeeds: [20261223],
-    runs: 20,
+    runs: 30,
     states: TARGETS.map((target) => `target: ${target}`),
     measured: [],
     constructed: TARGETS.map((target) => ({
@@ -551,35 +689,49 @@ oracleProperty({
   model: wholeModel,
   driver: (plan, observe) => {
     const dir = scratch(`whole`)
+    const twin = scratch(`twin`)
     try {
       const at = plan.target === `a missing directory` ? join(dir, `gone`) : dir
       writeFileSync(join(dir, `other`), `kept`)
       if (plan.target === `a file`) writeFileSync(join(at, `target`), `old`)
-      if (plan.target === `a directory in its place`) {
-        mkdirSync(join(at, `target`))
-        writeFileSync(join(at, `target`, `inside`), ``)
+      for (const name of [
+        ...(plan.target === `a directory in its place` ? [`target`] : []),
+        ...(plan.target === `a directory in the temporary file's place`
+          ? [`target.${process.pid}.tmp`]
+          : []),
+      ]) {
+        mkdirSync(join(dir, name))
+        writeFileSync(join(dir, name, `inside`), ``)
       }
-      let failed = false
+      // A path a template spells but no file call takes, as a mutated
+      // `undefined` path is.
+      const target =
+        plan.target === `a path only a template accepts`
+          ? { toString: () => join(at, `target`) }
+          : join(at, `target`)
+      let thrown
       try {
-        writeWhole(join(at, `target`), plan.text)
+        writeWhole(/** @type {any} */ (target), plan.text)
       } catch (error) {
-        failed = /** @type {any} */ (error).syscall ?? `no call`
+        thrown = error
       }
-      observe(`threw`, failed)
-      observe(`names`, readdirSync(dir).sort())
-      observe(`text`, failed ? null : readFileSync(join(at, `target`), `utf8`))
+      observe(
+        `ownError`,
+        thrown === undefined ? null : sameError(thrown, stepError(plan, twin)),
+      )
+      observe(`tree`, treeOf(dir))
     } catch (error) {
       observe(`error`, error instanceof Error ? error.message : String(error))
     } finally {
       rmSync(dir, { recursive: true, force: true })
+      rmSync(twin, { recursive: true, force: true })
     }
     observe(`reach`, `target: ${plan.target}`)
   },
   check: (_plan, trace, expected) =>
     threw(WHOLE, trace) ??
-    differs(`threw`, WHOLE, seenOf(trace)(`threw`), expected.threw) ??
-    differs(`names`, WHOLE, seenOf(trace)(`names`), expected.names) ??
-    differs(`text`, WHOLE, seenOf(trace)(`text`), expected.text) ??
+    differs(`ownError`, WHOLE, seenOf(trace)(`ownError`), expected.ownError) ??
+    differs(`tree`, WHOLE, seenOf(trace)(`tree`), expected.tree) ??
     pass,
   calibrations: [
     {
@@ -589,10 +741,13 @@ oracleProperty({
       law: WHOLE,
       corrupt: (trace) =>
         trace.map((row) =>
-          row.checkpoint === `names`
+          row.checkpoint === `tree`
             ? {
                 ...row,
-                value: [`other`, `target`, `target.${process.pid}.tmp`],
+                value: {
+                  .../** @type {object} */ (row.value),
+                  [`target.${process.pid}.tmp`]: `1\n`,
+                },
               }
             : row,
         ),

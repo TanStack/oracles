@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join, relative, posix as pathPosix } from 'node:path'
@@ -34,8 +35,9 @@ export const posix = (path, platform = process.platform) =>
  * Writes `file` whole: a temporary file, then a rename, so a reader sees the
  * old text or the new, never a part (evidence.mjs writes its store the same
  * way). Both the CLI and the harness copy write their markers with it. A
- * write that fails leaves nothing beside the old file: its temporary file
- * is removed before the error goes on.
+ * write that fails throws its own error and leaves nothing beside the old
+ * file: the temporary file it wrote is unlinked, and anything else in that
+ * place (a directory) is not its own and stays.
  */
 export function writeWhole(file, text) {
   const temporary = `${file}.${process.pid}.tmp`
@@ -43,7 +45,11 @@ export function writeWhole(file, text) {
     writeFileSync(temporary, text)
     renameSync(temporary, file)
   } catch (error) {
-    rmSync(temporary, { force: true })
+    try {
+      unlinkSync(temporary)
+    } catch {
+      // No temporary file of this write's is there.
+    }
     throw error
   }
 }
@@ -94,20 +100,21 @@ const pause = new Int32Array(new SharedArrayBuffer(4))
  * changes (it is read before the count, so a replacement already past the
  * count is still `replaced`), or `unreached` once `boundMs` passes with
  * neither: the bound only keeps a broken raiser from holding the reader
- * forever, and it fails loudly (v21.2 R57). An unreadable count throws.
- * `read` and `sleep` are the polls' own seams, for its test.
+ * forever, and it fails loudly (v21.2 R57); its caller chooses it, and the
+ * step between polls. An unreadable count throws. `read` and `sleep` are the
+ * polls' own seams, for its test.
  */
 export function waitForCount(
   file,
   more,
   {
+    boundMs,
+    stepMs,
     read = countReadOf,
     sleep = (ms) => {
       Atomics.wait(pause, 0, 0, ms)
     },
-    boundMs = 60_000,
-    stepMs = 10,
-  } = {},
+  },
 ) {
   const first = read(file)
   let id = first.id

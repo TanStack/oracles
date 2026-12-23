@@ -2,7 +2,7 @@
   {
     "id": "direct-target-overwrite",
     "source": "oracle-gaps/paths.mjs",
-    "find": "export function writeWhole(file, text) {\n  const temporary = `${file}.${process.pid}.tmp`\n  writeFileSync(temporary, text)\n  renameSync(temporary, file)\n}",
+    "find": "export function writeWhole(file, text) {\n  const temporary = `${file}.${process.pid}.tmp`\n  try {\n    writeFileSync(temporary, text)\n    renameSync(temporary, file)\n  } catch (error) {\n    try {\n      unlinkSync(temporary)\n    } catch {\n      // No temporary file of this write's is there.\n    }\n    throw error\n  }\n}",
     "replace": "export function writeWhole(file, text) { writeFileSync(file, text) }",
     "intent": "publish directly into the target and expose partial writes",
     "author": "issue-387-path-review"
