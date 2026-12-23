@@ -143,8 +143,9 @@ const tokenOf = (name) => `<oracle-gaps:${name}>`
  * `roots` are [absolute path, name] pairs. `encode` names every path under a
  * root by the root's placeholder (`<oracle-gaps:repo>/src/a.ts`). A root is
  * taken only as a whole path: at the start of a path (after a character that
- * no path holds, or after `file://`, or `file:///` before a drive letter), and before a character that does not
- * continue a name, so `/w/repo` names nothing in `/w/repo-2` or in
+ * no path holds, a JSON escape such as `\\n`, or `file://`, or `file:///`
+ * before a drive letter), and before a separator, a quote or the end of the
+ * text, so `/w/repo` names nothing in `/w/repo-2`, `/w/repo copy` or
  * `/x/w/repo`. Where roots follow each other (Vite looks for an absolute id
  * under its root, `/w/repo/w/repo/src/a.ts`), each is taken, and so is a root
  * later in a path that began at a root (`/w/repo/x/w/repo/x`, when Vite's
@@ -187,17 +188,21 @@ export function pathCodec(roots, { platform = process.platform } = {}) {
     .sort((a, b) => b.length - a.length)
     .map(escape)
     .join(`|`)
-  // A character that continues a name in a path.
-  const name = `[\\w.~+@%-]`
+  // Where a root ends: before a separator, a quote, or the end of the text.
+  // Any other character (a space, `#`, `.`) may continue a sibling's name
+  // (`repo copy`, `repo.bak`), which is no path under the root.
+  const end = `(?=[/\\\\"'\`]|$)`
   const roots_ = new RegExp(
-    `(?<=^|[^\\w.~+@%/-]|file://|file:///)(?:${alternatives})+(?!${name})`,
+    `(?<=^|[^\\w.~+@%/-]|file://|file:///|\\\\[nrt])(?:${alternatives})+${end}`,
     `g`,
   )
   // A root inside a path that began at a root: Vite looks for an absolute id
   // under its root, which may be a directory below a root
   // (`<cli>/oracle-gaps` and then `/w/repo/packages/oracles/oracle-gaps`).
+  // The path goes on through names and separators, a win32 one as JSON
+  // writes it (two backslashes); a JSON escape (`\\n`) ends it.
   const nested = new RegExp(
-    `(?<=<oracle-gaps:[\\w:]+>[\\w.~+@%/\\\\-]*)(?:${alternatives})+(?!${name})`,
+    `(?<=<oracle-gaps:[\\w:]+>(?:[\\w.~+@%/-]|\\\\\\\\)*)(?:${alternatives})+${end}`,
     `g`,
   )
   const one = new RegExp(alternatives, `g`)
@@ -261,10 +266,11 @@ function readPnpm(text, index) {
     const pinned =
       /\bintegrity:\s*([^,}\s]+)/.exec(body) ??
       /\b(?:tarball|commit|directory|repo):\s*([^,}\s]+)/.exec(body)
-    index.set(
-      `${pair[1]}@${pair[2].replace(/_.*$/, ``)}`,
-      pinned[1].replace(/^['"]|['"]$/g, ``),
-    )
+    // A key that names a tarball file gives the version beside it.
+    const version =
+      /^ {4}version:\s*['"]?([^'"\s]+)/m.exec(body)?.[1] ??
+      pair[2].replace(/_.*$/, ``)
+    index.set(`${pair[1]}@${version}`, pinned[1].replace(/^['"]|['"]$/g, ``))
   }
 }
 
@@ -555,20 +561,28 @@ export function storeView({ pkg, root, roots, world }) {
     if (key === `above:ancestor`) return `ancestor`
     if (key.startsWith(`above:`)) return nearestHash(key, at)
     if (key.startsWith(`dep:`)) return depHash(key.slice(4))
-    if (key.startsWith(`env:`) && key !== `env:*`) return envHash(key.slice(4))
+    if (key.startsWith(`env:`)) return envHash(key.slice(4))
     if (isGit(key))
       return world.hash(key, at) === `missing` ? `missing` : `present`
     return world.hash(key, at)
   }
-  /** A read's key and hash as the store keeps them. */
+  /**
+   * A read's key and hash as the store keeps them. A package's file or a
+   * file above the root that changed since the read is kept as `moved`,
+   * which nothing holds: the stored name (a version, the nearest ancestor)
+   * no longer says what the run read.
+   */
   const storedOne = ([key, hash]) => {
     const path = pathOfKey(key)
     const dir = path === undefined ? undefined : dirOf(path)
-    if (dir !== undefined) return [`dep:${dir}`, depHash(dir)]
+    const as = (stored, now) => [
+      stored,
+      world.hash(key) === hash ? now() : `moved`,
+    ]
+    if (dir !== undefined) return as(`dep:${dir}`, () => depHash(dir))
     const above = aboveOf(key)
-    if (above !== undefined) return [above, now(above)]
-    if (key.startsWith(`env:`) && key !== `env:*`)
-      return [key, envHash(key.slice(4))]
+    if (above !== undefined) return as(above, () => now(above))
+    if (key.startsWith(`env:`)) return [key, envHash(key.slice(4))]
     if (isGit(key)) return [key, hash === `missing` ? `missing` : `present`]
     return [key, hash]
   }

@@ -11,8 +11,7 @@
 // one, `stat:<path>` for a test of whether a path exists and what it is,
 // hashed by that, `statx:<path>` for a path's metadata (a file's size, mode
 // and text, a directory's kind alone; never its times), `env:<name>`
-// for a variable, hashed by its value, or `env:*` for the
-// set of names, which code reads when it lists the environment. The harness (capture-setup.mjs) watches a test's reads in
+// for a variable read by name, hashed by its value (environmentReader). The harness (capture-setup.mjs) watches a test's reads in
 // its worker, and the session (check.mjs) watches what the config and its
 // plugins read in the CLI's process. Both files are copied beside the
 // harness with this one.
@@ -212,17 +211,6 @@ export function metadataHash(path, contentOf = fileSha1) {
     return `missing`
   }
 }
-
-/** A variable's input hash under `env`, or for `*`, that of its names. */
-export const envHash = (
-  name,
-  env = globalThis.__oracleGapsEnv ?? process.env,
-) =>
-  sha1(
-    name === `*`
-      ? Object.keys(env).sort().join(`\0`)
-      : `${env[name] === undefined ? `unset` : `=${env[name]}`}`,
-  )
 
 // A path as it was given, made absolute against the working directory but
 // with its `..` components kept (CR-22).
@@ -425,44 +413,58 @@ export function watchReads(record) {
  * The handler of the watched environment (`watchReads`): what a read of
  * `process.env` records (decision by Kyle Mathews, 2026-12-22: only a
  * variable read by name is an input, and "shared sessions have to work").
- * A read by name (a property read, an `in` test) records `env:<name>`. A
- * listing of the names records nothing, but opens: reads of every listed
- * variable, in its order and in its turn of the event loop, are a copy (a
- * spread, `Object.entries`, a launch's copy of the environment, Vite's
- * `loadEnv`), which records only its variables under `prefixes`, the ones
- * Vite shows to tests. Reads in a listing's order that do not complete it in
- * its turn are reads by name. A write records the variable as the reader's
- * own output. `later` runs a function at the end of the turn.
+ * A read by name (a property read, an `in` test, `Object.hasOwn` or a
+ * descriptor read outside a listing's turn) records `env:<name>`. A listing of the names records
+ * nothing, but opens: reads of every listed variable, in any order and in
+ * its turn of the event loop, are a copy (a spread, `Object.entries`, a
+ * launch's copy of the environment on any platform, Vite's `loadEnv`), which
+ * records only its variables under `prefixes`, the ones Vite shows to tests.
+ * Reads of a listing's names that do not complete it by the end of its turn,
+ * or by the process's exit, are reads by name. A write or a delete records
+ * the variable as the reader's own output. `later` runs a function at the
+ * end of the turn, and `onExit` at the process's exit.
  */
 export function environmentReader({
   record,
   prefixes = [`VITE_`, `VITEST_`],
   later = queueMicrotask,
+  onExit = (end) => {
+    process.once(`exit`, end)
+  },
 }) {
-  // The open listing: its names, and the ones read in its order so far.
+  // The open listing: its names, and the ones read of them so far.
   let listing
   const close = () => {
     for (const name of listing?.read ?? []) record(`env:${name}`)
     listing = undefined
   }
+  onExit(close)
+  // A property read of a variable, or a descriptor read outside a listing.
   const read = (name) => {
-    if (listing?.names[listing.read.length] !== name) {
+    if (typeof name !== `string`) return
+    if (!listing?.names.has(name)) {
       close()
       record(`env:${name}`)
       return
     }
-    listing.read.push(name)
-    if (listing.read.length < listing.names.length) return
-    const copied = listing.read
+    listing.read.add(name)
+    if (listing.read.size < listing.names.size) return
+    const { names } = listing
     listing = undefined
-    for (const name of copied)
-      if (prefixes.some((prefix) => name.startsWith(prefix)))
-        record(`env:${name}`)
+    for (const listed of names)
+      if (prefixes.some((prefix) => listed.startsWith(prefix)))
+        record(`env:${listed}`)
   }
   return {
     get(env, name) {
-      if (typeof name === `string`) read(name)
+      read(name)
       return Reflect.get(env, name)
+    },
+    // A listing reads each listed name's descriptor (`Object.keys` and a
+    // spread do): within its turn, that is the listing's own.
+    getOwnPropertyDescriptor(env, name) {
+      if (!listing?.names.has(name)) read(name)
+      return Reflect.getOwnPropertyDescriptor(env, name)
     },
     has(env, name) {
       if (typeof name === `string`) {
@@ -474,10 +476,8 @@ export function environmentReader({
     ownKeys(env) {
       close()
       const keys = Reflect.ownKeys(env)
-      listing = {
-        names: keys.filter((key) => typeof key === `string`),
-        read: [],
-      }
+      const names = keys.filter((key) => typeof key === `string`)
+      listing = { names: new Set(names), read: new Set() }
       // Every listing of a turn has ended by its end.
       later(close)
       return keys
@@ -487,6 +487,10 @@ export function environmentReader({
     set(env, name, value) {
       if (typeof name === `string`) record(`env:${name}`, true)
       return Reflect.set(env, name, value)
+    },
+    deleteProperty(env, name) {
+      if (typeof name === `string`) record(`env:${name}`, true)
+      return Reflect.deleteProperty(env, name)
     },
   }
 }

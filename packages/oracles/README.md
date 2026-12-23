@@ -87,7 +87,7 @@ An environment variable that the package's config or a test reads is an input, k
 
 Many checkouts, each with a daemon, can share a store, so a corrupt store file (a file that is no database) is never removed or overwritten when it is found:
 
-- The run that finds it marks it, names the next file current (`current` holds its number), and goes on in that file. It does this for each corrupt file it finds, with no limit.
+- The run that finds it marks it (`evidence-<n>.corrupt`) and goes on in the next file. It does this for each corrupt file it finds, with no limit. The current file is the first file that is not marked, at or after the number in `current`, so no process moves the store back to a marked file.
 - That run prints one note line with the number of corrupt files the store holds: `the evidence store holds damaged files set aside: 2`. When there are more than 3, the line adds `you should investigate what's wrong`. A daemon prints the line in the output of its next check.
 - Every daemon and cold run moves to the current file when it opens the store and at each flush.
 - A file older than the current one is removed once no process has written it for an hour. A `current` that holds no whole number names the first file, `evidence.sqlite`.

@@ -173,15 +173,23 @@ const PIECES = [
   `outside`,
 ]
 const WRAPS = [`plain`, `key`, `url`, `json`, `native`]
+// A near miss's continuation of the root's name: characters a file name may
+// hold, so each names a sibling of the root, never a path under it.
+const SIBLINGS = [`-2`, ` copy`, `#backup`, `.bak`]
+// What separates the pieces: prose, or a JSON string's escapes (a captured
+// message with a path on its next line).
+const SEPARATORS = [` | `, `\\n`, `\\t`]
 const pieceArbitrary = fc.record({
   kind: fc.constantFrom(...PIECES),
   rel: fc.constantFrom(`src/a.ts`, `x`, `node_modules/foo/index.js`),
   wrap: fc.constantFrom(...WRAPS),
+  sibling: fc.constantFrom(...SIBLINGS),
 })
 const placeArbitrary = fc.record({
   layout: placesArbitrary,
   platform: fc.constantFrom(`posix`, `win32`),
   pieces: fc.array(pieceArbitrary, { minLength: 1, maxLength: 6 }),
+  separator: fc.constantFrom(...SEPARATORS),
 })
 // The path a piece names in a checkout: the model's rule, written from the
 // law (the same place under the checkout's own roots; any other path as it
@@ -193,7 +201,8 @@ function pieceIn(co, first, piece, platform) {
   if (kind === `state`) return `${co.state}/${rel}`
   if (kind === `doubled`) return `${co.root}${co.root}/${rel}`
   if (kind === `nested`) return `${co.cli}/oracle-gaps${co.cli}/${rel}`
-  if (kind === `near miss`) return `${first.root}-2/${rel}`
+  if (kind === `near miss`)
+    return `${first.root}${piece.sibling ?? `-2`}/${rel}`
   if (kind === `inside`)
     return platform === `win32`
       ? `C:/x${first.root.slice(2)}/${rel}`
@@ -223,7 +232,7 @@ const textIn = (co, first, plan) =>
         plan.platform,
       )
     })
-    .join(` | `)
+    .join(plan.separator ?? ` | `)
 const resolvePlace = (h) => ({
   ...h,
   a: checkoutOf(h.layout, `a`, h.platform),
@@ -242,11 +251,21 @@ const placeReach = (plan) => [
   `on ${plan.platform}`,
   ...(plan.layout.places === `spaced` ? [`a root with a space`] : []),
   ...(plan.layout.cliInside ? [`the CLI inside the repository`] : []),
+  ...new Set(
+    plan.pieces
+      .filter((piece) => piece.kind === `near miss`)
+      .map((piece) => `a sibling named with ${piece.sibling ?? `-2`}`),
+  ),
+  ...(plan.pieces.length > 1 ? [`pieces after ${plan.separator}`] : []),
 ]
 const placeOf = (overrides) => (base) => ({
   ...base,
   ...overrides,
   layout: { ...base.layout, ...(overrides.layout ?? {}) },
+  pieces: (overrides.pieces ?? base.pieces).map((piece) => ({
+    sibling: `-2`,
+    ...piece,
+  })),
 })
 
 oracleProperty({
@@ -255,7 +274,7 @@ oracleProperty({
   law: {
     statement: `For every text a check holds in one checkout, the stored text read back in another checkout of the repository names each path under one of the first checkout's roots (the repository, this CLI, the state directory) at the same place under the second's, also where a root follows a root or a path that began at a root, as a key, a file URL, a whole JSON string, or on win32 in its native spelling, and leaves every other character as it was; read back in the first checkout, it is the text itself.`,
     authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: a repository file is named by its path relative to the repository root, so a fresh clone at the same commit reuses the store. Decision of 2026-12-22: the roots match only as whole paths, and a root after a path that began at a root is named too.`,
-    limits: `Up to six pieces from the fixed kinds above; win32 through the codec's platform and drive-letter roots.`,
+    limits: `Up to six pieces from the fixed kinds above; win32 through the codec's platform and drive-letter roots. A root ends only before a slash, a backslash, a quote or the end of the text: a root followed by a space, a period or another character of prose, as in a sentence, reads back as it was, since it may name a sibling (\`repo copy\`, \`repo.bak\`). A text that already holds a placeholder is not generated.`,
   },
   histories: {
     arbitrary: placeArbitrary,
@@ -268,9 +287,43 @@ oracleProperty({
       `on win32`,
       `a root with a space`,
       `the CLI inside the repository`,
+      ...SIBLINGS.map((sibling) => `a sibling named with ${sibling}`),
+      ...SEPARATORS.map((separator) => `pieces after ${separator}`),
     ],
     measured: [],
     constructed: [
+      ...SIBLINGS.map((sibling) => ({
+        name: `a sibling named with ${sibling}`,
+        enters: [
+          `a sibling named with ${sibling}`,
+          `a path near miss`,
+          `written key`,
+          `on posix`,
+        ],
+        build: placeOf({
+          platform: `posix`,
+          pieces: [{ kind: `near miss`, rel: `x`, wrap: `key`, sibling }],
+        }),
+      })),
+      ...SEPARATORS.map((separator) => ({
+        name: `pieces after ${separator}`,
+        enters: [
+          `pieces after ${separator}`,
+          `a path outside`,
+          `a path repo`,
+          `written plain`,
+          `on posix`,
+        ],
+        build: placeOf({
+          platform: `posix`,
+          separator,
+          // A root after the separator, with no root before it.
+          pieces: [
+            { kind: `outside`, rel: `x`, wrap: `plain`, sibling: `-2` },
+            { kind: `repo`, rel: `src/a.ts`, wrap: `plain`, sibling: `-2` },
+          ],
+        }),
+      })),
       ...PIECES.map((kind) => ({
         name: `a path ${kind}`,
         enters: [`a path ${kind}`, `written key`, `on posix`],
@@ -429,6 +482,9 @@ const reuseArbitrary = fc.record({
   // Where the reads a context makes as it warms are kept: in the check's
   // global key, or in the log a later check replays (a config's hook).
   configIn: fc.constantFrom(`warm`, `log`),
+  // A new version of a package installed in the first checkout while its
+  // run read it, before the run is stored.
+  duringRun: fc.boolean(),
 })
 const resolveReuse = (h) => {
   const place = (which) => {
@@ -484,11 +540,17 @@ function reuseModel(plan) {
     plan.change === `a new lockfile pin of a package it loaded`
       ? []
       : CHANGES[plan.change]
+  // A run that read a package installed again before it was stored is no
+  // run to reuse (law 9: an input that moved during its run).
+  const moved =
+    plan.duringRun === true &&
+    [`an installed package`, `a package lookup`].some(reads)
   return {
     // The daemon's check before the change.
-    first: agrees(before, []),
+    first: !moved && agrees(before, []),
     // Its next check, after the change: a config edit is always seen.
     reused:
+      !moved &&
       plan.change !== `an edit to the package's config` &&
       agrees(after, touched),
   }
@@ -512,6 +574,12 @@ const reuseReach = (plan) => [
   ...(plan.orderB === `reversed` ? [`reads in another order`] : []),
   `lockfile: ${plan.lockfile}`,
   `config reads: ${plan.configIn}`,
+  ...(plan.duringRun === true &&
+  [`an installed package`, `a package lookup`].some((read) =>
+    plan.reads.includes(read),
+  )
+    ? [`a package installed during the run`]
+    : []),
   ...(plan.reads.filter((read) => SHARED_READS.includes(read)).length > 1
     ? [`inputs many units read alike`]
     : []),
@@ -852,13 +920,18 @@ const reuseDriver = guarded((plan, observe) => {
   world.lock(plan.a, pinsA)
   world.lock(plan.b, pinsB)
   const viewA = viewIn(plan.a, machine, envA)
-  const runA = storedOf(
-    viewA,
-    readsWithHashes(machine, plan.a, plan.reads),
-    plan.a,
-    machine,
-    plan.configIn,
-  )
+  const readA = readsWithHashes(machine, plan.a, plan.reads)
+  if (plan.duringRun === true) {
+    const next = world.pnpm(plan.a.root, `foo`, `1.1.0`)
+    world.put(`${next}/package.json`, {
+      file: `{"name":"foo","version":"1.1.0"}`,
+    })
+    world.put(`${next}/index.js`, { file: `export default 2` })
+    world.put(`${plan.a.pkg}/node_modules/foo`, { link: next })
+    pinsA.set(`foo@1.1.0`, `sha512-foo-1.1.0`)
+    world.lock(plan.a, pinsA)
+  }
+  const runA = storedOf(viewA, readA, plan.a, machine, plan.configIn)
   // The second checkout's daemon keeps one view across its checks.
   const viewB = viewIn(plan.b, machine, envB)
   // A check finds the run by its unit's id, and reuses it when every stored
@@ -894,6 +967,7 @@ const reuseCheck = (law) => (_plan, trace, expected) =>
   pass
 const reuseOf = (overrides) => (base) => ({
   ...base,
+  duringRun: false,
   ...overrides,
   layout: { ...base.layout, ...(overrides.layout ?? {}) },
 })
@@ -945,9 +1019,25 @@ oracleProperty({
       `config reads: warm`,
       `config reads: log`,
       `inputs many units read alike`,
+      `a package installed during the run`,
     ],
     measured: [],
     constructed: [
+      {
+        // The second checkout installs the same version: the stored run
+        // read the version before it.
+        name: `a package installed during the run`,
+        enters: [
+          `a package installed during the run`,
+          `read: an installed package`,
+          `change: a new version of a package it loaded`,
+        ],
+        build: reuseOf({
+          duringRun: true,
+          reads: [`an installed package`],
+          change: `a new version of a package it loaded`,
+        }),
+      },
       {
         // A variable and a file under node_modules: a unit's inputs that
         // the store keeps in one shared set.
@@ -1189,6 +1279,7 @@ oracleProperty({
       `config reads: warm`,
       `config reads: log`,
       `inputs many units read alike`,
+      `a package installed during the run`,
       ...READS.filter(
         (read) =>
           read !== `a package at the machine's root` &&
@@ -1502,6 +1593,9 @@ const lockArbitrary = fc.record({
       pin: fc.constantFrom(`integrity`, `tarball`),
       peers: fc.boolean(),
       multiline: fc.boolean(),
+      // Installed from the registry, or from a tarball file, which pnpm
+      // keys by the tarball and gives its version beside it.
+      source: fc.constantFrom(`registry`, `tarball file`),
     }),
     { minLength: 1, maxLength: 3, selector: (p) => `${p.name}@${p.version}` },
   ),
@@ -1614,7 +1708,10 @@ function lockText(plan) {
         ? `_react@18.0.0`
         : `(react@18.0.0)`
       : ``
-    if (format === `pnpm 9`) return `'${p.name}@${p.version}${peer}':`
+    if (format === `pnpm 9`)
+      return p.source === `tarball file`
+        ? `'${p.name}@file:${p.name.replace(/\W/g, ``)}-${p.version}.tgz${peer}':`
+        : `'${p.name}@${p.version}${peer}':`
     if (format === `pnpm 6`) return `/${p.name}@${p.version}${peer}:`
     return `/${p.name}/${p.version}${peer}:`
   }
@@ -1636,6 +1733,9 @@ function lockText(plan) {
     ...packages.flatMap((p) => [
       `  ${keyOf(p)}`,
       ...resolution(p),
+      ...(format === `pnpm 9` && p.source === `tarball file`
+        ? [`    version: ${p.version}`]
+        : []),
       `    engines: {node: '>=18'}`,
       ``,
     ]),
@@ -1688,6 +1788,10 @@ const pinsReach = (plan) => [
   plan.format !== `yarn berry`
     ? [`a tarball resolution`]
     : []),
+  ...(plan.format === `pnpm 9` &&
+  plan.packages.some((p) => p.source === `tarball file`)
+    ? [`a package from a tarball file`]
+    : []),
 ]
 
 oracleProperty({
@@ -1700,7 +1804,7 @@ oracleProperty({
     `oracle-gaps/portable.mjs#nameOf`,
   ],
   law: {
-    statement: `For every lockfile that pnpm (lockfile versions 5 to 9), npm (versions 1 to 3) or yarn (classic and berry) writes, the pin of each name@version it lists is its integrity, else its resolution (a tarball or registry URL), and yarn berry's is its checksum; a scoped name, the peers in a pnpm key, and a resolution on its own lines do not change it; a lockfile of another format, or one that does not parse, pins nothing.`,
+    statement: `For every lockfile that pnpm (lockfile versions 5 to 9), npm (versions 1 to 3) or yarn (classic and berry) writes, the pin of each name@version it lists is its integrity, else its resolution (a tarball or registry URL), and yarn berry's is its checksum; a scoped name, the peers in a pnpm key, a resolution on its own lines, and a pnpm key that names a tarball file (whose version is beside it) do not change it; a lockfile of another format, or one that does not parse, pins nothing.`,
     authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: a dependency package is judged by "the same lockfile version and integrity".`,
     limits: `Up to three packages of three names and versions; one key form per format; a lockfile cut short is npm's.`,
   },
@@ -1713,9 +1817,28 @@ oracleProperty({
       `a scoped name`,
       `peers in the key`,
       `a tarball resolution`,
+      `a package from a tarball file`,
     ],
     measured: [],
     constructed: [
+      {
+        name: `a package from a tarball file`,
+        enters: [`a package from a tarball file`, `format: pnpm 9`],
+        build: (base) => ({
+          ...base,
+          format: `pnpm 9`,
+          packages: [
+            {
+              name: `foo`,
+              version: `1.0.0`,
+              pin: `integrity`,
+              peers: false,
+              multiline: false,
+              source: `tarball file`,
+            },
+          ],
+        }),
+      },
       ...FORMATS.map((format) => ({
         name: `format: ${format}`,
         enters: [`format: ${format}`, `a scoped name`],
@@ -1729,6 +1852,7 @@ oracleProperty({
               pin: `integrity`,
               peers: false,
               multiline: false,
+              source: `registry`,
             },
           ],
         }),
@@ -1746,6 +1870,7 @@ oracleProperty({
               pin: `integrity`,
               peers: true,
               multiline: true,
+              source: `registry`,
             },
           ],
         }),
@@ -1763,6 +1888,7 @@ oracleProperty({
               pin: `tarball`,
               peers: true,
               multiline: false,
+              source: `registry`,
             },
           ],
         }),

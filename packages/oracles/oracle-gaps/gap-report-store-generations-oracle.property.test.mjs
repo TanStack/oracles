@@ -20,10 +20,10 @@
  * and every process moves to the next one when it opens the store or flushes.
  *
  * The parts. The generation: the store's current file, `evidence.sqlite`
- * for 0 and `evidence-<n>.sqlite` after, named in `current`. Retirement: a
- * process that finds the current file is no database marks it
- * (`evidence-<n>.corrupt`) and names the next one current, unless another
- * process named a later one. Staleness: a file older than the current one,
+ * for 0 and `evidence-<n>.sqlite` after: the first one, at or after the
+ * number `current` names, that is not marked. Retirement: a process that
+ * finds a file is no database marks it (`evidence-<n>.corrupt`), and no
+ * process takes it as current again, also one that names an older number. Staleness: a file older than the current one,
  * with nothing of its generation written for an hour or more. The clock: the
  * store's `now`, frozen here, which the files' times follow.
  *
@@ -51,17 +51,17 @@
  * frozen at a whole second (no test reads the clock, so the gap check counts
  * each test's work), and makes time pass by making the files older.
  *
- * Limits. One process at a time: the actions do not overlap, so a daemon
- * that holds a file open while another process retires it is judged by its
- * next flush, and a late retirement stands in for a process that found the
- * file damaged before another moved on. A file damaged under an open handle
- * (a read's or a flush's retirement) is not generated. A change that names
- * the wrong next file current makes an open retry one damaged file forever;
- * the gap check cuts it by time, a timeout gap, which may stay (decision by
- * Kyle Mathews, 2026-12-22: "if it's easy to catch sure but also fine
- * leaving it as a gap"). Without `node:sqlite`
- * the store is one file per unit and has no generations: this oracle then
- * judges nothing.
+ * Limits. One process at a time: the actions do not overlap. A daemon that
+ * holds a file open while another process damages or retires it is judged
+ * by its read or flush; a late retirement stands in for a process that found
+ * a file damaged before another moved on, and a stale `current` for one that
+ * read the number before another retired a file. A change that never marks
+ * a damaged file makes an open retry it forever; the gap check cuts it by
+ * time, a timeout gap, which may stay (decision by Kyle Mathews, 2026-12-22:
+ * "if it's easy to catch sure but also fine leaving it as a gap"). Without
+ * `node:sqlite` the store is one file per unit and has no generations: the
+ * oracle then judges that no generation file, mark or damaged file's line
+ * appears, and leaves out the actions that make one by hand.
  */
 import { createRequire } from 'node:module'
 import {
@@ -112,6 +112,10 @@ const ACTIONS = [
   `daemon write`,
   `daemon write across a retirement`,
   `corrupt`,
+  `damage under a read`,
+  `damage under a cold flush`,
+  `damage under a daemon flush`,
+  `a stale current`,
   `damaged ahead`,
   `retire elsewhere`,
   `late retirement`,
@@ -146,7 +150,8 @@ const FAILED = `the store failed`
 // note shows. Time is the store's clock, in hours.
 function generationsModel(plan) {
   let now = 0
-  let current = 0
+  // What `current` names: where a run starts looking.
+  let hint = 0
   const generations = new Map()
   const reads = []
   const notes = []
@@ -167,25 +172,32 @@ function generationsModel(plan) {
       })
     return generations.get(n)
   }
-  // A retirement marks the file, and names the next one current unless
-  // another process named a later one.
+  // The current generation: the first one at or after what `current` names
+  // that is not marked. A marked generation is never current.
+  const current = () => {
+    let n = hint
+    while (generations.get(n)?.marked) n += 1
+    return n
+  }
+  // A retirement marks the file.
   const retire = (n) => {
     const generation = at(n)
     generation.marked = true
     generation.last = now
-    if (current <= n) current = n + 1
   }
-  // Opening: each damaged current file is set aside, with no limit; the
-  // current one's file is made, or a directory in its place fails the open;
-  // a file older than the current one, unwritten for an hour, is removed; and
-  // a run that set one aside prints how many the store holds.
-  const open = () => {
-    let aside = 0
-    while (generations.get(current)?.corrupt) {
-      retire(current)
-      aside += 1
-    }
-    const generation = at(current)
+  const damage = (generation) => {
+    corrupted = true
+    generation.units.clear()
+    generation.corrupt = true
+    generation.file = true
+    generation.last = now
+  }
+  // Opening: the current generation, named again in `current`; a file older
+  // than it, unwritten for an hour, is removed; each damaged current file is
+  // set aside, with no limit; the current one's file is made, or a directory
+  // in its place fails the open; and a run that set one aside (`aside`, also
+  // one before this open) prints how many the store holds.
+  const open = (aside = 0) => {
     const counted = () => {
       const count = [...generations.values()].filter((g) => g.marked).length
       if (count > 3) reach.add(`past 3 damaged files`)
@@ -196,80 +208,98 @@ function generationsModel(plan) {
     anHour = false
     if (touchedOld) reach.add(`an old writer's generation judged`)
     touchedOld = false
-    for (const [n, old] of generations)
-      if (n < current && old.last <= now - 1) {
-        // A directory is no file the store removes.
-        if (old.blocked)
-          generations.set(n, { ...at(n), units: new Set(), marked: false })
-        else generations.delete(n)
+    for (;;) {
+      if (hint < current()) reach.add(`a marked generation skipped`)
+      hint = current()
+      for (const [n, old] of generations)
+        if (n < hint && old.last <= now - 1) {
+          // A directory is no file the store removes.
+          if (old.blocked)
+            generations.set(n, { ...at(n), units: new Set(), marked: false })
+          else generations.delete(n)
+        }
+      const generation = at(hint)
+      if (generation.corrupt) {
+        retire(hint)
+        aside += 1
+        continue
       }
-    if (generation.blocked) {
+      if (generation.blocked) {
+        if (aside > 0) counted()
+        return false
+      }
+      if (generation.file && generation.last <= now - 1) staleOpened = true
+      generation.file = true
+      generation.last = now
       if (aside > 0) counted()
-      return false
+      return true
     }
-    if (generation.file && generation.last <= now - 1) staleOpened = true
-    generation.file = true
-    generation.last = now
-    if (aside > 0) counted()
-    return true
   }
   const write = (unit) => {
-    at(current).units.add(unit)
-    at(current).last = now
+    at(hint).units.add(unit)
+    at(hint).last = now
   }
   for (const action of plan.actions) {
     reach.add(`action: ${action.kind}`)
-    if (action.kind === `cold write`) {
-      if (open()) write(action.unit)
-      else notes.push(FAILED)
-    } else if (action.kind === `daemon write`) {
+    if (action.kind === `cold write` || action.kind === `daemon write`) {
       if (open()) write(action.unit)
       else notes.push(FAILED)
     } else if (action.kind === `daemon write across a retirement`) {
-      // The daemon flushes one unit, another run names the next file
-      // current, and the daemon's next flush moves there.
+      // The daemon flushes one unit, another run retires its file, and the
+      // daemon's next flush moves to the next one.
       if (!open()) notes.push(FAILED)
       else {
         write(`a`)
-        current += 1
+        retire(hint)
         if (open()) write(action.unit)
         else notes.push(FAILED)
       }
+    } else if (action.kind.startsWith(`damage under`)) {
+      // A store opens, its file is damaged while it holds it, and its read
+      // or flush sets the file aside and goes on in the next one.
+      if (!open()) {
+        notes.push(FAILED)
+        if (action.kind === `damage under a read`) reads.push([])
+      } else {
+        damage(at(hint))
+        retire(hint)
+        if (!open(1)) notes.push(FAILED)
+        else if (action.kind === `damage under a read`) reads.push([])
+        else write(action.unit)
+      }
     } else if (action.kind === `corrupt`) {
-      const generation = at(current)
-      if (!generation.blocked) {
-        corrupted = true
-        generation.units.clear()
-        generation.corrupt = true
-        generation.file = true
-        generation.last = now
-      }
-    } else if (action.kind === `damaged ahead`)
-      for (let n = current + 1; n <= current + AHEAD[action.unit]; n += 1) {
+      const generation = at(current())
+      if (!generation.blocked) damage(generation)
+    } else if (action.kind === `damaged ahead`) {
+      const from = current()
+      for (let n = from + 1; n <= from + AHEAD[action.unit]; n += 1) {
         const generation = at(n)
-        if (generation.blocked) continue
-        generation.units.clear()
-        generation.corrupt = true
-        generation.file = true
-        generation.last = now
+        if (!generation.blocked) damage(generation)
       }
-    else if (action.kind === `retire elsewhere`) current += 1
+    } else if (action.kind === `retire elsewhere`) retire(current())
     else if (action.kind === `late retirement`) {
       // A process that found an older file damaged, two back when there is
       // one.
-      if (current > 0) {
+      const n = current()
+      if (n > 0) {
         reach.add(`a late retirement`)
-        retire(current - (current > 1 ? 2 : 1))
+        retire(n - (n > 1 ? 2 : 1))
+      }
+    } else if (action.kind === `a stale current`) {
+      // A writer that read an older number names it current.
+      if (current() > 0) {
+        reach.add(`a stale current named`)
+        hint = current() - 1
       }
     } else if (action.kind === `old writer`) {
-      const old = generations.get(current - 1)
+      const old = generations.get(current() - 1)
       if (old?.file && !old.blocked) {
         old.last = now
         touchedOld = true
       }
-    } else if (action.kind === `broken current`) current = 0
+    } else if (action.kind === `broken current`) hint = 0
     else if (action.kind === `a directory in the file's place`) {
-      const generation = at(current)
+      const generation = at(current())
       generation.units.clear()
       generation.corrupt = false
       generation.file = true
@@ -285,7 +315,7 @@ function generationsModel(plan) {
       if (corrupted) reach.add(`a read after a corruption`)
       if (open()) {
         if (staleOpened) reach.add(`a stale current generation read`)
-        reads.push([...at(current).units].sort())
+        reads.push([...at(hint).units].sort())
       } else {
         notes.push(FAILED)
         reads.push([])
@@ -319,15 +349,19 @@ const numbersIn = (dir, pattern) =>
     .filter(Boolean)
     .map((match) => Number(match[1] ?? 0))
     .sort((x, y) => x - y)
-// The current generation as the decision of 2026-12-22 reads it: a whole
-// number, else 0.
+// The current generation as the law reads it: the first one at or after
+// what `current` names (a whole number, else 0: decision of 2026-12-22) that
+// is not marked.
 const currentIn = (dir) => {
+  let n
   try {
-    const n = Number(readFileSync(join(dir, `current`), `utf8`).trim())
-    return Number.isInteger(n) && n >= 0 ? n : 0
+    const named = Number(readFileSync(join(dir, `current`), `utf8`).trim())
+    n = Number.isInteger(named) && named >= 0 ? named : 0
   } catch {
-    return 0
+    n = 0
   }
+  while (existsSync(join(dir, `evidence-${n}.corrupt`))) n += 1
+  return n
 }
 const variant = (unit) => ({ inputs: [[`/k`, unit]], unit: { unit } })
 const HOUR_S = HOUR / 1000
@@ -335,6 +369,23 @@ const HOUR_S = HOUR / 1000
 // the check can count a test's work); the files' times follow it.
 const CLOCK = Math.floor(Date.now() / 1000) * 1000
 const now = () => CLOCK
+// Generation n's files damaged, the database and its log, whoever holds
+// them; a directory in the file's place stays.
+function damageAt(dir, n) {
+  const file = fileOf(dir, n)
+  if (existsSync(file) && statSync(file).isDirectory()) return
+  for (const suffix of [``, `-wal`, `-shm`])
+    if (existsSync(`${file}${suffix}`) || suffix === ``)
+      writeFileSync(
+        `${file}${suffix}`,
+        Buffer.alloc(
+          existsSync(`${file}${suffix}`)
+            ? Math.max(4096, statSync(`${file}${suffix}`).size)
+            : 4096,
+          0xff,
+        ),
+      )
+}
 // A damaged file; a directory in its place stays.
 const garbage = (file) => {
   if (!(existsSync(file) && statSync(file).isDirectory()))
@@ -345,8 +396,25 @@ function setTimes(dir, at) {
     utimesSync(join(dir, name), at(name), at(name))
 }
 
+// What a history does to the store's files by hand (it damages, marks, or
+// names a file). Without node:sqlite the store has no generation files, so
+// these change nothing that the law speaks of, and are not made.
+const BY_HAND = [
+  `daemon write across a retirement`,
+  `corrupt`,
+  `damage under a read`,
+  `damage under a cold flush`,
+  `damage under a daemon flush`,
+  `a stale current`,
+  `damaged ahead`,
+  `retire elsewhere`,
+  `late retirement`,
+  `old writer`,
+  `broken current`,
+  `a directory in the file's place`,
+]
+
 async function generationsDriver(plan, observe) {
-  if (!hasSqlite) return
   const scratch = mkdtempSync(join(tmpdir(), `gap-generations-`))
   const dir = join(scratch, `store`)
   mkdirSync(dir, { recursive: true })
@@ -370,6 +438,7 @@ async function generationsDriver(plan, observe) {
   }
   try {
     for (const action of plan.actions) {
+      if (!hasSqlite && BY_HAND.includes(action.kind)) continue
       if (action.kind === `cold write`) {
         const store = await coldStore(dir, { now, note })
         store.put(action.unit, variant(action.unit))
@@ -382,29 +451,34 @@ async function generationsDriver(plan, observe) {
         await daemon(async (store) => {
           store.put(`a`, variant(`a`))
           await store.flush()
-          writeFileSync(join(dir, `current`), `${currentIn(dir) + 1}\n`)
+          retireGeneration(dir, currentIn(dir))
           store.put(action.unit, variant(action.unit))
         })
-      else if (action.kind === `corrupt`) {
-        const file = fileOf(dir, currentIn(dir))
-        if (!(existsSync(file) && statSync(file).isDirectory()))
-          for (const suffix of [``, `-wal`, `-shm`])
-            if (existsSync(`${file}${suffix}`) || suffix === ``)
-              writeFileSync(
-                `${file}${suffix}`,
-                Buffer.alloc(
-                  existsSync(`${file}${suffix}`)
-                    ? Math.max(4096, statSync(`${file}${suffix}`).size)
-                    : 4096,
-                  0xff,
-                ),
-              )
-      } else if (action.kind === `damaged ahead`)
+      else if (action.kind === `damage under a read`) {
+        const store = await coldStore(dir, { now, note })
+        damageAt(dir, currentIn(dir))
+        reads.push(UNITS.filter((unit) => store.get(unit) !== undefined))
+        await store.close()
+      } else if (action.kind === `damage under a cold flush`) {
+        const store = await coldStore(dir, { now, note })
+        store.put(action.unit, variant(action.unit))
+        damageAt(dir, currentIn(dir))
+        await store.close()
+      } else if (action.kind === `damage under a daemon flush`)
+        await daemon((store) => {
+          store.put(action.unit, variant(action.unit))
+          damageAt(dir, currentIn(dir))
+        })
+      else if (action.kind === `corrupt`) damageAt(dir, currentIn(dir))
+      else if (action.kind === `damaged ahead`)
         for (let k = 1; k <= AHEAD[action.unit]; k += 1)
           garbage(fileOf(dir, currentIn(dir) + k))
       else if (action.kind === `retire elsewhere`)
-        writeFileSync(join(dir, `current`), `${currentIn(dir) + 1}\n`)
-      else if (action.kind === `late retirement`) {
+        retireGeneration(dir, currentIn(dir))
+      else if (action.kind === `a stale current`) {
+        if (currentIn(dir) > 0)
+          writeFileSync(join(dir, `current`), `${currentIn(dir) - 1}\n`)
+      } else if (action.kind === `late retirement`) {
         if (currentIn(dir) > 0)
           retireGeneration(dir, currentIn(dir) - (currentIn(dir) > 1 ? 2 : 1))
       } else if (action.kind === `old writer`) {
@@ -473,6 +547,8 @@ const GENERATION_STATES = [
   `a late retirement`,
   `an old writer's generation judged`,
   `an exact hour`,
+  `a stale current named`,
+  `a marked generation skipped`,
 ]
 
 oracleProperty({
@@ -620,6 +696,26 @@ oracleProperty({
         ),
       },
       {
+        // A writer that read an older number, while every later one is
+        // marked: no marked generation is current.
+        name: `a stale current named`,
+        enters: [
+          `a stale current named`,
+          `a marked generation skipped`,
+          `action: retire elsewhere`,
+          `action: a stale current`,
+          `action: read`,
+        ],
+        build: only(
+          step(`cold write`),
+          step(`retire elsewhere`),
+          step(`retire elsewhere`),
+          step(`cold write`, `b`),
+          step(`a stale current`),
+          step(`read`),
+        ),
+      },
+      {
         name: `an exact hour`,
         enters: [
           `an exact hour`,
@@ -637,26 +733,28 @@ oracleProperty({
       },
     ],
   },
+  // Without node:sqlite the store keeps one file per unit: no generation
+  // file, no mark, and no damaged file's line.
   model: (plan) =>
     hasSqlite
       ? generationsModel(plan)
-      : { reads: [], files: [], damaged: [], marks: [], notes: [], reach: [] },
+      : { reads: [], files: [], damaged: [], marks: [], notes: [] },
   driver: generationsDriver,
   check: (_plan, trace, expected) =>
-    !hasSqlite
-      ? pass
-      : (threw(GENERATIONS, trace) ??
-        differs(`reads`, GENERATIONS, seenOf(trace)(`reads`), expected.reads) ??
-        differs(`files`, GENERATIONS, seenOf(trace)(`files`), expected.files) ??
-        differs(
-          `damaged`,
-          GENERATIONS,
-          seenOf(trace)(`damaged`),
-          expected.damaged,
-        ) ??
-        differs(`marks`, GENERATIONS, seenOf(trace)(`marks`), expected.marks) ??
-        differs(`notes`, GENERATIONS, seenOf(trace)(`notes`), expected.notes) ??
-        pass),
+    threw(GENERATIONS, trace) ??
+    (hasSqlite
+      ? differs(`reads`, GENERATIONS, seenOf(trace)(`reads`), expected.reads)
+      : undefined) ??
+    differs(`files`, GENERATIONS, seenOf(trace)(`files`), expected.files) ??
+    differs(
+      `damaged`,
+      GENERATIONS,
+      seenOf(trace)(`damaged`),
+      expected.damaged,
+    ) ??
+    differs(`marks`, GENERATIONS, seenOf(trace)(`marks`), expected.marks) ??
+    differs(`notes`, GENERATIONS, seenOf(trace)(`notes`), expected.notes) ??
+    pass,
   calibrations: [
     {
       // A corrupt file deleted at once, under any process that holds it.
@@ -691,8 +789,9 @@ const sweepArbitrary = fc.record({
     fc.record({
       name: fc.constantFrom(`s1`, `s2`, `s3`),
       age: fc.constantFrom(1, 10, 13, 14, 15, 30),
-      // The store's newest file: its database, or its log beside it.
-      newest: fc.constantFrom(`database`, `log`),
+      // The store's newest file: its database, its log beside it, or a unit
+      // file of the store without node:sqlite (`evidence/<id>.json`).
+      newest: fc.constantFrom(`database`, `log`, `unit file`),
     }),
     { minLength: 1, maxLength: 3, selector: (store) => store.name },
   ),
@@ -717,6 +816,9 @@ const sweepReach = (plan) => [
   ...(plan.stores.some((store) => store.newest === `log`)
     ? [`a newer log`]
     : []),
+  ...(plan.stores.some((store) => store.newest === `unit file`)
+    ? [`a newer unit file`]
+    : []),
   ...(plan.stores.some((store) => store.age === KEEP_DAYS)
     ? [`a store exactly the window old`]
     : []),
@@ -739,6 +841,7 @@ oracleProperty({
       `an idle store`,
       `a fresh store`,
       `a newer log`,
+      `a newer unit file`,
       `a store exactly the window old`,
       `the CLI's own call`,
     ],
@@ -750,13 +853,14 @@ oracleProperty({
           `an idle store`,
           `a fresh store`,
           `a newer log`,
+          `a newer unit file`,
           `a store exactly the window old`,
         ],
         build: () => ({
           stores: [
             { name: `s1`, age: 30, newest: `database` },
             { name: `s2`, age: 13, newest: `log` },
-            { name: `s3`, age: 14, newest: `database` },
+            { name: `s3`, age: 14, newest: `unit file` },
           ],
           defaults: false,
         }),
@@ -799,18 +903,18 @@ oracleProperty({
         mkdirSync(dir)
         const old = new Date(now - 40 * DAY)
         const newest = new Date(now - store.age * DAY)
-        writeFileSync(join(dir, `evidence.sqlite`), ``)
-        writeFileSync(join(dir, `evidence.sqlite-wal`), ``)
-        utimesSync(
-          join(dir, `evidence.sqlite`),
-          store.newest === `database` ? newest : old,
-          store.newest === `database` ? newest : old,
-        )
-        utimesSync(
-          join(dir, `evidence.sqlite-wal`),
-          store.newest === `log` ? newest : old,
-          store.newest === `log` ? newest : old,
-        )
+        mkdirSync(join(dir, `evidence`))
+        const files = {
+          database: join(dir, `evidence.sqlite`),
+          log: join(dir, `evidence.sqlite-wal`),
+          'unit file': join(dir, `evidence`, `a.json`),
+        }
+        for (const [kind, file] of Object.entries(files)) {
+          writeFileSync(file, ``)
+          const at = store.newest === kind ? newest : old
+          utimesSync(file, at, at)
+        }
+        utimesSync(join(dir, `evidence`), old, old)
         utimesSync(dir, old, old)
       }
       if (plan.defaults) {

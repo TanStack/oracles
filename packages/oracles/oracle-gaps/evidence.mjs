@@ -91,7 +91,7 @@ const storesDirectory = () => join(cacheDirectoryOf(), `oracle-gaps`, `store`)
 
 /**
  * Removes each store in the user's cache that no process wrote for `keepMs`
- * (its files' newest modification time), as each store prunes its units: a
+ * (its files' newest modification time, at any depth), as each store prunes its units: a
  * package outside git has a store of its own path, which no later check of
  * another checkout opens again, and the cache is not cleaned by the OS.
  * Best effort: a store in use on win32 stays to a later sweep.
@@ -107,13 +107,22 @@ export function pruneIdleStores({
   } catch {
     return
   }
+  // The newest modification time of a store's files, at any depth: a store
+  // without node:sqlite keeps its units under `evidence/`.
+  const newestIn = (at) => {
+    const stat = statSync(at)
+    return stat.isDirectory()
+      ? Math.max(
+          stat.mtimeMs,
+          ...readdirSync(at).map((name) => newestIn(join(at, name))),
+        )
+      : stat.mtimeMs
+  }
   for (const name of names) {
     const dir = join(root, name)
-    let newest = 0
+    let newest
     try {
-      for (const file of readdirSync(dir))
-        newest = Math.max(newest, statSync(join(dir, file)).mtimeMs)
-      newest = Math.max(newest, statSync(dir).mtimeMs)
+      newest = newestIn(dir)
     } catch {
       continue
     }
@@ -371,10 +380,11 @@ function statementsOf(db) {
 // checkout of a repository, each with its own daemon, and every cold run share
 // one store directory, so no one process can hold it alone, and a corrupt
 // file cannot be removed under the others (the point of D-B, 2026-12-04).
-// Instead the directory names its current file (`current`, a number n, 0
-// when absent): `evidence-<n>.sqlite`, or `evidence.sqlite` for 0. A process that finds that file is no
-// database marks it (`evidence-<n>.corrupt`) and names the next one current,
-// so a file's name is never used twice. Each process reads `current` when it
+// Instead a process that finds a file is no database marks it
+// (`evidence-<n>.corrupt`), and the current file is the first one, at or
+// after the number `current` names (0 when absent), that is not marked:
+// `evidence-<n>.sqlite`, or `evidence.sqlite` for 0. So a file's name is
+// never used twice, and no writer moves the store back. Each process reads `current` when it
 // opens the store and at each flush, and moves to the current file. A file
 // older than the current one is removed once no process has written it for
 // an hour (`STALE_MS`), so it is never removed under its writer. A process
@@ -388,28 +398,31 @@ const generationFile = (dir, n) =>
   join(dir, n === 0 ? `evidence.sqlite` : `evidence-${n}.sqlite`)
 
 /**
- * The store's current generation: the whole number `current` names, else 0
- * (a store that names none, or a `current` damaged outside the CLI: decision
- * by Kyle Mathews, 2026-12-22).
+ * The store's current generation: the first one at or after the whole number
+ * `current` names (0 for a store that names none, or a `current` damaged
+ * outside the CLI: decision by Kyle Mathews, 2026-12-22) that is not marked.
+ * A marked generation is never current, so a process that names an older
+ * number (it read `current` before another retired a file) moves no one
+ * back. The number found is named in `current` again, before an open prunes
+ * the marks it skipped.
  */
 export function currentGeneration(dir) {
+  let named
   try {
     const n = Number(readFileSync(join(dir, `current`), `utf8`))
-    return Number.isInteger(n) ? Math.max(n, 0) : 0
+    named = Number.isInteger(n) ? Math.max(n, 0) : 0
   } catch {
-    return 0
+    named = 0
   }
+  let n = named
+  while (existsSync(join(dir, `evidence-${n}.corrupt`))) n += 1
+  if (n > named) writeWhole(join(dir, `current`), `${n}\n`)
+  return n
 }
 
-/**
- * Marks generation `n` damaged and names the next one current, unless another
- * process already named a later one: two processes that retire one file
- * write the same number, and a late one never moves the store back.
- */
+/** Marks generation `n` damaged: no process takes it as current again. */
 export function retireGeneration(dir, n) {
   writeFileSync(join(dir, `evidence-${n}.corrupt`), ``)
-  if (currentGeneration(dir) <= n)
-    writeWhole(join(dir, `current`), `${n + 1}\n`)
 }
 
 /** The line a run prints when it set a damaged file aside. */

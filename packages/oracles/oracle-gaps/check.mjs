@@ -150,13 +150,7 @@ import {
   unitIdOf,
   worldOf,
 } from './portable.mjs'
-import {
-  envHash,
-  fileSha1,
-  inputHash,
-  metadataHash,
-  watchReads,
-} from './inputs.mjs'
+import { fileSha1, inputHash, metadataHash, watchReads } from './inputs.mjs'
 
 /**
  * The URL a resolved module is imported from: its real path. Under Node's
@@ -950,7 +944,6 @@ export default async (env) => {
     // An installed package by its pin, a variable by its value in the
     // environment this check runs under (both `view`), and a directory by its
     // listing now.
-    if (path === `env:*`) return envHash(`*`)
     if (path.startsWith(`dep:`) || path.startsWith(`env:`))
       return view.now(path, index)
     if (path.startsWith(`hooks:`)) {
