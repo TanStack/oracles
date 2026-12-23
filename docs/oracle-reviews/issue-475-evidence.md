@@ -2,13 +2,14 @@
 
 Current main integration: `ca869a6b`, merging main through `80e58a00`.
 This includes receiving-runtime changes as well as documentation and version
-metadata. The older `e4041cda` integration and its eleven-source totals below
-are historical. The published `d92cc43b` checkpoint has 245 selected host tests
-passing twice, with its five-source mutation check still running when this
-follow-up began. Its Vitest 5 check has 46 tests passing twice and nine of ten
-authored mutants killed; the surviving overlap adapter led to the strengthened
-receiving witness described below. No current whole-framework closure or fast
-feedback-budget claim is made. The PR is not ready.
+metadata. The older `e4041cda` integration and its eleven-source totals below are
+historical. The current client at `4c0a8aa0` adds the approved 240-second
+run/close deadline, diagnostics, worker retirement and recovery. Oracle-only
+follow-ups through `627aff91` keep malformed replies and cleanup inside the
+checks and distinguish close context from receiving-run receipts. The native
+timer probe and all thirteen authored deadline mutants pass. A complete current
+automatic mutation aggregate and the fast framework feedback-budget claim
+remain open. The PR is not ready.
 
 Historical implementation base: `442421d` (origin/main, after #473). The branch is `fix/475-unbound-probe-determinism`: `f453311` (the fix), `d92a99a` (the review follow-up), and `97df657` (the second bound probe, and the maintainer's decision on the late-call form).
 
@@ -1171,3 +1172,39 @@ native-timer receiving probe and deadline authored mutants remain pending.
 CI at published `db03cca6` has 36 passing checks, with Publish preview queued.
 The corrected full framework baseline has passed an hour and is still running.
 No fast feedback-budget or current full automatic mutation closure is claimed.
+
+## Completed deadline and recovery evidence
+
+The client source is unchanged from `4c0a8aa0`; the receiving-driver follow-ups
+are `2d757c09` and `627aff91`. The native package-directory probe waits on the
+actual Node timer, with genuine blocked Vitest setup and close hooks. Setup
+expires after 240008.040132ms and close after 240003.280690ms. Both report the
+receiving operation, relevant configuration/test paths, and explicitly absent
+original stack/source. Both retire their worker and pass the next independently
+collected recovery test with no file or unhandled error. The earlier standalone
+probe ran from the repository root, unlike the gap worker and old CLI; it
+verified expiry but collected no recovery tests. It is not GREEN evidence.
+
+Registered packet `7ff4b9ebb2ac` passes 166 tests in both baselines (18.0s and
+18.2s), zero nondeterminism, and kills all thirteen authored deadline mutants.
+They cover early/late boundaries, missing expiry, cancellation, retirement,
+immediate cache recovery, completed-worker run/close, and omitted or partial
+closing test/configuration candidates. This targeted packet does not replace
+full automatic coverage. The expanded pure diagnostic check separately passes
+148 tests twice and kills all 39 automatic mutants (`18746c6b718d`).
+
+The new common close context exposed a receiving-observer defect in the old
+overlap oracle: it treated `close.files` as another run and connected to its
+already closed receipt server. Both requested reports still matched the model;
+the extra cleanup error made all four tests fail. The observer now acknowledges
+runs only. No history, expectation, calibration, budget or ownership changed.
+The same four tests pass twice and kill all three queue/early-rejection adapters
+(`ed9be07391d2`). The first broad automatic deadline run is provisional and was
+stopped for this baseline failure. Its replacement is running with all relevant
+component owners. No current full aggregate is inferred from partial packets.
+
+The corrected `db03cca6` full framework baseline is still running. Its bulk
+files take minutes, so the seconds-scale feedback requirement remains unmet.
+The original broader host gaps, pure policy ownership and absent-owner source
+boundaries still block readiness. CI for `627aff91` is pending; superseded runs
+are historical. No output-size cap is adopted.
