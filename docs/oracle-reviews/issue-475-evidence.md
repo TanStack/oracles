@@ -829,3 +829,33 @@ a fabricated failure) from preserved native exit 86; it is a receiving probe,
 not an extra registered kill. These two focused kills are not substituted for
 a new aggregate count; the next complete selected check keeps all prior owners
 and eleven authored mutants. Other framework gaps and timing remain open.
+
+### Combined native cuts and patched parser
+
+Run `25951b724144` at `586876cd` passes **218 tests twice**, zero
+nondeterminism. It kills **148/174 mutants** and leaves **26 gaps** (23
+timeout, three survived). Both native-cut mutants are registered handoff
+kills. The faster native RPC error-callback witness now times out because
+the new exit file sorts before it. The mutation phase takes 556.613 seconds.
+This measured regression is retained rather than claiming 25 aggregate gaps.
+
+Rename the new owner from `native-exit` to `native-worker-exit`, placing the
+faster `native-rpc` owner first in the existing lexical order. Contents are
+byte-identical: laws, histories, calibrations, seeds, budgets and ownership
+are unchanged. No scheduler or mutant allowance changes. The critical cold,
+RPC and worker-exit owners are checked together against the lost callback
+key and both cut keys; the complete new report remains separate.
+
+Socket then blocks the newly pushed branch for `shell-quote@1.8.3`. The
+patched exact pin is **1.9.0**, covering GHSA-w7jw-789q-3m8p (patched 1.8.4)
+and GHSA-395f-4hp3-45gv (patched 1.9.0). The host imports `parse`; the update
+keeps its approved command law. `db677b1b7017` passes **29 tests twice**,
+zero nondeterminism, and kills **20/20 parser mutants** in 2.785 seconds.
+The other 85 client mutants are uncovered by that single-function owner,
+not a claim of whole-client closure. No advisory exploit is reproduced and
+no alert is ignored. The version and lockfile update is `ba1b49b8`.
+
+`de4ed87d014e` then passes **23 tests twice**, zero nondeterminism, and kills all three callback/cut keys
+through registered laws with the prefix owners combined on the patched
+dependency. This is focused evidence; it is not substituted for a complete
+changed-host aggregate.
