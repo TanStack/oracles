@@ -138,6 +138,15 @@ const PLACES = {
   quotedSecond: [`/home/u/a/repo`, `/home/u/b/it"s\\clone`],
 }
 const QUOTED = [`quotedFirst`, `quotedSecond`]
+// The reuse law's machine: the same places, but a root's name JSON escapes
+// holds a quote and no backslash. Its view takes the CLI's path rule of the
+// host it runs on, where a backslash is a separator on win32; the codec's
+// own law judges a backslash on every host, through its platform.
+const REUSE_PLACES = {
+  ...PLACES,
+  quotedFirst: [`/home/u/a/my"repo`, `/home/u/b/c/clone`],
+  quotedSecond: [`/home/u/a/repo`, `/home/u/b/it"s clone`],
+}
 // On win32 the same places on drives, as the CLI spells them.
 const onWin32 = (at) =>
   at.replace(/^\/home\/u/, `C:/Users/u`).replace(/^\/w/, `D:/w`)
@@ -153,9 +162,14 @@ const win32PlacesArbitrary = fc.record({
 })
 // A checkout's roots: the repository, this CLI (inside it, or one install
 // outside both), and the package's state directory.
-function checkoutOf({ places, cliInside }, which, platform = `posix`) {
+function checkoutOf(
+  { places, cliInside },
+  which,
+  platform = `posix`,
+  table = PLACES,
+) {
   const spell = platform === `win32` ? onWin32 : (at) => at
-  const root = spell(PLACES[places][which === `a` ? 0 : 1])
+  const root = spell(table[places][which === `a` ? 0 : 1])
   return {
     root,
     pkg: `${root}/packages/app`,
@@ -280,8 +294,8 @@ const placeModel = (plan) => ({
 })
 // The checkout whose root holds a quote and a backslash.
 const QUOTED_STATES = {
-  quotedFirst: `the first checkout's root with a quote and a backslash`,
-  quotedSecond: `the second checkout's root with a quote and a backslash`,
+  quotedFirst: `the first checkout's root with a character JSON escapes`,
+  quotedSecond: `the second checkout's root with a character JSON escapes`,
 }
 const quotedReach = (plan) =>
   QUOTED.includes(plan.layout.places) ? [QUOTED_STATES[plan.layout.places]] : []
@@ -607,7 +621,7 @@ const reuseArbitrary = fc.record({
 })
 const resolveReuse = (h) => {
   const place = (which) => {
-    const co = checkoutOf(h.layout, which)
+    const co = checkoutOf(h.layout, which, `posix`, REUSE_PLACES)
     return h.pkgPlace === `node_modules`
       ? { ...co, pkg: `${co.root}/node_modules/app` }
       : co

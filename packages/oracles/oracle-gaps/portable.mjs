@@ -240,7 +240,7 @@ export function pathCodec(roots, { platform = process.platform } = {}) {
   const urls = []
   const inJson = (text) => JSON.stringify(text).slice(1, -1)
   for (const [path, name] of roots) {
-    const root = posix(path).replace(/\/+$/, ``)
+    const root = posix(path, platform).replace(/\/+$/, ``)
     const json = inJson(root)
     const url = encodeURI(root)
     const native = inJson(root.replaceAll(`/`, `\\`))
