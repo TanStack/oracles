@@ -1929,11 +1929,18 @@ oracleProperty({
 // A virtual machine's git: each repository by its top level, with its
 // origin and root commits; a top level reached through a link; a directory
 // without git.
+// Local clones: of /v/a, of that clone (as a file URL), of a checkout since
+// removed, and two that name each other.
 const VIRTUAL = [
   { top: `/v/a`, remote: `https://github.com/o/r`, commits: [`c2`, `c1`] },
   { top: `/v/b`, commits: [`c3`] },
   { top: `/v/c`, commits: [] },
   { top: `/v/link`, real: `/v/real`, commits: [`c4`] },
+  { top: `/v/local`, remote: `/v/a`, commits: [`c1`] },
+  { top: `/v/again`, remote: `file:///v/local`, commits: [`c1`] },
+  { top: `/v/orphan`, remote: `/v/removed`, commits: [`c5`] },
+  { top: `/v/p`, remote: `/v/q`, commits: [] },
+  { top: `/v/q`, remote: `/v/p`, commits: [] },
 ]
 const VIRTUAL_PACKAGES = [
   `/v/a`,
@@ -1942,6 +1949,10 @@ const VIRTUAL_PACKAGES = [
   `/v/c`,
   `/v/link/pkg`,
   `/v/none/pkg`,
+  `/v/local/pkg`,
+  `/v/again/pkg`,
+  `/v/orphan/pkg`,
+  `/v/p/pkg`,
 ]
 const holderOf = (dir) =>
   VIRTUAL.find((repo) => dir === repo.top || dir.startsWith(`${repo.top}/`))
@@ -1957,26 +1968,38 @@ const virtualRealpath = (dir) =>
 const readingArbitrary = fc.record({
   lookups: fc.array(fc.constantFrom(...VIRTUAL_PACKAGES), {
     minLength: 1,
-    maxLength: 12,
+    maxLength: 16,
   }),
 })
 // The model: each lookup names the holder's real top level and its origin,
 // else its first root commit by name, else its root's path; without git, the
 // package itself.
+// A repository's name: its hosted origin; else, for an origin that is a
+// local repository not yet passed, that repository's name; else its first
+// root commit by name; else none.
+const nameOf = (top, passed) => {
+  const repo = VIRTUAL.find((each) => each.top === top)
+  if (repo === undefined) return undefined
+  const local = repo.remote?.replace(/^file:\/\//, ``)
+  if (repo.remote !== undefined && !local.startsWith(`/`))
+    return `remote:github.com/o/r`
+  const named =
+    local === undefined || passed.includes(local)
+      ? undefined
+      : nameOf(local, [...passed, local])
+  return (
+    named ??
+    (repo.commits.length > 0
+      ? `commit:${[...repo.commits].sort()[0]}`
+      : undefined)
+  )
+}
 const readingModel = (plan) => ({
   found: plan.lookups.map((pkg) => {
     const repo = holderOf(pkg)
     if (repo === undefined) return { root: pkg, identity: `path:${pkg}` }
     const root = repo.real ?? repo.top
-    return {
-      root,
-      identity:
-        repo.remote !== undefined
-          ? `remote:github.com/o/r`
-          : repo.commits.length > 0
-            ? `commit:${[...repo.commits].sort()[0]}`
-            : `path:${root}`,
-    }
+    return { root, identity: nameOf(repo.top, [root]) ?? `path:${root}` }
   }),
 })
 const readingReach = (plan) => [
@@ -1987,11 +2010,13 @@ const readingReach = (plan) => [
         ? `no git`
         : repo.real !== undefined
           ? `a linked top level`
-          : repo.remote !== undefined
-            ? `an origin`
-            : repo.commits.length > 0
-              ? `root commits`
-              : `no commits`
+          : repo.remote?.includes(`/v/`)
+            ? `a local origin`
+            : repo.remote !== undefined
+              ? `an origin`
+              : repo.commits.length > 0
+                ? `root commits`
+                : `no commits`
     }),
   ),
   ...(new Set(plan.lookups).size < plan.lookups.length
@@ -2008,9 +2033,9 @@ oracleProperty({
   work: { ratio: 1 },
   owns: [`oracle-gaps/portable.mjs#repositoryReader`],
   law: {
-    statement: `For every sequence of lookups of packages on one machine, each lookup gives the package's repository: its root (git's top level by its real path, or the package itself without git) and its identity (the origin, else the first root commit by name, else the root's path); and a package read again costs no more git.`,
+    statement: `For every sequence of lookups of packages on one machine, each lookup gives the package's repository: its root (git's top level by its real path, or the package itself without git) and its identity (the origin, where an origin that is a local repository names that repository's identity, back through local clones; else the first root commit by name; else the root's path); and a package read again costs no more git.`,
     authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21 and 2026-12-22 (the identity); a speed promise is owed a cost law (maintainer decision, 2026-11-12).`,
-    limits: `A virtual git of four repositories and a directory without git; up to twelve lookups.`,
+    limits: `A virtual git of nine repositories (four of them local clones, two naming each other) and a directory without git; up to sixteen lookups; local origins as absolute paths and file URLs.`,
   },
   histories: {
     arbitrary: readingArbitrary,
@@ -2020,6 +2045,7 @@ oracleProperty({
       `no git`,
       `a linked top level`,
       `an origin`,
+      `a local origin`,
       `root commits`,
       `no commits`,
       `a package read again`,
@@ -2032,11 +2058,14 @@ oracleProperty({
           `no git`,
           `a linked top level`,
           `an origin`,
+          `a local origin`,
           `root commits`,
           `no commits`,
           `a package read again`,
         ],
-        build: () => ({ lookups: [...VIRTUAL_PACKAGES, ...VIRTUAL_PACKAGES] }),
+        build: () => ({
+          lookups: [...VIRTUAL_PACKAGES.slice(0, 6), ...VIRTUAL_PACKAGES],
+        }),
       },
     ],
   },

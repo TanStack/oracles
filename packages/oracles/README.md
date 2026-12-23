@@ -75,7 +75,7 @@ The store belongs to the repository and the package, not to the checkout (the st
 - A link to a directory outside every `node_modules`, such as a workspace package, is judged by its files' content.
 - A path under the repository inside a variable's value is named relative to the root too, so `PWD` in one checkout matches `PWD` in another.
 - A `.git` entry is judged by whether it exists: a clone's `.git` directory and a worktree's `.git` file match.
-- The store is in the user's cache directory, in `oracle-gaps/store/<key>`: `$XDG_CACHE_HOME`, else `~/.cache`, and `%LOCALAPPDATA%` on Windows. So it survives a reboot. A unit that no check used for two weeks is pruned, and so is a whole store that nothing wrote for two weeks. The key is the repository's identity (its normalized `origin` remote; without one, its root commit) and the package's path in it.
+- The store is in the user's cache directory, in `oracle-gaps/store/<key>`: `$XDG_CACHE_HOME`, else `~/.cache`, and `%LOCALAPPDATA%` on Windows. So it survives a reboot. A unit that no check used for two weeks is pruned, and so is a whole store that nothing wrote for two weeks. The key is the repository's identity (its normalized `origin` remote; without one, its root commit) and the package's path in it. A local clone (`git clone <path>`) has the identity of the repository at that path, through any chain of local clones. If that repository is gone, the clone uses its root commit.
 
 So a second worktree, or a fresh clone and install at the same commit on the same machine, reuses what the first checkout computed.
 

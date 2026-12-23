@@ -83,6 +83,9 @@ const MADE = [
   `another history with the origin`,
   `a repository without commits`,
   `two repositories without commits`,
+  `local clone`,
+  `a clone of a local clone`,
+  `a local clone whose source is gone`,
   `copy without git`,
   `two copies without git`,
 ]
@@ -119,6 +122,13 @@ const named = (plan) => {
               ? first
               : `the checkout's path`
             : `the copy's path`
+  // A local clone names the checkout it came from, back through local
+  // clones; one whose source is gone names its own first commit, which a
+  // clone keeps (decision by Kyle Mathews, 2026-12-22).
+  if (plan.made === `local clone` || plan.made === `a clone of a local clone`)
+    return { first, second: first }
+  if (plan.made === `a local clone whose source is gone`)
+    return { first, second: `root commit of A` }
   // Two repositories without commits: each names its origin, else its path.
   if (plan.made === `two repositories without commits`)
     return plan.origin
@@ -234,6 +244,28 @@ function layoutOf(plan) {
         ORIGINS[plan.spelling](`TanStack/oracles`),
       )
     else git(b, `remote`, `remove`, `origin`)
+  } else if (plan.made === `local clone`)
+    // Its origin is the first checkout's path, as `git clone <path>` sets it.
+    execFileSync(`git`, [`clone`, `-q`, a, b], {
+      env: GIT_ENV,
+      stdio: `ignore`,
+    })
+  else if (
+    plan.made === `a clone of a local clone` ||
+    plan.made === `a local clone whose source is gone`
+  ) {
+    const middle = join(scratch, name, `m`, `middle`)
+    mkdirSync(path.dirname(middle), { recursive: true })
+    execFileSync(`git`, [`clone`, `-q`, a, middle], {
+      env: GIT_ENV,
+      stdio: `ignore`,
+    })
+    execFileSync(`git`, [`clone`, `-q`, middle, b], {
+      env: GIT_ENV,
+      stdio: `ignore`,
+    })
+    if (plan.made === `a local clone whose source is gone`)
+      rmSync(middle, { recursive: true, force: true })
   } else if (plan.made === `worktree`) git(a, `worktree`, `add`, `-q`, b)
   else if (plan.made === `another history with the origin`) {
     mkdirSync(b, { recursive: true })
@@ -282,8 +314,8 @@ oracleProperty({
     `oracle-gaps/portable.mjs#storeKeyOf`,
   ],
   law: {
-    statement: `For every two checkouts on one machine (a clone, a worktree, another repository, a copy without git), their packages' stores have one key exactly when the checkouts' repositories have one identity (the origin remote, normalized; else the first root commit by name; else the checkout's path) and the packages have one path from their roots (git's top level, or the package itself without git).`,
-    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: "The store is keyed by the repository and package, not the checkout's location". Decision of 2026-12-22: the identity is the normalized origin, else the root commit, else the path.`,
+    statement: `For every two checkouts on one machine (a clone, a local clone of a checkout or of a local clone, a worktree, another repository, a copy without git), their packages' stores have one key exactly when the checkouts' repositories have one identity (the origin remote, normalized, where an origin that is a local repository names that repository's identity; else the first root commit by name; else the checkout's path) and the packages have one path from their roots (git's top level, or the package itself without git).`,
+    authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: "The store is keyed by the repository and package, not the checkout's location". Decision of 2026-12-22: the identity is the normalized origin, else the root commit, else the path; decision of 2026-12-22: a local clone follows its origin back to the repository it names, and one whose source is gone falls back to its own first commit.`,
     limits: `One commit per repository; two spellings of one GitHub origin; no shallow clone.`,
   },
   histories: {

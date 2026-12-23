@@ -74,7 +74,7 @@ export function normalizeRemote(url) {
  * name), which a clone keeps too; without git, its root's own path, so its
  * store is shared by no other checkout.
  *
- * @param {{ root: string, remote?: string, rootCommits?: ReadonlyArray<string> }} repository
+ * @param {{ root?: string, remote?: string, rootCommits?: ReadonlyArray<string> }} repository
  */
 export const identityOf = ({ root, remote, rootCommits = [] }) =>
   remote !== undefined
@@ -91,31 +91,53 @@ export const storeKeyFor = ({ identity, packagePath }) =>
 export const packagePathIn = (root, pkg) =>
   posix(relative(posix(root), posix(pkg))) || `.`
 
+/** The directory a local origin names (`/x`, `file:///x`, `C:\\x`), or undefined. */
+const localOrigin = (remote) =>
+  remote.startsWith(`file://`)
+    ? decodeURI(remote.slice(`file://`.length))
+    : /^(\/|[A-Za-z]:[\\/])/.test(remote)
+      ? remote
+      : undefined
+
 /**
  * A reader of the repository that holds a package (a real path): its root,
  * the top level of its git work tree (the package itself without git), and
- * its identity (`identityOf`). It asks `git(dir, args)` (the command's
- * trimmed output, or undefined) once per package, and names the top level by
- * `realpath`, as the CLI names the package.
+ * its identity (`identityOf`). An origin that is a local repository (a clone
+ * of a checkout on this machine) names that repository's identity, back
+ * through local clones; one whose repository is gone names the clone's own
+ * first root commit (decision by Kyle Mathews, 2026-12-22). It asks
+ * `git(dir, args)` (the command's trimmed output, or undefined) once per
+ * package, and names the top level by `realpath`, as the CLI names the
+ * package.
  */
 export function repositoryReader({ git, realpath }) {
   const repositories = new Map()
+  // A repository's identity from its own git (also a bare one): its origin,
+  // followed while it is a local repository not yet passed; else its first
+  // root commit; else undefined (no repository there).
+  const identityAt = (dir, passed) => {
+    const remote = git(dir, [`config`, `--get`, `remote.origin.url`])
+    const local = remote === undefined ? undefined : localOrigin(remote)
+    if (local === undefined && remote !== undefined)
+      return identityOf({ remote })
+    if (local !== undefined && !passed.has(local)) {
+      const named = identityAt(local, new Set([...passed, local]))
+      if (named !== undefined) return named
+    }
+    const rootCommits =
+      git(dir, [`rev-list`, `--max-parents=0`, `HEAD`])?.split(/\s+/) ?? []
+    return rootCommits.length > 0 ? identityOf({ rootCommits }) : undefined
+  }
   return (pkg) => {
     const known = repositories.get(pkg)
     if (known) return known
     const top = git(pkg, [`rev-parse`, `--show-toplevel`])
-    let found
-    if (top === undefined)
-      found = { root: posix(pkg), identity: identityOf({ root: pkg }) }
-    else {
-      const root = posix(realpath(top))
-      const remote = git(pkg, [`config`, `--get`, `remote.origin.url`])
-      const rootCommits =
-        remote === undefined
-          ? (git(pkg, [`rev-list`, `--max-parents=0`, `HEAD`])?.split(/\s+/) ??
-            [])
-          : []
-      found = { root, identity: identityOf({ root, remote, rootCommits }) }
+    const root = top === undefined ? posix(pkg) : posix(realpath(top))
+    const found = {
+      root,
+      identity:
+        (top === undefined ? undefined : identityAt(pkg, new Set([root]))) ??
+        identityOf({ root }),
     }
     repositories.set(pkg, found)
     return found
