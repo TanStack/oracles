@@ -873,3 +873,26 @@ kills **20/20 parser mutants** with1.12.0. Its85 other-function uncovered
 warnings remain outside that single parser owner. The superseded1.9.0 Arca
 job was stopped and its partial baseline log retained; it supplies no completed
 mutation aggregate. The next host combination uses the final release.
+
+### Final-pin host combination and CI receiving context
+
+At `2f7b39b0`, `4a5ebbd6ae3b` passes **218 baseline tests twice**, zero
+nondeterminism, and kills **149/174 mutants**, leaving **25 gaps** (22 timeout,
+three survived). The callback key is regained and no earlier shared kill is
+lost. The mutation phase takes543.962 seconds. This uses shell-quote1.12.0
+and all prior owners/eleven authored mutants over the four selected sources;
+it is not a whole-framework closure claim.
+
+CI's ordinary Test job then passes657/658 tests. The log oracle's `gap`
+history fails because ordinary Vitest supplies no gap-runner output context.
+The driver now supplies that receiving input locally only when it is absent,
+restores the exact original descriptor during cleanup, and retains a real gap
+runner's supplied destination when present. Model, expected multiplicities,
+histories, calibration and ownership are unchanged. The real receiving hosts
+still emit the authored console messages; no native owner context is forged.
+
+`0c22941a682d` passes **5 tests twice**, zero nondeterminism, and
+rejects both default-output forwarding mutations under `log retention` with
+the actual gap-runner destination. The ordinary CI run supplies the original
+RED; its GREEN on the new controlled receiving input is pending the next CI
+run. No ordinary Vitest oracle command was run locally.

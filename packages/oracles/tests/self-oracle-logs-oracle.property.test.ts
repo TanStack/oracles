@@ -17,8 +17,10 @@
  *
  * The model predicts the authored messages for two requests. The driver runs
  * a real Vitest child, first with an explicit output destination and then
- * through the gap runner's default destination in another history. A unique
- * input marker selects this history's messages from a shared raw log and is
+ * through the receiving context's default destination in another history.
+ * The ordinary Vitest runner supplies that input as a controlled local path;
+ * a gap check uses its actual runner destination as the receiving witness.
+ * A unique input marker selects this history's messages from a shared raw log and is
  * removed from the observation. The actual retained text and multiplicity
  * remain compared. Removing one retained message calibrates the check.
  * Limits: the installed Vitest Node host, three single-line console.log calls
@@ -55,13 +57,30 @@ oracleProperty({
     const directory = mkdtempSync(join(root, `.self-oracle-logs-`))
     const marker = `${basename(directory)}:`
     const file = join(directory, `logging.test.ts`)
+    const receivingContext = globalThis as typeof globalThis & {
+      __oracleGapsOutput?: string
+    }
+    const suppliedOutput = receivingContext.__oracleGapsOutput
+    const originalOutput = Object.getOwnPropertyDescriptor(
+      receivingContext,
+      `__oracleGapsOutput`,
+    )
+    // Ordinary Vitest supplies no gap context. Control that receiving input
+    // for this case; a real gap run keeps its actual shared log destination.
+    const controlledOutput =
+      destination === `gap` && suppliedOutput === undefined
     const output =
-      destination !== `gap`
-        ? join(directory, `test-output.log`)
-        : (globalThis as typeof globalThis & { __oracleGapsOutput?: string })
-            .__oracleGapsOutput
+      destination === `gap`
+        ? (suppliedOutput ?? join(directory, `test-output.log`))
+        : join(directory, `test-output.log`)
     let stop: typeof stopPersistentRunner | undefined
     try {
+      if (controlledOutput)
+        Object.defineProperty(receivingContext, `__oracleGapsOutput`, {
+          value: output,
+          configurable: true,
+          writable: true,
+        })
       if (!output)
         throw new Error(`the gap runner supplied no output destination`)
       const emitted = (message: string) => JSON.stringify(marker + message)
@@ -121,6 +140,15 @@ oracleProperty({
         await stop?.()
       } catch (error) {
         observe(`cleanup error`, String(error))
+      }
+      if (controlledOutput) {
+        if (originalOutput)
+          Object.defineProperty(
+            receivingContext,
+            `__oracleGapsOutput`,
+            originalOutput,
+          )
+        else delete receivingContext.__oracleGapsOutput
       }
       rmSync(directory, { recursive: true, force: true })
     }
