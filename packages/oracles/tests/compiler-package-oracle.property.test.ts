@@ -48,10 +48,12 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import fc from 'fast-check'
+import { vi } from 'vitest'
 import { compilerPackageFiles, packageTypescript } from '../compiler-package'
 import { differs, oracleProperty, pass } from '../src/index'
 
-const fileStarted = performance.now()
+// Vitest hoists this timestamp before evaluating this file's imports.
+const fileStarted = vi.hoisted(() => performance.now())
 const withinFileBudget = `within 5000 ms`
 
 const authority = `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: package conventional TypeScript declaration names (lib.d.ts or nonempty dot-separated lowercase alphanumeric components), preserve the required compiler and notice bytes, and replace the entire output tree including directories. Keep the normal oracle within five seconds. The private .cjs compiler name is the consumer contract in oracle-gaps/declarations.mjs.`

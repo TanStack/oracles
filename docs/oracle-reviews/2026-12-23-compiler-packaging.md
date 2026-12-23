@@ -33,11 +33,11 @@ file to refer to its own future commit:
 | File                                             | Blob                                       |
 | ------------------------------------------------ | ------------------------------------------ |
 | `compiler-package.ts`                            | `b50aea3ab8dd2e41b55539f57b9274e5395747d7` |
-| `tests/compiler-package-oracle.property.test.ts` | `87089479bf9d05067f1990b64564d1f04c560b8f` |
+| `tests/compiler-package-oracle.property.test.ts` | `6b399e0e4c3371f5fe21e127622375b13dff8cbf` |
 | `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
 | `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
 | `tests/package.test.ts`                          | `ea8a516f085ccc021096a218addb2a3a0309d625` |
-| `.github/workflows/pr.yml` (root)                | `b7d7af26c285b520391ec58c9ed6a3b67d185244` |
+| `.github/workflows/pr.yml` (root)                | `4da572655837015f8476aa8c7cd08e44453ccedc` |
 
 ## Design and histories
 
@@ -79,7 +79,9 @@ so it is not merely an empty-directory case.
 
 Errors become plain observations with `<scratch>` replacing temporary paths.
 The normal file budget has its own final `oracleProperty`: its clock spans
-collection through the final packaging check. Unit timeouts are backstops.
+dependency loading and collection through the final packaging check. Vitest's
+`vi.hoisted` captures the start before this file's static imports evaluate.
+Unit timeouts are backstops.
 A bound calibration supplies a cumulative 6000 ms result from three 2000 ms
 units. Functional checks remain separate from the budget check.
 
@@ -114,7 +116,7 @@ These are shares under this generator, not defect prevalence in compiler release
 All samples use the unchanged independent component model. The actual production
 selector rejects the reported near misses.
 
-Final focused run `b9862601b5ff` passed 60 tests twice, in 4.5 s and 4.1 s,
+Review-repair run `b9862601b5ff` passed 60 tests twice, in 4.5 s and 4.1 s,
 with no nondeterministic or blocked tests. It considered 55 mutants:
 18 operator mutants and 14 authored mutants in owned code were all rejected;
 23 Vite configuration sites remain explicit uncovered warnings. There were
@@ -128,6 +130,51 @@ after eight bytes. They fail registered comparisons, rather than timing out or
 crashing outside a check. The source-selection calibration adds one wrong pair
 to an otherwise correct result. Byte and tree calibrations corrupt only their
 own promised observation.
+
+## Automated review follow-up
+
+CodeRabbit review `6485192876` covered `8a5961b913ef0a78c5954013782ece81f833a189`.
+It found that the initial file clock excluded static-import evaluation. A
+controlled import-time clock advance of 6000 ms passed all 60 checks before
+the repair, and failed only the budget history and its clean calibration
+history after the start timestamp moved to `vi.hoisted`. Functional checks
+still passed; no actual sleep or machine-load assumption supplied this witness.
+Removing the controlled advance restores the ordinary GREEN run. Final focused
+run `7a0dd8a10a02` passed all 60 tests twice (4.1 s and 4.9 s), killed all
+32 owned mutants, and reported zero gaps, crashes or nondeterministic tests.
+The same 23 unowned Vite/configuration sites remain explicit wiring warnings.
+
+To reproduce this distinction, temporarily add this import before the start
+capture in the oracle file:
+
+```ts
+import './.compiler-budget-probe.mjs'
+```
+
+Create that sibling module with:
+
+```js
+const realNow = performance.now.bind(performance)
+performance.now = () => realNow() + 6000
+```
+
+Run the focused `start`/`watch` command below with `--no-mutants` instead of
+`--mutants ...`. The hoisted start rejects the six-second dependency cost;
+replacing only `vi.hoisted(() => performance.now())` with `performance.now()`
+incorrectly passes it. Restore the hoisted start, remove the temporary import
+and sibling module, and rerun for GREEN.
+
+The same review identified a missing import/output in the grammar-control
+snippet and an incomplete watch example. Both examples below now run directly.
+The CI failure-summary matcher was also checked against singular and plural
+CLI summaries. Controlled wrapper probes reject both summaries and provisional
+reports, accept a complete killed-mutant report, and verify that a timed-out
+watch calls `stop` with the recorded pid and a separate cleanup deadline. A
+real child-process timeout returns `ETIMEDOUT`, as the wrapper expects.
+
+Its patch-release compatibility warning follows the adopted ESM-only decision
+and `RELEASING.md`'s pre-1.0 patch rule. The changeset and README document the
+migration to ESM or dynamic import; CommonJS project analysis is preserved.
 
 ## Receiving checks and CI
 
@@ -146,7 +193,8 @@ silently change its dependency graph.
 
 CI now executes the authored mutant set through `oracle-gaps start/watch`.
 It stops a failing run by its recorded pid and rejects provisional evidence
-or any mutant outcome other than a registered kill. The exact CI wrapper
+or any mutant outcome other than a registered kill. A cumulative ten-minute
+deadline bounds the start/watch calls; cleanup has its own ten-second allowance. The exact CI wrapper
 was also executed locally and completed with zero gaps. Nine release-workflow
 tests and the 27-sample path-classifier check pass.
 
@@ -160,13 +208,20 @@ node packages/oracles/oracle-gaps/index.mjs start \
   --package packages/oracles \
   --source compiler-package.ts,vite.config.ts --contexts 1 \
   --mutants packages/oracles/tests/compiler-package-mutants
-# Use watch with the pid and log printed by start.
+# Set PID and LOG to the values printed by start.
+# Repeat watch after each return until it prints "oracle-gaps: done".
+# Act on a failing baseline, blocked result or gap before continuing.
+node packages/oracles/oracle-gaps/index.mjs watch --log "$LOG" --pid "$PID"
 pnpm --filter @tanstack/oracles exec vitest run tests/package.test.ts --maxWorkers=1
 ```
 
 Grammar controls can be rerun with the existing fast-check dependency:
 
-```js
+```sh
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import fc from 'fast-check'
+
 const bytes = fc.array(fc.integer({ min: 0, max: 255 }), { maxLength: 64 })
 const snapshot = fc.record({
   compiler: bytes,
@@ -179,8 +234,13 @@ const history = fc.record({
   stale: fc.constant(null),
   snapshots: fc.array(snapshot, { minLength: 1, maxLength: 3 }),
 })
-history.canShrinkWithoutContext({ stale: null, snapshots: [] }) // false
-bytes.canShrinkWithoutContext([256]) // false
+const controls = {
+  emptyHistory: history.canShrinkWithoutContext({ stale: null, snapshots: [] }),
+  outOfRangeByte: bytes.canShrinkWithoutContext([256]),
+}
+assert.deepEqual(controls, { emptyHistory: false, outOfRangeByte: false })
+console.log(controls)
+JS
 ```
 
 A probe against the actual test arbitrary also confirmed both refusals and

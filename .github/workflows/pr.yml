@@ -73,10 +73,12 @@ jobs:
           import { join } from 'node:path'
           const cli = 'packages/oracles/oracle-gaps/index.mjs'
           const out = mkdtempSync(join(tmpdir(), 'compiler-packaging-gaps-'))
-          const run = (args) => {
-            const child = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' })
+          const deadline = Date.now() + 10 * 60_000
+          const run = (args, timeout = Math.max(1, deadline - Date.now())) => {
+            const child = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout })
             process.stdout.write(child.stdout ?? '')
             process.stderr.write(child.stderr ?? '')
+            if (child.error) throw child.error
             if (child.status !== 0) throw new Error('oracle-gaps failed: ' + child.status)
             return child.stdout
           }
@@ -87,13 +89,13 @@ jobs:
           try {
             for (;;) {
               const event = run(['watch', '--log', log, '--pid', pid])
-              if (/oracle-gaps: (?:baseline fail|baseline \d+ of \d+ oracle file\(s\) failed|gap |blocked )/.test(event)) throw new Error('compiler packaging oracle or mutant failed')
+              if (/oracle-gaps: (?:baseline fail|baseline \d+ of \d+ oracle files? failed|gap |blocked )/.test(event)) throw new Error('compiler packaging oracle or mutant failed')
               if (event.includes('oracle-gaps: done completed')) { completed = true; break }
             }
             const report = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'))
             if (report.provisional || !report.results.length || report.baseline.some(file => file.failed) || report.results.some(mutant => mutant.outcome !== 'killed')) throw new Error('compiler packaging mutation evidence is incomplete')
           } finally {
-            if (!completed) run(['stop', '--pid', pid, '--log', log])
+            if (!completed) run(['stop', '--pid', pid, '--log', log], 10_000)
           }
           JS
       # Checks the partition of the end-to-end gap oracle into CI shards
