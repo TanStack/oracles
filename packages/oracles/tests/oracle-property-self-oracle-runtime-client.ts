@@ -23,7 +23,7 @@ type Reply = {
 }
 type Host = { worker: Worker; scope: string }
 let host: Host | undefined
-function request(
+export function request(
   target: Worker,
   message: Record<string, unknown>,
 ): Promise<Result | undefined> {

@@ -752,3 +752,47 @@ calibrations and ownership are byte-for-byte unchanged. No scheduler rule or
 mutant timeout changes. The next full selected-source check includes the new
 state helper, formatter, client and worker, all prior owners, and eleven
 authored mutants. Earlier whole-framework gaps and timing remain open.
+
+### Completed active-host combined check
+
+At `3f8ad5c4`, run `81e0c27e1ae1` passes **202 baseline tests twice**, with
+zero nondeterminism. It judges 174 mutants: **140 registered kills** and
+**34 open gaps** (29 timeout, four survived, one unreached). All eleven
+authored mutants are registered kills, including the old-host clearing
+adapters and real native-owner regressions. The mutation phase takes
+1453.602 seconds. This checks the four selected host-state, diagnostic,
+client and worker sources, not the whole framework.
+
+The earlier three-source run and this run share 143 keys. Three previously
+open common keys are now killed, while five earlier kills now time out.
+Additional receiving histories therefore have a measured cost within the
+unchanged ten-second mutant allowance. Focused sensitivity does not prove
+that the combined feedback loop can reach the same verdict in time. Whole
+framework timing, other changed-source gaps and uncovered design remain open.
+
+### Direct native-worker RPC evidence
+
+The existing internal `request` function is exported without changing its body
+or callers. A new owner exercises that actual function through real Node
+Workers and MessagePorts: result data, reported errors, clone failures, thrown
+Errors with causes, thrown null, exits 7/9 and twelve repeated reported errors.
+It compares the result/evidence and actual Node warnings; no private listener
+or buffer count becomes contractual. Real Vitest receiving owners remain.
+
+`native-rpc-gaps4` (`6a6bbb6b3039`) passes **10 tests twice** in 1.0/0.8
+seconds, zero nondeterminism. It reports **27 registered kills**: 14 under
+`native RPC fidelity`, and 13 under the framework's built-in `no progress`
+law. Those are distinct kinds of rejection, not 27 semantic assertions. The
+mutation phase takes 22.89 seconds. Ten listed request mutants remain open
+(nine survived, one unreached), and 68 other client mutants are uncovered by
+this single-function owner; the combined owners still judge those functions.
+This is focused evidence, not an updated aggregate closure claim.
+
+The first draft's five false baseline failures came from comparing object
+field insertion order through JSON text. Structural `differs` fixes that
+checker error without changing expected values or histories. An intermediate
+run also exposed a reversed calibration-law argument, and undefined rejection
+values needed to be recorded without crashing the driver. Those draft runs
+are preserved and are not production RED evidence. The final baseline and
+calibration pass. A new combined check retains every receiving owner and all
+eleven authored mutants under the unchanged ten-second allowance.
