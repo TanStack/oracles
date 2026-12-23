@@ -896,3 +896,21 @@ rejects both default-output forwarding mutations under `log retention` with
 the actual gap-runner destination. The ordinary CI run supplies the original
 RED; its GREEN on the new controlled receiving input is pending the next CI
 run. No ordinary Vitest oracle command was run locally.
+
+## Diagnostic interior evidence (2026-12-23)
+
+At parent head `3a4725e9`, review CR2-004 exposed an observation gap in the
+approved host-failure evidence law: deleting the middle of a long primitive
+string or an array retained both boundary markers and passed the checker.
+Both authored mutations survived the original 98-test owner. Each loses
+required evidence in 8 of the 96 enumerated failure/request combinations;
+this is an authored-case count, not a frequency estimate for user inputs.
+
+The owner now checks the whole primitive string and every maximal numbered
+array token in input order, without prescribing punctuation or line wrapping.
+It retains every original history and adds two bound calibrations.
+`diagnostic-interior-typed` (run `f82dd8b420b7`) passes 100 tests twice with zero
+nondeterminism and kills all 39 mutants (37 automatic and both authored)
+through the registered `failure diagnostics` law. No production change was
+needed. ESLint and package TypeScript checking pass. This scoped result does
+not close the other host or full-framework gaps.

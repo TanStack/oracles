@@ -19,7 +19,8 @@
  * causes or throws ordinary values, then records the formatter's actual text.
  * Context inputs vary both config spellings, defaults, repeated options,
  * shutdown and test-list size. The real setup oracle is the receiving witness.
- * A lost cause calibrates this law. Limits: finite error/value shapes and CLI
+ * A lost cause and deleted interior evidence calibrate this law. The complete
+ * primitive string and every array value are checked. Limits: finite error/value shapes and CLI
  * config forms below; getter execution and rejection-value identity are not
  * required. Long evidence must not be truncated; arbitrary punctuation is free.
  */
@@ -34,6 +35,7 @@ import {
 } from './oracle-property-self-oracle-host-failure.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const longEvidence = `long evidence ` + `x`.repeat(11000) + ` tail-evidence`
 const failures = [
   {
     value: { level: { next: { next: { reason: `deep-evidence` } } } },
@@ -92,10 +94,10 @@ const failures = [
     evidence: [`empty stack`, `connection refused`, `socket closed`],
   },
   {
-    value: `long evidence ` + `x`.repeat(11000) + ` tail-evidence`,
+    value: longEvidence,
     error: false,
     stack: undefined,
-    evidence: [`tail-evidence`],
+    evidence: [`tail-evidence`, longEvidence],
   },
   {
     value: Array.from({ length: 120 }, (_, index) => `item-${index}`),
@@ -160,6 +162,7 @@ oracleProperty({
       : ((failure.value as { name?: string } | null | undefined)?.name ??
         `Error`),
     evidence: failure.evidence,
+    arrayEvidence: Array.isArray(failure.value) ? failure.value : [],
     source: Boolean(failure.stack),
     operation: request.close
       ? `close persistent runner`
@@ -206,6 +209,16 @@ oracleProperty({
         }
       | undefined
     const text = actual?.message ?? ``
+    // Numbered array values are maximal tokens: item-1 inside item-10 is no
+    // evidence for item-1. Preserve their input order without prescribing the
+    // formatter's quotes, commas, whitespace or line wrapping.
+    const items: Array<string> = text.match(/item-\d+/g) ?? []
+    let next = 0
+    const completeArray = expected.arrayEvidence.every((item) => {
+      const found = items.indexOf(item, next)
+      next = found + 1
+      return found >= 0
+    })
     return trace.length === 1 &&
       trace[0]?.checkpoint === `diagnostic` &&
       actual?.name === expected.name &&
@@ -221,6 +234,7 @@ oracleProperty({
         ...expected.evidence,
         ...(expected.config ? [expected.config] : []),
       ].every((value) => text.includes(value)) &&
+      completeArray &&
       (expected.source || /(?:source|stack).*unavailable/i.test(text)) &&
       !text.includes(`DO_NOT_ECHO_FILTER`)
       ? pass
@@ -247,6 +261,46 @@ oracleProperty({
             message: (entry.value as { message: string }).message.replaceAll(
               `socket closed`,
               `lost cause`,
+            ),
+          },
+        })),
+    },
+    {
+      name: `reject a lost long-string interior`,
+      history: {
+        enumerated:
+          failures.findIndex((failure) => failure.value === longEvidence) *
+          requests.length,
+      },
+      law: `failure diagnostics`,
+      corrupt: (trace) =>
+        trace.map((entry) => ({
+          ...entry,
+          value: {
+            ...(entry.value as { message: string }),
+            message: (entry.value as { message: string }).message.replace(
+              `x`.repeat(11000),
+              ``,
+            ),
+          },
+        })),
+    },
+    {
+      name: `reject a lost interior array value`,
+      history: {
+        enumerated:
+          failures.findIndex((failure) => Array.isArray(failure.value)) *
+          requests.length,
+      },
+      law: `failure diagnostics`,
+      corrupt: (trace) =>
+        trace.map((entry) => ({
+          ...entry,
+          value: {
+            ...(entry.value as { message: string }),
+            message: (entry.value as { message: string }).message.replace(
+              `item-60`,
+              ``,
             ),
           },
         })),
