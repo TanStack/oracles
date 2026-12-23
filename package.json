@@ -11,6 +11,7 @@
     "url": "git+https://github.com/TanStack/oracles.git"
   },
   "scripts": {
+    "statechart": "node scripts/statechart/statechart.ts",
     "devtools": "node scripts/devtools/index.mjs",
     "build": "pnpm --filter \"./packages/**\" build",
     "test": "pnpm --filter \"./packages/**\" test",
@@ -39,9 +40,11 @@
     "fast-check": "^4.10.2",
     "husky": "^9.1.7",
     "lint-staged": "^15.5.2",
+    "pele": "1.9.0",
     "prettier": "^3.8.1",
     "publint": "^0.3.17",
     "sherif": "^1.10.0",
+    "tla-ts": "0.0.24",
     "typescript": "^5.9.2",
     "vite": "^7.3.7",
     "vitest": "^4.1.12",

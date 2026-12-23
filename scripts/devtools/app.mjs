@@ -1,3 +1,4 @@
+import { traceChart } from './trace-chart.mjs'
 import {
   difference,
   esc,
@@ -181,6 +182,7 @@ function render() {
   const tabs = [
     'Overview',
     'Distributions',
+    'Statechart',
     'Histories',
     'Changes',
     'Definition',
@@ -205,6 +207,14 @@ function render() {
   else if (!data.rows.length) body.textContent = 'No histories recorded.'
   else if (tab === 'Overview') body.innerHTML = overview(data, link)
   else if (tab === 'Distributions') body.innerHTML = distributions(data, link)
+  else if (tab === 'Statechart')
+    traceChart(body, data, (rows, label) => {
+      group = { rows, label }
+      row = null
+      step = 0
+      tab = 'Histories'
+      render()
+    })
   else histories(body)
 }
 

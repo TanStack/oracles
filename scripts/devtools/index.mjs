@@ -292,6 +292,7 @@ if (!values.once) {
     ['/', 'index.html'],
     ['/app.mjs', 'app.mjs'],
     ['/app.css', 'app.css'],
+    ['/trace-chart.mjs', 'trace-chart.mjs'],
     ['/charts.mjs', 'charts.mjs'],
   ])
   const server = createServer((req, res) => {

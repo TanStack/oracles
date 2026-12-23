@@ -1,0 +1,85 @@
+.pele {
+  --pele-bg: #0d3455;
+  --pele-surface: #143f63;
+  --pele-surface-alt: #0b3155;
+  --pele-fg: #e1f2ff;
+  --pele-muted: #c3d6e8;
+  --pele-line: #adcfed;
+  --pele-border: #7ba2c3;
+  --pele-font: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --_fg: var(--pele-fg);
+  --_m: var(--pele-muted);
+  --_bg: var(--pele-bg);
+  --_l: var(--pele-line);
+  --_s: var(--pele-surface);
+  --_a: var(--pele-surface-alt);
+  --_b: var(--pele-border);
+  font: 16px var(--pele-font);
+  background-color: var(--pele-bg);
+  background-image:
+    linear-gradient(90deg, #8dcaff14 1px, transparent 1px),
+    linear-gradient(#8dcaff14 1px, transparent 1px),
+    linear-gradient(90deg, #8dcaff0a 1px, transparent 1px),
+    linear-gradient(#8dcaff0a 1px, transparent 1px);
+  background-size:
+    100px 100px,
+    100px 100px,
+    20px 20px,
+    20px 20px;
+}
+.pele .pele-cluster rect {
+  stroke-dasharray: 6 5;
+}
+.pele .pele-node rect {
+  rx: 4;
+  stroke-width: 1.7;
+}
+.pele .blue rect {
+  fill: #164c78;
+  stroke: #66c2ff;
+}
+.pele .orange rect {
+  fill: #624435;
+  stroke: #ffae65;
+}
+.pele .purple rect {
+  fill: #443c70;
+  stroke: #c7acff;
+}
+.pele .yellow rect {
+  fill: #575136;
+  stroke: #f4dc6f;
+}
+.pele .teal rect {
+  fill: #1a565c;
+  stroke: #5de3cc;
+}
+.pele .tan rect {
+  fill: #56483b;
+  stroke: #f2d6b2;
+}
+.pele .pink rect {
+  fill: #5d3455;
+  stroke: #f595c6;
+}
+.pele .bugPath rect {
+  stroke: #f9dc83;
+  stroke-width: 3;
+}
+.pele .mayBreak rect {
+  fill: #6e452c !important;
+  stroke: #ffad56 !important;
+}
+.pele .breaks rect {
+  fill: #812e4c !important;
+  stroke: #ff92aa !important;
+  stroke-width: 3px !important;
+}
+.pele .breaks text,
+.pele .mayBreak text {
+  fill: #fff !important;
+}
+.pele .repeats rect {
+  stroke: #c7acff !important;
+  stroke-dasharray: 7 3;
+}

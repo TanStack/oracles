@@ -66,3 +66,9 @@ node scripts/devtools/smoke.mjs
 ```
 
 This loads an existing ESLint plugin oracle in a disposable consumer, checks input and driver modes, edits a helper, and checks repeat sampling, an HTML view and request handling. The prototype lives outside the published packages. Its own design has no adopted oracle yet.
+
+## Statecharts
+
+Open **Statechart** after sampling a driver that records multiple checkpoints. Choose a production field or an aligned model field and split its values into two groups. For example, move the size threshold in a BTree history. Each arrow counts distinct histories with that transition. Click it to inspect those histories. A missing arrow is a question about this sample. It cannot establish that a transition is illegal.
+
+For a checked TLA+ model, see the [statechart command and agent workflow](../statechart/SKILL.md). Write the output to a fresh directory under `TEST_FILE.views/`. The **Views** tab picks up the self-contained HTML as soon as it appears. No TLA+ code runs during sampling. The formal chart displays only the model and configuration you checked. It does not infer a correspondence with the sampled driver.

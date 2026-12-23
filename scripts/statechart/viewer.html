@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Model statechart</title>
+    <style>
+      /* theme */
+      :root {
+        color-scheme: dark;
+        --muted: #9eb6cc;
+        --border: #2b4661;
+        --aqua: #7be6cd;
+        --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #091c2d;
+        color: #e6f2fe;
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+      }
+      header,
+      .bar,
+      .line {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      header {
+        padding: 16px 22px 14px;
+        border-bottom: 1px solid var(--border);
+      }
+      h1 {
+        font: 600 19px var(--mono);
+        margin: 5px 0;
+      }
+      h2 {
+        font-size: 17px;
+        margin: 10px 0 4px;
+      }
+      h3,
+      small {
+        color: var(--muted);
+        font: 600 11px/1.4 var(--mono);
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+      }
+      h3 {
+        margin: 22px 0 8px;
+      }
+      p {
+        color: var(--muted);
+        margin: 4px 0;
+        overflow-wrap: anywhere;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button,
+      select {
+        color: inherit;
+        background: #15344e;
+        border: 1px solid #38566d;
+        font-size: 13px;
+        line-height: 1.4;
+        font-family: inherit;
+        padding: 6px 10px;
+        border-radius: 5px;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+      }
+      button:hover,
+      button:focus-visible,
+      select:hover {
+        background: #244e6e;
+        border-color: #77afd7;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+      button[aria-pressed='true'] {
+        color: #0c2637;
+        background: var(--aqua);
+        border-color: var(--aqua);
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(340px, 31vw, 480px);
+        height: calc(100dvh - 88px);
+        min-height: 540px;
+      }
+      article {
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .bar {
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 13px;
+      }
+      #legend {
+        padding: 10px 14px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        font: 12px var(--mono);
+        background: #0b2840;
+        max-height: 20%;
+        overflow: auto;
+      }
+      #legend span::before {
+        display: inline-block;
+        content: '';
+        border: 2px solid var(--key);
+        width: 9px;
+        height: 9px;
+        vertical-align: middle;
+        border-radius: 2px;
+        margin-right: 6px;
+      }
+      #legend:empty {
+        display: none;
+      }
+      h1 {
+        overflow-wrap: anywhere;
+      }
+      #canvas {
+        flex: 1;
+        overflow: auto;
+        display: flex;
+        align-items: safe center;
+        justify-content: safe center;
+        padding: 14px;
+      }
+      #canvas svg {
+        flex-shrink: 0;
+        height: auto;
+        background: none;
+        overflow: visible;
+      }
+      #canvas pre {
+        background: #091c2d;
+        align-self: flex-start;
+        flex: 1;
+      }
+      .pele .selectable {
+        cursor: pointer;
+      }
+      .pele .selectable:hover rect,
+      .pele .selectable:focus-visible rect {
+        stroke: white !important;
+        stroke-width: 3px !important;
+      }
+      .pele .active rect {
+        stroke: white !important;
+        stroke-width: 4px !important;
+        filter: drop-shadow(0 0 7px #97ebff);
+      }
+      aside {
+        overflow: auto;
+        min-width: 0;
+        border-left: 1px solid var(--border);
+        padding: 18px 20px 32px;
+      }
+      #rules button {
+        display: block;
+        text-align: left;
+        width: 100%;
+        margin: 5px 0;
+        font: 13px var(--mono);
+        padding: 9px 10px;
+      }
+      .bad {
+        color: #ff9eb6;
+      }
+      .good {
+        color: var(--aqua);
+      }
+      #rules button.bad {
+        background: #441f33;
+        border-color: #973e5b;
+      }
+      #track,
+      #actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      #track button,
+      #actions button {
+        font: 12px var(--mono);
+      }
+      #track button {
+        padding: 7px;
+      }
+      #track button span {
+        opacity: 0.7;
+      }
+      #where {
+        font-family: var(--mono);
+        overflow-wrap: anywhere;
+        color: #fff;
+      }
+      #values {
+        display: grid;
+        grid-template-columns: minmax(26%, auto) 1fr;
+        gap: 0 10px;
+        font: 12px/1.55 var(--mono);
+        overflow-wrap: anywhere;
+      }
+      #values div {
+        border-top: 1px solid #274159;
+        padding: 6px 0;
+      }
+      #values .key {
+        color: var(--muted);
+      }
+      del {
+        color: #ec9e95;
+        text-decoration: none;
+      }
+      ins {
+        color: var(--aqua);
+        text-decoration: none;
+      }
+      details {
+        margin-top: 18px;
+        border-top: 1px solid var(--border);
+        padding-top: 12px;
+      }
+      pre {
+        padding: 12px;
+        font: 12px/1.55 var(--mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      @media (max-width: 900px) {
+        main {
+          display: block;
+          height: auto;
+        }
+        article {
+          height: 55vh;
+          min-height: 380px;
+        }
+        aside {
+          border-left: 0;
+          border-top: 1px solid var(--border);
+        }
+        header {
+          padding: 12px 14px;
+        }
+        .bar {
+          padding: 7px 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <small>Oracles · Model checker</small>
+        <h1 id="model"></h1>
+      </div>
+      <p id="scope"></p>
+    </header>
+    <main>
+      <article>
+        <div class="bar">
+          <span id="hint">Select a state to see how to reach it</span>
+          <div>
+            <button id="out" aria-label="Zoom out">−</button>
+            <button id="fit">Fit</button>
+            <button id="in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+        <div id="canvas" class="pele"></div>
+        <div id="legend"></div>
+      </article>
+      <aside>
+        <small>Rules in this configuration</small>
+        <div id="rules"></div>
+        <section id="inspector">
+          <div class="line">
+            <h3 id="path"></h3>
+            <div>
+              <button id="prev" aria-label="Previous step">←</button>
+              <button id="next" aria-label="Next step">→</button>
+            </div>
+          </div>
+          <div id="track"></div>
+          <p id="loop"></p>
+          <h2 id="where" aria-live="polite"></h2>
+          <select id="member" aria-label="Concrete state"></select>
+          <p id="verdict"></p>
+          <h3>Model variables</h3>
+          <div id="values"></div>
+          <h3>Transitions from this state</h3>
+          <div id="actions"></div>
+          <details>
+            <summary>Selected history as JSON</summary>
+            <pre id="history"></pre>
+          </details>
+        </section>
+        <details id="details">
+          <summary>Checker report</summary>
+          <pre id="report"></pre>
+        </details>
+        <details>
+          <summary>Mermaid source</summary>
+          <pre id="source"></pre>
+        </details>
+      </aside>
+    </main>
+    <script id="data" type="application/json">
+      <!-- data -->
+    </script>
+    <script type="module">
+      /* viewer */
+    </script>
+  </body>
+</html>
