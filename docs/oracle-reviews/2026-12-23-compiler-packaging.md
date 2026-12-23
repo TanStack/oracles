@@ -39,7 +39,7 @@ file to refer to its own future commit:
 | `tests/compiler-package-oracle.property.test.ts` | `fcc5837f8a48a265d1965bd889ba29fd30b04fdd` |
 | `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
 | `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
-| `tests/package.test.ts`                          | `c097f130d4866f0a3725f628de090e9632dbf1e3` |
+| `tests/package.test.ts`                          | `2a35da54fd1c71c4ee9ac2d894c9920ff7b96e78` |
 | `.github/workflows/pr.yml` (root)                | `110969d149f95992d1674b950c4dbb43335a0186` |
 
 ## Design and histories
@@ -399,3 +399,39 @@ fixture. Independent filesystem watchers and before/after content/timestamp
 fingerprints record zero workspace-output changes. The same repaired package
 tests pass on macOS (17.17 s). The owning compiler oracle, its histories, and
 its complete 32-mutant evidence remain unchanged.
+
+## Behavioral attribution in receiving results
+
+CodeRabbit review `6487407871`, on `4a51ea24`, identified that a `killed`
+outcome alone does not establish which law rejected the mutant. The classifier
+retains a transitional path for ordinary assertion failures, which can report
+`laws: []`. That classifier contract is unchanged. Each installed-package
+result must now also include the temporary fixture's `larger` law.
+
+A real `outcomeOf` probe with a reproducible route, no verdicts, and the message
+`expected tooling input to load` returns `killed` with an empty law list. An
+interception control then removed the laws from the actual four fixture reports:
+all five package tests still passed before the repair. After strengthening
+the assertion, the same control fails at the receiving-result comparison.
+Normal reports for all four receiving modes contain `laws: ['larger']`.
+This strengthens the installed-package witness without changing the fixture
+histories, classifier semantics, or any compiler-packaging law.
+
+The classifier path can be probed from the repository root:
+
+```sh
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { outcomeOf } from './packages/oracles/oracle-gaps/classify.mjs'
+const key = 'fixture > fixed'
+const result = outcomeOf([{
+  file: 'fixture.test.ts',
+  tests: [{ key, fullName: 'fixed', state: 'failed', message: 'expected tooling input to load' }],
+  rows: [[key, { route: 'fixed seed', verdicts: [] }]],
+  setupErrors: [], unhandled: [],
+}], new Set(), true)
+assert.equal(result.outcome, 'killed')
+assert.deepEqual(result.laws, [])
+console.log(result)
+JS
+```

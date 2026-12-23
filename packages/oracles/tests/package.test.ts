@@ -483,13 +483,14 @@ console.log(JSON.stringify(failed))`,
         const { results, baseline } = JSON.parse(
           readFileSync(join(out, `results.json`), `utf8`),
         ) as {
-          results: Array<{ outcome: string }>
+          results: Array<{ outcome: string; laws?: Array<string> }>
           baseline: Array<{ passed: number; failed: number }>
         }
         expect(results.length).toBeGreaterThan(0)
         expect(new Set(results.map(({ outcome }) => outcome))).toEqual(
           new Set([`killed`]),
         )
+        expect(results.every(({ laws }) => laws?.includes(`larger`))).toBe(true)
         expect(baseline.length).toBeGreaterThan(0)
         expect(
           baseline.every((file) => file.passed > 0 && file.failed === 0),
