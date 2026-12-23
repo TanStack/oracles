@@ -1142,3 +1142,32 @@ baselines and rejects every selected source mutant, including both authored
 interior-evidence deletions (`fixture-error-message-current2`). The receiving
 nine-test diagnostic run and its disposal adapter remain separate evidence.
 No earlier combined count includes this source change.
+
+## Approved receiving deadlines, 2026-12-23
+
+Decision by Kyle Mathews (GitHub KyleAMathews): each receiving run and close
+uses the old 240-second subprocess guard. A nonresponsive setup, teardown or
+close fails with contextual diagnostics, retires its worker, and allows later
+requests to recover. Closing diagnostics name all known configuration and test
+candidates; an unavailable original thrown value, stack or location is explicit.
+
+The common client request boundary now arms and cancels that native deadline.
+It clears the failed cache before starting retirement, preserves a different
+active host, and discards workers whose native thread has already completed.
+The diagnostics retain candidate paths across warm requests and closing.
+
+RED `deadline-native-red` rejects two of seven tests on the original request
+implementation. Current GREEN `dbfe017737eb` passes all seven deadline tests;
+`deadline-recovery-current` passes six real-Vitest setup/teardown/close recovery
+tests; `fad82470d679` passes five genuine terminated-worker continuation tests.
+Only request-timer registration is controlled; real workers, receiving Vitest
+and outer framework retain native clocks. Retirement observations forward the
+real termination call and await its completion. No native ownership metadata
+or worker events are fabricated. Expanded direct/prepared diagnostics pass
+148 tests twice and kill 39/39 automatic mutants (`18746c6b718d`). These are
+separate reports, not an aggregate closure result. The actual four-minute
+native-timer receiving probe and deadline authored mutants remain pending.
+
+CI at published `db03cca6` has 36 passing checks, with Publish preview queued.
+The corrected full framework baseline has passed an hour and is still running.
+No fast feedback-budget or current full automatic mutation closure is claimed.

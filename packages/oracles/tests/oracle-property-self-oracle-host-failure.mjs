@@ -15,7 +15,7 @@ export class ReportedHostFailure extends Error {
 // Error objects drops custom fields, and arbitrary thrown values need not clone.
 /**
  * @param {*} error
- * @param {{operation: string, files: string[], config?: string}} context
+ * @param {{operation: string, files: string[], config?: string | string[]}} context
  */
 export function describeHostFailure(error, { operation, files, config }) {
   const original = inspect(error, {
@@ -38,23 +38,26 @@ export function describeHostFailure(error, { operation, files, config }) {
   }
 }
 
-/** @param {{files?: string[], args?: string[], oneProcess?: boolean, close?: boolean}} request */
+/** @param {{files?: string[], args?: string[], oneProcess?: boolean, close?: boolean, configurations?: string[]}} request */
 export function hostFailureContext({
   files = [],
   args = [],
   oneProcess,
   close,
+  configurations,
 }) {
   // Only source paths are diagnostic context. Never echo environment values
   // or arbitrary CLI option values into the agent's failure output.
-  let config = fileURLToPath(
-    new URL(
-      oneProcess
-        ? './oracle-property-self-oracle-one-process.config.ts'
-        : '../vite.config.ts',
-      import.meta.url,
-    ),
-  )
+  let config = close
+    ? undefined
+    : fileURLToPath(
+        new URL(
+          oneProcess
+            ? './oracle-property-self-oracle-one-process.config.ts'
+            : '../vite.config.ts',
+          import.meta.url,
+        ),
+      )
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]
     if (arg === '--config' || arg === '-c') config = args[++index]
@@ -64,6 +67,6 @@ export function hostFailureContext({
   return {
     operation: close ? 'close persistent runner' : 'run receiving tests',
     files,
-    config: close ? undefined : config,
+    config: close && configurations?.length ? configurations : config,
   }
 }

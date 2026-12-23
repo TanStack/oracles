@@ -1,6 +1,7 @@
 /**
  * @template {object} T
- * @param {{worker: T, scope: string} | undefined} host
+ * @template {{worker: T, scope: string}} H
+ * @param {H | undefined} host
  * @param {T} failed
  */
 export function retainActiveHost(host, failed) {

@@ -19,7 +19,9 @@
  * causes or throws ordinary values, then records direct formatting and the
  * prepared diagnostic retained before a receiving session is disposed.
  * Context inputs vary both config spellings, defaults, repeated options,
- * shutdown and test-list size. The real setup oracle is the receiving witness.
+ * shutdown and test-list size. Closing candidates retain every known path;
+ * their order and repetition do not matter. Real setup and deadline recovery
+ * oracles supply receiving witnesses.
  * A lost cause and deleted interior evidence calibrate this law. The complete
  * primitive string and every array value are checked. Limits: finite error/value shapes and CLI
  * config forms below; getter execution and rejection-value identity are not
@@ -141,6 +143,25 @@ const requests = [
     config: `/configs/last.mjs`,
   },
   { files: [], args: [], oneProcess: false, close: true, config: null },
+  {
+    files: [`/tests/closing.test.ts`],
+    args: [`--config`, `/configs/closing.mjs`],
+    oneProcess: false,
+    close: true,
+    config: `/configs/closing.mjs`,
+  },
+  ...[
+    [],
+    [`/configs/alpha.mjs`, `/configs/beta.mjs`],
+    [`/configs/beta.mjs`, `/configs/alpha.mjs`, `/configs/beta.mjs`],
+  ].map((configurations) => ({
+    files: [`/tests/alpha.test.ts`, `/tests/beta.test.ts`],
+    args: [`-t`, `DO_NOT_ECHO_FILTER`],
+    oneProcess: false,
+    close: true,
+    configurations,
+    config: null,
+  })),
 ]
 type History = {
   failure: (typeof failures)[number]
@@ -170,15 +191,18 @@ oracleProperty({
       ? `close persistent runner`
       : `run receiving tests`,
     files: request.files,
-    config: request.close
-      ? undefined
-      : (request.config ??
-        join(
-          root,
-          request.oneProcess
-            ? `tests/oracle-property-self-oracle-one-process.config.ts`
-            : `vite.config.ts`,
-        )),
+    config:
+      `configurations` in request && request.configurations.length
+        ? request.configurations
+        : request.close
+          ? (request.config ?? undefined)
+          : (request.config ??
+            join(
+              root,
+              request.oneProcess
+                ? `tests/oracle-property-self-oracle-one-process.config.ts`
+                : `vite.config.ts`,
+            )),
   }),
   driver: ({ failure, request }, observe) => {
     let error: unknown = failure.value
@@ -210,7 +234,11 @@ oracleProperty({
   check: (_history, trace, expected) => {
     const actual = trace[0]?.value as
       | {
-          context: { operation: string; files: Array<string>; config?: string }
+          context: {
+            operation: string
+            files: Array<string>
+            config?: string | Array<string>
+          }
           name: string
           message?: string
           prepared: { name: string; message?: string }
@@ -234,19 +262,32 @@ oracleProperty({
           next = found + 1
           return found >= 0
         })
+        const selectedConfig = diagnostic.context.config
+        const sameConfiguration = Array.isArray(expected.config)
+          ? Array.isArray(selectedConfig) &&
+            JSON.stringify([...new Set(selectedConfig)].sort()) ===
+              JSON.stringify([...new Set(expected.config)].sort())
+          : selectedConfig === expected.config
         return (
           diagnostic.name === expected.name &&
-          JSON.stringify(diagnostic.context) ===
+          sameConfiguration &&
+          JSON.stringify({
+            operation: diagnostic.context.operation,
+            files: diagnostic.context.files,
+          }) ===
             JSON.stringify({
               operation: expected.operation,
               files: expected.files,
-              config: expected.config,
             }) &&
           [
             expected.operation,
             ...expected.files,
             ...expected.evidence,
-            ...(expected.config ? [expected.config] : []),
+            ...(Array.isArray(expected.config)
+              ? expected.config
+              : expected.config
+                ? [expected.config]
+                : []),
           ].every((value) => text.includes(value)) &&
           completeArray &&
           (expected.source || /(?:source|stack).*unavailable/i.test(text)) &&

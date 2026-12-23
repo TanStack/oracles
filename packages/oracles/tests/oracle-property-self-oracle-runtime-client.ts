@@ -21,7 +21,13 @@ type Reply = {
   result?: Result
   error?: { name?: string; message: string }
 }
-type Host = { worker: Worker; scope: string }
+type Host = {
+  worker: Worker
+  scope: string
+  files: Set<string>
+  configurations: Set<string>
+}
+const HOST_DEADLINE_MS = 240_000
 let host: Host | undefined
 export function request(
   target: Worker,
@@ -31,6 +37,7 @@ export function request(
   const { port1, port2 } = new MessageChannel()
   return new Promise((resolve, reject) => {
     const done = () => {
+      clearTimeout(deadline)
       port1.removeAllListeners()
       port1.close()
       target.off(`error`, failed)
@@ -65,6 +72,13 @@ export function request(
     // that failure without losing the exit code (including native cut 86).
     target.once(`error`, failed)
     target.once(`exit`, exited)
+    const deadline = setTimeout(
+      () =>
+        failed(
+          `the Vitest host did not reply within ${HOST_DEADLINE_MS}ms; no original thrown value or source location was received`,
+        ),
+      HOST_DEADLINE_MS,
+    )
     try {
       target.postMessage({ ...message, port: port2 }, [port2])
     } catch (error) {
@@ -84,13 +98,17 @@ function diagnosticError({
   return Object.assign(new Error(message), { name })
 }
 export async function stopPersistentRunner(): Promise<void> {
-  const closing = host?.worker
+  const closing = host
   host = undefined
-  if (!closing) return
+  if (!closing || closing.worker.threadId === -1) return
   try {
-    await request(closing, { close: true })
+    await request(closing.worker, {
+      close: true,
+      files: [...closing.files],
+      configurations: [...closing.configurations],
+    })
   } finally {
-    await closing.terminate()
+    await closing.worker.terminate()
   }
 }
 
@@ -144,6 +162,7 @@ export async function runPersistentProcess({
       owner?.active,
       owner?.task,
     ])
+    if (host?.worker.threadId === -1) host = undefined
     if (host && host.scope !== nextScope) await stopPersistentRunner()
     if (!host) {
       host = {
@@ -154,6 +173,8 @@ export async function runPersistentProcess({
           ),
         ),
         scope: nextScope,
+        files: new Set(),
+        configurations: new Set(),
       }
     }
     command = receivingCommand(
@@ -170,6 +191,14 @@ export async function runPersistentProcess({
       shellHead,
       shellTail,
     )
+    for (const file of files) host.files.add(file)
+    const configuration = hostFailureContext({
+      files,
+      args: command.args,
+      oneProcess,
+    }).config
+    if (typeof configuration === `string`)
+      host.configurations.add(configuration)
   } catch (error) {
     throw diagnosticError(
       describeHostFailure(error, {
