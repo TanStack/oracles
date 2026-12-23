@@ -134,76 +134,9 @@ Visualization is one way to show, inside this step. Use it when the
 difference depends on order, hidden state, work, or a set of histories.
 The rules above still apply: chat first, smallest view first, labeled.
 
-Ask what the developer is doing in their head that the page could do
-for them, and draw that relationship. Start where their prediction first differs from
-the observation. Keep the parts of their explanation that worked. If the
-example feels abstract, give a small working example with the real API or
-a clearly labeled simulation, and say which controls run code, which
-select recorded runs, and which change only the simulation.
-
-Pick the view by the question they are asking now:
-
-- **Why did a value change back?** Show the value underneath, not only what
-  a subscriber reads. One row per layer (the local copy of the server row,
-  the temporary edit, what the subscriber sees), one column per checkpoint.
-  Then move one event and show the table again. A subscriber call alone
-  does not show a browser paint. For a flicker question, align a render
-  trace with the same events.
-- **Could we avoid this work?** Put each key in a stable column and each
-  pass in a row, so a repeated read and a read of new keys look different.
-  Mark which keys reach the caller. Try the developer's shortcut on a case
-  that might break it, such as a tie. Keep apart the work measured, the
-  work the test allows, and any proven minimum. Skipping a pass can move
-  its cost to the next edit: keep that edit visible.
-- **Who actually feels the difference?** Follow one object from the caller
-  through the responsible component and back. If a word hides two
-  lifetimes, such as a fetch and the query's interest in its range, draw
-  both against the same events. Trace the actual consumer, then a refresh,
-  a repeated change, and cleanup. A count of retained items tells you
-  neither the request count nor the latency.
-- **Why did the same thing go two ways?** Find two moments that look the
-  same to the reader but give different answers to the same next action.
-  That pair can be the whole explanation. Group histories by what the
-  reader sees just before the action, find the fact the view leaves out,
-  and draw the fork. The [visual explanation](../../docs/instruments/visual-explanation.md#when-the-same-view-has-two-futures)
-  card's "When the same view has two futures" shows how.
-- **Where does the explanation break down?** Put a passing neighbor beside
-  the surprising run, with the same action, object, and checkpoint aligned.
-  If two edits might interact, show all four combinations. Group runs by
-  their first point of disagreement, not by their final value, and keep a
-  later convergence visible. For thousands of runs, group by what changed
-  for the caller, keep the selection visible from a region to one history
-  to the first differing event, and show the closest unaffected case.
-  Explain each repair where it first changes the outcome, with a short
-  source excerpt or a diff link, and show what it changed on inputs that
-  passed before.
-
-Make every mark answer to a record. A cell marked "reverted" needs an
-observed edit, a return to the old value, and their order. A missing
-observation is not an absent row. Tell apart mixed results, untested
-settings, and combinations the generator cannot produce. Show denominators
-and how cases were selected. Adversarial examples cannot show how often
-users meet a problem.
-
-For a hard representation problem, the
-[visual explanation](../../docs/instruments/visual-explanation.md) card
-matches Bret Victor's work to the difficulty you face.
-
-Before you show a larger view, try it:
-
-- **At a glance:** cover the headline. Does the comparison still show the
-  important difference, and who cares about it? Label units and color where
-  they appear. Use failure styling only for a violated promise. Keep the key
-  distinction visible without hovering, animation, or memory of an earlier
-  screen.
-- **Up close:** can the reader predict a nearby case and test it? Try a
-  changed premise and reverse it. Keep keyboard and touch controls usable.
-  If a case cannot run, say why.
-- **At full depth:** can they trace each claim to its input, observation,
-  contract, and source?
-
-Stop when the reader understands the consequence. The picture can change
-the investigation. It cannot approve a law.
+Before you draw more than a few lines of chat, or when the developer asks
+for a picture, load `oracles-visualize` and follow it. Then continue this
+step. The picture can change the investigation. It cannot approve a law.
 
 ## 3. Separate what is settled
 

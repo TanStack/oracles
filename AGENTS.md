@@ -1,4 +1,4 @@
-<!-- BEGIN @tanstack/oracles (template 8) -->
+<!-- BEGIN @tanstack/oracles (template 9) -->
 
 ## Oracle tests
 
@@ -74,6 +74,10 @@ watch --log <path> --pid <n>`, which blocks until a line to act on
 - When the developer keeps asking about a promise, is surprised by a
   result, or types `/oracles-explain`, read
   `packages/oracles/skills/oracles-explain/SKILL.md` in full and follow it.
+- When the developer asks for a visualization, a diagram, or a picture of
+  a history or a set of runs, or types `/oracles-visualize`, read
+  `packages/oracles/skills/oracles-visualize/SKILL.md` in full
+  and follow it.
 - Lint each oracle file and each changed production file after you edit it.
   Fix every report. Do not disable a rule.
 - Typecheck each oracle file after you edit it (Vitest strips types without
