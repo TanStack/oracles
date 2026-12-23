@@ -115,7 +115,7 @@ questionnaire.
 ## 2. Show (Observe)
 
 - Start in chat: a two-line example or a small table. Use a larger artifact
-  only when it helps them test a premise.
+  when the developer asks for one, or when it helps them test a premise.
 - Put an ordinary case next to the surprising one, with the same objects, in
   the caller's terms, and with what the caller can do next.
 - Find the first step they will not know, such as a word with several
