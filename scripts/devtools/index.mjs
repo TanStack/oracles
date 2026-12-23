@@ -6,10 +6,13 @@ import {
   openSync,
   readFileSync,
   readSync,
+  readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,12 +34,14 @@ const { values, positionals } = parseArgs({
     inputs: bool,
     'no-watch': bool,
     property: str,
+    projection: { type: 'string', multiple: true },
   },
 })
 if (values.help || !positionals.length) {
   console.log(`node scripts/devtools/index.mjs [options] <trusted worktree or package> [...]
   --match REGEX    List and immediately sample matching test paths
   --property ID    Preview only this exact property within matching files
+  --projection TS  Load a trusted, standalone chart projection (repeatable)
   --samples N      Generated draws or enumeration prefix (default 24, max 500)
   --seed N         Signed 32-bit preview seed (default 42)
   --inputs         Initially only generate inputs
@@ -80,6 +85,18 @@ const notify = () => {
 const keyFor = (p) => join(cache, String(p))
 const watch = !values.once && !values['no-watch']
 
+// Only ship modules from this checkout or paths explicitly supplied by the
+// caller. Never discover executable browser modules in scanned worktrees.
+const examples = join(import.meta.dirname, 'projections')
+const modules = [
+  ...(values.projection ?? []).map((p) => realpathSync(p)),
+  ...readdirSync(examples)
+    .filter((p) => p.endsWith('.ts'))
+    .sort()
+    .map((p) => join(examples, p)),
+]
+let projections = []
+
 function schedule(record, settings) {
   queue.set(record, settings)
   record.settings = settings
@@ -88,6 +105,14 @@ function schedule(record, settings) {
 }
 
 function refresh() {
+  const next = modules.map((path, i) => {
+    const stamp = statSync(path, { throwIfNoEntry: false })?.mtimeMs
+    return '/projections/' + i + '.mjs?v=' + stamp
+  })
+  if (next.some((url, i) => url !== projections[i])) {
+    projections = next
+    notify()
+  }
   const { files, changed } = scan()
   const paths = new Set(files.map((f) => f.path))
   for (const [path, record] of records) {
@@ -119,6 +144,7 @@ function refresh() {
     const related =
       record.settings &&
       [...changed].some((p) => {
+        if (modules.includes(p)) return false
         const rel = relative(f.cwd, p)
         return (
           !rel.startsWith('..') &&
@@ -294,6 +320,7 @@ if (!values.once) {
     ['/app.css', 'app.css'],
     ['/trace-chart.mjs', 'trace-chart.mjs'],
     ['/charts.mjs', 'charts.mjs'],
+    ['/coverage.mjs', 'coverage.mjs'],
   ])
   const server = createServer((req, res) => {
     const host = '127.0.0.1:' + server.address().port
@@ -348,9 +375,19 @@ if (!values.once) {
             roots,
             watch,
             defaults,
+            projections,
             files: [...records.values()],
           }),
         )
+      const projection = projections.indexOf(req.url)
+      if (projection !== -1) {
+        const path = modules[projection]
+        if (realpathSync(path) !== path) return reject(403)
+        return send(
+          stripTypeScriptTypes(readFileSync(path, 'utf8')),
+          'text/javascript',
+        )
+      }
       if (pathname === '/data' && record) {
         const id = Number(q.get('id'))
         if (!record.properties.some((p) => p.key === id || p.previous === id))

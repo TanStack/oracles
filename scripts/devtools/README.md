@@ -21,7 +21,7 @@ pnpm devtools --match 'cleanup-queue-oracle|btree-map-oracle' ../db/packages/db
 
 - **Overview** shows reach as histories containing a state, split by source. Click a nonzero cell to see the witnesses. A state can be required and reachable yet never occur in the sampled draws.
 - **Distributions** uses generated draws when available. Inspect field distributions, action frequencies and adjacent pairs. Click a bar or a matrix cell to filter histories. Action recognition looks for arrays with a string `type`, `kind`, `op` or `command`. Missing pairs can be illegal.
-- **Statechart** shows traffic between recorded states. Pick a field and click an arrow to step through a matching history. See [Statecharts](#statecharts) for a DB example.
+- **Statechart** shows traffic between recorded states. Pick a field and click an arrow to step through a matching history. Use [the comparison](#compare-draws-with-constructions) to find paths missing from the draws. For non-temporal projections, **Cases** shows a clickable matrix.
 - **Histories** shows inputs, resolved plans, production observations and model results. Scrub the recorded checkpoints. Equal-length result arrays can be paired by index, including nested arrays such as `cuts`. The UI marks this inference. Many commands may lead to one observation. Some drivers only report an assertion judgment.
 - **Changes** compares the last two recordings. Reuse the seed to spot drift. It matches source, example name and displayed input, then groups by the first changed field. Equal seeds across changed generators do not guarantee identical histories.
 - **Definition** shows the law, ownership, transformed functions and declared calibrations.
@@ -31,16 +31,17 @@ pnpm devtools --match 'cleanup-queue-oracle|btree-map-oracle' ../db/packages/db
 
 The scanner uses the declarations API on `*.test.*` and `*.spec.*` files. Each file runs from its nearest package directory. Use a package path to keep large projects focused. New or edited oracle files trigger sampling. Changes to helpers or sources in a package resample files already opened for sampling there. The watcher polls about every two seconds, coalesces edits, and streams completed properties as they arrive. It ignores symlinks, hidden directories, dependencies and common build outputs. Imports outside the selected package can require a manual refresh.
 
-| Option          | Behavior                                                                                                                   |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `--match REGEX` | Filter by package-relative test path, case-insensitive, and immediately queue those files                                  |
-| `--property ID` | Sample just this ID inside matching files. Combine with `--match` for a fast loop                                          |
-| `--inputs`      | Start in generation-only mode                                                                                              |
-| `--samples N`   | Up to 500 generated draws per property, or the first N enumerated cases. Default 24                                        |
-| `--seed N`      | Signed 32-bit fast-check seed. Default 42                                                                                  |
-| `--no-watch`    | Only resample on request                                                                                                   |
-| `--port N`      | Default 4317. Use 0 for an available port                                                                                  |
-| `--once`        | Sample all selected files, print one JSON summary per property and exit. Errors and sample violations set a nonzero status |
+| Option            | Behavior                                                                                                                   |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--match REGEX`   | Filter by package-relative test path, case-insensitive, and immediately queue those files                                  |
+| `--property ID`   | Sample just this ID inside matching files. Combine with `--match` for a fast loop                                          |
+| `--projection TS` | Add a trusted chart or matrix projection. Repeat for additional files                                                      |
+| `--inputs`        | Start in generation-only mode                                                                                              |
+| `--samples N`     | Up to 500 generated draws per property, or the first N enumerated cases. Default 24                                        |
+| `--seed N`        | Signed 32-bit fast-check seed. Default 42                                                                                  |
+| `--no-watch`      | Only resample on request                                                                                                   |
+| `--port N`        | Default 4317. Use 0 for an available port                                                                                  |
+| `--once`          | Sample all selected files, print one JSON summary per property and exit. Errors and sample violations set a nonzero status |
 
 For an agent or a terminal, try
 
@@ -63,10 +64,54 @@ Values are display projections. Special values such as `NaN` get labels. Deep, l
 
 ```sh
 pnpm --filter @tanstack/oracles build
+pnpm exec tsc -p scripts/devtools
 node scripts/devtools/smoke.mjs
 ```
 
 This loads an existing ESLint plugin oracle in a disposable consumer, checks input and driver modes, edits a helper, and checks repeat sampling, an HTML view and request handling. The prototype lives outside the published packages. Its own design has no adopted oracle yet.
+
+## Compare draws with constructions
+
+Try these from the Oracles checkout. Only the first command is needed for the observer example.
+
+```sh
+pnpm devtools --seed 42 --samples 400 --match live-query-observer-hydration-oracle \
+  --property live-query-observer.hydration-terminal ../db/packages/db
+
+# Or browse all seven examples at a smaller sample size
+pnpm devtools --seed 42 --samples 48 \
+  --match 'live-query-observer-hydration-oracle|collection-gc-transaction-oracle|pooled-live-query-failure-oracle|reverse-index-oracle|cursor-oracle|in-evaluator-oracle|comparison-oracle' \
+  ../db/packages/db
+```
+
+In **Statechart**, choose **Generated + constructed**. This is the default when both sources are present. The slider takes the first N generated draws from the current recording and keeps one witness per construction. The comparison excludes fixed and enumerated examples. Use the source filters to inspect those separately.
+
+- **Solid arrows** carry generated traffic. Counts and widths use distinct draws by default, or generated traversals if selected. A construction never increases an arrow's weight.
+- **Dashed arrows** have constructed witnesses and zero generated hits. Click one to inspect its first occurrence, or click the constructed-only count to cycle through gaps. Gold tracks the selected step. A gold dashed arrow still has zero generated hits.
+- **Two-step paths** count three consecutive projected states in one history. Checkpoints omitted by the projection break the sequence. Select a path to filter histories and jump to the end of its first occurrence.
+- **Cases** appears for a matrix projection. Each in-scope input contributes to one cell. Its main number counts generated draws. Purple cells have only constructed examples. A dash means neither source showed the combination. Click a cell to see the actual inputs.
+
+The denominator counts distinct state pairs (including loops) or cells seen in either source. Sample coverage can increase or decrease as new pairs appear. This says nothing about parts of the design that both sources missed. An automatic overview can regroup values when the sample changes. For stable comparisons, give states names and thresholds in a projection.
+
+At DB `2a58e59`, seed 42, set the observer slider to 48, 174 and 185. At 174 all 11 observed arrows appeared in draws. The first consecutive **Ready → Cleaned up → Loading** appeared at 185. Check **Two-step paths**. These are observations of the public snapshot, so the same command can have different effects.
+
+### Small TypeScript projections
+
+The [projection types](projection.ts) and [examples](projections/) live in this checkout. Examples match the exact property ID. To try your own, pass `--projection /absolute/path/view.ts` (repeatable) and save edits while the app is running. The browser reloads the projection against the existing sample. Use only trusted files. They execute as same-origin browser modules with access to preview data. Use standalone modules with erasable TypeScript and type-only imports. The scanner never imports projections from a consumer automatically.
+
+| Example                                 | Property                                         | What the view counts                                        |
+| --------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------- |
+| [Observer](projections/observer.ts)     | `live-query-observer.hydration-terminal`         | Status shown after commands, with gaps for skipped commands |
+| [Cleanup](projections/gc.ts)            | `collection-lifecycle.gc-persisting-transaction` | Visible keys in A and retirement of B                       |
+| [Failure](projections/health.ts)        | `pooled-live-query.failure`                      | Peer 0 status and retained rows                             |
+| [Reverse index](projections/reverse.ts) | `reverse-index.requested-null-placement`         | Index direction and changed null placement by read type     |
+| [Cursor](projections/cursor.ts)         | `cursor.sent-boundary`                           | Ties and later candidates by boundary                       |
+| [Membership](projections/membership.ts) | `evaluators.in`                                  | Boolean or unknown result by list source                    |
+| [Comparison](projections/comparison.ts) | `comparison.array-first-difference`              | Additional collation calls in two paired batches            |
+
+For a temporal view, export a default `Projection`. Order up to four groups in `states`. Return one of those labels from `state(frame)` or `undefined` when the observation is unusable. An optional `step(from, to)` names the effect. The chart merges arrows with the same endpoints. Observations and aligned model values are bounded display data. An inferred command only exists when there is one more checkpoint than commands.
+
+For a functional oracle, export a default `Matrix` with `kind: 'matrix'`. Return zero-based row and column indices from `cell(record)`, or `undefined` for out-of-scope cases. A pair of comparator calls can describe two inputs in a single experiment. Treating those as time steps would imply a lifecycle the oracle never specified.
 
 ## Statecharts
 

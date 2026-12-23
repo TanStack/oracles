@@ -1,3 +1,4 @@
+import { caseChart } from './coverage.mjs'
 import { traceChart } from './trace-chart.mjs'
 import {
   difference,
@@ -16,6 +17,8 @@ const $ = (s) => document.querySelector(s)
 const page = $('#page')
 const form = $('#run')
 let chart,
+  views = [],
+  projectionErrors = [],
   timer,
   jump,
   hit,
@@ -189,17 +192,37 @@ async function choose(key, id, refresh = false) {
 }
 
 function sourceGroup(source) {
+  if (source === 'compare') {
+    const generated = data.rows.filter((r) => r.source === 'generated')
+    const constructed = data.rows.filter((r) => r.source === 'constructed')
+    if (!generated.length || !constructed.length)
+      return sourceGroup('generated')
+    const count = Math.min(
+      fieldSettings.limit ?? generated.length,
+      generated.length,
+    )
+    return {
+      source,
+      total: generated.length,
+      count,
+      rows: [...generated.slice(0, count), ...constructed],
+    }
+  }
   const rows = data.rows.filter((r) => r.source === source)
   return rows.length ? { source, label: source, rows } : null
 }
+const matrixView = () =>
+  views.find((v) => v.kind === 'matrix' && v.property === data.id)
 function render() {
   clearInterval(timer)
   chart = null
   links = []
+  if (tab === 'Cases' || tab === 'Statechart')
+    tab = matrixView() ? 'Cases' : 'Statechart'
   const tabs = [
     'Overview',
     'Distributions',
-    'Statechart',
+    matrixView() ? 'Cases' : 'Statechart',
     'Histories',
     'Changes',
     'Definition',
@@ -286,7 +309,9 @@ function changes() {
 }
 
 function histories(body) {
-  const full = tab === 'Statechart'
+  const full = tab === 'Statechart' || tab === 'Cases'
+  const compare = group?.source === 'compare' ? group : null
+  const sources = uniq(data.rows.map((r) => r.source))
   const cohort = group?.rows ?? data.rows
   const rows = hit?.rows ?? cohort
   if (!rows.includes(row)) {
@@ -295,15 +320,16 @@ function histories(body) {
   }
   body.innerHTML = `<div class="filters">
  <button class="filter ${!group ? 'chosen' : ''}" id="all">All sources</button>
- ${uniq(data.rows.map((r) => r.source))
+ ${sources.includes('generated') && sources.includes('constructed') ? `<button data-source="compare" class="filter ${compare ? 'chosen' : ''}">Generated + constructed</button>` : ''}
+ ${sources
    .map(
      (s) =>
        `<button data-source="${esc(s)}" class="filter ${group?.source === s ? 'chosen' : ''}">${esc(s)}</button>`,
    )
    .join('')}
  ${group && !group.source ? `<button id="clear">${esc(group.label)} ×</button>` : ''}
- <span>${cohort.length} histories</span>
- ${hit ? `<button id="unpick" title="Clear transition filter">${esc(hit.label)} · ${rows.length} ×</button>` : ''}
+ <span>${compare ? compare.count + ' draws + ' + (cohort.length - compare.count) + ' constructions' : cohort.length + ' histories'}</span>
+ ${hit ? `<button id="unpick" title="Clear selection">${esc(hit.label)} · ${rows.length} ×</button>` : ''}
  </div>
  <div class="explore ${full ? 'wide' : ''}"><div class="list">${rows
    .map(
@@ -322,11 +348,21 @@ function histories(body) {
    .join('')}</div>
  <div class="inspect">
    <div class="between"><select id="historyChoice" aria-label="Choose a history">${rows.map((r, i) => `<option value="${i}" ${row === r ? 'selected' : ''}>${esc(r.name)} · ${esc(r.source)}</option>`).join('')}</select>
-   <button class="text" data-tab="${full ? 'Histories' : 'Statechart'}">${full ? 'Show history list' : 'Expand chart'} →</button></div>
+   <button class="text" data-tab="${full ? 'Histories' : matrixView() ? 'Cases' : 'Statechart'}">${full ? 'Show history list' : matrixView() ? 'Expand cases' : 'Expand chart'} →</button></div>
    <div id="motion"></div><div id="detail"></div>
  </div></div>`
   $('#historyChoice').onchange = (e) => selectRow(e.target.selectedIndex)
-  chart = traceChart($('#motion'), cohort, fieldSettings, {
+  const controls = {
+    compare,
+    selected: hit?.label,
+    views: views.filter((view) => view.property === data.id),
+    errors: projectionErrors,
+    limit: (n) => {
+      fieldSettings.limit = n
+      group = sourceGroup('compare')
+      hit = null
+      render()
+    },
     pick: (filter) => {
       hit = filter
       row = filter.rows.includes(row) ? row : filter.rows[0]
@@ -339,8 +375,11 @@ function histories(body) {
       hit = null
       render()
     },
-  })
-  if (!chart && full)
+  }
+  chart = matrixView()
+    ? caseChart($('#motion'), cohort, matrixView(), controls)
+    : traceChart($('#motion'), cohort, fieldSettings, controls)
+  if (!chart && full && !$('#motion').textContent)
     $('#motion').innerHTML =
       '<p class="note">' +
       (cohort.every((r) => r.verdict.kind === 'input')
@@ -446,10 +485,12 @@ page.onclick = (e) => {
     group = links[+d.group]
     tab = 'Histories'
   } else if (d.tab) {
-    const viewing = (t) => t === 'Statechart' || t === 'Histories'
+    const viewing = (t) => ['Statechart', 'Cases', 'Histories'].includes(t)
     if (!viewing(tab) || !viewing(d.tab)) {
       hit = null
-      group = d.tab === 'Statechart' ? sourceGroup('generated') : null
+      group = ['Statechart', 'Cases'].includes(d.tab)
+        ? sourceGroup('compare')
+        : null
     }
     tab = d.tab
   } else if (b.id === 'unpick') hit = null
@@ -466,6 +507,31 @@ events.onmessage = async () => {
   const id = ++refreshId
   const next = await fetch('/catalog').then((r) => r.json())
   if (id !== refreshId) return
+  const edited =
+    JSON.stringify(next.projections) !== JSON.stringify(catalog?.projections)
+  if (edited) {
+    const modules = await Promise.allSettled(
+      next.projections.map(async (url) => {
+        const spec = (await import(url)).default
+        if (
+          typeof spec?.property !== 'string' ||
+          !spec.title ||
+          typeof (spec.kind === 'matrix' ? spec.cell : spec.state) !==
+            'function'
+        )
+          throw Error(
+            'Expected a default export with property, title and state or cell',
+          )
+        return spec
+      }),
+    )
+    if (id !== refreshId) return
+    views = modules.filter((r) => r.status === 'fulfilled').map((r) => r.value)
+    projectionErrors = modules
+      .filter((r) => r.status === 'rejected')
+      .map((r) => String(r.reason))
+    hit = null
+  }
   catalog = next
   $('#connection').textContent =
     (catalog.watch ? '● Watching' : 'Manual') +
@@ -473,6 +539,7 @@ events.onmessage = async () => {
     catalog.files.length +
     (catalog.files.length === 1 ? ' file' : ' files') +
     ' · local'
+  if (edited && data) render()
   choose(file?.key, selected, true)
 }
 events.onerror = () => {

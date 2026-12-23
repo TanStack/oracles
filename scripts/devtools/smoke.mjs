@@ -16,7 +16,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { difference, frames } from './charts.mjs'
-import { projections, traffic } from './trace-chart.mjs'
+import { matrix } from './coverage.mjs'
+import {
+  project as projectStates,
+  projections,
+  traffic,
+} from './trace-chart.mjs'
 
 // One path crosses twice. A missing observation must not create a third crossing.
 const paths = [
@@ -75,6 +80,62 @@ assert.equal(timers.edges[0][0].effect, 'Unchanged')
 const split = traffic(occupancy, [0, 1], 'split', 1)
 assert.equal(split.edges[0][0].effect, 'Within range')
 
+// Compare the union of observed transitions. Repeated constructions and
+// fixed witnesses must not contribute to the generated weight.
+const sample = (source, steps) => ({
+  source,
+  trace: steps.map((phase) => ({ checkpoint: 'cut', value: { phase } })),
+})
+const drew = sample('generated', ['A', 'B', 'A', 'B', null, 'C'])
+const built = sample('constructed', ['A', 'B', 'C', 'C'])
+const fixed = sample('fixed', ['C', 'A'])
+const view = {
+  title: 'Phase',
+  states: ['A', 'B', 'C'],
+  state: ({ value }) => value.phase ?? undefined,
+  step: (from, to) => (from.value.phase === to.value.phase ? 'Wait' : 'Move'),
+}
+const field = projectStates([drew, built], view)
+const union = traffic(field, [...field.values], 'auto', undefined, true)
+assert.equal(union.arrows.length, 4)
+assert.equal(union.edges[0][1].generated, 1)
+assert.equal(union.edges[0][1].traversals, 2)
+assert.equal(union.edges[0][1].first.size, 2)
+assert.equal(union.edges[1][2].generated, 0)
+assert.equal(union.edges[1][2].first.get(built), 2)
+assert.equal(union.nodes[2].generated, 0)
+assert.equal(union.edges[2][2].effect, 'Wait')
+assert.equal(union.paths.find((t) => t.label === 'A → B → C').generated, 0)
+assert.equal(
+  union.paths.find((t) => t.label === 'A → B → C').first.get(built),
+  2,
+)
+assert.throws(
+  () => projectStates([drew], { ...view, states: ['A'] }),
+  /Undeclared/,
+)
+assert.throws(
+  () => projectStates([drew], { ...view, states: ['A', 'A'] }),
+  /distinct/,
+)
+const noDraw = projectStates([fixed, built], view)
+const gaps = traffic(noDraw, [...noDraw.values], 'auto', undefined, true)
+assert.equal(gaps.arrows.length, 3)
+assert.ok(gaps.arrows.every((e) => !e.generated))
+assert.equal(gaps.paths.length, 2)
+const grid = matrix(
+  {
+    rows: ['prefix'],
+    columns: ['short', 'long'],
+    cell: (r) => (r === fixed ? undefined : [0, r === drew ? 0 : 1]),
+  },
+  [drew, built, fixed],
+)
+assert.equal(grid.byRow.size, 2)
+assert.equal(grid.cells[0][0].generated, 1)
+assert.equal(grid.cells[0][1].generated, 0)
+assert.equal(grid.cells[0][1].first.get(built), 0)
+
 const root = mkdtempSync(join(tmpdir(), 'oracle-preview-test-'))
 const project = fileURLToPath(
   new URL('../../packages/eslint-plugin-oracles', import.meta.url),
@@ -99,10 +160,16 @@ try {
   const views = join(root, test + '.views')
   mkdirSync(views)
   writeFileSync(join(views, 'extra.html'), '<b>fixture</b>')
+  const projection = join(root, 'test-view.ts')
+  const code = (name) =>
+    `export default {title:'${name}',property:'lint.owns',state:({value}: {value: string})=>value}`
+  writeFileSync(projection, code('First'))
   child = spawn(
     process.execPath,
     [
       fileURLToPath(new URL('./index.mjs', import.meta.url)),
+      '--projection',
+      projection,
       '--port',
       '0',
       '--samples',
@@ -135,6 +202,22 @@ try {
     throw Error('Timed out waiting for a sample')
   }
   const f = await ready()
+  const catalog = () => fetch(url + '/catalog').then((r) => r.json())
+  const initialView = (await catalog()).projections[0]
+  const firstModule = await fetch(url + initialView).then((r) => r.text())
+  assert.match(firstModule, /First/)
+  assert.doesNotMatch(firstModule, /value: string/)
+  assert.equal((await fetch(url + '/projections/999.mjs')).status, 404)
+  writeFileSync(projection, code('Second'))
+  await delay(2300)
+  const edited = await catalog()
+  assert.notEqual(edited.projections[0], initialView)
+  assert.match(
+    await fetch(url + edited.projections[0]).then((r) => r.text()),
+    /Second/,
+  )
+  assert.equal(edited.files[0].properties[0].key, f.properties[0].key)
+  assert.equal(edited.files[0].status, 'ready')
   const load = async (key) =>
     fetch(url + '/data?file=' + f.key + '&id=' + key).then((r) => r.json())
   const [initial] = f.properties
