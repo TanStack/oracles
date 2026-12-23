@@ -260,7 +260,7 @@ export const isGenerated = (key) => GENERATED.test(key)
 // A property's calibration, which judges its oracle and kills no mutant, and
 // its determinism unit, which runs a history twice (oracle-property.ts).
 const CALIBRATION = /(?:^| > )calibration: /
-const DETERMINISM = /(?:^| > )determinism: /
+const DETERMINISM = /(?:^| > )determinism(?:: |$)/
 
 // The time of a mutant's first chunk of tests, in ms (L3, 2026-12-17).
 export const FIRST_CHUNK_MS = 1_000
@@ -285,14 +285,41 @@ export const stepOf = (ms) => {
  * file order; calibrations never run. `tests` are the file's tests in file order, each with its
  * key and its unmutated time (`ms`); `reaching` the keys of the tests that
  * reached the mutant's site; `background` whether the file's own load did.
- * Null runs the whole file.
+ * For a forced-condition `mutant`, deterministic tests that either of the
+ * baseline `passes` records as infected run in separate batches before the
+ * other tests of the same kind. Other reaching tests remain fallbacks.
+ * Nondeterministic tests and mutation kinds without this proof retain their
+ * eligibility. Null runs the whole file.
  */
-export function judgeSequence({ tests, reaching, background }) {
+export function judgeSequence({
+  tests,
+  reaching,
+  background,
+  mutant = undefined,
+  passes = [],
+  nondeterministic = new Set(),
+}) {
   if (background) return null
   const reached = new Set(reaching)
-  const indexed = tests
-    .map((test, index) => ({ key: test.key, ms: stepOf(test.ms), index }))
-    .filter((test) => reached.has(test.key))
+  const forced =
+    mutant?.operator === `if-true` || mutant?.operator === `if-false`
+  const indexed = tests.flatMap((test, index) =>
+    reached.has(test.key)
+      ? [
+          {
+            key: test.key,
+            ms: stepOf(test.ms),
+            index,
+            preferred:
+              forced &&
+              !nondeterministic.has(test.key) &&
+              passes.some((rows) =>
+                rows.get(test.key)?.infected?.includes(mutant.number),
+              ),
+          },
+        ]
+      : [],
+  )
   const byTime = (x, y) => x.ms - y.ms || x.index - y.index
   const chunks = []
   // The time of every chunk so far: a later chunk runs at least as long.
@@ -308,8 +335,14 @@ export function judgeSequence({ tests, reaching, background }) {
         : isGenerated(key)
           ? `generated`
           : `named`
-  for (const group of [`named`, `generated`, `determinism`].map((kind) =>
-    indexed.filter((test) => kindOf(test.key) === kind),
+  // A separate phase keeps each preferred batch ahead of its fallbacks:
+  // combining them would let Vitest restore the file order inside the batch.
+  for (const group of [`named`, `generated`, `determinism`].flatMap((kind) =>
+    [true, false].map((preferred) =>
+      indexed.filter(
+        (test) => kindOf(test.key) === kind && test.preferred === preferred,
+      ),
+    ),
   )) {
     let chunk = []
     let time = 0
@@ -337,6 +370,43 @@ export function judgeSequence({ tests, reaching, background }) {
 // A mutant's limit, in ms of its copies' run time (L15, decided by Kyle
 // Mathews, 2026-12-15 and 2026-12-17).
 export const MUTANT_LIMIT_MS = 10_000
+
+/**
+ * Completed test rows of a cut capture, mapped to original test keys.
+ * @param {Array<{key: string, background?: boolean, state?: string, started?: boolean, closed?: boolean, idle?: boolean, spin?: boolean, early?: boolean}>} rows
+ * @param {(key: string) => string} keyOf
+ */
+export const completedKeys = (rows, keyOf) =>
+  rows
+    .filter(
+      (row) =>
+        !row.background &&
+        row.state !== `skip` &&
+        !row.started &&
+        !row.closed &&
+        !row.idle &&
+        !row.spin &&
+        !row.early,
+    )
+    .map((row) => keyOf(row.key))
+
+/**
+ * Reaching-test progress at a cut, from earlier copies and the cut copy.
+ * @param {string[]} reaching
+ * @param {Array<{keys: string[], completed: string[]}>} copies
+ */
+export function cutProgress(reaching, copies) {
+  const reached = new Set(reaching)
+  const ran = new Set(
+    copies.flatMap((copy, index) =>
+      index === copies.length - 1 ? copy.completed : copy.keys,
+    ),
+  )
+  return {
+    ran: [...reached].filter((key) => ran.has(key)).length,
+    of: reached.size,
+  }
+}
 
 /** What is left of a mutant's limit once its copies spent `spentMs`. */
 export const leftOf = (spentMs, limitMs = MUTANT_LIMIT_MS) =>
