@@ -1203,8 +1203,16 @@ The same four tests pass twice and kill all three queue/early-rejection adapters
 stopped for this baseline failure. Its replacement is running with all relevant
 component owners. No current full aggregate is inferred from partial packets.
 
-The corrected `db03cca6` full framework baseline is still running. Its bulk
-files take minutes, so the seconds-scale feedback requirement remains unmet.
+The `db03cca6` full framework baseline is complete: all 1530 tests pass across
+67 executed oracle files (13 source inputs, one baseline, no mutants, no
+nondeterminism). This is the corrected generated-directory run, not the earlier
+971/559 result on `c656672f`. The two runs share the report input ID
+`a27b72719700`, so the source checkpoint and result-artifact hash distinguish
+them. The corrected result JSON has SHA-256 3b316b0e6bd474f4b52350a72f202d2e469b3cfc016d226afec9dac1992d158c. The full Arca job,
+including build/install, takes 4828 seconds; the gap progress line reports the
+slowest individual file, 272.5 seconds. It is not the whole-run duration. The
+seconds-scale feedback requirement remains unmet. This older full snapshot
+does not replace current component or automatic mutation evidence.
 The original broader host gaps, pure policy ownership and absent-owner source
 boundaries still block readiness. CI for `627aff91` is pending; superseded runs
 are historical. No output-size cap is adopted.
