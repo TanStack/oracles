@@ -36,8 +36,8 @@ export const posix = (path, platform = process.platform) =>
  * old text or the new, never a part (evidence.mjs writes its store the same
  * way). Both the CLI and the harness copy write their markers with it. A
  * write that fails throws its own error and leaves nothing beside the old
- * file: the temporary file it wrote is unlinked, and anything else in that
- * place (a directory) is not its own and stays. `write` is the write's seam,
+ * file: the temporary file it opened is unlinked, and one it could not open
+ * (a directory, a read-only file) is not its own and stays. `write` is the write's seam,
  * for its test.
  */
 export function writeWhole(file, text, { write = writeFileSync } = {}) {
@@ -46,11 +46,13 @@ export function writeWhole(file, text, { write = writeFileSync } = {}) {
     write(temporary, text)
     renameSync(temporary, file)
   } catch (error) {
-    try {
-      unlinkSync(temporary)
-    } catch {
-      // No temporary file of this write's is there.
-    }
+    // A temporary file the write could not open is not its own, and stays.
+    if (error.syscall !== `open`)
+      try {
+        unlinkSync(temporary)
+      } catch {
+        // No temporary file of this write's is there.
+      }
     throw error
   }
 }

@@ -68,12 +68,14 @@
  * predecessor is gone may take the inode that file had. The real sleep is
  * judged by the time that passed, so a scheduler pause could stand in for a
  * sleep that never ran. A failed write is made by a missing directory, a
- * directory in the target's or the temporary file's place, a path only a
- * template accepts, and a failure while writing, through the write's seam
+ * directory in the target's or the temporary file's place, a read-only
+ * file in the temporary file's place, a path only a template accepts, and a
+ * failure while writing, through the write's seam
  * (as a full disk makes it).
  */
 import { spawn } from 'node:child_process'
 import {
+  chmodSync,
   closeSync,
   fstatSync,
   mkdirSync,
@@ -632,6 +634,7 @@ const TARGETS = [
   `a directory in the temporary file's place`,
   `a path only a template accepts`,
   `a failure while writing over a file`,
+  `a read-only file in the temporary file's place`,
 ]
 const wholeArbitrary = fc.record({
   target: fc.constantFrom(...TARGETS),
@@ -639,6 +642,7 @@ const wholeArbitrary = fc.record({
 })
 // The directory before the write, as a tree: a file by its text, a
 // directory by its entries.
+/** @returns {Record<string, any>} */
 const before = (plan) => ({
   other: `kept`,
   ...([`a file`, `a failure while writing over a file`].includes(plan.target)
@@ -650,15 +654,30 @@ const before = (plan) => ({
   ...(plan.target === `a directory in the temporary file's place`
     ? { [`target.${process.pid}.tmp`]: { inside: `` } }
     : {}),
+  ...(plan.target === `a read-only file in the temporary file's place`
+    ? { [`target.${process.pid}.tmp`]: `stale` }
+    : {}),
 })
+// A read-only file refuses a write, except to the superuser of a posix
+// machine, which this machine's user decides.
+const readOnlyRefuses = process.getuid?.() !== 0
 // The model: a write that can land leaves the tree with the target holding
 // the text; one that cannot throws the failing step's own error and leaves
 // the tree as it was.
-const lands = (plan) => plan.target === `a file` || plan.target === `a new file`
-const wholeModel = (plan) => ({
-  ownError: lands(plan) ? null : true,
-  tree: lands(plan) ? { ...before(plan), target: plan.text } : before(plan),
-})
+const lands = (plan) =>
+  plan.target === `a file` ||
+  plan.target === `a new file` ||
+  (plan.target === `a read-only file in the temporary file's place` &&
+    !readOnlyRefuses)
+// A write that lands has taken the temporary file's place too: it renamed
+// the file there over the target.
+const wholeModel = (plan) => {
+  const { [`target.${process.pid}.tmp`]: _taken, ...rest } = before(plan)
+  return {
+    ownError: lands(plan) ? null : true,
+    tree: lands(plan) ? { ...rest, target: plan.text } : before(plan),
+  }
+}
 // A directory's tree, as `before` writes it.
 const treeOf = (dir) =>
   Object.fromEntries(
@@ -681,6 +700,12 @@ const stepError = (plan, twin) => {
       writeFileSync(join(twin, `gone`, TEMPORARY), ``)
     else if (plan.target === `a directory in the temporary file's place`) {
       mkdirSync(join(twin, TEMPORARY))
+      writeFileSync(join(twin, TEMPORARY), ``)
+    } else if (
+      plan.target === `a read-only file in the temporary file's place`
+    ) {
+      writeFileSync(join(twin, TEMPORARY), `stale`)
+      chmodSync(join(twin, TEMPORARY), 0o444)
       writeFileSync(join(twin, TEMPORARY), ``)
     } else {
       writeFileSync(join(twin, TEMPORARY), ``)
@@ -718,7 +743,7 @@ oracleProperty({
   id: `oracle-gaps.count-file.whole-writes`,
   owns: [`oracle-gaps/paths.mjs#writeWhole`],
   law: {
-    statement: `For every write of a marker, the target afterwards holds the new text whole and nothing is left beside it; a write that cannot land (a missing directory, a directory in the target's or the temporary file's place, a path only a template accepts, a failure after part of the text is written) throws the failing step's own error and leaves the directory as it was.`,
+    statement: `For every write of a marker, the target afterwards holds the new text whole and nothing is left beside it; a write that cannot land (a missing directory, a directory in the target's or the temporary file's place, a read-only file in the temporary file's place, a path only a template accepts, a failure after part of the text is written) throws the failing step's own error and leaves the directory as it was: a temporary file that the write could not open is not its own, and stays.`,
     authority: `The marker writes of paths.mjs (\`writeWhole\`): a temporary file, then a rename, so a reader sees the old text or the new, never a part. Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: a write that fails throws its own error, and leaves the old file and nothing beside it (gap runs had left \`undefined.<pid>.tmp\` files in the package they checked).`,
     limits: `One process writes; the failures named. A failure while writing is made through the write's seam, as a full disk would make it.`,
   },
@@ -753,6 +778,10 @@ oracleProperty({
       ]) {
         mkdirSync(join(dir, name))
         writeFileSync(join(dir, name, `inside`), ``)
+      }
+      if (plan.target === `a read-only file in the temporary file's place`) {
+        writeFileSync(join(dir, TEMPORARY), `stale`)
+        chmodSync(join(dir, TEMPORARY), 0o444)
       }
       // A path a template spells but no file call takes, as a mutated
       // `undefined` path is.
