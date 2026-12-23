@@ -7,6 +7,13 @@ This record covers that implementation and the review repairs below.
 Final source identities appear at the end. Full runner validation remains
 incomplete; this record does not claim merge readiness.
 
+Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-23: open a draft PR
+and keep the full runner mutation/cost check and matched full Solid
+comparison outstanding. These checks resume before the PR leaves draft.
+Codex owns executing the checks; Kyle owns the readiness decision. The
+remaining risk is an unobserved outcome, ordering or time-budget regression
+outside the bounded checks recorded here.
+
 ## Approved behavior
 
 Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: within each
