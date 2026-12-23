@@ -16,12 +16,62 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { difference, frames } from './charts.mjs'
+import { inferExperiments } from './infer.mjs'
+import { measure } from './experiments.mjs'
 import { matrix } from './coverage.mjs'
 import {
   project as projectStates,
   projections,
   traffic,
 } from './trace-chart.mjs'
+
+// Pair by checkpoint within a single recording. Extra sources must not
+// influence suggestions. A clipped string cannot establish equality.
+const draws = Array.from({ length: 18 }, (_, i) => ({
+  source: 'generated',
+  history: { n: i % 6, seed: i },
+  trace: [
+    { checkpoint: 'batch', value: [{ calls: 0, sign: -1 }] },
+    { checkpoint: 'reach', value: 'first' },
+    { checkpoint: 'batch', value: [{ calls: i % 6, sign: -1 }] },
+  ],
+}))
+const [calls, sign] = inferExperiments([...draws, { source: 'sweep' }])
+assert.equal(calls.title, 'batch[0].calls')
+assert.equal(calls.changed, 15)
+assert.equal(sign.changed, 0)
+assert.equal(measure(calls, draws).points[5].y, 5)
+assert.deepEqual(inferExperiments(draws.slice(0, 11)), [])
+for (const trace of [
+  draws[0].trace.slice(0, 1),
+  [draws[0].trace[0], { checkpoint: 'other', value: [{ calls: 1 }] }],
+  [draws[0].trace[0], { checkpoint: 'batch', value: [] }],
+])
+  assert.deepEqual(
+    inferExperiments([...draws, { source: 'generated', trace }]),
+    [],
+  )
+const singles = draws.map((r) => ({
+  ...r,
+  trace: [
+    {
+      checkpoint: 'response',
+      value: { echo: r.history.n, cost: 10 - 2 * r.history.n },
+    },
+  ],
+}))
+const [cost, ...others] = inferExperiments(singles)
+assert.equal(others.length, 0)
+assert.ok(Math.abs(cost.rho + 1) < 1e-10)
+assert.equal(
+  measure(cost, [...singles, { history: { n: 4 } }]).omitted.length,
+  1,
+)
+const clipped = draws.map(() => ({
+  ...draws[0],
+  trace: ['a', 'b… (clipped)'].map((value) => ({ checkpoint: 'text', value })),
+}))
+assert.deepEqual(inferExperiments(clipped), [])
 
 // One path crosses twice. A missing observation must not create a third crossing.
 const paths = [
@@ -164,10 +214,17 @@ try {
   const code = (name) =>
     `export default {title:'${name}',property:'lint.owns',state:({value}: {value: string})=>value}`
   writeFileSync(projection, code('First'))
+  const sweep = join(root, 'sweep.mjs')
+  writeFileSync(
+    sweep,
+    "export default function* (id){if(id==='lint.owns')yield {name:'manual',history:0,source:'generated'}}",
+  )
   child = spawn(
     process.execPath,
     [
       fileURLToPath(new URL('./index.mjs', import.meta.url)),
+      '--sweep',
+      sweep,
       '--projection',
       projection,
       '--port',
@@ -222,11 +279,17 @@ try {
     fetch(url + '/data?file=' + f.key + '&id=' + key).then((r) => r.json())
   const [initial] = f.properties
   assert.equal(initial.draws, 3)
+  assert.equal(initial.sweeps, 1)
+  assert.equal((await load(initial.key)).rows.at(-1).source, 'sweep')
   assert.ok(
     (await load(initial.key)).rows.every(
       (r) => r.verdict.kind === 'input' && !r.trace,
     ),
   )
+  writeFileSync(sweep, 'export default function* (){}')
+  const [editedSweep] = (await ready(initial.key)).properties
+  assert.equal(editedSweep.sweeps, 0)
+  assert.equal(editedSweep.draws, 3)
   const view = await fetch(url + '/view?file=' + f.key + '&name=extra.html')
   assert.match(
     view.headers.get('content-security-policy'),
@@ -237,7 +300,7 @@ try {
   assert.equal((await fetch(request, { method: 'POST' })).status, 403)
   const headers = { 'X-Oracle-Preview': '1' }
   assert.equal((await fetch(request, { method: 'POST', headers })).status, 200)
-  const [run] = (await ready(initial.key)).properties
+  const [run] = (await ready(editedSweep.key)).properties
   const before = await load(run.key)
   assert.equal(before.id, 'lint.owns')
   assert.equal(run.issues, 0)
@@ -256,7 +319,7 @@ try {
     'trace[0].checkpoint',
   )
   console.log(
-    'OK · discovery, inputs, sampling, live edit, comparison, HTML view and request guard',
+    'OK · paired fields, curve ranking, sweep reload, discovery, inputs, sampling, live edit, comparison, HTML view and request guard',
   )
 } finally {
   if (child && child.exitCode === null) {

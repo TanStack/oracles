@@ -1064,3 +1064,257 @@ button.next-gap:hover {
   max-width: 100%;
   color: #143751;
 }
+
+.exp-tool,
+.exp-stats,
+.exp-actions,
+.exp-slider,
+.exp-link {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.exp-tool {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.exp-tool select {
+  max-width: 100%;
+  font-size: 13px;
+}
+.exp-tool select:first-child {
+  flex: 1;
+  min-width: min(100%, 270px);
+}
+.exp-card {
+  padding: 22px 26px 26px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.exp-card > small {
+  color: var(--accent);
+}
+.exp-card h2 {
+  font-size: 23px;
+  margin: 3px 0 5px;
+  line-height: 1.3;
+}
+.exp-card > p {
+  color: #475f6c;
+  font-size: 14px;
+  margin: 5px 0 14px;
+}
+.exp-stats {
+  gap: 10px 24px;
+  flex-wrap: wrap;
+  color: #4c6373;
+  font-size: 13px;
+  padding: 11px 0 12px;
+  border-block: 1px solid var(--edge);
+  margin: 16px 0 20px;
+}
+.exp-stats strong {
+  font-size: 17px;
+  color: #193547;
+}
+.exp-stats button,
+.exp-example .text,
+.exp-bar button {
+  padding: 1px 0;
+}
+.exp-split {
+  display: grid;
+  grid-template-columns: minmax(0, 2.35fr) minmax(220px, 1fr);
+  gap: 22px;
+}
+.exp-split svg {
+  display: block;
+  width: 100%;
+  font-size: 14px;
+  font-weight: 550;
+}
+.exp-slider {
+  justify-content: center;
+  padding: 10px 25px 0;
+}
+.exp-slider input {
+  max-width: 65%;
+}
+.exp-slider b {
+  min-width: 55px;
+  text-align: right;
+}
+.exp-split div:has(.exp-slider) svg {
+  cursor: crosshair;
+}
+.exp-side {
+  background: #f3f7f9;
+  border-radius: 7px;
+  padding: 17px 19px 14px;
+  align-self: start;
+  min-width: 0;
+}
+.exp-side > small {
+  display: block;
+  margin-bottom: 9px;
+}
+.exp-side > small:not(:first-child),
+.exp-side p,
+.exp-actions {
+  margin: 16px 0 4px;
+}
+.exp-link {
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 0;
+  border: none;
+  border-bottom: 1px solid #dae4e9;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 14px;
+}
+.exp-link b {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.exp-link small {
+  display: block;
+  letter-spacing: 0;
+  margin-top: 2px;
+}
+.exp-link i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 7px;
+}
+.exp-link .limit-line {
+  border-top: 2px dashed #728797;
+  height: 4px;
+  border-radius: 0;
+}
+.exp-side > button:not(.exp-link),
+.exp-actions button {
+  color: var(--accent);
+  font-size: 13px;
+}
+.exp-side > button:not(.exp-link) {
+  margin-top: 14px;
+}
+.exp-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.exp-bar {
+  display: grid;
+  grid-template-columns: 150px 1fr 75px 60px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  text-align: center;
+}
+.exp-bar > :first-child,
+.exp-bar > :nth-child(2) {
+  text-align: left;
+}
+.exp-bar > div {
+  background: #d5e1e7;
+  height: 21px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.exp-bar i {
+  background: var(--accent);
+  height: 100%;
+  display: block;
+}
+.exp-bar button {
+  font-size: 15px;
+  color: inherit;
+}
+.exp-bar button:nth-child(3),
+.exp-bar small:nth-child(3) {
+  color: var(--accent);
+}
+.exp-example {
+  margin-top: 16px;
+  padding: 14px 22px 20px;
+  background: #f3f7f9;
+  border-radius: 8px;
+}
+.exp-example select {
+  margin-right: auto;
+  font-size: 13px;
+  max-width: 100%;
+}
+.exp-example .between {
+  flex-wrap: wrap;
+}
+.exp-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  padding-top: 12px;
+}
+.exp-sides b,
+.exp-sides code {
+  display: block;
+  font: 16px/1.7 var(--mono);
+  color: var(--accent);
+  padding: 0;
+  background: none;
+}
+.exp-sides b {
+  color: #183548;
+  word-spacing: 3px;
+  font-size: 18px;
+}
+@media (max-width: 1040px) {
+  .exp-split,
+  .exp-sides {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 680px) {
+  .exp-card,
+  .exp-example {
+    padding: 14px;
+  }
+  .exp-card h2 {
+    font-size: 19px;
+  }
+  .exp-sides code {
+    font-size: 12px;
+  }
+  .exp-bar {
+    grid-template-columns: 75px 1fr 58px 36px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .exp-bar small {
+    font-size: 9px;
+  }
+  .exp-stats {
+    gap: 6px 10px;
+  }
+  .exp-split svg {
+    font-size: 17px;
+  }
+}
+.exp-fields {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+  margin-top: 18px;
+}
+.exp-fields div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.exp-fields button {
+  font: 12px/1.3 var(--mono);
+  padding: 4px 8px;
+}

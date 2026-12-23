@@ -1,6 +1,7 @@
 // This module is loaded inside the consumer's Vitest worker. Keep all state
 // local to a preview. Display values never go back into the model or driver.
 import { types } from 'node:util'
+import { createRequire } from 'node:module'
 import { appendFileSync } from 'node:fs'
 
 function display(value) {
@@ -87,6 +88,33 @@ function* examples(options, source, { seed, samples }, { fc, buildBases }) {
 }
 
 const message = (e) => String(e?.stack ?? e).slice(0, 3000)
+// Only a CLI-supplied module can add histories. Keep native draws and
+// constructions first, even when the sweep fails or fills the preview.
+async function* previews(options, source, settings, runtime) {
+  yield* examples(options, source, settings, runtime)
+  if (!settings.sweep) return
+  try {
+    // Node loads this trusted module outside the consumer's Vite root.
+    const { default: sweep } = createRequire(settings.sweep)(settings.sweep)
+    if (typeof sweep !== 'function')
+      throw new Error(
+        'Expected a default export function taking a property ID.',
+      )
+    for await (const item of await sweep(options.id)) {
+      if (
+        typeof item?.name !== 'string' ||
+        !item.name.trim() ||
+        !Object.hasOwn(item, 'history')
+      )
+        throw new Error(
+          'Expected a { name, history } entry with a nonempty name.',
+        )
+      yield { source: 'sweep', name: item.name, history: item.history }
+    }
+  } catch (e) {
+    throw new Error('--sweep ' + settings.sweep + '\n' + message(e))
+  }
+}
 export async function preview(options, settings, runtime) {
   const { id, histories, law, owns, calibrations = [] } = options
   const s = Array.isArray(histories) ? { enumerated: histories } : histories
@@ -121,12 +149,18 @@ export async function preview(options, settings, runtime) {
     if (!settings.inputs && probes.size > 0 !== !!options.predict)
       throw new Error('Probe bindings and predict must be supplied together.')
     let bytes = 0
-    for (const { source, name, history, enters } of examples(
+    const limit =
+      'Stopped at the per-property preview limit (6 MiB or 1,000 histories).'
+    for await (const { source, name, history, enters } of previews(
       options,
       s,
       settings,
       runtime,
     )) {
+      if (result.rows.length >= 1000) {
+        result.limit = limit
+        break
+      }
       const row = {
         source,
         name,
@@ -162,9 +196,8 @@ export async function preview(options, settings, runtime) {
         }
       }
       bytes += Buffer.byteLength(JSON.stringify(row))
-      if (bytes > 6 * 1024 * 1024 || result.rows.length >= 1000) {
-        result.limit =
-          'Stopped at the per-property preview limit (6 MiB or 1,000 histories).'
+      if (bytes > 6 * 1024 * 1024) {
+        result.limit = limit
         break
       }
       result.rows.push(row)

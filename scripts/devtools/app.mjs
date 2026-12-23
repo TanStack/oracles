@@ -1,3 +1,4 @@
+import { experiments } from './experiments.mjs'
 import { caseChart } from './coverage.mjs'
 import { traceChart } from './trace-chart.mjs'
 import {
@@ -223,6 +224,7 @@ function render() {
     'Overview',
     'Distributions',
     matrixView() ? 'Cases' : 'Statechart',
+    'Experiments',
     'Histories',
     'Changes',
     'Definition',
@@ -247,7 +249,21 @@ function render() {
   else if (!data.rows.length) body.textContent = 'No histories recorded.'
   else if (tab === 'Overview') body.innerHTML = overview(data, link)
   else if (tab === 'Distributions') body.innerHTML = distributions(data, link)
-  else histories(body)
+  else if (tab === 'Experiments') {
+    try {
+      experiments(
+        body,
+        data,
+        views,
+        fieldSettings,
+        link,
+        render,
+        projectionErrors,
+      )
+    } catch (e) {
+      body.textContent = 'Could not render experiment. ' + String(e)
+    }
+  } else histories(body)
 }
 
 function definition() {
@@ -355,7 +371,9 @@ function histories(body) {
   const controls = {
     compare,
     selected: hit?.label,
-    views: views.filter((view) => view.property === data.id),
+    views: views.filter(
+      (view) => view.property === data.id && typeof view.state === 'function',
+    ),
     errors: projectionErrors,
     limit: (n) => {
       fieldSettings.limit = n
@@ -516,11 +534,16 @@ events.onmessage = async () => {
         if (
           typeof spec?.property !== 'string' ||
           !spec.title ||
-          typeof (spec.kind === 'matrix' ? spec.cell : spec.state) !==
-            'function'
+          (['pair', 'curve'].includes(spec.kind) &&
+            (!Array.isArray(spec.axes) || spec.axes.length !== 2)) ||
+          typeof (spec.kind === 'matrix'
+            ? spec.cell
+            : ['pair', 'curve'].includes(spec.kind)
+              ? spec.measure
+              : spec.state) !== 'function'
         )
           throw Error(
-            'Expected a default export with property, title and state or cell',
+            'Expected a default export with property, title and state, cell or measure',
           )
         return spec
       }),

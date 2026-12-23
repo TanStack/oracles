@@ -22,6 +22,7 @@ pnpm devtools --match 'cleanup-queue-oracle|btree-map-oracle' ../db/packages/db
 - **Overview** shows reach as histories containing a state, split by source. Click a nonzero cell to see the witnesses. A state can be required and reachable yet never occur in the sampled draws.
 - **Distributions** uses generated draws when available. Inspect field distributions, action frequencies and adjacent pairs. Click a bar or a matrix cell to filter histories. Action recognition looks for arrays with a string `type`, `kind`, `op` or `command`. Missing pairs can be illegal.
 - **Statechart** shows traffic between recorded states. Pick a field and click an arrow to step through a matching history. Use [the comparison](#compare-draws-with-constructions) to find paths missing from the draws. For non-temporal projections, **Cases** shows a clickable matrix.
+- **Experiments** compares two observations within a history or plots a response against a numeric input. [Try a controlled sweep](#paired-experiments-and-response-curves).
 - **Histories** shows inputs, resolved plans, production observations and model results. Scrub the recorded checkpoints. Equal-length result arrays can be paired by index, including nested arrays such as `cuts`. The UI marks this inference. Many commands may lead to one observation. Some drivers only report an assertion judgment.
 - **Changes** compares the last two recordings. Reuse the seed to spot drift. It matches source, example name and displayed input, then groups by the first changed field. Equal seeds across changed generators do not guarantee identical histories.
 - **Definition** shows the law, ownership, transformed functions and declared calibrations.
@@ -36,6 +37,7 @@ The scanner uses the declarations API on `*.test.*` and `*.spec.*` files. Each f
 | `--match REGEX`   | Filter by package-relative test path, case-insensitive, and immediately queue those files                                  |
 | `--property ID`   | Sample just this ID inside matching files. Combine with `--match` for a fast loop                                          |
 | `--projection TS` | Add a trusted chart or matrix projection. Repeat for additional files                                                      |
+| `--sweep FILE`    | Append histories from one trusted local .mjs generator                                                                     |
 | `--inputs`        | Start in generation-only mode                                                                                              |
 | `--samples N`     | Up to 500 generated draws per property, or the first N enumerated cases. Default 24                                        |
 | `--seed N`        | Signed 32-bit fast-check seed. Default 42                                                                                  |
@@ -112,6 +114,34 @@ The [projection types](projection.ts) and [examples](projections/) live in this 
 For a temporal view, export a default `Projection`. Order up to four groups in `states`. Return one of those labels from `state(frame)` or `undefined` when the observation is unusable. An optional `step(from, to)` names the effect. The chart merges arrows with the same endpoints. Observations and aligned model values are bounded display data. An inferred command only exists when there is one more checkpoint than commands.
 
 For a functional oracle, export a default `Matrix` with `kind: 'matrix'`. Return zero-based row and column indices from `cell(record)`, or `undefined` for out-of-scope cases. A pair of comparator calls can describe two inputs in a single experiment. Treating those as time steps would imply a lifecycle the oracle never specified.
+
+## Paired experiments and response curves
+
+Try two functional DB properties with the **Experiments** tab.
+
+```sh
+pnpm devtools --samples 48 --seed 42 --match comparison-oracle \
+  --property comparison.array-first-difference ../db/packages/db
+
+pnpm devtools --samples 48 --seed 42 --match cursor-oracle \
+  --property cursor.filtered-bounded-scan \
+  --sweep scripts/devtools/sweeps/cursor.mjs ../db/packages/db
+```
+
+**Suggested** views come from generated recordings alone, even when other sources are loaded. At least 12 draws must have the same checkpoint layout after removing reach markers.
+
+- Two observations with the same checkpoint name suggest a pair. Compare shared scalar fields, ordered lists or slots in small fixed-width batches. Click a field to inspect its differences. Equality is on displayed data. A repeated checkpoint could also be a step in a process. The app cannot tell if an input transformation actually did anything.
+- For one observation, try numeric inputs and array lengths against observed numeric fields and lengths. For two matching observations, try numeric changes. Require three distinct x values, varying y and absolute Spearman rank correlation of at least 0.35. Ignore exact copies. Inspect at most 24 fields per side, up to three levels deep. Show up to four associations, ranking direct numeric outputs first, then by strength. This is a browsing heuristic. It can miss non-monotone effects and find coincidental correlations.
+
+**TypeScript** views supply meaning. In the [prefix example](projections/prefix.ts), compare the first array comparison with and without a shared prefix. The driver adds an element before the generated prefix. The callback count can change while the ordering sign stays the same. The chart weights matching pairs by the square root of their count. Click a group to inspect the recordings.
+
+In the [scan example](projections/scan.ts), choose the sweep, k = 3, and 64 matching rows. Click a series to inspect its histories. The [sweep](sweeps/cursor.mjs) varies size, limit and order, with five seeded shuffles at selected sizes. The counter measures collation calls. The dashed upper bound comes from the law. For ordinary draws, the unbounded result length is a proxy for passing rows and nulls can bypass the counter. Raw input length can be misleading after filtering and edits.
+
+### Adding an experiment
+
+Use a standalone [Pair or Curve](projection.ts) with `--projection`. Return `{ x, y, series? }` from `measure(record)` or return `undefined` to leave a row out. Check the excluded count. Pairs can add two context strings. Curves can group by `facet`, label binary outcomes and show a threshold or a linear ceiling. Lines require `connect: true` on a sweep series with one measurement per x. Only the original oracle decides pass or fail.
+
+To run additional inputs, explicitly pass one trusted local `.mjs` file to `--sweep`. It executes in the preview worker with Node permissions. Default-export a generator taking a property ID that yields `{ name, history }` and yields nothing for unrelated IDs. Avoid top-level await. The author is responsible for valid histories. Native examples run first. Sweep rows have a separate source and share the 1,000-history and 6 MiB per-property limits. Editing the sweep file resamples the selected suites. Editing a projection just redraws existing data.
 
 ## Statecharts
 

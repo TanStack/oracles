@@ -34,6 +34,7 @@ const { values, positionals } = parseArgs({
     inputs: bool,
     'no-watch': bool,
     property: str,
+    sweep: str,
     projection: { type: 'string', multiple: true },
   },
 })
@@ -42,6 +43,7 @@ if (values.help || !positionals.length) {
   --match REGEX    List and immediately sample matching test paths
   --property ID    Preview only this exact property within matching files
   --projection TS  Load a trusted, standalone chart projection (repeatable)
+  --sweep FILE     Run a trusted local .mjs history generator after native samples
   --samples N      Generated draws or enumeration prefix (default 24, max 500)
   --seed N         Signed 32-bit preview seed (default 42)
   --inputs         Initially only generate inputs
@@ -67,6 +69,11 @@ const validRun = (s) =>
 if (!validRun(defaults) || !valid(port, 0, 65535))
   throw new Error('Invalid seed, sample count or port. See --help.')
 const roots = positionals.map((p) => realpathSync(p))
+const sweep =
+  values.sweep === undefined ? undefined : realpathSync(values.sweep)
+if (sweep && (!sweep.endsWith('.mjs') || !statSync(sweep).isFile()))
+  throw new Error('--sweep expects a trusted local .mjs file.')
+let sweepTime
 const scan = inventory(
   roots,
   values.match ? new RegExp(values.match, 'i') : null,
@@ -105,6 +112,10 @@ function schedule(record, settings) {
 }
 
 function refresh() {
+  const nextSweepTime =
+    sweep && statSync(sweep, { throwIfNoEntry: false })?.mtimeMs
+  const editedSweep = nextSweepTime !== sweepTime
+  sweepTime = nextSweepTime
   const next = modules.map((path, i) => {
     const stamp = statSync(path, { throwIfNoEntry: false })?.mtimeMs
     return '/projections/' + i + '.mjs?v=' + stamp
@@ -138,6 +149,10 @@ function refresh() {
         record.viewTime = Date.now()
         notify()
       }
+      if (editedSweep && record.settings) {
+        schedule(record, record.settings)
+        continue
+      }
     }
     if (!changed.size) continue
     const ownEdit = changed.has(f.path)
@@ -166,6 +181,7 @@ function summary(p) {
     id: p.id,
     count: p.rows.length,
     draws: draws.length,
+    sweeps: p.rows.filter((r) => r.source === 'sweep').length,
     required: p.states.length,
     drawnStates: p.states.filter((s) => hits.has(s)).length,
     seen: p.states.filter((s) => all.has(s)).length,
@@ -198,7 +214,7 @@ function pump() {
     process.execPath,
     [
       fileURLToPath(new URL('./worker.mjs', import.meta.url)),
-      JSON.stringify({ ...settings, file: record.file, out }),
+      JSON.stringify({ ...settings, sweep, file: record.file, out }),
     ],
     {
       cwd: record.cwd,
@@ -230,6 +246,8 @@ function pump() {
           buffer = buffer.slice(end + 1)
           if (begin !== undefined) record.current = begin
           if (property) {
+            if (property.error)
+              console.error(record.file, property.id, property.error)
             const key = ++sequence
             const prev = prior.find((p) => p.id === property.id)
             const item = {
@@ -320,6 +338,8 @@ if (!values.once) {
     ['/app.css', 'app.css'],
     ['/trace-chart.mjs', 'trace-chart.mjs'],
     ['/charts.mjs', 'charts.mjs'],
+    ['/experiments.mjs', 'experiments.mjs'],
+    ['/infer.mjs', 'infer.mjs'],
     ['/coverage.mjs', 'coverage.mjs'],
   ])
   const server = createServer((req, res) => {

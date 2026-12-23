@@ -32,3 +32,49 @@ export type Matrix = {
     expected: unknown
   }) => readonly [number, number] | undefined
 }
+
+export type RecordView = {
+  name: string
+  source: string
+  trace?: ReadonlyArray<{ checkpoint: string; value: unknown }>
+  history: unknown
+  plan?: unknown
+  expected: unknown
+}
+
+type Experiment = {
+  property: string
+  title: string
+  axes: readonly [string, string]
+  note: string
+}
+
+export type Pair = Experiment & {
+  kind: 'pair'
+  measure: (row: RecordView) =>
+    | {
+        x: number | string
+        y: number | string
+        series?: string
+        context?: readonly [string, string]
+      }
+    | undefined
+}
+export type Curve = Experiment & {
+  kind: 'curve'
+  // Optional labels in order for binary outcomes at 0 and 1.
+  outcomes?: readonly [string, string]
+  threshold?: number
+  // A linear upper bound through the origin for a given facet.
+  ceilingSlope?: (facet: string) => number
+  measure: (row: RecordView) =>
+    | {
+        x: number
+        y: number
+        facet?: string
+        series?: string
+        // Connect only measurements from a controlled sweep with one y per x.
+        connect?: boolean
+      }
+    | undefined
+}
