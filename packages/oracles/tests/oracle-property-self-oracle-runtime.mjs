@@ -9,6 +9,10 @@ import { fileURLToPath } from 'node:url'
 import { normalizePath, transformWithEsbuild } from 'vite'
 import { createSourceCompiler } from './oracle-property-self-oracle-source.mjs'
 import { receivingEnvironment } from './oracle-property-self-oracle-environment.mjs'
+import {
+  ReportedHostFailure,
+  hostFailureContext,
+} from './oracle-property-self-oracle-host-failure.mjs'
 import { createVitest, parseCLI } from 'vitest/node'
 import SelfOracleReporter from './oracle-property-self-oracle-reporter.mjs'
 
@@ -220,6 +224,11 @@ export function createPersistentRunner() {
         await vitest.initializeGlobalSetup(specifications)
         await vitest.runTestSpecifications(specifications)
         status = process.exitCode ?? 0
+      } catch (error) {
+        throw new ReportedHostFailure(
+          error,
+          hostFailureContext({ files, args, oneProcess }),
+        )
       } finally {
         // A CLI request owns one complete global-fixture lifecycle. Vitest's
         // setup cache includes failed initializations, so neither a successful

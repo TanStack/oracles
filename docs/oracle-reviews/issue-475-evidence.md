@@ -1102,3 +1102,43 @@ specifications for files outside the discovery root. This changes only the
 driver's resource placement: histories, predictions, calibrations, seeds,
 runs, base budgets and ownership remain. Bulk framework requests already
 supply their explicit receiving directory. No test timeout is raised.
+
+## Preserve original source evidence before fixture disposal
+
+The first combined checks at `91864f78` exposed a neighboring diagnostics
+regression on both Vitest 4 and 5: the Error-with-cause history and its
+calibration failed, while the other selected owner files passed. These runs
+were intentionally stopped and retain only partial results. They are not
+current aggregate mutation evidence.
+
+A local unchanged-oracle run repeats the two failures out of nine
+(`fixture-error-stack-red`). Vite discards source maps during session close;
+Error stacks are lazy, so formatting the rejection afterward loses the
+original setup location. The host now prepares the complete diagnostic before
+closing that session. The worker forwards its name and text without replacing
+the original evidence. The same nine receiving tests pass, and the
+`format-after-disposal` adapter is a registered failure-diagnostics kill
+(`5f245e68a57b`). Primitive throws still state that original source is absent.
+The pure formatter also checks direct and prepared diagnostics against the
+same independent model and unchanged authored inputs and calibrations.
+
+Windows ARM64 snapshot `295279c0aac4` at `91864f78` passes all eleven tests in
+both full baselines for the native and Vite context files and rejects the
+native-manifest-key regression adapter. This is separate from Linux/Vitest
+version evidence. The VM stopped cleanly after results were copied.
+
+The completed five-source `d92cc43b` report is `2d6fdf670198`: 245 baseline
+tests pass twice, 238/349 mutants are registered kills, and 111 gaps remain
+(99 timeout, eight survived, four unreached). The Vitest 5 selection
+`66ce1047fa08` passes 46 tests twice and kills nine of ten authored mutants.
+Two adapters that survive on Vitest 4 expose Vitest 5-specific behavior and
+are rejected by the installed-Vitest-5 receiving run. The overlap survivor
+led to the later targeted repair above. No sum of those separate reports is
+a new aggregate result. Whole-framework timing, broader source ownership,
+idle-host recovery, deadlines and output budgets remain open.
+
+The completed prepared/direct formatter run passes all 100 tests in both
+baselines and rejects every selected source mutant, including both authored
+interior-evidence deletions (`fixture-error-message-current2`). The receiving
+nine-test diagnostic run and its disposal adapter remain separate evidence.
+No earlier combined count includes this source change.

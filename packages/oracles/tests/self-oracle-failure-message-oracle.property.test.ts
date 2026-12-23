@@ -16,7 +16,8 @@
  *
  * The model predicts required evidence from authored failure data and request
  * intent, independently of serialization. The driver creates Error stacks and
- * causes or throws ordinary values, then records the formatter's actual text.
+ * causes or throws ordinary values, then records direct formatting and the
+ * prepared diagnostic retained before a receiving session is disposed.
  * Context inputs vary both config spellings, defaults, repeated options,
  * shutdown and test-list size. The real setup oracle is the receiving witness.
  * A lost cause and deleted interior evidence calibrate this law. The complete
@@ -30,6 +31,7 @@ import { inspect } from 'node:util'
 import { pass, violation } from '../dist/esm/index.js'
 import { oracleProperty } from '../dist/esm/oracle-property.js'
 import {
+  ReportedHostFailure,
   describeHostFailure,
   hostFailureContext,
 } from './oracle-property-self-oracle-host-failure.mjs'
@@ -195,7 +197,12 @@ oracleProperty({
       }
     try {
       const context = hostFailureContext(request)
-      observe(`diagnostic`, { context, ...describeHostFailure(error, context) })
+      const prepared = new ReportedHostFailure(error, context)
+      observe(`diagnostic`, {
+        context,
+        ...describeHostFailure(error, context),
+        prepared: { name: prepared.name, message: prepared.message },
+      })
     } catch (formattingError) {
       observe(`formatting error`, String(formattingError))
     }
@@ -205,38 +212,47 @@ oracleProperty({
       | {
           context: { operation: string; files: Array<string>; config?: string }
           name: string
-          message: string
+          message?: string
+          prepared: { name: string; message?: string }
         }
       | undefined
-    const text = actual?.message ?? ``
-    // Numbered array values are maximal tokens: item-1 inside item-10 is no
-    // evidence for item-1. Preserve their input order without prescribing the
-    // formatter's quotes, commas, whitespace or line wrapping.
-    const items: Array<string> = text.match(/item-\d+/g) ?? []
-    let next = 0
-    const completeArray = expected.arrayEvidence.every((item) => {
-      const found = items.indexOf(item, next)
-      next = found + 1
-      return found >= 0
-    })
+    const diagnostics = actual
+      ? [actual, { context: actual.context, ...actual.prepared }]
+      : []
     return trace.length === 1 &&
       trace[0]?.checkpoint === `diagnostic` &&
-      actual?.name === expected.name &&
-      JSON.stringify(actual.context) ===
-        JSON.stringify({
-          operation: expected.operation,
-          files: expected.files,
-          config: expected.config,
-        }) &&
-      [
-        expected.operation,
-        ...expected.files,
-        ...expected.evidence,
-        ...(expected.config ? [expected.config] : []),
-      ].every((value) => text.includes(value)) &&
-      completeArray &&
-      (expected.source || /(?:source|stack).*unavailable/i.test(text)) &&
-      !text.includes(`DO_NOT_ECHO_FILTER`)
+      diagnostics.length === 2 &&
+      diagnostics.every((diagnostic) => {
+        const text = diagnostic.message ?? ``
+        // Numbered array values are maximal tokens: item-1 inside item-10 is no
+        // evidence for item-1. Preserve their input order without prescribing the
+        // formatter's quotes, commas, whitespace or line wrapping.
+        const items: Array<string> = text.match(/item-\d+/g) ?? []
+        let next = 0
+        const completeArray = expected.arrayEvidence.every((item) => {
+          const found = items.indexOf(item, next)
+          next = found + 1
+          return found >= 0
+        })
+        return (
+          diagnostic.name === expected.name &&
+          JSON.stringify(diagnostic.context) ===
+            JSON.stringify({
+              operation: expected.operation,
+              files: expected.files,
+              config: expected.config,
+            }) &&
+          [
+            expected.operation,
+            ...expected.files,
+            ...expected.evidence,
+            ...(expected.config ? [expected.config] : []),
+          ].every((value) => text.includes(value)) &&
+          completeArray &&
+          (expected.source || /(?:source|stack).*unavailable/i.test(text)) &&
+          !text.includes(`DO_NOT_ECHO_FILTER`)
+        )
+      })
       ? pass
       : violation(
           `diagnostic`,

@@ -8,8 +8,8 @@
  * runPersistentProcess(currentRequest) // → the new host reads version 0, one transform
  * runPersistentProcess(changedRequest) // → the new host reads version 1, two transforms, even if old close failed
  * ```
- * The old global teardown announces that it is closing over a real loopback
- * socket. The replacement runs before that teardown is released to throw or
+ * The old Vite server's close hook announces itself over a real loopback
+ * socket. The replacement runs before that hook is released to throw or
  * exit. A failure belonging to the old host cannot discard the current host.
  *
  * For every receiving version sequence below, the active replacement retains

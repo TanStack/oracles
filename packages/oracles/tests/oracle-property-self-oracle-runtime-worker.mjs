@@ -2,6 +2,7 @@
 // Import failures are transport errors, never fabricated test reports.
 import { parentPort } from 'node:worker_threads'
 import {
+  ReportedHostFailure,
   describeHostFailure,
   hostFailureContext,
 } from './oracle-property-self-oracle-host-failure.mjs'
@@ -33,7 +34,10 @@ async function handleRequest(request) {
     request.port.postMessage({ result })
   } catch (error) {
     request.port.postMessage({
-      error: describeHostFailure(error, hostFailureContext(request)),
+      error:
+        error instanceof ReportedHostFailure
+          ? { name: error.name, message: error.message }
+          : describeHostFailure(error, hostFailureContext(request)),
     })
   } finally {
     request.port.close()

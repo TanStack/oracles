@@ -1,6 +1,16 @@
 import { inspect } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
+// Vite disposes source maps when a session closes. Materialize the original
+// diagnostic while that session is still alive, before teardown can remove it.
+export class ReportedHostFailure extends Error {
+  constructor(error, context) {
+    const diagnostic = describeHostFailure(error, context)
+    super(diagnostic.message)
+    this.name = diagnostic.name
+  }
+}
+
 // Keep the diagnostic as text across the worker boundary: structured-cloning
 // Error objects drops custom fields, and arbitrary thrown values need not clone.
 /**
