@@ -432,22 +432,33 @@ export function environmentReader({
     process.once(`exit`, end)
   },
 }) {
-  // The open listing: its names, the ones read of them so far, and those of
-  // them read after the reader's own write.
+  // The open listing: its names, the ones read of them so far, those of
+  // them read only after the reader's own write, and the writes made while
+  // it is open.
   let listing
   // The variables the reader wrote or deleted: its own output, so no later
   // read of one is an input.
   const own = new Set()
-  const close = () => {
-    for (const name of listing?.read ?? [])
-      if (!listing.own.has(name)) record(`env:${name}`)
+  // Ends the open listing with the reads it counts, then its writes: a
+  // consumer drops a read that comes after the variable's write, so a read
+  // made before the write comes first.
+  const end = (found) => {
+    const { writes } = listing
     listing = undefined
+    for (const name of found) record(`env:${name}`)
+    for (const name of writes) record(`env:${name}`, true)
+  }
+  const close = () => {
+    if (listing === undefined) return
+    const { read, own: after } = listing
+    end([...read].filter((name) => !after.has(name)))
   }
   onExit(close)
   const wrote = (name, done) => {
     if (!done || typeof name !== `string`) return
     own.add(name)
-    record(`env:${name}`, true)
+    if (listing === undefined) record(`env:${name}`, true)
+    else listing.writes.push(name)
   }
   // A property read of a variable, or a descriptor read outside a listing.
   const read = (name) => {
@@ -462,14 +473,16 @@ export function environmentReader({
     if (own.has(name) && !listing.read.has(name)) listing.own.add(name)
     listing.read.add(name)
     if (listing.read.size < listing.names.size) return
-    const { names } = listing
-    listing = undefined
-    for (const listed of names)
-      if (
-        !own.has(listed) &&
-        prefixes.some((prefix) => listed.startsWith(prefix))
-      )
-        record(`env:${listed}`)
+    // A copy: its prefixed variables, less those it read only after the
+    // reader's own write.
+    const { names, own: after } = listing
+    end(
+      [...names].filter(
+        (listed) =>
+          !after.has(listed) &&
+          prefixes.some((prefix) => listed.startsWith(prefix)),
+      ),
+    )
   }
   return {
     get(env, name) {
@@ -497,7 +510,12 @@ export function environmentReader({
       for (const prefix of prefixes) record(`env:${prefix}*`)
       const keys = Reflect.ownKeys(env)
       const names = keys.filter((key) => typeof key === `string`)
-      listing = { names: new Set(names), read: new Set(), own: new Set() }
+      listing = {
+        names: new Set(names),
+        read: new Set(),
+        own: new Set(),
+        writes: [],
+      }
       // Every listing of a turn has ended by its end.
       later(close)
       return keys

@@ -843,16 +843,26 @@ oracleProperty({
   },
   // Without node:sqlite the store keeps one file per unit: no generation
   // file, no mark, and no damaged file's line.
+  // A cold run's store is then in memory only (D-A, 2026-12-04): each read
+  // finds nothing, whatever a daemon's file store holds.
   model: (plan) =>
     hasSqlite
       ? generationsModel(plan)
-      : { reads: [], files: [], damaged: [], marks: [], notes: [] },
+      : {
+          reads: generationsModel({
+            actions: plan.actions.filter(
+              (action) => !BY_HAND.includes(action.kind),
+            ),
+          }).reads.map(() => []),
+          files: [],
+          damaged: [],
+          marks: [],
+          notes: [],
+        },
   driver: generationsDriver,
   check: (_plan, trace, expected) =>
     threw(GENERATIONS, trace) ??
-    (hasSqlite
-      ? differs(`reads`, GENERATIONS, seenOf(trace)(`reads`), expected.reads)
-      : undefined) ??
+    differs(`reads`, GENERATIONS, seenOf(trace)(`reads`), expected.reads) ??
     differs(`files`, GENERATIONS, seenOf(trace)(`files`), expected.files) ??
     differs(
       `damaged`,

@@ -162,14 +162,16 @@ function model(actions) {
       if (!held.own.has(name)) reads.add(`env:${name}`)
     held = undefined
   }
-  // A copy: only its prefixed variables, and the names it saw under them.
-  const prefixed = () => {
-    for (const name of PREFIXED) if (names.has(name)) byName(name)
+  // A copy: only its prefixed variables, and the names it saw under them,
+  // less those it read only after the reader's own write (`own`).
+  const prefixed = (own) => {
+    for (const name of PREFIXED)
+      if (names.has(name) && !own(name)) reads.add(`env:${name}`)
   }
   const copied = () => {
     close()
     listed()
-    prefixed()
+    prefixed((name) => writes.has(`env:${name}`))
   }
   // A held read is the reader's own only when it came after the write and
   // no read of that name came before it in the listing.
@@ -179,8 +181,9 @@ function model(actions) {
         held.own.add(name)
       held.touched.add(name)
       if (held.touched.size === held.names.size) {
+        const { own } = held
         held = undefined
-        prefixed()
+        prefixed((name) => own.has(name))
       }
       return
     }
@@ -495,6 +498,21 @@ const reachOf = (actions) => [
   )
     ? [`an unlisted read over held reads`]
     : []),
+  ...(actions.some(
+    (action, index) =>
+      action.kind === `list` &&
+      actions[index + 1]?.kind === `read` &&
+      PREFIXED.includes(actions[index + 1].name) &&
+      actions[index + 2]?.kind === `write` &&
+      actions[index + 2].name === actions[index + 1].name &&
+      NAMES.every((name) =>
+        actions
+          .slice(index + 1)
+          .some((later) => later.kind === `read` && later.name === name),
+      ),
+  )
+    ? [`a completed listing over a read before its own write`]
+    : []),
 ]
 const only =
   (...actions) =>
@@ -527,6 +545,7 @@ oracleProperty({
       `a read before its own write in a listing`,
       `a read after a failed write`,
       `an unlisted read over held reads`,
+      `a completed listing over a read before its own write`,
     ],
     measured: [],
     constructed: [
@@ -648,6 +667,27 @@ oracleProperty({
         ),
       },
       {
+        // A copy whose prefixed variable the reader read, then wrote, before
+        // it read the rest: the first read is still the copy's.
+        name: `a completed listing over a read before its own write`,
+        enters: [
+          `a completed listing over a read before its own write`,
+          `action: list`,
+          `action: read`,
+          `action: write`,
+        ],
+        build: only(
+          { kind: `list`, name: `HOME`, count: 1 },
+          { kind: `read`, name: `VITE_API`, count: 1 },
+          { kind: `write`, name: `VITE_API`, count: 1 },
+          ...NAMES.filter((name) => name !== `VITE_API`).map((name) => ({
+            kind: `read`,
+            name,
+            count: 1,
+          })),
+        ),
+      },
+      {
         name: `a read after a failed write`,
         enters: [
           `a read after a failed write`,
@@ -691,6 +731,8 @@ oracleProperty({
   driver: async (plan, observe) => {
     const reads = new Set()
     const writes = new Set()
+    // The records in the order the consumers get them.
+    const stream = []
     const values = []
     let exited
     const child = new Set()
@@ -713,7 +755,10 @@ oracleProperty({
         env = new Proxy(
           environmentLike(Object.fromEntries(ENV)),
           environmentReader({
-            record: (key, write) => (write === true ? writes : reads).add(key),
+            record: (key, write) => {
+              ;(write === true ? writes : reads).add(key)
+              stream.push([write === true, key])
+            },
           }),
         )
       } finally {
@@ -735,7 +780,11 @@ oracleProperty({
           // later turn.
           for (const end of exits) end()
           values.push(null)
-          exited = { reads: [...reads], writes: [...writes] }
+          exited = {
+            reads: [...reads],
+            writes: [...writes],
+            stream: [...stream],
+          }
           break
         }
         values.push(
@@ -749,6 +798,14 @@ oracleProperty({
     }
     observe(`reads`, [...(exited?.reads ?? reads)].sort())
     observe(`writes`, [...(exited?.writes ?? writes)].sort())
+    // A consumer drops a read that comes after the variable's write: each
+    // read the reader records must come before it.
+    const written = new Set()
+    const late = new Set()
+    for (const [write, key] of exited?.stream ?? stream)
+      if (write) written.add(key)
+      else if (written.has(key)) late.add(key)
+    observe(`late`, [...late].sort())
     observe(`values`, values)
     observe(`child`, [...child].sort())
     for (const state of reachOf(plan.actions)) observe(`reach`, state)
@@ -757,6 +814,7 @@ oracleProperty({
     differs(`error`, READS, seenOf(trace)(`error`) ?? null, null) ??
     differs(`reads`, READS, seenOf(trace)(`reads`), expected.reads) ??
     differs(`writes`, READS, seenOf(trace)(`writes`), expected.writes) ??
+    differs(`late`, READS, seenOf(trace)(`late`), []) ??
     differs(`values`, READS, seenOf(trace)(`values`), expected.values) ??
     differs(`child`, READS, seenOf(trace)(`child`), expected.child) ??
     pass,
@@ -770,6 +828,25 @@ oracleProperty({
         trace.map((row) =>
           row.checkpoint === `reads`
             ? { ...row, value: NAMES.map((name) => `env:${name}`).sort() }
+            : row,
+        ),
+    },
+    {
+      // A completed copy drops its prefixed read that came before the write.
+      name: `a copy drops the read before its write`,
+      history: {
+        constructed: `a completed listing over a read before its own write`,
+      },
+      law: READS,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `reads`
+            ? {
+                ...row,
+                value: /** @type {string[]} */ (row.value).filter(
+                  (key) => key !== `env:VITE_API`,
+                ),
+              }
             : row,
         ),
     },
