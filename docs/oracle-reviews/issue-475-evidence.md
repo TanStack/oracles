@@ -973,3 +973,11 @@ framework timing, earlier uncovered design, and host liveness remain open.
 The real idle-exit probe confirms that a terminated cached worker is reused;
 no recovery or deadline fix is claimed. A numeric run/close deadline has not
 been adopted. The PR remains not ready.
+
+The Vitest 5.1.2 regression check on the `e35c0650` source tree completed as
+`7eb486d3c477`: 32 tests pass twice, zero nondeterminism, and all five authored
+regressions are rejected through registered laws. Those are filesystem-cache
+restoration, lost original setup failure, intersected filename filters,
+overlapping report destinations and ignored imported-helper changes. No
+production crash is credited. This is a targeted check, not the complete host
+or full-framework gap result. The five-source automatic check is still running.
