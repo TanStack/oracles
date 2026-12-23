@@ -3,6 +3,7 @@
 import { MessageChannel, Worker } from 'node:worker_threads'
 import { parse } from 'shell-quote'
 import nativeRuntime from '../oracle-gaps/native-runtime.cjs'
+import { retainActiveHost } from './oracle-property-self-oracle-host-state.mjs'
 import {
   describeHostFailure,
   hostFailureContext,
@@ -20,8 +21,8 @@ type Reply = {
   result?: Result
   error?: { name?: string; message: string }
 }
-let worker: Worker | undefined
-let scope: string | undefined
+type Host = { worker: Worker; scope: string }
+let host: Host | undefined
 function request(
   target: Worker,
   message: Record<string, unknown>,
@@ -37,19 +38,13 @@ function request(
     }
     const failed = (error: unknown) => {
       done()
-      if (worker === target) {
-        worker = undefined
-        scope = undefined
-      }
+      host = retainActiveHost(host, target)
       void target.terminate()
       reject(diagnosticError(describeHostFailure(error, context)))
     }
     const exited = (code: number) => {
       done()
-      if (worker === target) {
-        worker = undefined
-        scope = undefined
-      }
+      host = retainActiveHost(host, target)
       if (code === 86) process.exit(86)
       reject(
         diagnosticError(
@@ -89,9 +84,8 @@ function diagnosticError({
   return Object.assign(new Error(message), { name })
 }
 export async function stopPersistentRunner(): Promise<void> {
-  const closing = worker
-  worker = undefined
-  scope = undefined
+  const closing = host?.worker
+  host = undefined
   if (!closing) return
   try {
     await request(closing, { close: true })
@@ -150,15 +144,17 @@ export async function runPersistentProcess({
       owner?.active,
       owner?.task,
     ])
-    if (worker && scope !== nextScope) await stopPersistentRunner()
-    if (!worker) {
-      worker = new Worker(
-        new URL(
-          './oracle-property-self-oracle-runtime-worker.mjs',
-          import.meta.url,
+    if (host && host.scope !== nextScope) await stopPersistentRunner()
+    if (!host) {
+      host = {
+        worker: new Worker(
+          new URL(
+            './oracle-property-self-oracle-runtime-worker.mjs',
+            import.meta.url,
+          ),
         ),
-      )
-      scope = nextScope
+        scope: nextScope,
+      }
     }
     command = receivingCommand(
       {
@@ -182,7 +178,7 @@ export async function runPersistentProcess({
       }),
     )
   }
-  const result = await request(worker, {
+  const result = await request(host.worker, {
     files,
     env: command.env,
     args: command.args,

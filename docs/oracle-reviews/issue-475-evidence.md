@@ -683,3 +683,72 @@ reply cleanup call. Mutation judging takes 13.5 seconds. Production is
 unchanged for this extension. This targeted result is not a new aggregate gap
 count. A fresh combined check includes all previous owners and this cold owner
 to verify the complete selected source set; other framework gaps remain open.
+
+### Completed cold-owner combination and active-host transition
+
+`88e4c0d85bc4` passes **179 baseline tests twice**, zero nondeterminism, and
+judges 165 mutants across the formatter/client/worker: **131 registered kills**,
+**34 gaps** (25 timeout, seven survived, two unreached). Mutation judging takes
+670.935 seconds. The seven cold-owner kills survive combination. This is the
+latest complete three-source snapshot, not a whole-framework result.
+
+Real overlapping-close probes then warm an old host and wait on its actual
+Vitest global teardown's loopback-socket receipt. A replacement runs before
+the old teardown is released to throw or exit 7. Both probes preserve new-host
+versions `[0,1,1,0]` with transform counts `[1,2,2,3]`. The receiving oracle
+uses the shorter `[0,1]` sequence; the existing compilation oracle retains
+its full repeated/restored sequence. `closing-isolation-gaps` (`2ce1cde350c0`)
+passes four tests twice and rejects both old-host unconditional-clearing
+mutants and both skipped-close calls. Its baseline workload is 23.9/17.4
+seconds; mutation judging is 13.1 seconds. This receiving witness has real
+host cost and is not described as a few-second pure check.
+
+The refactor groups worker and owning scope as one active host and extracts
+`retainActiveHost`. Its model uses authored presence/identity relationships
+and rebuilds distinct opaque objects with identical fields. It preserves
+worker identity and opaque scope, allowing a fresh container object. No new
+state, fallback, threshold, callback order or internal resource-count law is
+adopted. The original paired assignments were synchronous, so no callback
+could observe a partial worker/scope update. The same real receiving oracle
+passes after extraction; `9020431d5ffe` rejects two authored client-adapter
+regressions through `closing isolation`.
+
+The direct active-host oracle passes **15 tests twice** in 0.2/0.1 seconds and
+rejects **six mutants** (three automatic, three authored), zero gaps and zero
+nondeterminism (`c0b87422deff`). The authored neighbors cover structural
+identity, retaining a failed host and losing the replacement's owning scope.
+Mutation judging takes 0.6 seconds. Absent, current-failed and old-failed states
+are required by construction; full string scopes are forwarded unchanged.
+The real closing-host oracle supplies the receiving premise.
+
+### Actual native-owner handoff
+
+A file-owned actor, using the framework suite's before/after-all lifetime,
+warms before named requests. Real Vitest global setup reads the host worker's
+actual native bootstrap owner; the driver independently reads the caller's
+real native context without changing it. Every selected case recreates the
+starting actor. Temporary files are per drive and the final actor is closed.
+
+The first version recorded raw task ids containing process/thread/log ids.
+All four tests passed but were nondeterministic between baseline passes and
+therefore judged nothing. No earlier survival is treated as closure or proof
+that the witness could not distinguish ownership. Raw diagnostic receipts
+showed the real stale-worker mismatch. The driver now consistently renames
+only the caller identity while preserving null and other-owner distinctions.
+No raw incidental id is promised output; no expectation was changed to match
+production. Temporary debugging and local absolute paths were removed.
+
+`bootstrap-owner-normalized-gaps` (`a194dd4b7a70`) passes **four tests twice**
+in 4.0/3.7 seconds, zero nondeterminism, and rejects both authored lost-owner
+and reused-previous-owner regressions through registered `bootstrap ownership`.
+Mutation judging takes 1.5 seconds. Native metadata absence remains a witness
+boundary: it is accepted outside gap checks and is not fabricated inside an
+owning task. The earlier metadata-absence probes remain unsuccessful drivers.
+
+The unchanged direct command oracle moves to the `self-oracle-0-command`
+filename so existing lexical owner ordering reaches this cheap parser law
+before slower receiving files. Its laws, histories, runs, fixed seed,
+calibrations and ownership are byte-for-byte unchanged. No scheduler rule or
+mutant timeout changes. The next full selected-source check includes the new
+state helper, formatter, client and worker, all prior owners, and eleven
+authored mutants. Earlier whole-framework gaps and timing remain open.
