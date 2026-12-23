@@ -11,8 +11,7 @@
 // one, `stat:<path>` for a test of whether a path exists and what it is,
 // hashed by that, `statx:<path>` for a path's metadata (a file's size, mode
 // and text, a directory's kind alone; never its times), `env:<name>`
-// for a variable, hashed by its value, or `env:*` for the
-// set of names, which code reads when it lists the environment. The harness (capture-setup.mjs) watches a test's reads in
+// for a variable read by name, hashed by its value (environmentReader). The harness (capture-setup.mjs) watches a test's reads in
 // its worker, and the session (check.mjs) watches what the config and its
 // plugins read in the CLI's process. Both files are copied beside the
 // harness with this one.
@@ -121,10 +120,13 @@ const parentOf = (entry, root) => entry.parentPath ?? entry.path ?? root
 
 /**
  * A directory's input hash now: that of its entries' names and kinds, every
- * level's for a recursive listing, or `not a directory`, or `missing`.
+ * level's for a recursive listing, or `not a directory`, or `missing`. An
+ * entry is named relative to the listed directory, so one listing hashes the
+ * same in every checkout (the store law, 2026-12-21).
  */
 function listingHash(path, recursive) {
   try {
+    const root = posix(path).replace(/\/+$/, ``)
     return sha1(
       original
         .readdirSync(path, { withFileTypes: true, recursive })
@@ -133,10 +135,16 @@ function listingHash(path, recursive) {
           (entry) =>
             !isRunnerFile(`${posix(parentOf(entry, path))}/${entry.name}/`),
         )
-        .map(
-          (entry) =>
-            `${posix(parentOf(entry, path))}/${entry.name}\0${entry.isDirectory() ? `d` : entry.isSymbolicLink() ? `l` : `f`}`,
-        )
+        .map((entry) => {
+          const parent = posix(parentOf(entry, path)).replace(/\/+$/, ``)
+          const at =
+            parent === root
+              ? ``
+              : parent.startsWith(`${root}/`)
+                ? `${parent.slice(root.length + 1)}/`
+                : `${parent}/`
+          return `${at}${entry.name}\0${entry.isDirectory() ? `d` : entry.isSymbolicLink() ? `l` : `f`}`
+        })
         .sort()
         .join(`\0`),
     )
@@ -203,17 +211,6 @@ export function metadataHash(path, contentOf = fileSha1) {
     return `missing`
   }
 }
-
-/** A variable's input hash under `env`, or for `*`, that of its names. */
-export const envHash = (
-  name,
-  env = globalThis.__oracleGapsEnv ?? process.env,
-) =>
-  sha1(
-    name === `*`
-      ? Object.keys(env).sort().join(`\0`)
-      : `${env[name] === undefined ? `unset` : `=${env[name]}`}`,
-  )
 
 // A path as it was given, made absolute against the working directory but
 // with its `..` components kept (CR-22).
@@ -407,30 +404,139 @@ export function watchReads(record) {
       })
     }
   syncBuiltinESMExports()
-  // A variable read by name, a test of whether it is set, and a listing of
-  // the names, which reads the set of names.
   // The environment itself, which hashing reads without being watched.
   globalThis.__oracleGapsEnv = process.env
-  process.env = new Proxy(process.env, {
+  process.env = new Proxy(process.env, environmentReader({ record }))
+}
+
+/**
+ * The handler of the watched environment (`watchReads`): what a read of
+ * `process.env` records (decision by Kyle Mathews, 2026-12-22: only a
+ * variable read by name is an input, and "shared sessions have to work").
+ * A read by name (a property read, an `in` test, `Object.hasOwn` or a
+ * descriptor read outside a listing's turn) records `env:<name>`. A listing of the names records
+ * `env:<prefix>*` for each prefix (the names it saw under it), and opens: reads of every listed variable, in any order and in
+ * its turn of the event loop, are a copy (a spread, `Object.entries`, a
+ * launch's copy of the environment on any platform, Vite's `loadEnv`), which
+ * records only its variables under `prefixes`, the ones Vite shows to tests.
+ * Reads of a listing's names that do not complete it by the end of its turn,
+ * or by the process's exit, are reads by name. A write or a delete records
+ * the variable as the reader's own output. `later` runs a function at the
+ * end of the turn, and `onExit` at the process's exit.
+ */
+export function environmentReader({
+  record,
+  prefixes = [`VITE_`, `VITEST_`],
+  later = queueMicrotask,
+  onExit = (end) => {
+    process.once(`exit`, end)
+  },
+}) {
+  // The open listing: its names, the ones read of them so far, and those of
+  // them read only after the reader's own write.
+  let listing
+  // The variables the reader wrote or deleted: its own output, so no later
+  // read of one is an input.
+  const own = new Set()
+  // Ends the open listing with the reads it counts.
+  const end = (found) => {
+    listing = undefined
+    for (const name of found) record(`env:${name}`)
+  }
+  const close = () => {
+    if (listing === undefined) return
+    const { read, own: after } = listing
+    end([...read].filter((name) => !after.has(name)))
+  }
+  onExit(close)
+  const wrote = (name, done) => {
+    if (!done || typeof name !== `string`) return
+    own.add(name)
+    record(`env:${name}`, true)
+  }
+  // A property read of a variable, or a descriptor read outside a listing.
+  const read = (name) => {
+    if (typeof name !== `string`) return
+    if (!listing?.names.has(name)) {
+      close()
+      if (!own.has(name)) record(`env:${name}`)
+      return
+    }
+    // A read after the reader's own write is its own: a write of a name
+    // the listing read has ended the listing (`set`), so none came before.
+    if (own.has(name)) listing.own.add(name)
+    listing.read.add(name)
+    if (listing.read.size < listing.names.size) return
+    // A copy: its prefixed variables, less those it read only after the
+    // reader's own write.
+    const { names, own: after } = listing
+    end(
+      [...names].filter(
+        (listed) =>
+          !after.has(listed) &&
+          prefixes.some((prefix) => listed.startsWith(prefix)),
+      ),
+    )
+  }
+  return {
     get(env, name) {
-      if (typeof name === `string`) record(`env:${name}`)
+      read(name)
       return Reflect.get(env, name)
     },
+    // A listing reads each listed name's descriptor (`Object.keys` and a
+    // spread do): within its turn, that is the listing's own.
+    getOwnPropertyDescriptor(env, name) {
+      if (!listing?.names.has(name)) read(name)
+      return Reflect.getOwnPropertyDescriptor(env, name)
+    },
     has(env, name) {
-      if (typeof name === `string`) record(`env:${name}`)
+      if (typeof name === `string`) {
+        close()
+        if (!own.has(name)) record(`env:${name}`)
+      }
       return Reflect.has(env, name)
     },
     ownKeys(env) {
-      record(`env:*`)
-      return Reflect.ownKeys(env)
+      close()
+      // The names it sees under each prefix (decision by Kyle Mathews,
+      // 2026-12-22), so a new VITE_ variable is seen; session variables carry
+      // no prefix, so sessions still share.
+      for (const prefix of prefixes) record(`env:${prefix}*`)
+      const keys = Reflect.ownKeys(env)
+      const names = keys.filter((key) => typeof key === `string`)
+      listing = {
+        names: new Set(names),
+        read: new Set(),
+        own: new Set(),
+      }
+      // Every listing of a turn has ended by its end.
+      later(close)
+      return keys
     },
     // A write goes to the environment itself, which keeps its own rules
-    // (a value is a string). A variable the reader set is its own output.
+    // (a value is a string; one with none throws and changes nothing). A
+    // variable the reader set or deleted is its own output. A write of a
+    // variable the listing read ends the listing first, so its held reads
+    // reach the consumers while the variable holds the value they read
+    // (decision by Kyle Mathews, 2026-12-23): the value's string form
+    // comes first, so a write that throws ends nothing.
     set(env, name, value) {
-      if (typeof name === `string`) record(`env:${name}`, true)
-      return Reflect.set(env, name, value)
+      if (typeof name === `string` && listing?.read.has(name)) {
+        const text = `${value}`
+        close()
+        value = text
+      }
+      const done = Reflect.set(env, name, value)
+      wrote(name, done)
+      return done
     },
-  })
+    deleteProperty(env, name) {
+      if (typeof name === `string` && listing?.read.has(name)) close()
+      const done = Reflect.deleteProperty(env, name)
+      wrote(name, done)
+      return done
+    },
+  }
 }
 
 // The code of an eval worker with the preload first (CR-24). The preload goes

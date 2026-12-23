@@ -21,9 +21,10 @@ import { join, relative, posix as pathPosix } from 'node:path'
  * Windows drive's letter is one letter whatever its case. Only Windows has a
  * `\` separator: on POSIX a backslash is a name's character (a directory
  * named `a\b` is one name), so the path is left as it is (review F5).
+ * `platform` is the machine's, unless a caller judges another's.
  */
-export const posix = (path) =>
-  process.platform !== `win32`
+export const posix = (path, platform = process.platform) =>
+  platform !== `win32`
     ? path
     : path
         .replaceAll(`\\`, `/`)

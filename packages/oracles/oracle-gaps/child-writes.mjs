@@ -11,8 +11,10 @@
 // The copy folds the log in order (capture-setup.mjs, foldChildren): a read
 // the tree had not written is an input of the test, whichever process made
 // it (maintainer decisions "Own writes aren't inputs", 2026-11-17, "Optimize
-// #133 before merging", 2026-11-19; review of #133, F-2). An environment
-// variable is the CLI's to watch: the whole environment restarts the daemon.
+// #133 before merging", 2026-11-19; review of #133, F-2). A variable read by
+// name is a read too (`["R", "env:<name>", null]`), hashed by the runner's
+// value: a launch's copy of the environment is no read (inputs.mjs
+// environmentReader), so a child's own reads are logged here.
 // The log is written through a file descriptor, which no wrapper watches.
 import './child-schemata.cjs'
 import nativeRuntime from './native-runtime.cjs'
@@ -58,7 +60,12 @@ if (log) {
   put([`S`, nativeRuntime.environmentFor().ORACLE_GAPS_LAUNCH ?? null])
   delete process.env.ORACLE_GAPS_LAUNCH
   watchReads((key, write) => {
-    if (key.startsWith(`env:`)) return
+    // A variable this process read by name is an input of the copy, hashed by
+    // the runner's value (null here); one it set is its own.
+    if (key.startsWith(`env:`)) {
+      if (write !== true) put([`R`, key, null])
+      return
+    }
     if (write !== true) put([`R`, key, inputHash(key)])
     // A write is logged once it has succeeded (inputs.mjs), so a failed one
     // makes nothing the tree's own (CR-12).
