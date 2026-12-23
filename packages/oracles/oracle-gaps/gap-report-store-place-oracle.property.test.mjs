@@ -44,7 +44,9 @@
  * without git, two copies), whether the first has an origin, and the two
  * package paths. The driver makes both with git in a scratch directory, with
  * fixed commit dates so a clone's root commit is the first one's, and calls
- * the real functions. A launch makes every later test of its file one whose
+ * the real functions. It compares the root with the checkout's native real
+ * path in the CLI's spelling (paths.mjs): forward slashes and a capital drive
+ * letter on win32. A launch makes every later test of its file one whose
  * work the gap check does not count, so how often git runs is judged in
  * gap-report-store-law-oracle.property.test.mjs (its one-reading law, over
  * a virtual git).
@@ -201,8 +203,22 @@ const keyOf = (overrides) => (base) => ({
   ...overrides,
 })
 // The two checkouts of a layout, made once per process: git is the slow part,
-// and a layout's checkouts do not change.
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), `gap-store-place-`)))
+// and a layout's checkouts do not change. The scratch is named by its native
+// real path, as the CLI names a root: on win32 the JavaScript `realpathSync`
+// keeps an 8.3 short name of the temp directory (`RUNNER~1` on GitHub's
+// runners), which the native one expands.
+const scratch = realpathSync.native(
+  mkdtempSync(join(tmpdir(), `gap-store-place-`)),
+)
+// A path as the CLI writes it (paths.mjs): on win32 with forward slashes and
+// the drive letter in capitals; on POSIX as it is, where a backslash is a
+// name's character. The root that `repositoryOf` gives is in this spelling.
+const spelled = (at) =>
+  process.platform === `win32`
+    ? at
+        .replaceAll(`\\`, `/`)
+        .replace(/^[a-z]:/, (drive) => drive.toUpperCase())
+    : at
 process.on(`exit`, () => rmSync(scratch, { recursive: true, force: true }))
 const layouts = new Map()
 function layoutOf(plan) {
@@ -433,7 +449,11 @@ oracleProperty({
       observe(`same`, keyA === keyB)
       observe(
         `root B`,
-        rootB === b ? `the checkout` : rootB === pkgB ? `the package` : rootB,
+        rootB === spelled(b)
+          ? `the checkout`
+          : rootB === spelled(pkgB)
+            ? `the package`
+            : rootB,
       )
     } catch (error) {
       observe(`error`, error instanceof Error ? error.message : String(error))
