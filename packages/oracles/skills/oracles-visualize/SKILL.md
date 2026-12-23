@@ -45,8 +45,8 @@ users meet a problem.
 ## 2. Pick the form
 
 Start with the smallest view that shows the contrast: a few lines of
-chat, then a table. Use a larger view only when it helps the developer
-test a premise. Label every outcome: measured, illustration, or predicted.
+chat, then a table. Use a larger view when the developer asks for one,
+or when it helps them test a premise. Label every outcome: measured, illustration, or predicted.
 Say which controls run real code, which select recorded runs, and which
 change only a simulation.
 
