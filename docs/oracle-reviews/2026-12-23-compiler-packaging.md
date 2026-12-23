@@ -36,7 +36,7 @@ file to refer to its own future commit:
 | File                                             | Blob                                       |
 | ------------------------------------------------ | ------------------------------------------ |
 | `compiler-package.ts`                            | `b50aea3ab8dd2e41b55539f57b9274e5395747d7` |
-| `tests/compiler-package-oracle.property.test.ts` | `a63e707f74c92704d039a16609f77049a3163d2c` |
+| `tests/compiler-package-oracle.property.test.ts` | `ecd9b186c4946504dd2e48cad2a49eb5aa6065cb` |
 | `tests/compiler-package-mutants/semantic.json`   | `1a22c692b3a53cc1d326c9f96b128e3dcc487420` |
 | `vite.config.ts`                                 | `1106174425a26a42d58691ced1fbdbb61d3fa241` |
 | `tests/package.test.ts`                          | `ea8a516f085ccc021096a218addb2a3a0309d625` |
@@ -186,7 +186,17 @@ the approved platform allowance changes only the aggregate completion bound.
 Per-unit timeouts remain five-second backstops. The first macOS verification
 under concurrent host load reported 5.7 s and 5.0 s, correctly failing the
 unchanged five-second law; that provisional run is not GREEN evidence. The concurrent-read experiment
-was discarded and is absent from the final driver.
+was discarded and is absent from the final driver. The final oracle imports
+the freshly built framework module as its harness, avoiding repeated TypeScript
+transformation of unrelated framework sources. The packaging entry points
+remain live source imports. Building before a gap run is already required.
+No functional history, observation, model, ownership or run count changed.
+
+Windows run `ab0248fc29f9` passed all 60 checks twice (5.4 s and 4.6 s) and
+rejected all 32 owned mutants, with no gaps, crashes or nondeterministic tests.
+A separate controlled 21000 ms import-time clock advance failed exactly the
+two budget checks under the new 20000 ms limit. No actual sleep supplied the
+late observation. The temporary dependency and import were removed afterward.
 
 ## Receiving checks and CI
 

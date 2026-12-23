@@ -51,7 +51,9 @@ import { dirname, join } from 'node:path'
 import fc from 'fast-check'
 import { vi } from 'vitest'
 import { compilerPackageFiles, packageTypescript } from '../compiler-package'
-import { differs, oracleProperty, pass } from '../src/index'
+// Use the freshly built framework; this oracle judges compiler packaging,
+// so compiling unrelated framework sources is not part of its driver.
+import { differs, oracleProperty, pass } from '../dist/esm/oracle-property.js'
 
 // Vitest hoists this timestamp before evaluating this file's imports.
 const fileStarted = vi.hoisted(() => performance.now())
