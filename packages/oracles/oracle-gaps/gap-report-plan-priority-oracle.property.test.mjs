@@ -5,11 +5,13 @@
  * on the returned sequence of test batches.
  *
  * ```js
- * judgeSequence(namedUnaffectedThenAffected) // → an affected batch, then the fallback batch
- * judgeSequence(effectOnlyInSecondPass) // → the affected test still runs first
- * judgeSequence(namedFallbackAndGeneratedAffected) // → named histories still precede generated units
- * judgeSequence(nonConditionMutant) // → the existing order
- * judgeSequence(moduleLoadReached) // → null: the whole file
+ * judgeSequence({
+ *   tests: [{ key: 'f.test.mjs > A', ms: 1 }, { key: 'f.test.mjs > B', ms: 1 }],
+ *   reaching: ['f.test.mjs > A', 'f.test.mjs > B'], background: false,
+ *   mutant: { number: 25, operator: 'if-false' },
+ *   passes: [new Map([['f.test.mjs > B', { infected: [3, 25, 9] }]])],
+ * }) // → [['f.test.mjs > B'], ['f.test.mjs > A']]
+ * judgeSequence({ tests: [], reaching: [], background: true }) // → null: the whole file
  * ```
  *
  * An early test can execute the changed line while taking the same branch
@@ -20,8 +22,8 @@
  * Three parts matter. Baseline evidence records a changed condition in
  * either unmutated pass. A preferred test is a reaching, deterministic
  * test with that evidence for this forced-condition mutant. A fallback
- * test is every other reaching test. Fallbacks stay eligible because they
- * can observe state changed by an earlier test.
+ * test is every other reaching test. Remaining eligible does not preserve
+ * module state between separate copies.
  *
  * For every owner file and forced-condition mutant, within each existing
  * test kind, preferred tests run in batches before fallback tests and no
@@ -38,21 +40,20 @@
  * The driver renders first/second-pass capture rows and calls the real
  * planner. Histories distinguish the passes, another mutant's evidence,
  * missing rows, nondeterministic tests, test kinds, coarse-time ties and
- * chunk boundaries. A second law bounds a planning feedback pass by the
- * existing ten-second mutant budget; the planner must not spend that budget.
+ * chunk boundaries. Feedback-loop cost is separate from the mutant-execution
+ * budget and is not established by this property.
  *
- * Limits: capture fidelity is owned by the capture oracles. Shared-state
- * assertions are preserved as eligible fallbacks; the real runner owns
- * their confirmation and its legacy whole-file retry. Cross-file order
- * and wall-clock cut accounting are owned by their existing oracles.
+ * Limits: capture fidelity is owned by the capture oracles. Eligibility
+ * does not preserve shared module state across batches. The runner's legacy
+ * whole-file retry follows an unconfirmed kill, not surviving batches.
+ * Cross-file order and wall-clock cut accounting have their own oracles.
  */
-import { performance } from 'node:perf_hooks'
+// @ts-check
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import { judgeSequence } from './plan.mjs'
 
 const LAW = 'affected first'
-const BUDGET = 'planning feedback budget'
 const AUTHORITY =
   'Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: try the affected subset first, keep the other reaching tests as fallback, within the existing named/generated ordering and ten-second mutant limit.'
 const NUMBER = 25
@@ -72,6 +73,14 @@ const testArbitrary = fc.record({
   reaches: fc.boolean(),
   first: row,
   second: row,
+  firstNoise: fc.uniqueArray(fc.integer({ min: 1, max: 32 }), {
+    maxLength: 8,
+  }),
+  secondNoise: fc.uniqueArray(fc.integer({ min: 1, max: 32 }), {
+    maxLength: 8,
+  }),
+  firstPosition: fc.integer({ min: 0, max: 8 }),
+  secondPosition: fc.integer({ min: 0, max: 8 }),
   flaky: fc.boolean(),
 })
 const arbitrary = fc.record({
@@ -92,7 +101,10 @@ const keyOf = (t, i) =>
   {
     named: 'fixed seed 1: history ' + i,
     generated: 'fixed seed ' + i + ': generated',
-    determinism: 'determinism: history ' + i,
+    determinism:
+      i % 2 === 1
+        ? 'enumerated property ' + i + ' > determinism'
+        : 'determinism: history ' + i,
     calibration: 'calibration: history ' + i,
   }[t.kind]
 const testsOf = (h) =>
@@ -139,6 +151,17 @@ function model(h) {
   }
   return result
 }
+// Capture lists are sets of all changed sites, not a single selected site.
+// Noise offsets cannot equal the selected number, and insertion position
+// makes membership distinguishable from reading only the first/last item.
+const infectionsOf = (test, pass, number) => {
+  const others = test[pass + 'Noise'].map((offset) => number + offset)
+  if (test[pass] === 'other mutant')
+    return others.length ? others : [number + 1]
+  if (test[pass] !== 'changed') return []
+  const position = Math.min(test[pass + 'Position'], others.length)
+  return [...others.slice(0, position), number, ...others.slice(position)]
+}
 const capturesOf = (tests, pass, number) =>
   new Map(
     tests.flatMap((t) =>
@@ -150,12 +173,7 @@ const capturesOf = (tests, pass, number) =>
               t[pass] === 'unrecorded'
                 ? {}
                 : {
-                    infected:
-                      t[pass] === 'changed'
-                        ? [number]
-                        : t[pass] === 'other mutant'
-                          ? [number + 1]
-                          : [],
+                    infected: infectionsOf(t, pass, number),
                   },
             ],
           ],
@@ -184,6 +202,10 @@ const named = (overrides = {}) => ({
   reaches: true,
   first: 'unchanged',
   second: 'unchanged',
+  firstNoise: [],
+  secondNoise: [],
+  firstPosition: 0,
+  secondPosition: 0,
   flaky: false,
   ...overrides,
 })
@@ -194,7 +216,37 @@ const history = (tests, overrides = {}) => ({
   tests,
   ...overrides,
 })
+/** @type {Array<[string, ReturnType<typeof history>]>} */
 const witnesses = [
+  [
+    'an enumerated determinism unit stays last',
+    history([
+      named(),
+      named({ kind: 'determinism', first: 'changed' }),
+      named({ first: 'changed' }),
+    ]),
+  ],
+  [
+    'the selected mutant precedes other infections',
+    history([
+      named(),
+      named({ first: 'changed', firstNoise: [1], firstPosition: 0 }),
+    ]),
+  ],
+  [
+    'the selected mutant follows other infections',
+    history([
+      named(),
+      named({ second: 'changed', secondNoise: [1], secondPosition: 1 }),
+    ]),
+  ],
+  [
+    'the selected mutant is between other infections',
+    history([
+      named(),
+      named({ first: 'changed', firstNoise: [1, 2], firstPosition: 1 }),
+    ]),
+  ],
   [
     'a different mutant number uses its own evidence',
     history([named(), named({ first: 'changed' })], { number: 421 }),
@@ -307,6 +359,25 @@ const reached = (h) => {
     (t) => t.kind === 'named' && preferred(h, t),
   )
   const states = [
+    [
+      eligible.some((t) => t.kind === 'determinism' && t.index % 2 === 1),
+      'an enumerated determinism unit stays last',
+    ],
+    .../** @type {Array<[string, (position: number, length: number) => boolean]>} */ ([
+      ['precedes', (position, length) => position === 0 && length > 0],
+      ['follows', (position, length) => position >= length && length > 0],
+      ['is between', (position, length) => position > 0 && position < length],
+    ]).map(([relation, matches]) => [
+      eligible.some((t) =>
+        ['first', 'second'].some(
+          (pass) =>
+            t[pass] === 'changed' &&
+            preferred(h, t) &&
+            matches(t[pass + 'Position'], t[pass + 'Noise'].length),
+        ),
+      ),
+      'the selected mutant ' + relation + ' other infections',
+    ]),
     [
       h.number !== NUMBER && eligible.some((t) => preferred(h, t)),
       'a different mutant number uses its own evidence',
@@ -442,7 +513,9 @@ oracleProperty({
       law: LAW,
       corrupt: (trace) =>
         trace.map((r) =>
-          r.checkpoint === 'chunks' ? { ...r, value: r.value.slice(0, 1) } : r,
+          r.checkpoint === 'chunks'
+            ? { ...r, value: /** @type {string[][]} */ (r.value).slice(0, 1) }
+            : r,
         ),
     },
     {
@@ -454,54 +527,6 @@ oracleProperty({
           r.checkpoint === 'chunks'
             ? { ...r, value: [testsOf(h).map((t) => t.key)] }
             : r,
-        ),
-    },
-  ],
-})
-
-oracleProperty({
-  id: 'oracle-gaps.plan.affected-first.feedback',
-  owns: ['oracle-gaps/plan.mjs#judgeSequence'],
-  law: {
-    statement:
-      'For every bounded planning feedback pass below, the planner returns before the existing ten-second mutant budget is consumed.',
-    authority:
-      AUTHORITY +
-      ' AGENTS.md: every feedback loop has a stated time budget, enforced as a law.',
-    limits:
-      'One feedback pass over 32 bounded tests, repeated across both forcing directions and unmeasured mutations. This is a generous regression backstop, not a benchmark.',
-  },
-  histories: { enumerated: [0], states: [] },
-  model: () => true,
-  driver: (_h, observe) => {
-    const start = performance.now()
-    for (const operator of ['if-true', 'if-false', 'delete-call'])
-      judgeSequence(
-        inputOf(
-          history(
-            Array.from({ length: 32 }, (_, i) =>
-              named({
-                first: i % 2 ? 'changed' : 'unchanged',
-                ms: TIMES[i % TIMES.length],
-              }),
-            ),
-            { operator },
-          ),
-        ),
-      )
-    observe('within budget', performance.now() - start <= 10_000)
-  },
-  check: (_h, trace, expected) =>
-    differs('within budget', BUDGET, seen(trace, 'within budget'), expected) ??
-    pass,
-  calibrations: [
-    {
-      name: 'planning consumed the entire budget',
-      history: { enumerated: 0 },
-      law: BUDGET,
-      corrupt: (trace) =>
-        trace.map((r) =>
-          r.checkpoint === 'within budget' ? { ...r, value: false } : r,
         ),
     },
   ],

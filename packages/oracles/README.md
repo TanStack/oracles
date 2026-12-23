@@ -37,7 +37,11 @@ used with other languages, and porting the full toolkit to them is a top priorit
 
 A mutant's copies run only the owner tests that reached its code in the
 unmutated run, in chunks: its named histories first, then its generated units,
-then its determinism units, each group fastest first. Calibrations never run.
+then its determinism units. For forced-condition mutants, each kind first tries
+its deterministic tests whose inputs changed the condition in either baseline
+pass. Other reaching tests remain eligible as fallback. The planner keeps its
+coarse timing rules within each phase. Without effect evidence, the existing
+sequence applies. Calibrations never run.
 The copies stop at the first kill. A kill stands when the tests of its chunk
 pass with no mutant active. If they do not, the mutant runs again as before.
 

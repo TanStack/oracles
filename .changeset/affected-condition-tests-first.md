@@ -2,4 +2,4 @@
 '@tanstack/oracles': patch
 ---
 
-Try tests whose baseline inputs change a forced condition before the other reaching tests of the same kind, so unchanged conditions do not consume the mutant's time limit first. Keep those other tests as fallback, the existing coarse timing order within each phase, and the ten-second mutant limit.
+Prioritize deterministic reaching tests when baseline evidence shows that forcing the condition changes its truth value. Retain other reaching tests as fallback within each test kind, with the existing coarse timing rules and ten-second mutant limit. Count completed tests in interrupted copies and run enumerated determinism checks after generated units.

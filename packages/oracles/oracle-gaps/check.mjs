@@ -104,10 +104,12 @@ import {
   backstopMs,
   callBudget,
   changesNothing,
+  completedKeys,
   copyLimitMs,
   countedCopies,
   countOnly,
   cutByTime,
+  cutProgress,
   firstPassFiles,
   firstPassOwners,
   judgeSequence,
@@ -2008,6 +2010,10 @@ export default async (env) => {
           }),
           timedOutAt: current,
           cause: cutCause,
+          completed: completedKeys(
+            rows.get(copies[current]),
+            keyFor(copies[current], items[current].file),
+          ),
           earlyVerdicts: earlyVerdictsOf(capture, (row) =>
             posix(row.key ?? ``).startsWith(`${copies[current]} > `),
           ),
@@ -2847,6 +2853,7 @@ export default async (env) => {
             // The limit it was cut at (plan.mjs `spentBy`).
             seconds: (batch.cutLimitMs ?? hung.limitMs) / 1000,
             cause: batch.cause,
+            completed: batch.completed,
             earlyVerdicts: batch.earlyVerdicts,
             ...(batch.builtIn
               ? { builtIn: batch.builtIn, spunBy: batch.spunBy }
@@ -3492,15 +3499,15 @@ export default async (env) => {
           const reaching = keysOf(st).filter(
             (key) => !key.endsWith(` > (background)`),
           )
-          const ran = mine
-            .slice(0, last)
-            .reduce(
-              (sum, i) =>
-                sum +
-                (requests[i].select?.length ??
-                  (testsIn.get(requests[i].file) ?? []).length),
-              0,
-            )
+          const progress = cutProgress(
+            reaching,
+            mine.slice(0, last + 1).map((i, position) => ({
+              keys:
+                requests[i].select ??
+                (testsIn.get(requests[i].file) ?? []).map((test) => test.key),
+              completed: counted.units[position].completed ?? [],
+            })),
+          )
           const next = ending.select?.[0] ?? testsIn.get(ending.file)?.[0]?.key
           // The next test's file and names, which summary.md's command
           // replays with no mutant, to time it (decision by Kyle Mathews,
@@ -3511,8 +3518,7 @@ export default async (env) => {
               ? undefined
               : next.slice(fileOf(next).length + ` > `.length).split(` > `)
           st.cut = {
-            ran: Math.min(ran, reaching.length),
-            of: reaching.length,
+            ...progress,
             next:
               next === undefined
                 ? relative(ending.file)
