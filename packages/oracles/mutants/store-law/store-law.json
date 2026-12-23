@@ -18,8 +18,8 @@
   {
     "id": "sort-absolute",
     "source": "oracle-gaps/portable.mjs",
-    "find": "          return [codec.encode(kept[0]), kept]",
-    "replace": "          return [kept[0], kept]",
+    "find": "        const text = codec.encode(kept[0])",
+    "replace": "        const text = kept[0]",
     "intent": "order inputs by absolute path, which differs between checkouts (smoke-test bug)",
     "author": "store-law session (Claude), 2026-12-22: the bugs the smoke test and RED found"
   },

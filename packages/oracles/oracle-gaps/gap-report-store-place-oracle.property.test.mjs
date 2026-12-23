@@ -1,4 +1,7 @@
 /**
+ * Budget: every campaign of this file ends within 10 s (`timeout`), and the
+ * file within seconds (AGENTS.md: every feedback loop has a time budget).
+ *
  * This oracle owns where a package's evidence store is: which checkouts of a
  * repository share one, checked on `storeKeyOf` and `repositoryOf` over real
  * git repositories, and the cache directory that holds the stores. It owns
@@ -97,6 +100,9 @@ const keyArbitrary = fc.record({
   spelling: fc.constantFrom(`https`, `scp`),
   pathA: fc.constantFrom(...PACKAGES),
   pathB: fc.constantFrom(...PACKAGES),
+  // The CLI runs where git set the first checkout's location (a git hook):
+  // GIT_DIR and GIT_WORK_TREE name it while the second is looked up.
+  inherited: fc.boolean(),
 })
 // The model: the repository each checkout names. A clone and a worktree name
 // the first one's (a clone keeps its root commit, and its origin is the first
@@ -152,6 +158,7 @@ const keyReach = (plan) => [
   plan.origin ? `an origin` : `no origin`,
   ...(keyModel(plan).same ? [`one store`] : [`two stores`]),
   ...(plan.pathA !== plan.pathB ? [`another package path`] : []),
+  ...(plan.inherited === true ? [`git's location of the first checkout`] : []),
 ]
 // Git with fixed names and dates, so equal trees make equal commits.
 const GIT_ENV = {
@@ -188,14 +195,18 @@ const ORIGINS = {
   https: (repo) => `https://github.com/${repo}`,
   scp: (repo) => `git@github.com:${repo}.git`,
 }
-const keyOf = (overrides) => (base) => ({ ...base, ...overrides })
+const keyOf = (overrides) => (base) => ({
+  ...base,
+  inherited: false,
+  ...overrides,
+})
 // The two checkouts of a layout, made once per process: git is the slow part,
 // and a layout's checkouts do not change.
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), `gap-store-place-`)))
 process.on(`exit`, () => rmSync(scratch, { recursive: true, force: true }))
 const layouts = new Map()
 function layoutOf(plan) {
-  const name = `${plan.made}-${plan.origin ? `origin` : `none`}-${plan.spelling}`
+  const name = `${plan.made}-${plan.origin ? `origin` : `none`}-${plan.spelling}${plan.inherited === true ? `-inherited` : ``}`
   if (layouts.has(name)) return layouts.get(name)
   const a = join(scratch, name, `a`, `repo`)
   const b = join(scratch, name, `b`, `c`, `clone`)
@@ -306,6 +317,8 @@ function layoutOf(plan) {
 }
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-place.store-key`,
   owns: [
     `oracle-gaps/portable.mjs#repositoryReader`,
@@ -326,6 +339,7 @@ oracleProperty({
     // base each.
     bases: 1,
     states: [
+      `git's location of the first checkout`,
       ...MADE.map((made) => `made: ${made}`),
       `an origin`,
       `no origin`,
@@ -335,6 +349,22 @@ oracleProperty({
     ],
     measured: [],
     constructed: [
+      {
+        name: `git's location of the first checkout`,
+        enters: [
+          `git's location of the first checkout`,
+          `made: another repository`,
+          `two stores`,
+        ],
+        build: keyOf({
+          made: `another repository`,
+          origin: true,
+          spelling: `https`,
+          pathA: `packages/app`,
+          pathB: `packages/app`,
+          inherited: true,
+        }),
+      },
       ...MADE.flatMap((made) =>
         [true, false].map((origin) => ({
           name: `made: ${made}, ${origin ? `an origin` : `no origin`}`,
@@ -381,8 +411,26 @@ oracleProperty({
       const { a, b } = layoutOf(plan)
       const pkgA = plan.pathA === `.` ? a : join(a, plan.pathA)
       const pkgB = plan.pathB === `.` ? b : join(b, plan.pathB)
-      observe(`same`, storeKeyOf(pkgA) === storeKeyOf(pkgB))
-      const rootB = repositoryOf(pkgB).root
+      const keyA = storeKeyOf(pkgA)
+      const saved = [process.env.GIT_DIR, process.env.GIT_WORK_TREE]
+      if (plan.inherited === true) {
+        process.env.GIT_DIR = join(a, `.git`)
+        process.env.GIT_WORK_TREE = a
+      }
+      let keyB
+      let rootB
+      try {
+        keyB = storeKeyOf(pkgB)
+        rootB = repositoryOf(pkgB).root
+      } finally {
+        for (const [name, value] of [
+          [`GIT_DIR`, saved[0]],
+          [`GIT_WORK_TREE`, saved[1]],
+        ])
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+      }
+      observe(`same`, keyA === keyB)
       observe(
         `root B`,
         rootB === b ? `the checkout` : rootB === pkgB ? `the package` : rootB,
@@ -464,6 +512,8 @@ const cacheReach = (plan) => [
 ]
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-place.cache-directory`,
   owns: [`oracle-gaps/evidence.mjs#cacheDirectoryOf`],
   law: {

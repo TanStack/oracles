@@ -90,6 +90,21 @@ export const storeDirOf = (pkg) => join(storesDirectory(), storeKeyOf(pkg))
 const storesDirectory = () => join(cacheDirectoryOf(), `oracle-gaps`, `store`)
 
 /**
+ * The newest modification time of a path's files, at any depth: a store
+ * without node:sqlite keeps its units under `evidence/`, and reusing a unit
+ * touches its file, which leaves the directory's time as it was.
+ */
+const newestIn = (at) => {
+  const stat = statSync(at)
+  return stat.isDirectory()
+    ? Math.max(
+        stat.mtimeMs,
+        ...readdirSync(at).map((name) => newestIn(join(at, name))),
+      )
+    : stat.mtimeMs
+}
+
+/**
  * Removes each store in the user's cache that no process wrote for `keepMs`
  * (its files' newest modification time, at any depth), as each store prunes its units: a
  * package outside git has a store of its own path, which no later check of
@@ -106,17 +121,6 @@ export function pruneIdleStores({
     names = readdirSync(root)
   } catch {
     return
-  }
-  // The newest modification time of a store's files, at any depth: a store
-  // without node:sqlite keeps its units under `evidence/`.
-  const newestIn = (at) => {
-    const stat = statSync(at)
-    return stat.isDirectory()
-      ? Math.max(
-          stat.mtimeMs,
-          ...readdirSync(at).map((name) => newestIn(join(at, name))),
-        )
-      : stat.mtimeMs
   }
   for (const name of names) {
     const dir = join(root, name)
@@ -153,24 +157,39 @@ export const rootsOf = (pkg) => [
 export const codecOf = (pkg) => pathCodec(rootsOf(pkg))
 const plainCodec = { encode: (text) => text, decode: (text) => text }
 
+const LEGACY_STORE = [
+  `evidence.json`,
+  `evidence.sqlite`,
+  `evidence.sqlite-wal`,
+  `evidence.sqlite-shm`,
+  `evidence`,
+]
+
 /**
  * The store files that a CLI before the store law kept in the package's
- * state directory: removed when found, since their units were keyed by
- * absolute paths that no unit of this CLI names. Best effort.
+ * state directory: removed once nothing wrote any of them for an hour
+ * (`STALE_MS`), since their units were keyed by absolute paths that no unit
+ * of this CLI names; a fresher one may be held by a running check of the
+ * earlier CLI (the point of D-B). Best effort.
  */
-export function removeLegacyStore(pkg) {
+export function removeLegacyStore(pkg, { now = Date.now() } = {}) {
   const dir = stateDirOf(pkg)
-  for (const name of [
-    `evidence.json`,
-    `evidence.sqlite`,
-    `evidence.sqlite-wal`,
-    `evidence.sqlite-shm`,
-    `evidence`,
-  ])
+  const newest = Math.max(
+    0,
+    ...LEGACY_STORE.map((name) => {
+      try {
+        return newestIn(join(dir, name))
+      } catch {
+        return 0
+      }
+    }),
+  )
+  if (newest > now - STALE_MS) return
+  for (const name of LEGACY_STORE)
     try {
-      rmSync(join(dir, name), { recursive: true, force: true })
+      rmSync(join(dir, name), { recursive: true })
     } catch {
-      // In use (win32): the OS cleans it with the temp directory.
+      // Absent, or in use (win32): the OS cleans it with the temp directory.
     }
 }
 
@@ -410,12 +429,16 @@ export function currentGeneration(dir) {
   let named
   try {
     const n = Number(readFileSync(join(dir, `current`), `utf8`))
-    named = Number.isInteger(n) ? Math.max(n, 0) : 0
+    named = Number.isSafeInteger(n) ? Math.max(n, 0) : 0
   } catch {
     named = 0
   }
   let n = named
-  while (existsSync(join(dir, `evidence-${n}.corrupt`))) n += 1
+  while (existsSync(join(dir, `evidence-${n}.corrupt`))) {
+    n += 1
+    if (!Number.isSafeInteger(n))
+      throw new Error(`the evidence store has no generation number left`)
+  }
   if (n > named) writeWhole(join(dir, `current`), `${n}\n`)
   return n
 }
@@ -445,12 +468,15 @@ function pruneGenerations(dir, current, now) {
   }
   for (const list of files.values()) {
     if (list.some((file) => statSync(file).mtimeMs > now - STALE_MS)) continue
+    // The mark stays: no process takes the generation as current again,
+    // also one that names an older number later.
     for (const file of list)
-      try {
-        rmSync(file)
-      } catch {
-        // Open on win32, or a directory: a later open removes what it can.
-      }
+      if (!file.endsWith(`.corrupt`))
+        try {
+          rmSync(file)
+        } catch {
+          // Open on win32, or a directory: a later open removes what it can.
+        }
   }
 }
 
@@ -483,12 +509,15 @@ function openCurrent(dir, { now, note, setAside = 0 }) {
       }
     }
   } finally {
+    // The damaged files the store still holds: each mark whose file is
+    // there.
     if (aside > 0)
       note(
         damagedLine(
-          readdirSync(dir).filter((name) =>
-            /^evidence-\d+\.corrupt$/.test(name),
-          ).length,
+          readdirSync(dir).filter((name) => {
+            const n = /^evidence-(\d+)\.corrupt$/.exec(name)?.[1]
+            return n !== undefined && existsSync(generationFile(dir, Number(n)))
+          }).length,
         ),
       )
   }

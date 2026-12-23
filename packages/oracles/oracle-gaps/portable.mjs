@@ -34,10 +34,37 @@ import { posix } from './paths.mjs'
 
 const sha1 = (text) => createHash(`sha1`).update(text).digest(`hex`)
 
+// The variables that tie git to one repository (`git rev-parse
+// --local-env-vars`): a CLI that a git hook starts inherits the hook's, which
+// would make every directory read as that repository.
+const GIT_LOCATION = new Set([
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
+  `GIT_CONFIG`,
+  `GIT_CONFIG_PARAMETERS`,
+  `GIT_CONFIG_COUNT`,
+  `GIT_OBJECT_DIRECTORY`,
+  `GIT_DIR`,
+  `GIT_WORK_TREE`,
+  `GIT_IMPLICIT_WORK_TREE`,
+  `GIT_GRAFT_FILE`,
+  `GIT_INDEX_FILE`,
+  `GIT_NO_REPLACE_OBJECTS`,
+  `GIT_REPLACE_REF_BASE`,
+  `GIT_PREFIX`,
+  `GIT_SHALLOW_FILE`,
+  `GIT_COMMON_DIR`,
+])
+
 /** The output of a git command in `dir`, trimmed, or undefined. */
 const gitIn = (dir, args) => {
   try {
-    const run = spawnSync(`git`, [`-C`, dir, ...args], { encoding: `utf8` })
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !GIT_LOCATION.has(name)),
+    )
+    const run = spawnSync(`git`, [`-C`, dir, ...args], {
+      encoding: `utf8`,
+      env,
+    })
     const text = run.status === 0 ? run.stdout.trim() : ``
     return text === `` ? undefined : text
   } catch {
@@ -82,6 +109,19 @@ export const identityOf = ({ root, remote, rootCommits = [] }) =>
     : rootCommits.length > 0
       ? `commit:${[...rootCommits].sort()[0]}`
       : `path:${posix(root)}`
+
+/**
+ * The directories above `root`, nearest first, to the file system's root:
+ * `/`, or a drive's root (`C:/`) for a win32 path.
+ */
+export function ancestorsAbove(root) {
+  const found = []
+  for (let at = pathPosix.dirname(root); ; at = pathPosix.dirname(at)) {
+    if (/^[A-Za-z]:$/.test(at)) return [...found, `${at}/`]
+    found.push(at)
+    if (pathPosix.dirname(at) === at) return found
+  }
+}
 
 /** A store's key: a repository's identity and the package's path in it. */
 export const storeKeyFor = ({ identity, packagePath }) =>
@@ -254,12 +294,22 @@ export function pathCodec(roots, { platform = process.platform } = {}) {
  */
 export function lockfileIndex(file, text) {
   const index = new Map()
+  // A version installed twice with two pins (two sources) has none: the
+  // lockfile does not say which one a test loaded.
+  const twice = new Set()
+  const pins = {
+    set: (key, pin) => {
+      if (index.has(key) && index.get(key) !== pin) twice.add(key)
+      index.set(key, pin)
+    },
+  }
   const read = readers[file.split(/[\\/]/).at(-1)]
   try {
-    read?.(text, index)
+    read?.(text, pins)
   } catch {
     // A lockfile that does not parse pins nothing it did not reach.
   }
+  for (const key of twice) index.delete(key)
   return index
 }
 
@@ -488,12 +538,7 @@ export function storeView({ pkg, root, roots, world }) {
   const ownRoot = posix(pkg).replace(/\/+$/, ``)
   const repoRoot = posix(root).replace(/\/+$/, ``)
   const within = (dir, path) => path === dir || path.startsWith(`${dir}/`)
-  // The directories above the repository, nearest first.
-  const ancestors = []
-  for (let at = pathPosix.dirname(repoRoot); ; at = pathPosix.dirname(at)) {
-    ancestors.push(at)
-    if (pathPosix.dirname(at) === at) break
-  }
+  const ancestors = ancestorsAbove(repoRoot)
   /**
    * What is installed at `dir` now: `missing`, `other` (no installed
    * package), or a `package` with the name and version its manifest gives.
@@ -563,10 +608,10 @@ export function storeView({ pkg, root, roots, world }) {
   }
   // A read above the repository, by its rank among the ancestors that have
   // the name (decision by Kyle Mathews, 2026-12-22): `above:<kind>:<name>:<r>`
-  // for the r-th nearest that has it, also for a look past the last one,
-  // which finds none; `above:between` for a look between two, which the
-  // ranks already answer; `above:ancestor` for a directory above it; or
-  // undefined for any other read.
+  // for the r-th nearest that has it. A look that finds none names the next
+  // one farther up (none, past the last), so a file that appears where it
+  // looked moves the ranks it names. `above:ancestor` for a directory above
+  // it; undefined for any other read.
   const aboveOf = (key) => {
     const kind = /^(fs|stat|statx):/.exec(key)?.[1]
     if (kind === undefined) return undefined
@@ -580,19 +625,30 @@ export function storeView({ pkg, root, roots, world }) {
     const rank = found.filter(
       (each) => ancestors.indexOf(each) < ancestors.indexOf(dir),
     ).length
-    return found.includes(dir) || rank === found.length
-      ? `above:${kind}:${name}:${rank}`
-      : `above:between`
+    return `above:${kind}:${name}:${rank}`
   }
-  /** The r-th nearest ancestor's file of the name: its path and content. */
+  /**
+   * For a read of the topmost directory's file of a name that it holds, the
+   * key of the rank past it (none there); else undefined.
+   */
+  const pastTop = (key, above) => {
+    const kind = /^(fs|stat|statx):/.exec(key)?.[1]
+    if (kind === undefined || !above.startsWith(`above:${kind}:`)) return
+    const at = pathPosix.normalize(key.slice(kind.length + 1))
+    if (pathPosix.dirname(at) !== ancestors.at(-1)) return
+    const rank = Number(above.slice(above.lastIndexOf(`:`) + 1))
+    return holders(kind, pathPosix.basename(at))[rank] === ancestors.at(-1)
+      ? `${above.slice(0, above.lastIndexOf(`:`))}:${rank + 1}`
+      : undefined
+  }
+  /** The r-th nearest ancestor's file of the name, by its content. */
   const rankHash = (above, at) => {
     const [, kind, ...rest] = above.split(`:`)
     const rank = Number(rest.pop())
     const name = rest.join(`:`)
     const dir = holders(kind, name, at)[rank]
     if (dir === undefined) return `missing`
-    const file = pathPosix.join(dir, name)
-    return sha1(`${file}\0${world.hash(`${kind}:${file}`, at)}`)
+    return sha1(world.hash(`${kind}:${pathPosix.join(dir, name)}`, at))
   }
   const isGit = (key) =>
     /^(fs|stat|statx):/.test(key) && /(^|\/)\.git$/.test(key)
@@ -615,7 +671,6 @@ export function storeView({ pkg, root, roots, world }) {
   /** What a stored key holds now. */
   const now = (key, at) => {
     if (key === `above:ancestor`) return `ancestor`
-    if (key === `above:between`) return `between`
     if (key.startsWith(`above:`)) return rankHash(key, at)
     if (key.startsWith(`dep:`)) return depHash(key.slice(4))
     if (key.startsWith(`env:`)) return envHash(key.slice(4))
@@ -639,7 +694,9 @@ export function storeView({ pkg, root, roots, world }) {
     if (dir !== undefined) return as(`dep:${dir}`, () => depHash(dir))
     const above = aboveOf(key)
     if (above !== undefined) return as(above, () => now(above))
-    if (key.startsWith(`env:`)) return [key, envHash(key.slice(4))]
+    // A variable keeps the hash taken at its read; a child's read, which
+    // logs none, takes the runner's value.
+    if (key.startsWith(`env:`)) return [key, hash ?? envHash(key.slice(4))]
     if (isGit(key)) return [key, hash === `missing` ? `missing` : `present`]
     return [key, hash]
   }
@@ -649,12 +706,22 @@ export function storeView({ pkg, root, roots, world }) {
     // One input per stored key (the inputs under one package are one), in
     // the order of their stored text, which two checkouts share.
     stored: (inputs) => {
-      const byText = new Map(
-        inputs.map((input) => {
-          const kept = storedOne(input)
-          return [codec.encode(kept[0]), kept]
-        }),
-      )
+      // Reads that one stored input stands for (a package's files) are one,
+      // and one that moved since its read keeps it moved.
+      const byText = new Map()
+      const keep = (kept) => {
+        const text = codec.encode(kept[0])
+        if (byText.get(text)?.[1] !== `moved`) byText.set(text, kept)
+      }
+      for (const input of inputs) {
+        const kept = storedOne(input)
+        keep(kept)
+        // A walk that reached the top directory found every file of the name
+        // there is: none past its last one, which a walk that saw the top's
+        // file holds too, so walks from any depth store one set.
+        const past = pastTop(input[0], kept[0])
+        if (past !== undefined) keep([past, now(past)])
+      }
       return [...byText.keys()].sort().map((text) => byText.get(text))
     },
     storedLog: (log) => log.map(storedOne),

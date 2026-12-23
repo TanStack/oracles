@@ -1,10 +1,14 @@
 /**
+ * Budget: every campaign of this file ends within 10 s (`timeout`), and the
+ * file within seconds (AGENTS.md: every feedback loop has a time budget).
+ *
  * This oracle owns how one evidence store survives damaged files when many
  * checkouts and daemons share it, and how idle stores leave the cache,
  * checked on the store's files, on what a later run reads, and on the lines
  * a run prints. It owns `oracle-gaps/evidence.mjs#currentGeneration`,
  * `#retireGeneration`, `#pruneGenerations`, `#openCurrent`,
- * `#generationFile`, `#damagedLine` and `#pruneIdleStores`.
+ * `#generationFile`, `#damagedLine`, `#pruneIdleStores`, `#newestIn` and
+ * `#removeLegacyStore`.
  *
  * ```js
  * coldStore(dir)                       // → a damaged current file is marked, never removed, and the next one is current
@@ -84,7 +88,9 @@ import {
   diskStore,
   pruneIdleStores,
   quietly,
+  removeLegacyStore,
   retireGeneration,
+  stateDirOf,
 } from './evidence.mjs'
 
 const GENERATIONS = `generations`
@@ -116,6 +122,8 @@ const ACTIONS = [
   `damage under a cold flush`,
   `damage under a daemon flush`,
   `a stale current`,
+  `a current past the safe range`,
+  `a current at the last number`,
   `damaged ahead`,
   `retire elsewhere`,
   `late retirement`,
@@ -174,10 +182,11 @@ function generationsModel(plan) {
   }
   // The current generation: the first one at or after what `current` names
   // that is not marked. A marked generation is never current.
+  // Past the last safe number there is no generation: the store fails.
   const current = () => {
     let n = hint
     while (generations.get(n)?.marked) n += 1
-    return n
+    return Number.isSafeInteger(n) ? n : undefined
   }
   // A retirement marks the file.
   const retire = (n) => {
@@ -198,8 +207,11 @@ function generationsModel(plan) {
   // in its place fails the open; and a run that set one aside (`aside`, also
   // one before this open) prints how many the store holds.
   const open = (aside = 0) => {
+    // The damaged files the store still holds: a mark whose file is there.
     const counted = () => {
-      const count = [...generations.values()].filter((g) => g.marked).length
+      const count = [...generations.values()].filter(
+        (g) => g.marked && g.file,
+      ).length
       if (count > 3) reach.add(`past 3 damaged files`)
       if (count === 3) reach.add(`exactly 3 damaged files`)
       notes.push(damagedLine(count))
@@ -209,14 +221,23 @@ function generationsModel(plan) {
     if (touchedOld) reach.add(`an old writer's generation judged`)
     touchedOld = false
     for (;;) {
-      if (hint < current()) reach.add(`a marked generation skipped`)
-      hint = current()
+      const next = current()
+      if (next === undefined) return false
+      if (hint < next) reach.add(`a marked generation skipped`)
+      hint = next
+      // A stale generation's files go, its mark stays (no process takes it
+      // as current again); a directory is no file the store removes.
       for (const [n, old] of generations)
-        if (n < hint && old.last <= now - 1) {
-          // A directory is no file the store removes.
+        if (n < hint && old.last <= now - 1 && old.file) {
           if (old.blocked)
-            generations.set(n, { ...at(n), units: new Set(), marked: false })
-          else generations.delete(n)
+            generations.set(n, { ...old, units: new Set(), marked: false })
+          else
+            generations.set(n, {
+              ...old,
+              units: new Set(),
+              corrupt: false,
+              file: false,
+            })
         }
       const generation = at(hint)
       if (generation.corrupt) {
@@ -239,8 +260,20 @@ function generationsModel(plan) {
     at(hint).units.add(unit)
     at(hint).last = now
   }
+  // Actions on the current generation, which do nothing when the store has
+  // none left (past the last safe number).
+  const ON_CURRENT = [
+    `corrupt`,
+    `damaged ahead`,
+    `retire elsewhere`,
+    `late retirement`,
+    `a stale current`,
+    `old writer`,
+    `a directory in the file's place`,
+  ]
   for (const action of plan.actions) {
     reach.add(`action: ${action.kind}`)
+    if (ON_CURRENT.includes(action.kind) && current() === undefined) continue
     if (action.kind === `cold write` || action.kind === `daemon write`) {
       if (open()) write(action.unit)
       else notes.push(FAILED)
@@ -298,7 +331,13 @@ function generationsModel(plan) {
         touchedOld = true
       }
     } else if (action.kind === `broken current`) hint = 0
-    else if (action.kind === `a directory in the file's place`) {
+    // A number past the safe range names no generation: 0.
+    else if (action.kind === `a current past the safe range`) hint = 0
+    else if (action.kind === `a current at the last number`) {
+      hint = Number.MAX_SAFE_INTEGER
+      retire(Number.MAX_SAFE_INTEGER)
+      reach.add(`the last generation number`)
+    } else if (action.kind === `a directory in the file's place`) {
       const generation = at(current())
       generation.units.clear()
       generation.corrupt = false
@@ -356,12 +395,12 @@ const currentIn = (dir) => {
   let n
   try {
     const named = Number(readFileSync(join(dir, `current`), `utf8`).trim())
-    n = Number.isInteger(named) && named >= 0 ? named : 0
+    n = Number.isSafeInteger(named) && named >= 0 ? named : 0
   } catch {
     n = 0
   }
   while (existsSync(join(dir, `evidence-${n}.corrupt`))) n += 1
-  return n
+  return Number.isSafeInteger(n) ? n : undefined
 }
 const variant = (unit) => ({ inputs: [[`/k`, unit]], unit: { unit } })
 const HOUR_S = HOUR / 1000
@@ -406,6 +445,8 @@ const BY_HAND = [
   `damage under a cold flush`,
   `damage under a daemon flush`,
   `a stale current`,
+  `a current past the safe range`,
+  `a current at the last number`,
   `damaged ahead`,
   `retire elsewhere`,
   `late retirement`,
@@ -439,6 +480,20 @@ async function generationsDriver(plan, observe) {
   try {
     for (const action of plan.actions) {
       if (!hasSqlite && BY_HAND.includes(action.kind)) continue
+      // No current generation left: an action on it does nothing.
+      if (
+        currentIn(dir) === undefined &&
+        [
+          `corrupt`,
+          `damaged ahead`,
+          `retire elsewhere`,
+          `late retirement`,
+          `a stale current`,
+          `old writer`,
+          `a directory in the file's place`,
+        ].includes(action.kind)
+      )
+        continue
       if (action.kind === `cold write`) {
         const store = await coldStore(dir, { now, note })
         store.put(action.unit, variant(action.unit))
@@ -475,7 +530,12 @@ async function generationsDriver(plan, observe) {
           garbage(fileOf(dir, currentIn(dir) + k))
       else if (action.kind === `retire elsewhere`)
         retireGeneration(dir, currentIn(dir))
-      else if (action.kind === `a stale current`) {
+      else if (action.kind === `a current past the safe range`)
+        writeFileSync(join(dir, `current`), `${2 ** 53}\n`)
+      else if (action.kind === `a current at the last number`) {
+        writeFileSync(join(dir, `current`), `${Number.MAX_SAFE_INTEGER}\n`)
+        retireGeneration(dir, Number.MAX_SAFE_INTEGER)
+      } else if (action.kind === `a stale current`) {
         if (currentIn(dir) > 0)
           writeFileSync(join(dir, `current`), `${currentIn(dir) - 1}\n`)
       } else if (action.kind === `late retirement`) {
@@ -549,9 +609,12 @@ const GENERATION_STATES = [
   `an exact hour`,
   `a stale current named`,
   `a marked generation skipped`,
+  `the last generation number`,
 ]
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-generations`,
   // A store opens its database again only when the current generation moved:
   // a speed promise, owed a cost law (maintainer decision, 2026-11-12).
@@ -716,6 +779,15 @@ oracleProperty({
         ),
       },
       {
+        name: `the last generation number`,
+        enters: [
+          `the last generation number`,
+          `action: a current at the last number`,
+          `action: read`,
+        ],
+        build: only(step(`a current at the last number`), step(`read`)),
+      },
+      {
         name: `an exact hour`,
         enters: [
           `an exact hour`,
@@ -826,8 +898,13 @@ const sweepReach = (plan) => [
 ]
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-generations.idle-stores`,
-  owns: [`oracle-gaps/evidence.mjs#pruneIdleStores`],
+  owns: [
+    `oracle-gaps/evidence.mjs#pruneIdleStores`,
+    `oracle-gaps/evidence.mjs#newestIn`,
+  ],
   law: {
     statement: `For every set of stores in the cache, the sweep removes exactly the stores whose newest file is older than the keep window (two weeks), and keeps the rest, also a store exactly the window old; the CLI's own sweep reads the clock and the user's cache directory.`,
     authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: the store is in the user's cache, which the OS does not clean, and a store nobody wrote for two weeks is swept, as each store prunes its units after two weeks.`,
@@ -951,6 +1028,162 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === `left` ? { ...row, value: [`s1`, `s2`] } : row,
+        ),
+    },
+  ],
+})
+
+// ---------------------------------------------------------------------------
+// The legacy store.
+
+// The store a CLI before the store law kept in a package's state directory,
+// which a run of that CLI may still hold: which of its names exist (the
+// database and its log, the JSON store, or one file per unit under
+// `evidence/`), which one was written last, how long ago, and whether the
+// call reads the clock itself. A check of that CLI that reuses a unit
+// touches the unit's file, which leaves its directory's time as it was.
+const LEGACY_FILES = [
+  `evidence.json`,
+  `evidence.sqlite`,
+  `evidence.sqlite-wal`,
+  `evidence.sqlite-shm`,
+  `evidence`,
+]
+// The names present are the drawn ones and the newest.
+const legacyArbitrary = fc.record({
+  files: fc.subarray(LEGACY_FILES),
+  newest: fc.constantFrom(...LEGACY_FILES),
+  minutes: fc.constantFrom(5, 59, 60, 61, 600),
+  clock: fc.constantFrom(`given`, `real`),
+})
+const legacyPresent = (plan) => [...new Set([...plan.files, plan.newest])]
+// The model: the files go once nothing wrote any of them for an hour; a
+// writer may still hold a fresher store.
+const legacyModel = (plan) => ({
+  left: plan.minutes >= 60 ? [] : legacyPresent(plan).sort(),
+})
+const LEGACY = `legacy store`
+const legacyReach = (plan) => [
+  plan.minutes >= 60 ? `an idle legacy store` : `a fresh legacy store`,
+  ...(plan.newest === `evidence`
+    ? [`a unit file newer than its directory`]
+    : []),
+  ...(plan.clock === `real` ? [`the CLI's own clock`] : []),
+]
+
+oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
+  id: `oracle-gaps.store-generations.legacy-store`,
+  owns: [
+    `oracle-gaps/evidence.mjs#removeLegacyStore`,
+    `oracle-gaps/evidence.mjs#newestIn`,
+  ],
+  law: {
+    statement: `For every store that a CLI before the store law left in a package's state directory, the upgrade removes its files once nothing wrote any of them for an hour, and leaves a fresher one, which a running check of the earlier CLI may still hold.`,
+    authority: `D-B (2026-12-04): a store is never removed under a live writer; the review of #489 (CodeRabbit): the upgrade's cleanup must not remove a store a running earlier check holds.`,
+    limits: `The names the earlier CLI wrote, one unit file under \`evidence/\`; ages in minutes on the real clock.`,
+  },
+  histories: {
+    arbitrary: legacyArbitrary,
+    fixedSeeds: [20261222],
+    runs: 40,
+    states: [
+      `a fresh legacy store`,
+      `an idle legacy store`,
+      `a unit file newer than its directory`,
+      `the CLI's own clock`,
+    ],
+    measured: [],
+    constructed: [
+      {
+        name: `a fresh legacy store`,
+        enters: [`a fresh legacy store`],
+        build: () => ({
+          files: [`evidence.sqlite`],
+          newest: `evidence.sqlite`,
+          minutes: 5,
+          clock: `given`,
+        }),
+      },
+      {
+        name: `an idle legacy store`,
+        enters: [`an idle legacy store`, `the CLI's own clock`],
+        build: () => ({
+          files: [...LEGACY_FILES],
+          newest: `evidence`,
+          minutes: 600,
+          clock: `real`,
+        }),
+      },
+      {
+        // A check of the earlier CLI that reused a unit a minute ago.
+        name: `a unit file newer than its directory`,
+        enters: [
+          `a fresh legacy store`,
+          `a unit file newer than its directory`,
+        ],
+        build: () => ({
+          files: [`evidence`],
+          newest: `evidence`,
+          minutes: 5,
+          clock: `given`,
+        }),
+      },
+    ],
+  },
+  model: legacyModel,
+  driver: (plan, observe) => {
+    const scratch = mkdtempSync(join(tmpdir(), `gap-legacy-`))
+    const pkg = join(scratch, `pkg`)
+    mkdirSync(pkg)
+    const state = stateDirOf(pkg)
+    try {
+      mkdirSync(state, { recursive: true })
+      const now = Date.now()
+      const old = new Date(now - 600 * 60_000)
+      const at = new Date(now - plan.minutes * 60_000)
+      for (const name of legacyPresent(plan)) {
+        const time = name === plan.newest ? at : old
+        if (name === `evidence`) {
+          mkdirSync(join(state, name))
+          writeFileSync(join(state, name, `a.json`), `{}`)
+          utimesSync(join(state, name, `a.json`), time, time)
+          utimesSync(join(state, name), old, old)
+        } else {
+          writeFileSync(join(state, name), ``)
+          utimesSync(join(state, name), time, time)
+        }
+      }
+      if (plan.clock === `real`) removeLegacyStore(pkg)
+      else removeLegacyStore(pkg, { now })
+      observe(
+        `left`,
+        readdirSync(state)
+          .filter((name) => LEGACY_FILES.includes(name))
+          .sort(),
+      )
+    } catch (error) {
+      observe(`error`, error instanceof Error ? error.message : String(error))
+    } finally {
+      rmSync(state, { recursive: true, force: true })
+      rmSync(scratch, { recursive: true, force: true })
+    }
+    for (const state of legacyReach(plan)) observe(`reach`, state)
+  },
+  check: (_plan, trace, expected) =>
+    threw(LEGACY, trace) ??
+    differs(`left`, LEGACY, seenOf(trace)(`left`), expected.left) ??
+    pass,
+  calibrations: [
+    {
+      // The legacy store removed under a running earlier check.
+      name: `removed while fresh`,
+      history: { constructed: `a fresh legacy store` },
+      law: LEGACY,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `left` ? { ...row, value: [] } : row,
         ),
     },
   ],

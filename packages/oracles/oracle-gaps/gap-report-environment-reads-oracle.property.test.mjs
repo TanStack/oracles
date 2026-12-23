@@ -1,4 +1,7 @@
 /**
+ * Budget: every campaign of this file ends within 10 s (`timeout`), and the
+ * file within seconds (AGENTS.md: every feedback loop has a time budget).
+ *
  * This oracle owns which reads of `process.env` are a run's inputs, checked on
  * what the watched environment records as code reads it. It owns
  * `oracle-gaps/inputs.mjs#environmentReader`.
@@ -146,9 +149,16 @@ function model(actions) {
   const values = done.map((action) => resultOf(env, action))
   const names = new Map(ENV)
   let held
-  const byName = (name) => reads.add(`env:${name}`)
+  // A variable the reader wrote is its own output: no read of it after the
+  // write is an input.
+  const byName = (name) => {
+    if (!writes.has(`env:${name}`)) reads.add(`env:${name}`)
+  }
+  // A held read counts by name at the turn's end, unless it came after the
+  // reader's own write of that variable.
   const close = () => {
-    for (const name of held?.touched ?? []) byName(name)
+    for (const name of held?.touched ?? [])
+      if (!held.own.has(name)) reads.add(`env:${name}`)
     held = undefined
   }
   // A copy: only its prefixed variables, and the names it saw under them.
@@ -163,6 +173,7 @@ function model(actions) {
   const touch = (name) => {
     if (held?.names.has(name)) {
       held.touched.add(name)
+      if (writes.has(`env:${name}`)) held.own.add(name)
       if (held.touched.size === held.names.size) {
         held = undefined
         prefixed()
@@ -189,7 +200,7 @@ function model(actions) {
       byName(action.name)
     } else if (action.kind === `list`) {
       close()
-      held = { names: listed(), touched: new Set() }
+      held = { names: listed(), touched: new Set(), own: new Set() }
     } else if (
       [`spread`, `entries`, `launch`, `sorted launch`].includes(action.kind)
     )
@@ -200,11 +211,16 @@ function model(actions) {
       held = {
         names: listed(),
         touched: new Set(PREFIXED.filter((name) => names.has(name))),
+        own: new Set(
+          PREFIXED.filter(
+            (name) => names.has(name) && writes.has(`env:${name}`),
+          ),
+        ),
       }
     } else if (action.kind === `stop early`) {
       // A listing and its first reads, in its order: the turn decides.
       close()
-      held = { names: listed(), touched: new Set() }
+      held = { names: listed(), touched: new Set(), own: new Set() }
       for (const name of [...names.keys()].slice(0, action.count)) touch(name)
     } else if (action.kind === `write`) {
       writes.add(`env:${action.name}`)
@@ -388,12 +404,48 @@ const reachOf = (actions) => [
   )
     ? [`a read of the first listed name after a listing`]
     : []),
+  ...(actions.some(
+    (action, index) =>
+      action.kind === `write` &&
+      actions.some(
+        (later, at) =>
+          at > index &&
+          later.kind === `list` &&
+          actions[at + 1]?.kind === `read` &&
+          actions[at + 1].name === action.name,
+      ),
+  )
+    ? [`a read of its own write in a listing`]
+    : []),
+  ...(actions.some(
+    (action, index) =>
+      action.kind === `write` &&
+      PREFIXED.includes(action.name) &&
+      actions
+        .slice(index + 1)
+        .some((later) =>
+          [`spread`, `entries`, `launch`, `sorted launch`].includes(later.kind),
+        ),
+  )
+    ? [`a copy over its own write`]
+    : []),
+  ...(actions.some(
+    (action, index) =>
+      action.kind === `delete` &&
+      actions
+        .slice(index + 1)
+        .some((later) => later.kind === `read` && later.name === action.name),
+  )
+    ? [`a read after its own delete`]
+    : []),
 ]
 const only =
   (...actions) =>
   (base) => ({ ...base, actions })
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.environment-reads`,
   owns: [`oracle-gaps/inputs.mjs#environmentReader`],
   law: {
@@ -412,6 +464,9 @@ oracleProperty({
       `a listing over held reads`,
       `an in test over held reads`,
       `an exit after a listing`,
+      `a read of its own write in a listing`,
+      `a copy over its own write`,
+      `a read after its own delete`,
     ],
     measured: [],
     constructed: [
@@ -465,6 +520,48 @@ oracleProperty({
           { kind: `read`, name: `HOME`, count: 1 },
           { kind: `in`, name: `GATE`, count: 1 },
           ...NAMES.slice(1).map((name) => ({ kind: `read`, name, count: 1 })),
+        ),
+      },
+      {
+        // The reader's own variable, read in a listing that its turn ends
+        // before it is complete.
+        name: `a read of its own write in a listing`,
+        enters: [
+          `a read of its own write in a listing`,
+          `action: write`,
+          `action: list`,
+          `action: read`,
+          `action: turn`,
+        ],
+        build: only(
+          { kind: `write`, name: `VITE_API`, count: 1 },
+          { kind: `list`, name: `HOME`, count: 1 },
+          { kind: `read`, name: `VITE_API`, count: 1 },
+          { kind: `turn`, name: `HOME`, count: 1 },
+        ),
+      },
+      {
+        name: `a copy over its own write`,
+        enters: [
+          `a copy over its own write`,
+          `action: write`,
+          `action: spread`,
+        ],
+        build: only(
+          { kind: `write`, name: `VITE_API`, count: 1 },
+          { kind: `spread`, name: `HOME`, count: 1 },
+        ),
+      },
+      {
+        name: `a read after its own delete`,
+        enters: [
+          `a read after its own delete`,
+          `action: delete`,
+          `action: read`,
+        ],
+        build: only(
+          { kind: `delete`, name: `GATE`, count: 1 },
+          { kind: `read`, name: `GATE`, count: 1 },
         ),
       },
       {

@@ -432,10 +432,15 @@ export function environmentReader({
     process.once(`exit`, end)
   },
 }) {
-  // The open listing: its names, and the ones read of them so far.
+  // The open listing: its names, the ones read of them so far, and those of
+  // them read after the reader's own write.
   let listing
+  // The variables the reader wrote or deleted: its own output, so no later
+  // read of one is an input.
+  const own = new Set()
   const close = () => {
-    for (const name of listing?.read ?? []) record(`env:${name}`)
+    for (const name of listing?.read ?? [])
+      if (!listing.own.has(name)) record(`env:${name}`)
     listing = undefined
   }
   onExit(close)
@@ -444,15 +449,19 @@ export function environmentReader({
     if (typeof name !== `string`) return
     if (!listing?.names.has(name)) {
       close()
-      record(`env:${name}`)
+      if (!own.has(name)) record(`env:${name}`)
       return
     }
     listing.read.add(name)
+    if (own.has(name)) listing.own.add(name)
     if (listing.read.size < listing.names.size) return
     const { names } = listing
     listing = undefined
     for (const listed of names)
-      if (prefixes.some((prefix) => listed.startsWith(prefix)))
+      if (
+        !own.has(listed) &&
+        prefixes.some((prefix) => listed.startsWith(prefix))
+      )
         record(`env:${listed}`)
   }
   return {
@@ -469,7 +478,7 @@ export function environmentReader({
     has(env, name) {
       if (typeof name === `string`) {
         close()
-        record(`env:${name}`)
+        if (!own.has(name)) record(`env:${name}`)
       }
       return Reflect.has(env, name)
     },
@@ -481,7 +490,7 @@ export function environmentReader({
       for (const prefix of prefixes) record(`env:${prefix}*`)
       const keys = Reflect.ownKeys(env)
       const names = keys.filter((key) => typeof key === `string`)
-      listing = { names: new Set(names), read: new Set() }
+      listing = { names: new Set(names), read: new Set(), own: new Set() }
       // Every listing of a turn has ended by its end.
       later(close)
       return keys
@@ -489,11 +498,17 @@ export function environmentReader({
     // A write goes to the environment itself, which keeps its own rules
     // (a value is a string). A variable the reader set is its own output.
     set(env, name, value) {
-      if (typeof name === `string`) record(`env:${name}`, true)
+      if (typeof name === `string`) {
+        own.add(name)
+        record(`env:${name}`, true)
+      }
       return Reflect.set(env, name, value)
     },
     deleteProperty(env, name) {
-      if (typeof name === `string`) record(`env:${name}`, true)
+      if (typeof name === `string`) {
+        own.add(name)
+        record(`env:${name}`, true)
+      }
       return Reflect.deleteProperty(env, name)
     },
   }

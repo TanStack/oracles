@@ -1,4 +1,7 @@
 /**
+ * Budget: every campaign of this file ends within 10 s (`timeout`), and the
+ * file within seconds (AGENTS.md: every feedback loop has a time budget).
+ *
  * This oracle owns the store law: what the evidence store keeps of a run in
  * one checkout, and whether another checkout of the same repository reuses
  * it. It owns `oracle-gaps/portable.mjs`'s decisions, checked on the stored
@@ -79,6 +82,7 @@ import { posix as path } from 'node:path'
 import fc from 'fast-check'
 import { differs, oracleProperty, pass } from '../src/index.js'
 import {
+  ancestorsAbove,
   globalKeyOf,
   identityOf,
   lockfileIndex,
@@ -270,6 +274,8 @@ const placeOf = (overrides) => (base) => ({
 })
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-law.same-place`,
   owns: [`oracle-gaps/portable.mjs#pathCodec`],
   law: {
@@ -414,6 +420,7 @@ const READS = [
   `a module`,
   `the repository root`,
   `an installed package`,
+  `a package directory stat`,
   `a package lookup`,
   `a scoped package`,
   `an absent package`,
@@ -425,6 +432,7 @@ const READS = [
   `.git`,
   `PWD`,
   `a variable`,
+  `a child's variable`,
   `a copy of the environment`,
   `a file outside the repository`,
   `the find-up search`,
@@ -446,10 +454,12 @@ const CHANGES = {
   'an edit to a file it did not read': [],
   'a new version of a package it loaded': [
     `an installed package`,
+    `a package directory stat`,
     `a package lookup`,
   ],
   'a new lockfile pin of a package it loaded': [
     `an installed package`,
+    `a package directory stat`,
     `a package lookup`,
   ],
   // Stale allowed for the packages the lockfile pins (their versions and
@@ -463,8 +473,14 @@ const CHANGES = {
   'an edit to an unversioned package': [`an unversioned manifest`],
   'an edit to a file outside the repository': [`a file outside the repository`],
   'a change to a variable it read': [`a variable`],
+  'a change to a variable a child read': [`a child's variable`],
   'a change to a variable it did not read': [],
   'an edit to a farther cascade file': [`a cascade above the repository`],
+  // A file appears where the run looked and found none, nearer than one it
+  // did not read.
+  'a file where the run looked above the repository': [
+    `a file read above the repository`,
+  ],
   'a new VITE_ variable': [`a copy of the environment`],
   'a find-up file nearer than any': [],
   'a find-up file farther than one found': [],
@@ -523,8 +539,19 @@ const ranked = (root, name, files) =>
   ancestorsOf(root)
     .map((dir) => path.join(dir, name))
     .filter((file) => files.includes(file))
-// A cascade's files: a config read in every directory above the repository.
-const CASCADE = [`/home/u/.editorconfig`, `/home/.editorconfig`]
+// A cascade's files: a config read in every directory above the repository,
+// one in each checkout's parent (equal in content, at different paths) and
+// one both share.
+const FARTHER_CASCADE = `/home/.editorconfig`
+// A tsconfig the checkouts share, farther up than where a run looks for one.
+const SHARED_TSCONFIG = [`/home/tsconfig.base.json`]
+const cascadeOf = (plan) => [
+  ...new Set([
+    path.join(path.dirname(plan.a.root), `.editorconfig`),
+    path.join(path.dirname(plan.b.root), `.editorconfig`),
+    FARTHER_CASCADE,
+  ]),
+]
 // The find-up files on the machine before and after the change.
 function findUpFiles(plan) {
   const before = plan.findUp === `shared` ? [SHARED_FIND_UP] : []
@@ -543,26 +570,32 @@ function findUpFiles(plan) {
 function reuseModel(plan) {
   const { before, after } = findUpFiles(plan)
   const reads = (read) => plan.reads.includes(read)
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  // Every find-up file holds one content, so the ranks agree exactly when
+  // the counts do.
   const sameAbove = (files) =>
-    same(
-      ranked(plan.a.root, `lerna.json`, before),
-      ranked(plan.b.root, `lerna.json`, files),
-    )
-  const sameCascade = same(
-    ranked(plan.a.root, `.editorconfig`, CASCADE),
-    ranked(plan.b.root, `.editorconfig`, CASCADE),
-  )
+    ranked(plan.a.root, `lerna.json`, before).length ===
+    ranked(plan.b.root, `lerna.json`, files).length
+  // A look for the shared tsconfig names the nearest holder at or above it.
+  const sameLook =
+    ranked(plan.a.root, `tsconfig.base.json`, SHARED_TSCONFIG).length > 0 ===
+    ranked(plan.b.root, `tsconfig.base.json`, SHARED_TSCONFIG).length > 0
+  // Each file counts by its rank and its content, never its path: equal
+  // files at other paths name one input.
+  const sameCascade =
+    ranked(plan.a.root, `.editorconfig`, cascadeOf(plan)).length ===
+    ranked(plan.b.root, `.editorconfig`, cascadeOf(plan)).length
   const agrees = (files, touched) =>
     !touched.some(reads) &&
     !(
       reads(`.git`) && (plan.gitA === `missing`) !== (plan.gitB === `missing`)
     ) &&
     !(reads(`the find-up search`) && !sameAbove(files)) &&
-    !(reads(`a cascade above the repository`) && !sameCascade)
+    !(reads(`a cascade above the repository`) && !sameCascade) &&
+    !(reads(`a file read above the repository`) && !sameLook)
   // Without a lockfile there is no pin to change, and every package counts
-  // by its files' text; with one, the package at the machine's root counts
-  // by its pin when the lockfile pins its version.
+  // by its files' text, so a read of its directory alone finds a directory
+  // whatever version it holds; with one, the package at the machine's root
+  // counts by its pin when the lockfile pins its version.
   const pinnedRoot = plan.pinRoot === true && plan.lockfile !== `none`
   const touched =
     plan.lockfile !== `none`
@@ -577,22 +610,35 @@ function reuseModel(plan) {
               `an installed package`,
               `a scoped package`,
             ]
-          : CHANGES[plan.change]
+          : CHANGES[plan.change].filter(
+              (read) => read !== `a package directory stat`,
+            )
   // A run that read a pinned package installed again before it was stored
   // is no run to reuse (law 9: an input that moved during its run); one the
   // lockfile does not pin is kept by the text the run read.
+  const installedDuring = plan.duringRun === true && plan.lockfile !== `none`
   const moved =
-    plan.duringRun === true &&
-    plan.lockfile !== `none` &&
-    [`an installed package`, `a package lookup`].some(reads)
+    installedDuring && [`an installed package`, `a package lookup`].some(reads)
+  // A read of the package's directory alone did not change: its input names
+  // the version installed when the run was stored (1.1.0), which the second
+  // checkout has only after it installs that version too.
+  const storedNewer =
+    installedDuring && !moved && reads(`a package directory stat`)
+  const newVersion = plan.change === `a new version of a package it loaded`
   return {
     // The daemon's check before the change.
-    first: !moved && agrees(before, []),
+    first: !moved && !storedNewer && agrees(before, []),
     // Its next check, after the change: a config edit is always seen.
     reused:
       !moved &&
+      (!storedNewer || newVersion) &&
       plan.change !== `an edit to the package's config` &&
-      agrees(after, touched),
+      agrees(
+        after,
+        storedNewer
+          ? touched.filter((read) => read !== `a package directory stat`)
+          : touched,
+      ),
   }
 }
 const reuseReach = (plan) => [
@@ -693,7 +739,9 @@ function machineOf(plan) {
   })
   put(`/node_modules/g/index.js`, { file: `export default 1` })
   put(`/etc/gap.conf`, { file: `gate=open` })
-  for (const file of CASCADE) put(file, { file: `root = false` })
+  for (const file of cascadeOf(plan)) put(file, { file: `root = false` })
+  // A holder farther up than where a run looks for a shared tsconfig.
+  for (const file of SHARED_TSCONFIG) put(file, { file: `{}` })
   for (const file of findUpFiles(plan).before) put(file, { file: `{}` })
   // A checkout's lockfile, as its package manager writes it for the pins.
   const lock = (co, pins) =>
@@ -756,6 +804,8 @@ function readsIn(co, reads) {
   read(`a module`, `${co.pkg}/src/b.ts`)
   read(`the repository root`, `stat:${co.root}`)
   read(`an installed package`, `${co.pkg}/node_modules/foo/index.js`)
+  // The package's directory, after its file: one stored input with it.
+  read(`a package directory stat`, `stat:${co.pkg}/node_modules/foo`)
   read(
     `a package lookup`,
     `stat:${co.pkg}/node_modules/foo`,
@@ -791,6 +841,8 @@ function readsIn(co, reads) {
   read(`.git`, `stat:${co.root}/.git`, `fs:${co.root}/.git`)
   read(`PWD`, `env:PWD`)
   read(`a variable`, `env:GATE`)
+  // A variable a child process read: its log names it, with no hash.
+  read(`a child's variable`, `env:CHILD`)
   // A listing of the environment: the names it saw under a prefix.
   read(`a copy of the environment`, `env:VITE_*`)
   read(`a file outside the repository`, `fs:/etc/gap.conf`)
@@ -878,8 +930,15 @@ function change(plan, { machine, put, pnpm }, envB, pinsB) {
     case `a change to a variable it read`:
       envB.GATE = `shut`
       return undefined
+    case `a change to a variable a child read`:
+      envB.CHILD = `off`
+      return undefined
     case `an edit to a farther cascade file`:
-      return put(CASCADE[1], { file: `root = true` })
+      return put(FARTHER_CASCADE, { file: `root = true` })
+    case `a file where the run looked above the repository`:
+      return put(path.join(path.dirname(b.root), `tsconfig.base.json`), {
+        file: `{"extends": "x"}`,
+      })
     case `a change to a variable it did not read`:
       envB.OTHER = `changed`
       return undefined
@@ -909,15 +968,20 @@ const viewIn = (co, machine, env) =>
       names: () => Object.keys(env),
     }),
   })
-// A run's stored text in a checkout: its reads, each with the hash taken as
-// it read (a variable's is the runner's, null), as the store keeps them.
-// A run's reads in a checkout, in order, each with the hash taken as it read
-// (a variable's is the runner's, null).
-const readsWithHashes = (machine, co, reads, reversed = false) => {
+// A run's reads in a checkout, in order, each with the hash taken as it
+// read: a variable's is the view's at the read, as the CLI takes it, and a
+// child's read logs none (null), which the runner's value fills.
+const readsWithHashes = (machine, co, reads, reversed = false, view) => {
   const keys = readsIn(co, reads)
+  const hashOf = (name, key) =>
+    name === `a child's variable`
+      ? null
+      : key.startsWith(`env:`)
+        ? view.now(key)
+        : hashIn(machine, key)
   return (reversed ? keys.reverse() : keys).map(([name, key]) => ({
     name,
-    input: [key, key.startsWith(`env:`) ? null : hashIn(machine, key)],
+    input: [key, hashOf(name, key)],
   }))
 }
 // The reads that Vite and Vitest make while a context warms, which the CLI
@@ -934,8 +998,10 @@ const HOOK_READS = [`PWD`]
 // node_modules, which the store keeps in one shared set.
 const SHARED_READS = [
   `a variable`,
+  `a child's variable`,
   `a copy of the environment`,
   `an installed package`,
+  `a package directory stat`,
   `a package lookup`,
   `a scoped package`,
   `an absent package`,
@@ -994,8 +1060,8 @@ const storedOf = (view, read, co, machine, configIn) => {
 const reuseDriver = guarded((plan, observe) => {
   const world = machineOf(plan)
   const { machine } = world
-  const envA = { PWD: plan.a.pkg, GATE: `open`, OTHER: `x` }
-  const envB = { PWD: plan.b.pkg, GATE: `open`, OTHER: `x` }
+  const envA = { PWD: plan.a.pkg, GATE: `open`, CHILD: `on`, OTHER: `x` }
+  const envB = { PWD: plan.b.pkg, GATE: `open`, CHILD: `on`, OTHER: `x` }
   const pinsA = new Map([
     [`foo@1.0.0`, `sha512-foo-1.0.0`],
     [`@scope/bar@1.0.0`, `sha512-bar-1.0.0`],
@@ -1005,7 +1071,7 @@ const reuseDriver = guarded((plan, observe) => {
   world.lock(plan.a, pinsA)
   world.lock(plan.b, pinsB)
   const viewA = viewIn(plan.a, machine, envA)
-  const readA = readsWithHashes(machine, plan.a, plan.reads)
+  const readA = readsWithHashes(machine, plan.a, plan.reads, false, viewA)
   if (plan.duringRun === true) {
     const next = world.pnpm(plan.a.root, `foo`, `1.1.0`)
     world.put(`${next}/package.json`, {
@@ -1015,6 +1081,8 @@ const reuseDriver = guarded((plan, observe) => {
     world.put(`${plan.a.pkg}/node_modules/foo`, { link: next })
     pinsA.set(`foo@1.1.0`, `sha512-foo-1.1.0`)
     world.lock(plan.a, pinsA)
+    // The run read the variable before it changed: it keeps that value.
+    envA.GATE = `shut`
   }
   const runA = storedOf(viewA, readA, plan.a, machine, plan.configIn)
   // The second checkout's daemon keeps one view across its checks.
@@ -1031,7 +1099,13 @@ const reuseDriver = guarded((plan, observe) => {
   const check = () =>
     storedOf(
       viewB,
-      readsWithHashes(machine, plan.b, plan.reads, plan.orderB === `reversed`),
+      readsWithHashes(
+        machine,
+        plan.b,
+        plan.reads,
+        plan.orderB === `reversed`,
+        viewB,
+      ),
       plan.b,
       machine,
       plan.configIn,
@@ -1074,6 +1148,8 @@ const witnessOf = (name) =>
     : (CHANGES[name][0] ?? `an installed package`)
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-law.reuse`,
   owns: [
     `oracle-gaps/portable.mjs#storeView`,
@@ -1110,6 +1186,98 @@ oracleProperty({
     ],
     measured: [],
     constructed: [
+      {
+        // Walks from two depths that each find one file of the name, one of
+        // them at the top directory: they store one set, in the global key.
+        name: `walks from two depths, one ending at the top`,
+        enters: [
+          `a checkout under another top directory`,
+          `read: the find-up search`,
+          `config reads: warm`,
+          `change: a find-up file farther than one found`,
+        ],
+        build: reuseOf({
+          layout: { places: `elsewhere` },
+          findUp: `shared`,
+          configIn: `warm`,
+          reads: [`the find-up search`],
+          change: `a find-up file farther than one found`,
+        }),
+      },
+      {
+        // A variable the run read, which changed before the run was stored:
+        // the run keeps the value it read, which the second checkout has.
+        name: `a variable that changed during the run`,
+        enters: [`read: a variable`, `change: no change`],
+        build: reuseOf({
+          duringRun: true,
+          lockfile: `pnpm 9`,
+          reads: [`a variable`],
+          change: `no change`,
+        }),
+      },
+      {
+        // The package's file, then its directory: one stored input, which
+        // the file's change marks moved whatever the directory read finds.
+        name: `a package file and its directory during the run`,
+        enters: [
+          `a package installed during the run`,
+          `read: an installed package`,
+          `read: a package directory stat`,
+          `change: a new version of a package it loaded`,
+        ],
+        build: reuseOf({
+          duringRun: true,
+          lockfile: `pnpm 9`,
+          reads: [`an installed package`, `a package directory stat`],
+          change: `a new version of a package it loaded`,
+        }),
+      },
+      {
+        // A walk from under another top directory, whose checkout finds the
+        // shared file at its second rank once a nearer one appears.
+        name: `a find-up file nearer than any, under another top directory`,
+        enters: [
+          `a checkout under another top directory`,
+          `a find-up file on the machine`,
+          `read: the find-up search`,
+          `change: a find-up file nearer than any`,
+        ],
+        build: reuseOf({
+          layout: { places: `elsewhere`, cliInside: false },
+          findUp: `shared`,
+          lockfile: `pnpm 9`,
+          configIn: `warm`,
+          reads: [`the find-up search`],
+          change: `a find-up file nearer than any`,
+        }),
+      },
+      {
+        // Without a lockfile, the package's directory alone, beside a look
+        // above the repository: a new version moves the link it names.
+        name: `a package directory without a lockfile`,
+        enters: [
+          `lockfile: none`,
+          `read: a package directory stat`,
+          `read: a file read above the repository`,
+          `change: a new version of a package it loaded`,
+        ],
+        build: reuseOf({
+          layout: { places: `beside`, cliInside: false },
+          pkgPlace: `packages`,
+          gitA: `directory`,
+          gitB: `directory`,
+          findUp: `none`,
+          lockfile: `none`,
+          orderB: `same`,
+          configIn: `warm`,
+          reads: [
+            `a package directory stat`,
+            `a file read above the repository`,
+          ],
+          change: `a new version of a package it loaded`,
+        }),
+      },
       {
         name: `a pinned package at the machine's root`,
         enters: [
@@ -1344,6 +1512,8 @@ oracleProperty({
 })
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-law.stale-allowed`,
   owns: [`oracle-gaps/portable.mjs#storeView`],
   work: { ratio: 1 },
@@ -1536,6 +1706,8 @@ const keyReach = (plan) => [
 const keyOf = (overrides) => (base) => ({ ...base, ...overrides })
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-law.store-key`,
   owns: [
     `oracle-gaps/portable.mjs#identityOf`,
@@ -1715,6 +1887,9 @@ const lockArbitrary = fc.record({
       // Installed from the registry, or from a tarball file, which pnpm
       // keys by the tarball and gives its version beside it.
       source: fc.constantFrom(`registry`, `tarball file`),
+      // npm installs the same version a second time under another package,
+      // with another integrity (another source).
+      twice: fc.boolean(),
     }),
     { minLength: 1, maxLength: 3, selector: (p) => `${p.name}@${p.version}` },
   ),
@@ -1766,6 +1941,12 @@ function lockText(plan) {
             { version: p.version, ...npmPin(p) },
           ]),
         ),
+        ...packages
+          .filter((p) => p.twice === true)
+          .map((p) => [
+            `node_modules/other-${p.version.replace(/\W/g, ``)}/node_modules/${p.name}`,
+            { version: p.version, integrity: `sha512-another-source` },
+          ]),
       ]),
     })
   if (format === `npm 1`) {
@@ -1882,17 +2063,20 @@ const fileOf = (format) =>
         ? `package-lock.json`
         : `yarn.lock`
 // The model: each package's pin is its integrity, else its resolution; yarn
-// berry's is its checksum.
+// berry's is its checksum. A version installed twice with two pins has none:
+// the lockfile does not say which one a test loaded.
 const pinsModel = (plan) => ({
   pins: PINNED_NOTHING.includes(plan.format)
     ? {}
     : Object.fromEntries(
-        plan.packages.map((p) => [
-          `${p.name}@${p.version}`,
-          plan.format === `yarn berry`
-            ? pinValue({ ...p, pin: `integrity` })
-            : pinValue(p),
-        ]),
+        plan.packages
+          .filter((p) => !(p.twice === true && plan.format === `npm 3`))
+          .map((p) => [
+            `${p.name}@${p.version}`,
+            plan.format === `yarn berry`
+              ? pinValue({ ...p, pin: `integrity` })
+              : pinValue(p),
+          ]),
       ),
 })
 const pinsReach = (plan) => [
@@ -1911,9 +2095,14 @@ const pinsReach = (plan) => [
   plan.packages.some((p) => p.source === `tarball file`)
     ? [`a package from a tarball file`]
     : []),
+  ...(plan.format === `npm 3` && plan.packages.some((p) => p.twice === true)
+    ? [`one version with two pins`]
+    : []),
 ]
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-law.lockfile-pins`,
   owns: [
     `oracle-gaps/portable.mjs#lockfileIndex`,
@@ -1923,7 +2112,7 @@ oracleProperty({
     `oracle-gaps/portable.mjs#nameOf`,
   ],
   law: {
-    statement: `For every lockfile that pnpm (lockfile versions 5 to 9), npm (versions 1 to 3) or yarn (classic and berry) writes, the pin of each name@version it lists is its integrity, else its resolution (a tarball or registry URL), and yarn berry's is its checksum; a scoped name, the peers in a pnpm key, a resolution on its own lines, and a pnpm key that names a tarball file (whose version is beside it) do not change it; a lockfile of another format, or one that does not parse, pins nothing.`,
+    statement: `For every lockfile that pnpm (lockfile versions 5 to 9), npm (versions 1 to 3) or yarn (classic and berry) writes, the pin of each name@version it lists is its integrity, else its resolution (a tarball or registry URL), and yarn berry's is its checksum; a scoped name, the peers in a pnpm key, a resolution on its own lines, and a pnpm key that names a tarball file (whose version is beside it) do not change it; a version installed twice with two pins has no pin; a lockfile of another format, or one that does not parse, pins nothing.`,
     authority: `Store law, decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-21: a dependency package is judged by "the same lockfile version and integrity".`,
     limits: `Up to three packages of three names and versions; one key form per format; a lockfile cut short is npm's.`,
   },
@@ -1937,9 +2126,29 @@ oracleProperty({
       `peers in the key`,
       `a tarball resolution`,
       `a package from a tarball file`,
+      `one version with two pins`,
     ],
     measured: [],
     constructed: [
+      {
+        name: `one version with two pins`,
+        enters: [`one version with two pins`, `format: npm 3`],
+        build: (base) => ({
+          ...base,
+          format: `npm 3`,
+          packages: [
+            {
+              name: `foo`,
+              version: `1.0.0`,
+              pin: `integrity`,
+              peers: false,
+              multiline: false,
+              source: `registry`,
+              twice: true,
+            },
+          ],
+        }),
+      },
       {
         name: `a package from a tarball file`,
         enters: [`a package from a tarball file`, `format: pnpm 9`],
@@ -1954,6 +2163,7 @@ oracleProperty({
               peers: false,
               multiline: false,
               source: `tarball file`,
+              twice: false,
             },
           ],
         }),
@@ -1972,6 +2182,7 @@ oracleProperty({
               peers: false,
               multiline: false,
               source: `registry`,
+              twice: false,
             },
           ],
         }),
@@ -1990,6 +2201,7 @@ oracleProperty({
               peers: true,
               multiline: true,
               source: `registry`,
+              twice: false,
             },
           ],
         }),
@@ -2008,6 +2220,7 @@ oracleProperty({
               peers: true,
               multiline: false,
               source: `registry`,
+              twice: false,
             },
           ],
         }),
@@ -2145,6 +2358,8 @@ const readingReach = (plan) => [
 const READING = `one reading`
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-law.one-reading`,
   // A package's repository is read once per process: git is the cost of a
   // store's key, a speed promise owed a cost law (maintainer decision,
@@ -2312,6 +2527,8 @@ const sharedReach = (plan) => {
 const SHARED = `shared sets`
 
 oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
   id: `oracle-gaps.store-law.shared-sets`,
   owns: [`oracle-gaps/portable.mjs#sharedSet`],
   law: {
@@ -2443,6 +2660,91 @@ oracleProperty({
                       ? unit
                       : { ...unit, set: { ...unit.set, name: i } },
                 ),
+              }
+            : row,
+        ),
+    },
+  ],
+})
+
+// ---------------------------------------------------------------------------
+// Ancestors.
+
+// A repository root: posix, or a win32 path on a drive, as the CLI spells it
+// (forward slashes), at some depth.
+const ancestorArbitrary = fc.record({
+  drive: fc.constantFrom(``, `C:`, `d:`),
+  parts: fc.array(fc.constantFrom(`home`, `u`, `my repo`, `a.b`), {
+    minLength: 1,
+    maxLength: 4,
+  }),
+})
+// The model: every directory above the root, nearest first, down to the
+// file system's root (`/`, or the drive's root `C:/`).
+const ancestorsModel = (plan) => ({
+  above: plan.parts
+    .slice(0, -1)
+    .map(
+      (_, i, all) => `${plan.drive}/${all.slice(0, all.length - i).join(`/`)}`,
+    )
+    .concat([`${plan.drive}/`]),
+})
+const ANCESTORS = `ancestors`
+
+oracleProperty({
+  // The feedback loop's budget: each campaign ends within 10 s.
+  timeout: 10_000,
+  id: `oracle-gaps.store-law.ancestors`,
+  owns: [`oracle-gaps/portable.mjs#ancestorsAbove`],
+  law: {
+    statement: `For every repository root, posix or on a win32 drive, the directories above it are each directory between it and the file system's root, nearest first, ending at that root (\`/\`, or the drive's root such as \`C:/\`), and nothing else (no \`.\`, no bare \`C:\`).`,
+    authority: `Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-22: a read above the root counts by its rank among the directories above it that have the name; the review of #489 (CodeRabbit): the walk must stop at the drive's root.`,
+    limits: `Up to four path parts; drives C: and d:.`,
+  },
+  histories: {
+    arbitrary: ancestorArbitrary,
+    fixedSeeds: [20261222],
+    runs: 60,
+    states: [`a posix root`, `a drive root`],
+    measured: [],
+    constructed: [
+      {
+        name: `a root on a drive`,
+        enters: [`a drive root`],
+        build: () => ({ drive: `C:`, parts: [`home`, `u`, `my repo`] }),
+      },
+      {
+        name: `a posix root`,
+        enters: [`a posix root`],
+        build: () => ({ drive: ``, parts: [`home`, `u`] }),
+      },
+    ],
+  },
+  model: ancestorsModel,
+  driver: guarded((plan, observe) => {
+    observe(`above`, ancestorsAbove(`${plan.drive}/${plan.parts.join(`/`)}`))
+    observe(`reach`, plan.drive === `` ? `a posix root` : `a drive root`)
+  }),
+  check: (_plan, trace, expected) =>
+    threw(ANCESTORS, trace) ??
+    differs(`above`, ANCESTORS, seenOf(trace)(`above`), expected.above) ??
+    pass,
+  calibrations: [
+    {
+      // The walk past a drive's root: `C:` and `.` as directories above it.
+      name: `the walk past the drive`,
+      history: { constructed: `a root on a drive` },
+      law: ANCESTORS,
+      corrupt: (trace) =>
+        trace.map((row) =>
+          row.checkpoint === `above`
+            ? {
+                ...row,
+                value: [
+                  .../** @type {Array<string>} */ (row.value).slice(0, -1),
+                  `C:`,
+                  `.`,
+                ],
               }
             : row,
         ),
