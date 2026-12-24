@@ -234,7 +234,10 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === `result`
-            ? { ...row, value: { ...row.value, inside: true } }
+            ? {
+                ...row,
+                value: { .../** @type {object} */ (row.value), inside: true },
+              }
             : row,
         ),
     },
@@ -336,7 +339,10 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === `result`
-            ? { ...row, value: { ...row.value, specifier: `` } }
+            ? {
+                ...row,
+                value: { .../** @type {object} */ (row.value), specifier: `` },
+              }
             : row,
         ),
     },
@@ -370,7 +376,7 @@ oracleProperty({
   law: {
     statement: `Publishing a file exposes only old or complete-new contents during writes and publishes complete new contents on success; a failed rename leaves the old target unchanged.`,
     authority: `paths.mjs writeWhole API: 'a temporary file, then a rename, so a reader sees the whole file, never a part'; Node fs.renameSync filesystem publication boundary.`,
-    limits: `In-process readers under an injected partial-write boundary backed by real filesystem writes. Crash durability, cross-filesystem rename and temporary-file cleanup after failure are not promised.`,
+    limits: `In-process readers under an injected partial-write boundary backed by real filesystem writes. Crash durability and cross-filesystem rename are not promised. A failed write's cleanup is the whole-writes law's (gap-report-count-file-oracle.property.test.mjs).`,
   },
   histories: {
     arbitrary: publicationArbitrary,
@@ -463,7 +469,9 @@ oracleProperty({
     }
   },
   check: (_h, trace, expected) => {
-    const got = trace.find((row) => row.checkpoint === `result`)?.value
+    const got = /** @type {any} */ (
+      trace.find((row) => row.checkpoint === `result`)?.value
+    )
     const correct =
       got &&
       got.reads.every(
@@ -483,7 +491,13 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((row) =>
           row.checkpoint === `result`
-            ? { ...row, value: { ...row.value, reads: [`partial target`] } }
+            ? {
+                ...row,
+                value: {
+                  .../** @type {object} */ (row.value),
+                  reads: [`partial target`],
+                },
+              }
             : row,
         ),
     },

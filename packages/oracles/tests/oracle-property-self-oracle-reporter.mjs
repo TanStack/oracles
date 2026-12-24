@@ -3,18 +3,20 @@
 // errors, with their causes (fast-check attaches a property's error as the
 // cause of its failure), and the console output each test printed, to the
 // file named by SELF_ORACLE_REPORT.
-import { writeFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
 
 /**
  * @param {unknown} error
- * @returns {{ name?: string, message?: string, cause?: unknown } | undefined}
+ * @returns {{ name?: string, message?: string, type?: string, cause?: unknown } | undefined}
  */
 const serialize = (error) => {
   if (error === undefined) return undefined
   if (!error || typeof error !== `object`) return { message: String(error) }
-  const { name, message, cause } =
-    /** @type {{ name?: string, message?: string, cause?: unknown }} */ (error)
-  return { name, message, cause: serialize(cause) }
+  const { name, message, type, cause } =
+    /** @type {{ name?: string, message?: string, type?: string, cause?: unknown }} */ (
+      error
+    )
+  return { name, message, type, cause: serialize(cause) }
 }
 
 export default class SelfOracleReporter {
@@ -23,8 +25,23 @@ export default class SelfOracleReporter {
   /** @type {string[]} registration-time warnings */
   warnings = []
 
+  /** @type {string | undefined} receiving destination for the API host */
+  destination
+
+  /** @type {string | undefined} raw child output, separate from the JSON report */
+  output
+
+  onTestRunStart() {
+    this.console.clear()
+    this.warnings = []
+  }
+
   /** @param {{ taskId?: string, content: unknown }} log */
   onUserConsoleLog(log) {
+    const text = String(log.content)
+    const output = this.output ?? process.env.SELF_ORACLE_OUTPUT
+    if (output) appendFileSync(output, text)
+    else process.stdout.write(text)
     if (String(log.content).includes(`transitional candidate search`))
       this.warnings.push(String(log.content))
     if (log.taskId === undefined) return
@@ -57,7 +74,9 @@ export default class SelfOracleReporter {
       })),
     }))
     writeFileSync(
-      process.env.SELF_ORACLE_REPORT ?? `self-oracle-report.json`,
+      this.destination ??
+        process.env.SELF_ORACLE_REPORT ??
+        `self-oracle-report.json`,
       JSON.stringify({
         files,
         warnings: this.warnings,

@@ -53,9 +53,6 @@ afterEach(() => {
   for (const dir of dirs.splice(0))
     rmSync(join(dir, `..`), { recursive: true, force: true })
 })
-// The grant of a cold run that holds the package's lock for a reset (D-B).
-const GRANTED = { held: () => true, release: () => {} }
-
 const backends: Array<
   [
     string,
@@ -346,50 +343,6 @@ describe(`cold store`, () => {
     expect(ref.deref()).toBeUndefined()
   })
 
-  test(`a corrupt store is not deleted when no reset is granted (a live daemon may hold it), and the run completes without reuse`, async () => {
-    // Without node:sqlite a cold store is memory-only by design (D-A), so
-    // this law has no store to hold there (review CR-9, CR-12 of #364).
-    if (!hasSqlite) return
-    const dir = scratch()
-    mkdirSync(dir, { recursive: true })
-    const file = join(dir, `evidence.sqlite`)
-    writeFileSync(file, Buffer.alloc(4096, 0xff))
-    const notes: Array<string> = []
-    const store = await coldStore(dir, {
-      note: (text: string) => {
-        notes.push(text)
-      },
-    })
-    store.put(`a`, variant(`1`, 1))
-    await store.flush()
-    await store.close()
-    expect(readFileSync(file).equals(Buffer.alloc(4096, 0xff))).toBe(true)
-    expect(notes).toHaveLength(1)
-  })
-
-  test(`a corrupt store is started again when a reset is granted (no live daemon holds it), with no note`, async () => {
-    // Without node:sqlite a cold store is memory-only by design (D-A), so
-    // this law has no store to hold there (review CR-9, CR-12 of #364).
-    if (!hasSqlite) return
-    const dir = scratch()
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
-    const notes: Array<string> = []
-    const store = await coldStore(dir, {
-      resetGrant: () => Promise.resolve(GRANTED),
-      note: (text: string) => {
-        notes.push(text)
-      },
-    })
-    store.put(`a`, variant(`1`, 1))
-    await store.flush()
-    await store.close()
-    expect(notes).toHaveLength(0)
-    const later = await coldStore(dir)
-    expect(later.get(`a`)?.variants.map((v: any) => v.unit.n)).toEqual([1])
-    await later.close()
-  })
-
   test(`a store that cannot be opened is a note, not an error`, async () => {
     // Without node:sqlite a cold store is memory-only by design (D-A), so
     // this law has no store to hold there (review CR-9, CR-12 of #364).
@@ -626,30 +579,7 @@ describe(`a cold store's failure, and its reads and warnings`, () => {
 
 // The witnesses of CodeRabbit's review 1 of #364 (CR-2 to CR-8). Each one was
 // run RED on the code before its fix.
-describe(`a cold store's reset, rows, memory and notes`, () => {
-  test(`a reset whose store another run made again before the grant keeps that store (CR-4)`, async () => {
-    // Without node:sqlite a cold store is memory-only by design (D-A), so
-    // this law has no store to hold there (review CR-9, CR-12 of #364).
-    if (!hasSqlite) return
-    const dir = scratch()
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, `evidence.sqlite`), Buffer.alloc(4096, 0xff))
-    const store = await coldStore(dir, {
-      // Another cold run starts the store again and writes a unit while this
-      // one waits for its grant.
-      resetGrant: async () => {
-        for (const suffix of [``, `-wal`, `-shm`])
-          rmSync(join(dir, `evidence.sqlite${suffix}`), { force: true })
-        const other = await coldStore(dir)
-        other.put(`other`, variant(`1`, 1))
-        await other.close()
-        return GRANTED
-      },
-    })
-    expect(store.get(`other`)).toBeDefined()
-    await store.close()
-  })
-
+describe(`a cold store's rows, memory and notes`, () => {
   test(`a stored row that is not a list of versions is a miss, and the unit is written again (CR-5)`, async () => {
     // Without node:sqlite a cold store is memory-only by design (D-A), so
     // this law has no store to hold there (review CR-9, CR-12 of #364).

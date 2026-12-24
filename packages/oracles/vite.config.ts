@@ -34,7 +34,7 @@ export const testConfig = defineConfig({
     // test:oracle-framework` runs it on its own.
     exclude: [
       ...configDefaults.exclude,
-      `**/oracle-property-self-oracle.test.ts`,
+      `**/oracle-property-self-oracle*.test.ts`,
     ],
   },
 })

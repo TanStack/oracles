@@ -289,7 +289,9 @@ function appendClosingRow(row) {
   // it `unreadable`. Either fails the witness, as `unreached` does.
   let marker
   try {
-    marker = waitForCount(`${hold}.polls`, 2)
+    // A minute: the bound only keeps a broken watchdog from holding this
+    // copy forever (v21.2 R57); it polls every 10 ms.
+    marker = waitForCount(`${hold}.polls`, 2, { boundMs: 60_000, stepMs: 10 })
   } catch {
     marker = `unreadable`
   }

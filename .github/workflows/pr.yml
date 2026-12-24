@@ -143,13 +143,18 @@ jobs:
           persist-credentials: false
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
-      # The oracleProperty self-oracle spawns real Vitest runs, so the
-      # default test run leaves it out; it runs here on its own, in nine
-      # shards, packed to about 9 minutes each.
+      # The framework feedback files run separately from the default suite.
+      # The measured name partition distributes their tests over nine jobs.
+      # The judging oracle imports the trusted build.
+      - run: pnpm --filter @tanstack/oracles build
       - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs -t "$(node scripts/pr-shards.mjs pattern oracle-framework "$SHARD")"
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
+      # This distinct receiving law is outside the framework name partition.
+      - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs oracle-property-self-oracle-wiring.test.ts
+        if: matrix.shard == 9
+        working-directory: packages/oracles
   test-oracle-gaps-fast:
     name: Gap report oracles (${{ matrix.shard }}/5)
     # Gated: runs when gaps changed (scripts/classify-changes.sh).
@@ -184,7 +189,7 @@ jobs:
             exec pnpm run test:oracle-gaps:transport
           fi
           if [ "$SHARD" = 4 ]; then
-            pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload gap-report-declarations gap-report-schedule gap-report-plan gap-report-copies gap-report-watch
+            pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload gap-report-declarations gap-report-schedule gap-report-plan gap-report-copies gap-report-watch gap-report-store-law gap-report-store-place gap-report-store-generations gap-report-environment-reads gap-report-count-file
             pnpm --filter @tanstack/oracles run build
             node scripts/windows-witness.mjs background "$GITHUB_WORKSPACE/.ci-background"
             exit 0
@@ -210,7 +215,7 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles add --save-dev vitest@^5.0.5
       - run: pnpm --filter @tanstack/oracles exec vitest --version
-      - run: pnpm --filter @tanstack/oracles run build
+      - run: pnpm --filter @tanstack/oracles build
       - run: pnpm run test
         working-directory: packages/oracles
   test-vitest-5-oracle-framework:
@@ -232,16 +237,21 @@ jobs:
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles add --save-dev vitest@^5.0.5
       - run: pnpm --filter @tanstack/oracles exec vitest --version
+      - run: pnpm --filter @tanstack/oracles build
       - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs -t "$(node scripts/pr-shards.mjs pattern oracle-framework "$SHARD")"
         working-directory: packages/oracles
         env:
           SHARD: ${{ matrix.shard }}
+      # Run the receiving witness once in this Vitest version too.
+      - run: pnpm exec vitest --run --config vitest.oracle-framework.config.mjs oracle-property-self-oracle-wiring.test.ts
+        if: matrix.shard == 9
+        working-directory: packages/oracles
   preview:
     name: Publish preview
     # Only a commit that passes every check gets an installable preview. A job
     # that a path gate skipped counts as passed. `always()` keeps a skipped
-    # need from skipping this job, and the condition blocks the preview only
-    # on a failed or cancelled need. release.yml calls this workflow when a
+    # need from skipping this job. `!cancelled()` lets a superseded queued
+    # preview stop. release.yml calls this workflow when a
     # Changesets version PR is merged (a closed pull_request event); that run
     # publishes to npm, so it gets no preview, and a pkg.pr.new failure there
     # must not block the release.
@@ -259,6 +269,7 @@ jobs:
       - windows-gap-cli
     if: >-
       always() &&
+      !cancelled() &&
       !(github.event_name == 'pull_request' && github.event.action == 'closed') &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
@@ -365,7 +376,7 @@ jobs:
       - run: pnpm --filter @tanstack/oracles run build
       - name: Gap report oracles
         working-directory: packages/oracles
-        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload gap-report-schedule gap-report-plan gap-report-copies
+        run: pnpm exec vitest --run --config oracle-gaps/vitest.config.mjs gap-report-classify gap-report-probe-form gap-report-mutant-validity gap-report-path-spelling gap-report-static-oracle-dispatch gap-report-subprocess gap-report-path-operations gap-report-session gap-report-capture gap-report-analysis-termination gap-report-runtime-source gap-report-native-telemetry gap-report-native-preload gap-report-schedule gap-report-plan gap-report-copies gap-report-store-law gap-report-environment-reads gap-report-count-file
   # The gap CLI's runs on a fixture, which run mutants, are in the weekly
   # workflow (gap-e2e-weekly.yml, #420): they are too slow for a pull request.
   # This job keeps the Windows checks that run no mutant: the CLI's refusal of

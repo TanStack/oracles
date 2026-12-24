@@ -12,6 +12,10 @@ const config = mergeConfig(
 )
 // mergeConfig concatenates arrays, so the default run's exclusion of this
 // file is replaced, not extended.
-config.test.include = [`**/oracle-property-self-oracle.test.ts`]
+config.test.include = [
+  `**/oracle-property-self-oracle.test.ts`,
+  `**/oracle-property-self-oracle-*.test.ts`,
+]
 config.test.exclude = [...configDefaults.exclude]
+config.test.maxWorkers = 2
 export default config

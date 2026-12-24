@@ -1,5 +1,23 @@
 # @tanstack/oracles
 
+## 0.0.11
+
+### Patch Changes
+
+- A gap run no longer leaves `undefined.<pid>.tmp` files in the package it checks. A marker write that fails now removes the temporary file it wrote and throws its own error. Before, a mutant that turned a marker's path into `undefined` left one such file in the package directory for each process that ran it. ([#499](https://github.com/TanStack/oracles/pull/499))
+
+- gap CLI: the evidence store now belongs to the repository and the package, not to the checkout. A second worktree, or a fresh clone and install at the same commit on the same machine, reuses the runs that the first checkout stored. A clone of a local checkout (`git clone <path>`) shares the store of the repository at that path. The CLI reuses a stored run when two conditions are true. Every repository file that the run read has the same content, by its path relative to the repository root. Every dependency package that it loaded has the same version and lockfile integrity. The CLI does not hash the files in a dependency package again. So `pnpm install` keeps every run, and `pnpm up` runs again only the units that loaded a package with a new version. An edit inside `node_modules` that changes no version or lockfile entry can be reused stale. The CLI judges a link to a directory outside `node_modules`, such as a workspace package, by its file content. It also judges a package that the lockfile does not pin, such as a committed test fixture, by its file content. The CLI names a repository path in a variable's value (`PWD`) relative to the root. It judges `.git` by whether it exists, so a `git worktree` matches a clone. It judges a file above the repository (`lerna.json`, `.editorconfig`) by its content. It also judges its place among the directories above the root that have a file of that name. A variable is an input only where code reads it by name. A copy of the whole environment (a child's launch, Vite's `loadEnv`) counts only its `VITE_` and `VITEST_` variables and their names. So the CLI sees a new `VITE_` variable. So two agent sessions with their own session variables share the store. The store is now in the user's cache directory (`$XDG_CACHE_HOME` or `~/.cache`, and `%LOCALAPPDATA%` on Windows), in `oracle-gaps/store/<key>`, so it survives a reboot. The CLI no longer removes a store file that is corrupt. The run marks the file and goes on in a new file. The other daemons and runs that share the store change to the new file. The run prints one note line with the number of corrupt files in the store. When there are more than 3, the line says that you should investigate what's wrong. The first run after the upgrade computes every unit again. ([#489](https://github.com/TanStack/oracles/pull/489))
+
+- Add an `oracles-visualize` skill. It draws a history, a set of runs, or a law question. Where setup installed its pointer files, the developer can run `/oracles-visualize` at any time. An existing setup gets the pointers when the developer runs setup again after the upgrade. The skill picks the form from the developer's question, and builds every mark from a record or labels it as a simulation. It checks the view before it shows it. ([#493](https://github.com/TanStack/oracles/pull/493))
+
+  The visual explanation card (`docs/instruments/visual-explanation.md`) moves into this skill, with the drawing guidance from `oracles-explain`. Explain, Explore, Design, and Evaluate Review load the skill when an explanation depends on order, hidden state, work, or a set of histories. Setup adds its instruction line (`AGENTS.md` template 9), and can add its pointer files.
+
+## 0.0.10
+
+### Patch Changes
+
+- Prioritize deterministic reaching tests when baseline evidence shows that forcing the condition changes its truth value. Retain other reaching tests as fallback within each test kind, with the existing coarse timing rules and ten-second mutant limit. Count completed tests in interrupted copies and run enumerated determinism checks after generated units. ([#492](https://github.com/TanStack/oracles/pull/492))
+
 ## 0.0.9
 
 ### Patch Changes

@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join, relative, posix as pathPosix } from 'node:path'
@@ -21,9 +22,10 @@ import { join, relative, posix as pathPosix } from 'node:path'
  * Windows drive's letter is one letter whatever its case. Only Windows has a
  * `\` separator: on POSIX a backslash is a name's character (a directory
  * named `a\b` is one name), so the path is left as it is (review F5).
+ * `platform` is the machine's, unless a caller judges another's.
  */
-export const posix = (path) =>
-  process.platform !== `win32`
+export const posix = (path, platform = process.platform) =>
+  platform !== `win32`
     ? path
     : path
         .replaceAll(`\\`, `/`)
@@ -32,12 +34,27 @@ export const posix = (path) =>
 /**
  * Writes `file` whole: a temporary file, then a rename, so a reader sees the
  * old text or the new, never a part (evidence.mjs writes its store the same
- * way). Both the CLI and the harness copy write their markers with it.
+ * way). Both the CLI and the harness copy write their markers with it. A
+ * write that fails throws its own error and leaves nothing beside the old
+ * file: the temporary file it opened is unlinked, and one it could not open
+ * (a directory, a read-only file) is not its own and stays. `write` is the write's seam,
+ * for its test.
  */
-export function writeWhole(file, text) {
+export function writeWhole(file, text, { write = writeFileSync } = {}) {
   const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, text)
-  renameSync(temporary, file)
+  try {
+    write(temporary, text)
+    renameSync(temporary, file)
+  } catch (error) {
+    // A temporary file the write could not open is not its own, and stays.
+    if (error.syscall !== `open`)
+      try {
+        unlinkSync(temporary)
+      } catch {
+        // No temporary file of this write's is there.
+      }
+    throw error
+  }
 }
 
 /**
@@ -60,8 +77,8 @@ export const countOf = (file) => countReadOf(file).count
 
 /**
  * The count in `file` and its file's identity (the inode, a file id on
- * win32), from one stat: `{ count: 0, id: undefined }` if the file does not
- * exist yet. Raises keep one file, so a reader that waits on a count compares
+ * win32), from one stat: `{ count: 0 }`, with no identity, if the file does
+ * not exist yet. Raises keep one file, so a reader that waits on a count compares
  * the identity across its reads: a changed identity means the count was
  * rewritten by a rename, the write that win32 refuses beside an open reader
  * (#211, #311). The stat is a bigint one, because a number cannot hold every
@@ -72,7 +89,7 @@ export function countReadOf(file) {
   try {
     stat = statSync(file, { bigint: true })
   } catch (error) {
-    if (error?.code === `ENOENT`) return { count: 0, id: undefined }
+    if (error.code === `ENOENT`) return { count: 0 }
     throw error
   }
   return { count: Number(stat.size), id: stat.ino }
@@ -86,20 +103,21 @@ const pause = new Int32Array(new SharedArrayBuffer(4))
  * changes (it is read before the count, so a replacement already past the
  * count is still `replaced`), or `unreached` once `boundMs` passes with
  * neither: the bound only keeps a broken raiser from holding the reader
- * forever, and it fails loudly (v21.2 R57). An unreadable count throws.
- * `read` and `sleep` are the polls' own seams, for its test.
+ * forever, and it fails loudly (v21.2 R57); its caller chooses it, and the
+ * step between polls. An unreadable count throws. `read` and `sleep` are the
+ * polls' own seams, for its test.
  */
 export function waitForCount(
   file,
   more,
   {
+    boundMs,
+    stepMs,
     read = countReadOf,
     sleep = (ms) => {
       Atomics.wait(pause, 0, 0, ms)
     },
-    boundMs = 60_000,
-    stepMs = 10,
-  } = {},
+  },
 ) {
   const first = read(file)
   let id = first.id
