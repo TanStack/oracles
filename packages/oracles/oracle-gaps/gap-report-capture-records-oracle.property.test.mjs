@@ -799,8 +799,9 @@ test(${JSON.stringify(h.duplicate ? `owner` : `other`)},()=>{localContext();${h.
 afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:globalThis.__childBefore,contexts:globalThis.__childContexts})));`,
   )
   context.invalidateFile(posix(file))
+  let runResult
   try {
-    await bounded(
+    runResult = await bounded(
       context.runTestSpecifications(
         f.specs.filter((s) => s.moduleId === posix(file)),
         false,
@@ -817,6 +818,17 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
       cuts: rows.filter((r) => r.spin).length,
     })
   } catch (error) {
+    console.error(`child ownership fixture failure`, {
+      history: h,
+      unhandledErrors: runResult?.unhandledErrors,
+      modules: runResult?.testModules.map((module) => ({
+        errors: module.errors(),
+        tests: [...module.children.allTests()].map((test) => ({
+          name: test.name,
+          result: test.result(),
+        })),
+      })),
+    })
     // A deadline only rejects the wait. Retire the still-running lab before
     // another history can reuse its files or pending Vitest context.
     try {
