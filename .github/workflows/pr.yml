@@ -322,7 +322,9 @@ jobs:
       - run: pnpm --filter @tanstack/oracles run build
       # Installed-package checks spawn their own CLI workers. Run them apart
       # so competing files do not consume their unchanged 180-second budget.
-      - run: pnpm --filter @tanstack/oracles run test --exclude '**/package.test.ts'
+      # Unit files also start nested hosts; match the framework suite's
+      # two-worker cap without changing any per-test time limit.
+      - run: pnpm --filter @tanstack/oracles run test --maxWorkers=2 --exclude '**/package.test.ts'
       - name: Installed-package integration
         if: always()
         run: pnpm --filter @tanstack/oracles exec vitest run tests/package.test.ts --maxWorkers=1
