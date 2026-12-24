@@ -369,7 +369,7 @@ const backgroundInfected = new Set()
 const backgroundOutcomes = new Map()
 let calls = 0
 let historyHits = null
-let clocked = false
+let clocked
 /**
  * Folds the log lines that the copy's process tree wrote since the last fold,
  * in the order they were written (child-writes.mjs). A child's read of a file

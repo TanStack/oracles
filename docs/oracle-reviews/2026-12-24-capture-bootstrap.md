@@ -102,8 +102,9 @@ constructed witness; an incident-frequency estimate was not made.
 
 After moving the state initializers before callback publication, that same
 check passed. There is no new production branch or alternate event path.
-The source change relocates existing initializers and adds two explanatory
-comment lines.
+The source change relocates existing state declarations and adds two
+explanatory comment lines. A final cleanup removes the redundant initial
+`clocked` value while retaining its declaration before callback publication.
 
 On Windows with Node 24.8.0 x64, all 31 child-ownership checks passed, with
 fivefold diagnostic generation, including both startup regimes and both
@@ -376,3 +377,27 @@ those exact functional source identities. The manual assertions supply no
 oracle mutation credit.
 
 The repaired manual probe source is `4e9678c25c12f07112e8181106ac2d5410b050ec`.
+
+## Changed-site check and clock-state cleanup
+
+The standard component check with changed-line selection at `938e2e2f` passed
+all 188 baseline checks twice (872.0 s and 752.8 s; no nondeterministic tests).
+It killed the `inTest` false-to-true mutant under `capture record fidelity`,
+then stopped at a timeout for the initial `clocked` value, after 17 of 186
+selected checks. That incomplete attempt supplies no passing changed-site
+mutation verdict.
+
+The initial `clocked = false` write is redundant. Native work records its
+clock state in `nativeClocked`, and `beginTest` sets the per-test flag from that
+state. Existing reads use boolean conditions. The final cleanup retains the
+initialized `let clocked` binding before callbacks and removes the redundant
+initial value. Native-event and test-start assignments remain unchanged. This
+removes executable initialization code; no law, model, history, ownership list,
+observation, or timeout is weakened. The final receiving check includes the
+same continued-property witness that killed the bad `inTest` state, as well as
+the startup and late-event ownership histories.
+
+After removing that default, all 35 focused receiving checks pass. The bad
+`inTest` state and all four authored startup/telemetry mutants are killed
+under the existing capture and ownership laws, with zero crashes or gaps.
+This five-mutant sensitivity check is explicitly partial.
