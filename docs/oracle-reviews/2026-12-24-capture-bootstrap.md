@@ -190,7 +190,7 @@ ownership comparison. Run the committed probe from the repository root:
 node docs/oracle-reviews/probes/capture-driver-errors.mjs --expect-fixed
 ```
 
-The probe's three scenarios use a controlled timer and host. No 30-second wait
+The probe's original three scenarios use a controlled timer and host. No 30-second wait
 or clock-speed assumption is involved. The production initialization repair
 is unchanged by this review fix. The component mutation check was restarted
 with this corrected driver so a deadline cannot supply a behavioral kill.
@@ -199,3 +199,53 @@ The post-review oracle source blob is `651e2471a7775582f9f76e3514c8d43e579a6774`
 was rerun after the guard: its one selected baseline check passed and the
 mutant was killed by `launch ownership`, with zero gaps. This sensitivity run
 is explicitly partial.
+
+## Completed-run diagnostic review
+
+Review 6499486348 supplied three additional findings and two probe comments.
+The completed-run diagnostic path now uses only the current fixture's modules,
+matching the production consumer's file selection. A stale `fixture-b` module
+and its expected test failure no longer enter a later `fixture-a` diagnostic.
+
+The driver also distinguishes host I/O faults from owed capture data. A
+controlled read fault (`EACCES` or `EIO`) on either output is rethrown after
+cleanup. A missing output or malformed JSON is retained as a failed record
+observation: the existing capture-record fidelity contract owes structured
+record data for these valid fixture histories. Current-module errors are
+observed even if readable output also exists. Unhandled host errors without
+current-module errors remain driver failures.
+
+The standalone probe now asserts `kind === 'violation'` and the exact
+`launch ownership` law. Its wrong-checker control rejects the truthy `pass`
+object. Fifteen controlled scenarios cover deadlines, rejected hosts, stale
+modules, read faults on both output files, missing capture/state output,
+malformed capture data, readable output with a current-module failure,
+readable output with a host error, a host returning no current fixture, and a
+clean completed run.
+
+Before these repairs the controlled run attached stale errors, counted three
+host-read faults as behavioral violations, and accepted readable outputs with
+a current-module or host failure. The same scenarios now retain driver-error
+classification, isolate current diagnostics, and reject current capture
+failures. The clean run stays passing and keeps its warm lab. The revised real
+ownership oracle passes all 31 checks.
+
+The standalone reproduction script is not named by an `owns` entry. Its
+assertions are diagnostic evidence and supply no oracle mutation credit. The
+maintainer's decision to retain it as a one-off script or give it an owning
+oracle is pending; this remains a merge gate.
+
+A completed host response containing no current fixture, including a response
+with only an earlier fixture, is also a driver failure. Controlled neighboring
+cases exposed the same false-violation path as a deadline; the phase guard now
+rejects those unavailable results before reading capture output.
+
+After these diagnostic repairs, the real ownership property again passes all
+31 checks and the authored startup-failure mutant is still killed by
+`launch ownership`. That source sensitivity run is partial and supplies no
+complete-module coverage claim.
+
+Final diagnostic source identities:
+
+- `packages/oracles/oracle-gaps/gap-report-capture-records-oracle.property.test.mjs`: `2ca4730524b22a2dfac777b7a44b74e86b8dfb19`
+- `docs/oracle-reviews/probes/capture-driver-errors.mjs`: `0e5aa01c8e50d7808960061912bdf362a9b1c4f8`

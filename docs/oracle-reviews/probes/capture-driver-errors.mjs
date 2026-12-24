@@ -18,8 +18,10 @@ const source = ts.createSourceFile(
   true,
   ts.ScriptKind.JS,
 )
-let driver, bounded, model, check
+let driver, bounded, model, check, sorted
 function visit(n) {
+  if (ts.isVariableDeclaration(n) && n.name.getText(source) === 'sorted')
+    sorted = n.initializer.getText(source)
   if (ts.isFunctionDeclaration(n) && n.name?.text === 'childDriver')
     driver = n.getText(source)
   if (ts.isFunctionDeclaration(n) && n.name?.text === 'bounded')
@@ -43,7 +45,7 @@ function visit(n) {
   ts.forEachChild(n, visit)
 }
 visit(source)
-assert.ok(driver && bounded && model && check)
+assert.ok(driver && bounded && model && check && sorted)
 driver = driver.replace(
   "'./runtime-sources.cjs'",
   JSON.stringify(
@@ -61,7 +63,31 @@ const h = {
   probes: false,
   budget: null,
 }
-for (const mode of ['deadline', 'host-rejection', 'capture-failure']) {
+const modes = [
+  'missing-current-module',
+  'stale-only-modules',
+  'deadline',
+  'host-rejection',
+  'capture-failure',
+  'stale-modules',
+  'eacces-capture',
+  'eacces-state',
+  'eio-capture',
+  'missing-capture',
+  'missing-state',
+  'malformed-capture',
+  'readable-current-error',
+  'readable-host-error',
+  'clean',
+]
+const assertOwnershipViolation = (verdict) => {
+  assert.equal(verdict?.kind, 'violation')
+  assert.equal(verdict.law, 'launch ownership')
+}
+// A passing checker is a wrong result for a capture failure, even though pass
+// is a truthy object. This control proves the probe's assertion rejects it.
+assert.throws(() => assertOwnershipViolation(pass), { code: 'ERR_ASSERTION' })
+for (const mode of modes) {
   const dir = fs.mkdtempSync(join(tmpdir(), 'capture-error-probe-'))
   fs.mkdirSync(join(dir, 'harness'))
   let timerReady
@@ -76,15 +102,38 @@ for (const mode of ['deadline', 'host-rejection', 'capture-failure']) {
   const factory = Function(
     'deps',
     `
- const {fs,dir,control,join,differs,pass}=deps;
- const {writeFileSync,readFileSync,rmSync}=fs;
- const posix=x=>process.platform==='win32'?x.replaceAll('\\\\','/'):x;
+ const {fs,dir,control,join,differs,pass,h}=deps;
+ const {writeFileSync,rmSync}=fs;
+ const readFileSync=(path,...args)=>{
+  const target=String(path).endsWith('children.jsonl')?'capture':'state';
+  if(control.mode==='eacces-'+target||control.mode==='eio-'+target)
+   throw Object.assign(new Error('host read failed'),{code:control.mode.startsWith('eacces')?'EACCES':'EIO'});
+  return fs.readFileSync(path,...args);
+ };
+ const posix=x=>process.platform==='win32'?x.replaceAll(String.fromCharCode(92),'/'):x;
+ const sorted=${sorted};
  const runtimeFiles=[];
  const here=dir;
+ const module=(name,errors=[],testErrors=[])=>({moduleId:posix(join(dir,name)),errors:()=>errors,children:{allTests:()=>[{result:()=>({errors:testErrors})}]}});
  const context={invalidateFile(){},getRootProject(){return {provide(){}}},runTestSpecifications(){
   if(control.mode==='deadline')return new Promise(()=>{});
   if(control.mode==='host-rejection')return Promise.reject(new Error('nested host rejected'));
-  return Promise.resolve({unhandledErrors:[{name:'ReferenceError',message:'capture initialization failed'}],testModules:[]});
+  if(control.mode==='missing-current-module')return Promise.resolve({unhandledErrors:[],testModules:[]});
+  if(control.mode==='stale-only-modules')return Promise.resolve({unhandledErrors:[],testModules:[module('fixture-b.test.mjs',[new Error('stale module error')])]});
+  const current=['capture-failure','stale-modules','readable-current-error'].includes(control.mode)?[new ReferenceError('current capture initialization failed')]:[];
+  const modules=[module('fixture-a.test.mjs',current)];
+  if(control.mode==='stale-modules')modules.push(module('fixture-b.test.mjs',[new Error('stale module error')],[new Error('stale test error')]));
+  const unhandledErrors=control.mode==='readable-host-error'?[new Error('unhandled host error')]:[];
+  if(!['capture-failure','stale-modules','missing-capture'].includes(control.mode)){
+   const rows=[{state:'pass',hits:[h.id]},{state:'pass',hits:[h.id+200]}];
+   writeFileSync(join(dir,'children.jsonl'),control.mode==='malformed-capture'?'not-json\\n':rows.map(x=>JSON.stringify(x)).join('\\n')+'\\n');
+   if(control.mode!=='missing-state'){
+    const fields=['ORACLE_GAPS_CHILD_SCHEMATA','ORACLE_GAPS_CHILD_MUTANT','ORACLE_GAPS_CHILD_PROBES','ORACLE_GAPS_CHILD_BUDGET','ORACLE_GAPS_CHILD_TEST','ORACLE_GAPS_CHILD_WRITES'];
+    const contexts=Array.from({length:2},()=>Object.fromEntries(fields.map(key=>[key,true])));
+    writeFileSync(join(dir,'children-state.json'),JSON.stringify({before:[false,false],contexts}));
+   }
+  }
+  return Promise.resolve({unhandledErrors,testModules:modules});
  }};
  let lab={dir,context,specs:[{moduleId:posix(join(dir,'fixture-a.test.mjs'))}]};
  async function fixture(){return lab}
@@ -97,7 +146,7 @@ for (const mode of ['deadline', 'host-rejection', 'capture-failure']) {
  `,
   )
   try {
-    const api = factory({ fs, dir, control, join, differs, pass })
+    const api = factory({ fs, dir, control, join, differs, pass, h })
     let thrown
     const pending = api
       .driver(h, (checkpoint, value) =>
@@ -112,23 +161,49 @@ for (const mode of ['deadline', 'host-rejection', 'capture-failure']) {
     const violation = control.observations.length
       ? api.check(h, control.observations, api.model(h))
       : null
-    const result = {
-      mode,
-      cleanup: control.cleanup,
-      thrown: thrown?.message ?? null,
-      observations: control.observations.length,
-      law: violation?.law ?? null,
-    }
-    console.log(JSON.stringify(result))
+    const nested = control.observations
+      .flatMap((row) => row.value.nested ?? [])
+      .map((error) => error.message)
+    console.log(
+      JSON.stringify({
+        mode,
+        cleanup: control.cleanup,
+        thrown: thrown?.message ?? null,
+        observations: control.observations.length,
+        kind: violation?.kind ?? null,
+        law: violation?.law ?? null,
+        error: control.observations[0]?.value.error ?? null,
+        nested,
+      }),
+    )
     if (process.argv.includes('--expect-fixed')) {
-      assert.equal(control.cleanup, 1)
-      if (mode === 'capture-failure') {
-        assert.equal(thrown, undefined)
-        assert.equal(control.observations.length, 1)
-        assert.ok(violation)
+      const hostFault = [
+        'missing-current-module',
+        'stale-only-modules',
+        'deadline',
+        'host-rejection',
+        'eacces-capture',
+        'eacces-state',
+        'eio-capture',
+        'readable-host-error',
+      ].includes(mode)
+      if (hostFault) {
+        assert.ok(thrown, mode)
+        assert.equal(control.observations.length, 0, mode)
+        assert.equal(control.cleanup, 1, mode)
+      } else if (mode === 'clean') {
+        assert.equal(thrown, undefined, mode)
+        assert.equal(violation?.kind, 'pass', mode)
+        assert.equal(control.cleanup, 0, mode)
       } else {
-        assert.ok(thrown)
-        assert.equal(control.observations.length, 0)
+        assert.equal(thrown, undefined, mode)
+        assert.equal(control.observations.length, 1, mode)
+        assertOwnershipViolation(violation)
+        assert.equal(control.cleanup, 1, mode)
+        if (mode === 'stale-modules') {
+          assert.ok(nested.some((message) => message.includes('current')))
+          assert.ok(nested.every((message) => !message.includes('stale')))
+        }
       }
     }
   } finally {

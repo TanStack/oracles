@@ -803,6 +803,8 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
   )
   context.invalidateFile(posix(file))
   let runResult
+  let modules = []
+  let captureFailures = []
   try {
     runResult = await bounded(
       context.runTestSpecifications(
@@ -811,6 +813,24 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
       ),
       `child ownership`,
     )
+    // Warm hosts retain other files' old results. Only this execution's
+    // module can supply capture failures, even when its output is readable.
+    modules = runResult.testModules.filter(
+      (module) => module.moduleId === posix(file),
+    )
+    if (modules.length === 0)
+      throw new Error(`nested Vitest host returned no current fixture`)
+    captureFailures = modules.flatMap((module) => module.errors())
+    if (captureFailures.length > 0)
+      throw new AggregateError(
+        captureFailures,
+        `capture fixture reported module errors`,
+      )
+    if (runResult.unhandledErrors.length > 0)
+      throw new AggregateError(
+        runResult.unhandledErrors,
+        `nested Vitest host failed`,
+      )
     const rows = readFileSync(capture, `utf8`)
       .split(`\n`)
       .filter(Boolean)
@@ -834,18 +854,21 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
         },
       )
     }
-    // A rejected or expired host run obtained no ownership result. Keep its
-    // driver failure distinct from a completed run's capture diagnostics.
-    if (runResult === undefined) throw error
-    const nested = [
-      ...(runResult?.unhandledErrors ?? []),
-      ...(runResult?.testModules.flatMap((module) => [
-        ...module.errors(),
-        ...[...module.children.allTests()].flatMap(
-          (test) => test.result().errors ?? [],
-        ),
-      ]) ?? []),
-    ]
+    // Host failures supply no ownership result. Current capture-module
+    // failures and missing or malformed output belong to the record check.
+    if (
+      runResult === undefined ||
+      (captureFailures.length === 0 &&
+        error?.code !== `ENOENT` &&
+        error?.name !== `SyntaxError`)
+    )
+      throw error
+    const nested = modules.flatMap((module) => [
+      ...module.errors(),
+      ...[...module.children.allTests()].flatMap(
+        (test) => test.result().errors ?? [],
+      ),
+    ])
     observe(`children`, {
       error: String(error).replaceAll(dir, `<fixture>`),
       nested: nested.map((failure) => ({
