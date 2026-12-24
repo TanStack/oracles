@@ -401,3 +401,68 @@ After removing that default, all 35 focused receiving checks pass. The bad
 `inTest` state and all four authored startup/telemetry mutants are killed
 under the existing capture and ownership laws, with zero crashes or gaps.
 This five-mutant sensitivity check is explicitly partial.
+
+At cleanup source `a83b817c`, Windows on Node 24.8.0 x64 passes all 35
+focused baseline checks and all 24 manual diagnostic modes. The four authored
+mutants are killed by `launch ownership`. The combined five-mutant diagnostic
+runner exits 1 because the additional automatic `inTest` mutant exhausts its
+copy budget after five tests, before reaching the continued-property witness;
+its result is `uncovered` with a detected timeout, not a kill.
+
+Running that same existing fixed-seed continued-property witness first in a
+separate focused gap check kills the `inTest` mutant under `capture record
+fidelity`. No production, oracle, expected result, or time limit changes for
+that ordering probe. The five selected changes are therefore detected across
+the focused Windows runs; the earlier combined timeout remains recorded.
+
+To reproduce that ordering check, use a task-local Vitest configuration beside
+`oracle-gaps/vitest.config.mjs` with the following test selection:
+
+```js
+import config from './vitest.config.mjs'
+export default {
+  ...config,
+  test: {
+    ...config.test,
+    include: ['gap-report-capture-records-oracle.property.test.mjs'],
+    testNamePattern:
+      '^oracle-gaps[.]capture-test-records(?: | > )fixed seed 20261209: continued property task$',
+  },
+}
+```
+
+Run the gap check's `start`/`watch` interface with that configuration,
+`--source oracle-gaps/capture-setup.mjs --seed 20261210 --contexts 1` and
+`--only oracle-gaps/capture-setup.mjs:M172` at the recorded source commit.
+This selects an existing history; it changes no registered oracle or timeout.
+
+## Final changed-site and CI results
+
+At functional source `a83b817cf3265edc353962fe396d640a5d6bdb44`, the final
+standard component check passes all 188 baseline tests twice (637.2 s and
+640.3 s), with no nondeterministic tests. It kills the remaining changed-line
+`inTest` mutant under `capture record fidelity` and finishes with zero gaps and
+a non-provisional report. All component histories remain selected. The source
+selection uses `--diff-base 7ee4b1a7`, so this is a completed check of changed
+production sites, explicitly partial for the whole module. It is not a claim
+that the earlier unchanged fallback-state timing results have been closed.
+
+The source head also passes the complete GitHub PR workflow:
+https://github.com/TanStack/oracles/actions/runs/51654756258.
+CodeRabbit's latest completed source review covers `df5daf29`; its later
+check was skipped. The subsequent manual-probe scheduling repair and redundant
+clock-initializer removal have the separate evidence recorded above. The
+startup/telemetry oracle's law, model, histories and ownership are unchanged
+since that review.
+
+The review ledger accounts for 22 items: 10 fixed-now, 10 duplicate, 2 accepted-design. No review item remains open. Earlier whole-module timing limits are recorded separately above.
+
+Final production source identities:
+
+- `packages/oracles/oracle-gaps/capture-setup.mjs`: `7b6d1c8dd2da9d45da01feb36be9cb1894599359`
+
+- `packages/oracles/oracle-gaps/gap-report-capture-records-oracle.property.test.mjs`: `a40a4f857ecf297026a57462dd354768d2db8492`
+
+- `packages/oracles/oracle-gaps/capture-bootstrap-mutants/semantic.json`: `e1763dd644f908b8381f1eafd458f5eb6db52773`
+
+- `docs/oracle-reviews/probes/capture-driver-errors.mjs`: `4e9678c25c12f07112e8181106ac2d5410b050ec`
