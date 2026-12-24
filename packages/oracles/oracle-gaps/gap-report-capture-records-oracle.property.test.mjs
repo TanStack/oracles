@@ -18,6 +18,8 @@
  * history contains two files, so reset witnesses stand alone. The input model
  * predicts semantic sets/counts; the hash relation never imports the renderer.
  * Getter side effects must stay absent from capture's accessor rendering.
+ * Child events from a completed execution can arrive while the next capture
+ * installs its input listener. They remain outside both current test rows.
  *
  * Values are integers 0..8 and bounded arrays/records/accessors containing them.
  * Clock/idle/cut behavior, exotic values, native children, UUID normalization
@@ -739,6 +741,7 @@ oracleProperty({
 // Decoys for all six child fields distinguish lexical local capture context
 // from a later shared environment, including absent and configured options.
 const childHistories = fc.record({
+  startup: fc.constantFrom(`none`, `hit`, `infect`, `calls`, `cut`, `outcome`),
   duplicate: fc.boolean(),
   late: fc.boolean(),
   cut: fc.boolean(),
@@ -763,7 +766,7 @@ async function childDriver(h, observe) {
   const wrapper = join(dir, `harness`, `wrapper.mjs`)
   writeFileSync(
     wrapper,
-    `import {beforeEach} from 'vitest';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});await import('./capture-setup.mjs');`,
+    `import {beforeEach} from 'vitest';import {writeFileSync} from 'node:fs';import {threadId} from 'node:worker_threads';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});${h.startup === `none` ? `` : `writeFileSync(${JSON.stringify(join(dir, `harness`, `child-writes-`))}+process.pid+'-'+threadId+'-'+((globalThis.__oracleGapsCopies??0)+1)+'.log',JSON.stringify(['M','completed:'+${h.id},${JSON.stringify(h.startup)},${h.id + 400},true])+'\\n');`}await import('./capture-setup.mjs');`,
   )
   context.invalidateFile(posix(wrapper))
   const childSources = h.manifest ? join(dir, `child-sources.json`) : undefined
@@ -793,26 +796,72 @@ async function childDriver(h, observe) {
     file,
     `import {test,afterAll} from 'vitest';import {spawnSync} from 'node:child_process';import {appendFileSync,writeFileSync} from 'node:fs';let first;
 const localContext=()=>{const expected={...${JSON.stringify(expectedContext)},ORACLE_GAPS_CHILD_TEST:process.env.ORACLE_GAPS_CHILD_TEST,ORACLE_GAPS_CHILD_WRITES:process.env.ORACLE_GAPS_CHILD_WRITES};const saved=Object.fromEntries(Object.keys(expected).map(key=>[key,process.env[key]]));let local;try{for(const key of Object.keys(expected))process.env[key]='ambient-decoy:'+key;local=globalThis.__oracleGapsLocalContext?.();}finally{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}globalThis.__childContexts.push(Object.fromEntries(Object.entries(expected).map(([key,value])=>[key,value===null?!Object.hasOwn(local??{},key):local?.[key]===value])));};
-const event=(owner,kind,id)=>appendFileSync(process.env.ORACLE_GAPS_CHILD_WRITES,JSON.stringify(['M',owner,kind,id])+'\\n');
+const event=(owner,kind,id,value)=>appendFileSync(process.env.ORACLE_GAPS_CHILD_WRITES,JSON.stringify(['M',owner,kind,id,value])+'\\n');
 test('owner',(ctx)=>{localContext();first=process.env.ORACLE_GAPS_CHILD_TEST;event(first,'hit',${h.id});${h.cut ? `const log=process.env.ORACLE_GAPS_CHILD_WRITES;ctx.onTestFinished(()=>spawnSync(process.execPath,['-e',\`require('node:fs').appendFileSync(process.argv[1],JSON.stringify(['M',process.argv[2],'cut'])+'\\\\n')\`,log,first],{env:{NODE_OPTIONS:''}}));` : ``}});
-test(${JSON.stringify(h.duplicate ? `owner` : `other`)},()=>{localContext();${h.late ? `event(first,'hit',${h.id + 100});` : ``}event(process.env.ORACLE_GAPS_CHILD_TEST,'hit',${h.id + 200});});
+test(${JSON.stringify(h.duplicate ? `owner` : `other`)},()=>{localContext();${h.late ? `event(first,'hit',${h.id + 100});event(first,'infect',${h.id + 110});event(first,'calls',${h.id + 120});event(first,'outcome',${h.id + 130},true);` : ``}event(process.env.ORACLE_GAPS_CHILD_TEST,'hit',${h.id + 200});});
 afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:globalThis.__childBefore,contexts:globalThis.__childContexts})));`,
   )
   context.invalidateFile(posix(file))
+  let runResult
+  let modules = []
+  let captureFailures = []
+  let hostFailures = []
   try {
-    await bounded(
+    runResult = await bounded(
       context.runTestSpecifications(
         f.specs.filter((s) => s.moduleId === posix(file)),
         false,
       ),
       `child ownership`,
     )
+    // Warm hosts retain other files' old results. Only this execution's
+    // module can supply capture failures, even when its output is readable.
+    modules = runResult.testModules.filter(
+      (module) => module.moduleId === posix(file),
+    )
+    captureFailures = modules.flatMap((module) => module.errors())
+    // Vitest can report a capture exception again while unwinding the host.
+    // Match its throwing frame as well as its kind and message: a separate
+    // host error with the same message still supplies no ownership result.
+    const origin = (error) =>
+      typeof error?.stack === `string`
+        ? error.stack.split(`\n`).find((line) => /^\s+at\s/.test(line))
+        : undefined
+    const unmatched = [...captureFailures]
+    hostFailures = runResult.unhandledErrors.filter((error) => {
+      const at = unmatched.findIndex(
+        (failure) =>
+          failure === error ||
+          (origin(error) !== undefined &&
+            failure?.name === error.name &&
+            failure?.message === error.message &&
+            origin(failure) === origin(error)),
+      )
+      if (at === -1) return true
+      unmatched.splice(at, 1)
+      return false
+    })
+    if (hostFailures.length > 0)
+      throw new AggregateError(
+        [...hostFailures, ...captureFailures],
+        `nested Vitest host failed`,
+      )
+    if (modules.length === 0)
+      throw new Error(`nested Vitest host returned no current fixture`)
+    if (captureFailures.length > 0)
+      throw new AggregateError(
+        captureFailures,
+        `capture fixture reported module errors`,
+      )
     const rows = readFileSync(capture, `utf8`)
       .split(`\n`)
       .filter(Boolean)
       .map(JSON.parse)
     observe(`children`, {
       hits: rows.filter((r) => r.state).map((r) => sorted(r.hits)),
+      infected: rows.filter((r) => r.state).map((r) => sorted(r.infected)),
+      calls: rows.filter((r) => r.state).map((r) => r.calls),
+      outcomes: rows.filter((r) => r.state).map((r) => r.outcomes),
       ...JSON.parse(readFileSync(output, `utf8`)),
       cuts: rows.filter((r) => r.spin).length,
     })
@@ -830,7 +879,32 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
         },
       )
     }
-    throw error
+    // Host failures supply no ownership result. Current capture-module
+    // failures and missing or malformed output belong to the record check.
+    if (
+      runResult === undefined ||
+      hostFailures.length > 0 ||
+      (captureFailures.length === 0 &&
+        error?.code !== `ENOENT` &&
+        error?.name !== `SyntaxError`)
+    )
+      throw error
+    const nested = modules.flatMap((module) => [
+      ...module.errors(),
+      ...[...module.children.allTests()].flatMap(
+        (test) => test.result().errors ?? [],
+      ),
+    ])
+    observe(`children`, {
+      error: String(error).replaceAll(dir, `<fixture>`),
+      nested: nested.map((failure) => ({
+        name: failure?.name ?? `Error`,
+        message: String(failure?.message ?? failure).replaceAll(
+          dir,
+          `<fixture>`,
+        ),
+      })),
+    })
   } finally {
     // Only a successful run keeps this lab. A retired lab owns no wrapper
     // for the next history to restore, even if closing it also failed.
@@ -862,6 +936,16 @@ oracleProperty({
     bases: 1,
     fixedSeeds: [20261210],
     constructed: [
+      {
+        name: `capture setup without a pending completion`,
+        enters: [`capture setup without a pending completion`],
+        build: (h) => ({ ...h, startup: `none` }),
+      },
+      {
+        name: `late completion during capture setup`,
+        enters: [`late completion during capture setup`],
+        build: (h) => ({ ...h, startup: `hit` }),
+      },
       {
         name: `same name late completion`,
         enters: [`same-name late`],
@@ -906,6 +990,8 @@ oracleProperty({
       },
     ],
     states: [
+      `capture setup without a pending completion`,
+      `late completion during capture setup`,
       `same-name late`,
       `different-name late`,
       `final cut`,
@@ -916,6 +1002,9 @@ oracleProperty({
   },
   model: (h) => ({
     hits: [...(h.cut ? [] : [[h.id]]), [h.id + 200]],
+    infected: [...(h.cut ? [] : [[]]), []],
+    calls: [...(h.cut ? [] : [0]), 0],
+    outcomes: [...(h.cut ? [] : [[]]), []],
     before: [false, false],
     contexts: Array.from({ length: 2 }, () => ({
       ORACLE_GAPS_CHILD_SCHEMATA: true,
@@ -929,6 +1018,9 @@ oracleProperty({
   }),
   driver: childDriver,
   reached: (h) => [
+    h.startup === `none`
+      ? `capture setup without a pending completion`
+      : `late completion during capture setup`,
     ...(h.late && !h.cut
       ? [h.duplicate ? `same-name late` : `different-name late`]
       : []),
@@ -961,5 +1053,15 @@ oracleProperty({
       corrupt: (trace) =>
         trace.map((r) => ({ ...r, value: { ...r.value, hits: [] } })),
     },
+    ...[`infected`, `calls`, `outcomes`].map((field) => ({
+      name: `late ${field} enters next execution`,
+      history: { constructed: `same name late completion` },
+      law: `launch ownership`,
+      corrupt: (trace) =>
+        trace.map((r) => ({
+          ...r,
+          value: { ...r.value, [field]: [`completed-owner event`] },
+        })),
+    })),
   ],
 })

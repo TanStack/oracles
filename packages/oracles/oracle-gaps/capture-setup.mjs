@@ -338,6 +338,38 @@ let nativeClocked = false
 // in logged none of its reads, so the copy is not stored.
 let launches = 0
 let checkedIn = 0
+// Read callbacks can fold pending native events while this module is still
+// loading. Initialize every field those folds use before publishing them.
+// Site hits and `if` outcomes for the running test. Code that runs outside
+// any test (module setup, or async work that outlives its test) records into
+// the file's background set, which counts for every test in the file.
+let hits = new Set()
+let outcomes = new Map()
+let inTest = false
+let childOwner
+let childExecutions = 0
+// The current test file. `afterAll`'s arguments differ between Vitest 3
+// (the suite) and Vitest 4 (a fixture context, then the suite), so the file
+// is taken from the last test instead.
+let currentFile
+const background = new Set()
+// The sites whose mutant would have changed a value here, in the running
+// test or, outside any test, in the file's background. A mutant that
+// changes no value in any unmutated run of its owners runs exactly as the
+// unmutated code does, so it needs no run of its own (check.mjs). Calls, `!`,
+// and logical operators always change a value. A comparison's mutant changes
+// its value only when the two operators disagree on these operands; an
+// operand that is not a primitive might run code when compared, so it counts
+// as a change without a second comparison.
+let infected = new Set()
+const backgroundInfected = new Set()
+// The outcomes of the `if`s that ran outside any test, such as at module
+// load: code that runs when a file loads the module reaches every test of
+// that file (maintainer decision, 2026-11-06), so these count as taken there.
+const backgroundOutcomes = new Map()
+let calls = 0
+let historyHits = null
+let clocked
 /**
  * Folds the log lines that the copy's process tree wrote since the last fold,
  * in the order they were written (child-writes.mjs). A child's read of a file
@@ -708,19 +740,6 @@ let count = 0
 let observed = createHash(`sha1`)
 let observations = 0
 
-// Site hits and `if` outcomes for the running test. Code that runs outside
-// any test (module setup, or async work that outlives its test) records into
-// the file's background set, which counts for every test in the file.
-let hits = new Set()
-let outcomes = new Map()
-let inTest = false
-let childOwner
-let childExecutions = 0
-// The current test file. `afterAll`'s arguments differ between Vitest 3
-// (the suite) and Vitest 4 (a fixture context, then the suite), so the file
-// is taken from the last test instead.
-let currentFile
-const background = new Set()
 const active = state.mutant
 // Calls to the mutation helpers in the running test. A mutant that makes a
 // loop spin forever on instrumented code calls them without end, and a
@@ -737,7 +756,6 @@ const active = state.mutant
 // pass, a builtin's own work, code outside the instrumented sources) counts
 // nothing. Probe code is never work (maintainer decision, 2026-11-16): a
 // probe-only site (check.mjs `probeSites`) counts nothing either.
-let calls = 0
 let spun = false
 const probeOnly = new Set(state.probeSites)
 const hit = (id) => {
@@ -772,24 +790,10 @@ function spin() {
     `oracle-gaps: the copy's call budget ran out (a loop that never ends)`,
   )
 }
-// The sites whose mutant would have changed a value here, in the running
-// test or, outside any test, in the file's background. A mutant that
-// changes no value in any unmutated run of its owners runs exactly as the
-// unmutated code does, so it needs no run of its own (check.mjs). Calls, `!`,
-// and logical operators always change a value. A comparison's mutant changes
-// its value only when the two operators disagree on these operands; an
-// operand that is not a primitive might run code when compared, so it counts
-// as a change without a second comparison.
-let infected = new Set()
 // The first pair of operands each comparison saw in the running test (no
 // mutant active: the unmutated runs classify with them), each as `shown`
 // records it.
 let operands = new Map()
-const backgroundInfected = new Set()
-// The outcomes of the `if`s that ran outside any test, such as at module
-// load: code that runs when a file loads the module reaches every test of
-// that file (maintainer decision, 2026-11-06), so these count as taken there.
-const backgroundOutcomes = new Map()
 const infect = (id) => (inTest ? infected : backgroundInfected).add(id)
 const primitive = (value) =>
   value === null || (typeof value !== `object` && typeof value !== `function`)
@@ -818,7 +822,6 @@ const shown = (value) => {
 // replaying only the reaching histories would save.
 let histories = 0
 let siteHistories = new Map()
-let historyHits = null
 // fast-check also outlives a batch's copies, so its wrapper calls the
 // copy now running.
 globalThis.__oracleGapsHistory = {
@@ -1128,7 +1131,6 @@ globalThis.__oracleWorkBound = (ratio) => {
 // file and the test files), fast-check's, the oracle framework's (its shrink
 // budget), Node's, or this file's does not, while a user's read through a
 // spy (tinyspy's frame first) still does.
-let clocked = false
 // A backslash separates only on win32 (on POSIX it is a name's character).
 const SEP = process.platform === `win32` ? `[\\\\/]` : `/`
 const machinery = new RegExp(
