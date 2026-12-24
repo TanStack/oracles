@@ -818,17 +818,25 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
       cuts: rows.filter((r) => r.spin).length,
     })
   } catch (error) {
-    console.error(`child ownership fixture failure`, {
-      history: h,
-      unhandledErrors: runResult?.unhandledErrors,
-      modules: runResult?.testModules.map((module) => ({
-        errors: module.errors(),
-        tests: [...module.children.allTests()].map((test) => ({
-          name: test.name,
-          result: test.result(),
-        })),
-      })),
-    })
+    process.stderr.write(
+      `child ownership fixture failure: ` +
+        JSON.stringify(
+          {
+            history: h,
+            unhandledErrors: runResult?.unhandledErrors,
+            modules: runResult?.testModules.map((module) => ({
+              errors: module.errors(),
+              tests: [...module.children.allTests()].map((test) => ({
+                name: test.name,
+                result: test.result(),
+              })),
+            })),
+          },
+          null,
+          2,
+        ) +
+        `\n`,
+    )
     // A deadline only rejects the wait. Retire the still-running lab before
     // another history can reuse its files or pending Vitest context.
     try {
