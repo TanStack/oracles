@@ -38,10 +38,6 @@
       "import": {
         "types": "./dist/esm/route.d.ts",
         "default": "./dist/esm/route.js"
-      },
-      "require": {
-        "types": "./dist/cjs/route.d.cts",
-        "default": "./dist/cjs/route.cjs"
       }
     },
     "./declarations": "./oracle-gaps/declarations.mjs",

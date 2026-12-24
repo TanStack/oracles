@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -7,20 +8,122 @@ import {
   readdirSync,
   readlinkSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire, isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import * as oracles from '../src/index'
 import * as route from '../src/route'
-import { commonJsForRouteOnly } from '../vite.config'
 
 // The public surface, as a consumer imports it. An added or removed export
 // changes this list on purpose.
 describe(`@tanstack/oracles`, () => {
+  const sourcePackage = dirname(dirname(fileURLToPath(import.meta.url)))
+  const repository = dirname(dirname(sourcePackage))
+  let buildScratch: string | undefined
+  let packageDirectory: string
+  const workspaceOutput = () => {
+    const files: Array<readonly [string, number, number]> = []
+    const visit = (directory: string) => {
+      if (!existsSync(directory)) return
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const path = join(directory, entry.name)
+        if (entry.isDirectory()) visit(path)
+        else {
+          const { size, mtimeMs } = statSync(path)
+          files.push([relative(sourcePackage, path), size, mtimeMs])
+        }
+      }
+    }
+    visit(join(sourcePackage, `dist`))
+    return files.sort(([left], [right]) => left.localeCompare(right))
+  }
+  let originalOutput: ReturnType<typeof workspaceOutput> | undefined
+
+  // Other workers import the workspace build during collection. Build a
+  // private copy, including any existing output, so integration checks retain
+  // incremental-build coverage without replacing another worker's modules.
+  beforeAll(() => {
+    originalOutput = workspaceOutput()
+    buildScratch = mkdtempSync(join(tmpdir(), `oracles-package-build-`))
+    const fixtureRepository = join(buildScratch, `repo`)
+    packageDirectory = join(fixtureRepository, `packages/oracles`)
+    mkdirSync(packageDirectory, { recursive: true })
+    const local = createRequire(import.meta.url)
+    const manifest = local(`../package.json`) as { files: Array<string> }
+    for (const entry of [
+      ...manifest.files.filter((file) => !file.startsWith(`!`)),
+      ...readdirSync(sourcePackage).filter(
+        (file) =>
+          /^(?:readme|licen[cs]e|copying|notice)(?:\.|$)/i.test(file) ||
+          [`.npmignore`, `.gitignore`, `npm-shrinkwrap.json`].includes(file),
+      ),
+      `compiler-package.ts`,
+      `vite.config.ts`,
+      `package.json`,
+      `tsconfig.json`,
+    ]) {
+      const source = join(sourcePackage, entry)
+      if (entry === `dist` && !existsSync(source)) continue
+      cpSync(source, join(packageDirectory, entry), {
+        recursive: true,
+        filter: (path) =>
+          !relative(sourcePackage, path)
+            .split(sep)
+            .some(
+              (part) => part === `node_modules` || part.startsWith(`.scratch-`),
+            ),
+      })
+    }
+    cpSync(
+      join(repository, `tsconfig.json`),
+      join(fixtureRepository, `tsconfig.json`),
+    )
+    const { packageManager } = local(`../../../package.json`) as {
+      packageManager: string
+    }
+    writeFileSync(
+      join(fixtureRepository, `package.json`),
+      JSON.stringify({ private: true, type: `module`, packageManager }),
+    )
+    for (const [from, to] of [
+      [repository, fixtureRepository],
+      [sourcePackage, packageDirectory],
+    ])
+      symlinkSync(
+        join(from!, `node_modules`),
+        join(to!, `node_modules`),
+        `junction`,
+      )
+    const vite = join(
+      dirname(local.resolve(`vite/package.json`)),
+      `bin/vite.js`,
+    )
+    const build = spawnSync(process.execPath, [vite, `build`], {
+      cwd: packageDirectory,
+      encoding: `utf8`,
+      timeout: 60_000,
+    })
+    expect(build.status, build.error?.message ?? build.stderr).toBe(0)
+  }, 60_000)
+
+  afterAll(() => {
+    try {
+      // A rebuild at the workspace path can reproduce identical bytes and
+      // still remove modules during collection. Timestamps catch that write.
+      if (originalOutput !== undefined)
+        expect(workspaceOutput()).toEqual(originalOutput)
+    } finally {
+      if (buildScratch !== undefined)
+        rmSync(buildScratch, { recursive: true, force: true })
+    }
+  })
+
   it(`exports the framework's parts, configuration, failure fidelity, and replay witness`, () => {
     expect(Object.keys(oracles).sort()).toEqual(
       [
@@ -61,13 +164,12 @@ describe(`@tanstack/oracles`, () => {
     )
   })
 
-  it(`offers the main entry as ES modules only`, async () => {
-    // The main entry imports Vitest, which refuses require(), so a CommonJS
-    // condition would only advertise a build that cannot load.
+  it(`offers the main and route entries as ES modules only`, async () => {
     const { default: manifest } = await import(`../package.json`, {
       with: { type: `json` },
     })
-    expect(Object.keys(manifest.exports[`.`])).toEqual([`import`])
+    for (const entry of [`.`, `./route`] as const)
+      expect(Object.keys(manifest.exports[entry])).toEqual([`import`])
     expect(manifest.main).toBe(manifest.module)
   })
 
@@ -82,56 +184,11 @@ describe(`@tanstack/oracles`, () => {
     expect(route.oracleFixedSeed).toBe(oracles.oracleFixedSeed)
   })
 
-  // Each build of the CommonJS output, including each rebuild in watch mode,
-  // holds exactly the modules the route entry reaches in that build.
-  // Watch mode is not driven here; two builds call the plugin's hook in turn.
-  it(`prunes each CommonJS build by that build's own imports`, () => {
-    const plugin = commonJsForRouteOnly()
-    const generate = plugin.generateBundle as (
-      output: { format: string },
-      bundle: Record<string, { type: string; imports?: Array<string> }>,
-    ) => void
-    const chunk = (...imports: Array<string>) => ({ type: `chunk`, imports })
-    const first = {
-      'cjs/route.cjs': chunk(`cjs/oracle-route.cjs`),
-      'cjs/oracle-route.cjs': chunk(),
-      'cjs/index.cjs': chunk(`cjs/oracle-route.cjs`),
-    }
-    generate({ format: `cjs` }, first)
-    expect(Object.keys(first).sort()).toEqual([
-      `cjs/oracle-route.cjs`,
-      `cjs/route.cjs`,
-    ])
-    const second = {
-      'cjs/route.cjs': chunk(`cjs/oracle-environment.cjs`),
-      'cjs/oracle-environment.cjs': chunk(),
-      'cjs/oracle-route.cjs': chunk(),
-      'cjs/index.cjs': chunk(),
-    }
-    generate({ format: `cjs` }, second)
-    expect(Object.keys(second).sort()).toEqual([
-      `cjs/oracle-environment.cjs`,
-      `cjs/route.cjs`,
-    ])
-  })
-
-  // The tarball is what a consumer installs, so every runtime module in it
-  // library module must load under its own module system (an ES module by import, a
-  // CommonJS module by require()), every CommonJS module must be reachable
-  // from a `require` export, and every path the exports map names must ship.
-  // The package builds first, so the check reads this commit's build.
-  it(`packs only loadable, reachable modules, and every export target`, () => {
-    const packageDirectory = dirname(dirname(fileURLToPath(import.meta.url)))
+  // The tarball is what a consumer installs: every library module must load
+  // as ESM, no CommonJS build ships, and every export target must ship.
+  // The private package builds first, so the check reads this commit's build.
+  it(`packs only loadable ES modules and every export target`, () => {
     const local = createRequire(import.meta.url)
-    const vite = join(
-      dirname(local.resolve(`vite/package.json`)),
-      `bin/vite.js`,
-    )
-    const build = spawnSync(process.execPath, [vite, `build`], {
-      cwd: packageDirectory,
-      encoding: `utf8`,
-    })
-    expect(build.status, build.stderr).toBe(0)
     const pack = spawnSync(
       `npm`,
       [`pack`, `--dry-run`, `--json`, `--ignore-scripts`],
@@ -147,6 +204,26 @@ describe(`@tanstack/oracles`, () => {
       { files: Array<{ path: string }> },
     ]
     const packed = files.map(({ path }) => path)
+    const original = spawnSync(
+      `npm`,
+      [`pack`, `--dry-run`, `--json`, `--ignore-scripts`],
+      {
+        cwd: sourcePackage,
+        encoding: `utf8`,
+        shell: process.platform === `win32`,
+      },
+    )
+    expect(original.status, original.stderr).toBe(0)
+    const [source] = JSON.parse(original.stdout) as [
+      { files: Array<{ path: string }> },
+    ]
+    // The fixture preserves npm's complete source inputs, including metadata
+    // npm includes implicitly. Generated dist files are checked below.
+    const sourceFiles = (paths: Array<string>) =>
+      paths.filter((path) => !path.startsWith(`dist/`)).sort()
+    expect(sourceFiles(packed)).toEqual(
+      sourceFiles(source.files.map(({ path }) => path)),
+    )
     // A generated package.json would be discovered by the workspace's
     // packages/** glob. The private compiler uses .cjs without a manifest.
     expect(packed).not.toContain(`dist/typescript/package.json`)
@@ -155,7 +232,7 @@ describe(`@tanstack/oracles`, () => {
       local.resolve(`typescript-for-tanstack-oracles/package.json`),
     )
     const libraries = readdirSync(join(compilerDirectory, `lib`)).filter(
-      (file) => file.startsWith(`lib`) && file.endsWith(`.d.ts`),
+      (file) => file.startsWith(`lib.`) && file.endsWith(`.d.ts`),
     )
     expect(
       packed
@@ -166,6 +243,20 @@ describe(`@tanstack/oracles`, () => {
         .map((file) => file.slice(`dist/typescript/lib/`.length))
         .sort(),
     ).toEqual(libraries.sort())
+    // Receiving witness for the component oracle's byte-preservation law:
+    // use the actual compiler, notices and every shipped standard library.
+    for (const [from, to] of [
+      [`lib/typescript.js`, `lib/typescript.cjs`],
+      [`LICENSE.txt`, `LICENSE.txt`],
+      [`ThirdPartyNoticeText.txt`, `ThirdPartyNoticeText.txt`],
+      ...libraries.map((file) => [`lib/${file}`, `lib/${file}`]),
+    ])
+      expect(
+        readFileSync(join(packageDirectory, `dist/typescript`, to!)).equals(
+          readFileSync(join(compilerDirectory, from!)),
+        ),
+        from,
+      ).toBe(true)
     // The browser-safe entry's ES module graph imports no Node built-in.
     const builtins: Array<string> = []
     const visit = (file: string, seen = new Set<string>()) => {
@@ -186,57 +277,38 @@ describe(`@tanstack/oracles`, () => {
       JSON.stringify(exports).match(/"\.\/dist\/[^"]+"/g) ?? []
     ).map((target) => (JSON.parse(target) as string).slice(2))
     expect(targets.filter((target) => !packed.includes(target))).toEqual([])
-    // A CommonJS declaration file describes a module that ships.
     expect(
       packed.filter(
-        (path) =>
-          path.endsWith(`.d.cts`) &&
-          !packed.includes(path.replace(/\.d\.cts$/, `.cjs`)),
+        (path) => path.startsWith(`dist/cjs/`) || path.endsWith(`.d.cts`),
       ),
     ).toEqual([])
     // The CLI's private compiler is loaded by the installed-tarball test below.
-    const modules = packed.filter((path) =>
-      /^dist\/(?:esm|cjs)\/.*\.c?js$/.test(path),
-    )
-    const required = targets.filter((target) => target.endsWith(`.cjs`))
-    // One Node process loads every module, then requires the `require`
-    // targets alone, and prints the modules that failed and the CommonJS
-    // modules those targets never reached.
+    const modules = packed.filter((path) => /^dist\/esm\/.*\.js$/.test(path))
+    // One Node process imports every library module and prints any failures.
     const load = spawnSync(
       process.execPath,
       [
         `--input-type=module`,
         `-e`,
-        `import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
-const require = createRequire(import.meta.url)
-const failed = []
+        `const failed = []
 for (const path of ${JSON.stringify(modules)}) {
   try {
-    if (path.endsWith('.cjs')) require('./' + path)
-    else await import('./' + path)
+    await import('./' + path)
   } catch (error) {
     failed.push(path + ': ' + String(error.message).split('\\n')[0])
   }
 }
-for (const key of Object.keys(require.cache)) delete require.cache[key]
-for (const path of ${JSON.stringify(required)}) require('./' + path)
-const reached = new Set(Object.keys(require.cache))
-const unreached = ${JSON.stringify(modules)}.filter(
-  (path) => path.endsWith('.cjs') && !reached.has(resolve(path)),
-)
-console.log(JSON.stringify({ failed, unreached }))`,
+console.log(JSON.stringify(failed))`,
       ],
       { cwd: packageDirectory, encoding: `utf8` },
     )
     expect(load.status, load.stderr).toBe(0)
-    expect(JSON.parse(load.stdout)).toEqual({ failed: [], unreached: [] })
+    expect(JSON.parse(load.stdout)).toEqual([])
   }, 60_000)
 
   // Test the installed tarball: npm must neither add compiler commands nor
   // replace an existing project's commands, including incremental installs.
   it(`installs with npm without exposing a compiler, preserving project commands`, () => {
-    const packageDirectory = dirname(dirname(fileURLToPath(import.meta.url)))
     const local = createRequire(import.meta.url)
     const versionOf = (name: string) =>
       (local(`${name}/package.json`) as { version: string }).version
@@ -260,14 +332,6 @@ console.log(JSON.stringify({ failed, unreached }))`,
       return ran
     }
     try {
-      run(
-        process.execPath,
-        [
-          join(dirname(local.resolve(`vite/package.json`)), `bin/vite.js`),
-          `build`,
-        ],
-        packageDirectory,
-      )
       run(
         `npm`,
         [`pack`, `--ignore-scripts`, `--pack-destination`, scratch],
@@ -349,33 +413,54 @@ console.log(JSON.stringify({ failed, unreached }))`,
         expect(existsSync(join(installed, `dist/typescript`, file)), file).toBe(
           true,
         )
-      const writeFixture = (directory: string) => {
-        mkdirSync(join(directory, `src`))
-        mkdirSync(join(directory, `tests`))
+      // Distinct comparison answers make the equality boundary observable.
+      // Block bodies expose a return mutation in both module formats.
+      const writeFixture = (directory: string, commonjs = false) => {
+        mkdirSync(join(directory, `src`), { recursive: true })
+        mkdirSync(join(directory, `tests`), { recursive: true })
         writeFileSync(
-          join(directory, `src/order.ts`),
-          `export function larger(a: number, b: number): number {\n  return a > b ? a : b\n}\n`,
+          join(directory, commonjs ? `src/order.cjs` : `src/order.ts`),
+          commonjs
+            ? `exports.larger = (a, b) => { return a > b ? 1 : 0 }\n`
+            : `export function larger(a: number, b: number): number {\n  return a > b ? 1 : 0\n}\n`,
         )
         writeFileSync(
-          join(directory, `tests/order-oracle.test.ts`),
+          join(
+            directory,
+            commonjs
+              ? `tests/order-oracle.test.mts`
+              : `tests/order-oracle.test.ts`,
+          ),
           [
             `import fc from 'fast-check'`,
             `import { differs, oracleProperty, pass } from '@tanstack/oracles'`,
-            `import { larger } from '../src/order'`,
+            `import { larger } from '../src/order${commonjs ? `.cjs` : ``}'`,
             `oracleProperty({`,
             `  id: 'scratch.larger',`,
-            `  owns: ['src/order.ts'],`,
-            `  law: { statement: 'larger returns the larger argument.', authority: 'arithmetic', limits: 'small integers' },`,
-            `  histories: { arbitrary: fc.tuple(fc.integer({ min: -3, max: 3 }), fc.integer({ min: -3, max: 3 })), runs: 20, fixedSeeds: [1] },`,
-            `  model: ([a, b]: [number, number]) => Math.max(a, b),`,
+            `  owns: ['src/order.${commonjs ? `cjs` : `ts`}'],`,
+            `  law: { statement: 'larger returns one exactly when the first argument is larger, and zero otherwise.', authority: 'arithmetic', limits: 'integers from -3 to 3' },`,
+            `  histories: {`,
+            `    arbitrary: fc.tuple(fc.integer({ min: -3, max: 3 }), fc.integer({ min: -3, max: 3 })), runs: 20, fixedSeeds: [1],`,
+            `    states: ['equal arguments', 'larger first argument'],`,
+            `    constructed: [`,
+            `      { name: 'equal arguments', enters: ['equal arguments'], build: ([a]: [number, number]) => [a, a] },`,
+            `      { name: 'larger first argument', enters: ['larger first argument'], build: ([a]: [number, number]) => [Math.min(a, 2) + 1, Math.min(a, 2)] },`,
+            `    ],`,
+            `  },`,
+            `  model: ([a, b]: [number, number]) => Number(Math.sign(a - b) === 1),`,
             `  driver: ([a, b]: [number, number], observe) => observe('larger', larger(a, b)),`,
+            `  reached: ([a, b]: [number, number]) => a === b ? ['equal arguments'] : a > b ? ['larger first argument'] : [],`,
             `  check: (_plan, trace, expected) => differs('larger', 'larger', trace[0]?.value, expected) ?? pass,`,
             `})`,
             ``,
           ].join(`\n`),
         )
       }
-      const analyze = (directory: string, name: string) => {
+      const analyze = (
+        directory: string,
+        name: string,
+        source = `src/order.ts`,
+      ) => {
         const out = join(scratch, name)
         run(
           process.execPath,
@@ -387,7 +472,7 @@ console.log(JSON.stringify({ failed, unreached }))`,
             `--package`,
             directory,
             `--source`,
-            `src/order.ts`,
+            source,
             `--contexts`,
             `1`,
             `--out`,
@@ -395,10 +480,21 @@ console.log(JSON.stringify({ failed, unreached }))`,
           ],
           directory,
         )
-        const { results } = JSON.parse(
+        const { results, baseline } = JSON.parse(
           readFileSync(join(out, `results.json`), `utf8`),
-        ) as { results: Array<unknown> }
+        ) as {
+          results: Array<{ outcome: string; laws?: Array<string> }>
+          baseline: Array<{ passed: number; failed: number }>
+        }
         expect(results.length).toBeGreaterThan(0)
+        expect(new Set(results.map(({ outcome }) => outcome))).toEqual(
+          new Set([`killed`]),
+        )
+        expect(results.every(({ laws }) => laws?.includes(`larger`))).toBe(true)
+        expect(baseline.length).toBeGreaterThan(0)
+        expect(
+          baseline.every((file) => file.passed > 0 && file.failed === 0),
+        ).toBe(true)
       }
       writeFixture(bare)
       analyze(bare, `out`)
@@ -456,12 +552,33 @@ console.log(program.getTypeChecker().typeToString(program.getTypeChecker().getTy
         `number[]`,
       ])
 
+      // Public ESM exports must still support an installed CommonJS project,
+      // its native .cjs config, and a CommonJS production source.
+      const manifestPath = join(bare, `package.json`)
+      const manifest = JSON.parse(readFileSync(manifestPath, `utf8`)) as Record<
+        string,
+        unknown
+      >
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({ ...manifest, type: `commonjs` }),
+      )
+      writeFixture(bare, true)
+      writeFileSync(
+        join(bare, `vitest.config.cjs`),
+        `module.exports = { test: { name: require('node:path').basename(__dirname), include: ['tests/**/*.test.mts'] } }\n`,
+      )
+      analyze(bare, `commonjs-out`, `src/order.cjs`)
+
       // The alias used to change these commands after the incremental install,
       // despite leaving the project's TypeScript package version alone.
       for (const version of [`5.4.5`, `6.0.3`]) {
         const owned = project(
           `owned-${version.replaceAll(`.`, `-`)}`,
           `typescript@${version}`,
+          `vitest@${versionOf(`vitest`)}`,
+          `fast-check@${versionOf(`fast-check`)}`,
+          `vite@${versionOf(`vite`)}`,
         )
         const unchanged = () => {
           expect(typescriptOf(owned)).toBe(version)

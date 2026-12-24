@@ -63,6 +63,41 @@ jobs:
       - run: pnpm run test:ci-paths
       - run: pnpm run test:release
       - run: pnpm --filter @tanstack/oracles run test
+      - name: Check compiler packaging mutants
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { spawnSync } from 'node:child_process'
+          import { mkdtempSync, readFileSync } from 'node:fs'
+          import { tmpdir } from 'node:os'
+          import { join } from 'node:path'
+          const cli = 'packages/oracles/oracle-gaps/index.mjs'
+          const out = mkdtempSync(join(tmpdir(), 'compiler-packaging-gaps-'))
+          const deadline = Date.now() + 10 * 60_000
+          const run = (args, timeout = Math.max(1, deadline - Date.now())) => {
+            const child = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout })
+            process.stdout.write(child.stdout ?? '')
+            process.stderr.write(child.stderr ?? '')
+            if (child.error) throw child.error
+            if (child.status !== 0) throw new Error('oracle-gaps failed: ' + child.status)
+            return child.stdout
+          }
+          const launch = run(['start', '--package', 'packages/oracles', '--source', 'compiler-package.ts', '--contexts', '1', '--mutants', 'packages/oracles/tests/compiler-package-mutants', '--out', out])
+          const [, pid, log] = /pid=(\d+) log=(.+)/.exec(launch) ?? []
+          if (!pid || !log) throw new Error('oracle-gaps did not report its run')
+          let completed = false
+          try {
+            for (;;) {
+              const event = run(['watch', '--log', log, '--pid', pid])
+              if (/oracle-gaps: (?:baseline fail|baseline \d+ of \d+ oracle files? failed|gap |blocked )/.test(event)) throw new Error('compiler packaging oracle or mutant failed')
+              if (event.includes('oracle-gaps: done completed')) { completed = true; break }
+            }
+            const report = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'))
+            if (report.provisional || !report.results.length || report.baseline.some(file => file.failed) || report.results.some(mutant => mutant.outcome !== 'killed')) throw new Error('compiler packaging mutation evidence is incomplete')
+          } finally {
+            if (!completed) run(['stop', '--pid', pid, '--log', log], 10_000)
+          }
+          JS
       # Checks the partition of the end-to-end gap oracle into CI shards
       # (packages/oracles/scripts/e2e-shards.mjs) ahead of the shard jobs,
       # which CI does not run yet: every test is in exactly one shard.
@@ -285,7 +320,14 @@ jobs:
       - name: Setup Tools
         uses: tanstack/config/.github/setup@e4b48f16568324f76f467aa4c2aac2f05db632c3
       - run: pnpm --filter @tanstack/oracles run build
-      - run: pnpm --filter @tanstack/oracles run test
+      # Installed-package checks spawn their own CLI workers. Run them apart
+      # so competing files do not consume their unchanged 180-second budget.
+      # Unit files also start nested hosts; match the framework suite's
+      # two-worker cap without changing any per-test time limit.
+      - run: pnpm --filter @tanstack/oracles run test --maxWorkers=2 --exclude '**/package.test.ts'
+      - name: Installed-package integration
+        if: always()
+        run: pnpm --filter @tanstack/oracles exec vitest run tests/package.test.ts --maxWorkers=1
       # Runs even when the framework tests fail, so each suite reports.
       - if: always()
         run: pnpm --filter @tanstack/eslint-plugin-oracles run test

@@ -14,6 +14,9 @@ Start with one function, feature or troublesome interaction. Keep the oracle
 alongside your existing tests, or ask the agent to port the tests into your
 unit-test suite.
 
+The framework and `@tanstack/oracles/route` entry are ESM-only. Use `import`
+to load them.
+
 ## Try it
 
 Open a coding agent in a project you know well and paste this prompt:

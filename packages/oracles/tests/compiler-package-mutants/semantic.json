@@ -1,0 +1,114 @@
+[
+  {
+    "id": "accept-nonconventional-declarations",
+    "find": "/^lib(?:\\.[a-z0-9]+)*\\.d\\.ts$/",
+    "replace": "/^lib(?:\\..*)?\\.d\\.ts$/s",
+    "intent": "Use the superseded arbitrary-string rule and accept empty, punctuated or line-terminated components.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "include-declaration-maps",
+    "find": "/^lib(?:\\.[a-z0-9]+)*\\.d\\.ts$/",
+    "replace": "/^lib(?:\\.[a-z0-9]+)*\\.d\\.ts/",
+    "intent": "A declaration source map is mistaken for a declaration.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "include-compiler-commands",
+    "find": ".filter((file) => /^lib(?:\\.[a-z0-9]+)*\\.d\\.ts$/.test(file))",
+    "replace": ".filter(() => true)",
+    "intent": "Compiler executables and metadata from lib leak into the output.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "unrenamed-compiler",
+    "find": "[`lib/typescript.js`, `lib/typescript.cjs`]",
+    "replace": "[`lib/typescript.js`, `lib/typescript.js`]",
+    "intent": "The private compiler is copied with the ESM-interpreted extension.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "drop-license",
+    "find": "    [`LICENSE.txt`, `LICENSE.txt`],\n",
+    "replace": "\n",
+    "intent": "The private compiler omits its license.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "drop-third-party-notice",
+    "find": "    [`ThirdPartyNoticeText.txt`, `ThirdPartyNoticeText.txt`],\n",
+    "replace": "\n",
+    "intent": "The private compiler omits third-party notices.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "wrong-file-contents",
+    "find": "copyFileSync(join(source, from), join(destination, to))",
+    "replace": "copyFileSync(join(source, `LICENSE.txt`), join(destination, to))",
+    "intent": "Preserve every output path while copying the wrong source bytes.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "keep-stale-output",
+    "find": "  rmSync(destination, { recursive: true, force: true })\n",
+    "replace": "\n",
+    "intent": "A rebuild leaves removed libraries and old compiler commands behind.",
+    "source": "compiler-package.ts",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "drop-start-anchor",
+    "find": "/^lib(?:\\.[a-z0-9]+)*\\.d\\.ts$/",
+    "replace": "/lib(?:\\.[a-z0-9]+)*\\.d\\.ts$/",
+    "intent": "Accept names such as xlib.d.ts.",
+    "author": "Opus 5.5 / Sonnet 5.5 review; adapted to conventional-name contract",
+    "source": "compiler-package.ts"
+  },
+  {
+    "id": "unescaped-declaration-separator",
+    "find": "/^lib(?:\\.[a-z0-9]+)*\\.d\\.ts$/",
+    "replace": "/^lib(?:\\.[a-z0-9]+)*.d\\.ts$/",
+    "intent": "Accept libxd.ts or lib.axd.ts through a wildcard before d.",
+    "author": "Opus 5.5 / Sonnet 5.5 review; adapted to conventional-name contract",
+    "source": "compiler-package.ts"
+  },
+  {
+    "id": "unescaped-typescript-separator",
+    "find": "/^lib(?:\\.[a-z0-9]+)*\\.d\\.ts$/",
+    "replace": "/^lib(?:\\.[a-z0-9]+)*\\.d.ts$/",
+    "intent": "Accept lib.dxts through a wildcard before ts.",
+    "author": "Opus 5.5 / Sonnet 5.5 review; adapted to conventional-name contract",
+    "source": "compiler-package.ts"
+  },
+  {
+    "id": "unescaped-group-separator",
+    "find": "/^lib(?:\\.[a-z0-9]+)*\\.d\\.ts$/",
+    "replace": "/^lib(?:.[a-z0-9]+)*\\.d\\.ts$/",
+    "intent": "Accept non-dot-separated prefixes such as library.d.ts.",
+    "source": "compiler-package.ts",
+    "author": "Sonnet 5.5 review; adapted to conventional-name contract"
+  },
+  {
+    "id": "extra-empty-bin-directory",
+    "find": "  mkdirSync(join(destination, `lib`), { recursive: true })\n",
+    "replace": "  mkdirSync(join(destination, `lib`), { recursive: true })\n  mkdirSync(join(destination, `bin`))\n",
+    "intent": "Keep the required files but leave an extra empty command directory.",
+    "author": "Sonnet 5.5 review",
+    "source": "compiler-package.ts"
+  },
+  {
+    "id": "truncate-after-eight-bytes",
+    "find": "copyFileSync(join(source, from), join(destination, to))",
+    "replace": "{ copyFileSync(join(source, from), join(destination, to)); const fs = process.getBuiltinModule('node:fs'); const copied = fs.readFileSync(join(destination, to)); fs.writeFileSync(join(destination, to), copied.subarray(0, 8)) }",
+    "intent": "A copier preserves small inputs but truncates larger payloads.",
+    "author": "GPT-6.1 range challenge; self-generated implementation",
+    "source": "compiler-package.ts"
+  }
+]
