@@ -2144,7 +2144,12 @@ const registeredSpec = (spec: SyntheticSpec, context: ChildContext) =>
     ? {
         ...spec,
         calibrations: [
-          { name: `unrelated calibration`, kind: `right` as const },
+          // This entry must not activate an unused property-level selector.
+          {
+            name: `unrelated calibration`,
+            kind: `right` as const,
+            history: null,
+          },
           ...[...spec.calibrations].reverse(),
         ],
       }
@@ -3232,6 +3237,7 @@ const round3FrameworkStates = [
   `bound-fixed-inherited-metadata-forced-not-entered`,
   `bound-authored-distinct-selectors`,
   `bound-authored-search-neighbor`,
+  `bound-unused-default`,
   `bound-mutant-violation-before-spin`,
   `legacy-mutant-violation-before-spin`,
   `bound-enumerated-label-rejected`,
@@ -3512,6 +3518,21 @@ function frameworkReach(
       )
         continue
       const spec = registeredSpec(original, child.context)
+      if (
+        child.context.kind === `binding-reordered` &&
+        original.calibrationHistory &&
+        original.calibrations.length > 0 &&
+        original.calibrations.every(({ history }) => history !== undefined) &&
+        child.loads.every(({ errors }) => errors.length === 0) &&
+        child.log.some(
+          ({ id, test }) =>
+            id === original.id &&
+            original.calibrations.some(
+              ({ name }) => test === `${id} > calibration: ${name}`,
+            ),
+        )
+      )
+        reached.add(`bound-unused-default`)
       if (!predictSpec(spec, child.log, child.builds).loads) continue
       if (
         unboundCalibrationNames(spec).length > 0 &&
@@ -6162,13 +6183,10 @@ async function driveSuite(
       const original = readFileSync(file, `utf8`)
       const reorderedLog = join(directory, `reordered-${index}.jsonl`)
       try {
-        const reordered = {
-          ...spec,
-          calibrations: [
-            { name: `unrelated calibration`, kind: `right` },
-            ...[...spec.calibrations].reverse(),
-          ],
-        }
+        const reordered = registeredSpec(spec, {
+          kind: `binding-reordered`,
+          id: spec.id,
+        })
         writeFileSync(
           file,
           `import { syntheticProperty } from ${JSON.stringify(join(here, `oracle-property-self-oracle-fixture.ts`))}\nsyntheticProperty(${JSON.stringify(reordered)})\n`,
@@ -9628,6 +9646,39 @@ const framework = frameworkOptions({
     fixedSeeds: [1],
     constructed: [
       {
+        name: `calibration insertion beside an unused default`,
+        enters: [`bound-unused-default`],
+        build: (generated: Suite): Suite => {
+          const base = generated.drafts[0]!
+          const seed = base.source.kind === `generated` ? base.source.seed : 7
+          const naming = base.clock ? `prefixed` : `indexed`
+          const defaults: Array<NonNullable<Draft[`calibrationHistory`]>> = [
+            { fixed: `missing` },
+            { constructed: `missing` },
+            { enumerated: 0 },
+          ]
+          return unitWitnessSuite([
+            generatedDraft({
+              source: { kind: `generated`, runs: 2, seed },
+              constructedNames: naming,
+              constructed: [
+                {
+                  prefix: ordinaryPrefix(base.constructed[0]?.prefix, 0),
+                  enters: [],
+                },
+              ],
+              calibrationHistory: defaults[seed % defaults.length]!,
+              calibrations: [
+                cal(`right`, `none`, {
+                  constructed: constructedName(naming, 0),
+                }),
+              ],
+              nested: base.nested,
+            }),
+          ])
+        },
+      },
+      {
         name: `timeout every receiving cut`,
         enters: [
           `timeout-presentation-equivalence`,
@@ -10582,6 +10633,21 @@ const framework = frameworkOptions({
       },
     ],
     fixed: [
+      seedlessHistory(
+        `calibration insertion keeps an explicitly selected prefixed history`,
+        [`bound-unused-default`],
+        generatedDraft({
+          source: { kind: `generated`, runs: 2, seed: 1 },
+          constructedNames: `prefixed`,
+          constructed: [{ prefix: [0], enters: [] }],
+          calibrationHistory: { constructed: `constructed-0` },
+          calibrations: [cal(`right`, `text match`, { constructed: `c` })],
+          nested: true,
+          domThrow: true,
+          zeroNoise: true,
+          numberDifference: true,
+        }),
+      ),
       {
         name: `timeout every receiving cut`,
         enters: [
@@ -12553,6 +12619,26 @@ const framework = frameworkOptions({
   driver: driveSuite,
   check: checkSuite,
   calibrations: [
+    {
+      name: `reject changed history after calibration insertion`,
+      history: {
+        constructed: `calibration insertion beside an unused default`,
+      },
+      law: `calibration`,
+      corrupt: (
+        trace: ReadonlyArray<{ checkpoint: string; value: unknown }>,
+      ) => {
+        const altered = structuredClone([...trace])
+        const reordered = altered.find(
+          ({ checkpoint }) => checkpoint === `binding-reordered`,
+        )!.value as { log: Array<LogEntry> }
+        const selected = reordered.log.find(
+          ({ test }) => !test.includes(`unrelated calibration`),
+        )!
+        selected.history = [...selected.history, 0]
+        return altered
+      },
+    },
     ...timeoutReceivingKinds.map((receiver) => ({
       name: `reject timeout ${receiver} input work`,
       history: { fixed: `timeout every receiving cut` },
