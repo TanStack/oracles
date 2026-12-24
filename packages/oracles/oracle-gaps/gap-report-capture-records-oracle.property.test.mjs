@@ -834,6 +834,9 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
         },
       )
     }
+    // A rejected or expired host run obtained no ownership result. Keep its
+    // driver failure distinct from a completed run's capture diagnostics.
+    if (runResult === undefined) throw error
     const nested = [
       ...(runResult?.unhandledErrors ?? []),
       ...(runResult?.testModules.flatMap((module) => [
