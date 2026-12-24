@@ -337,3 +337,42 @@ After the repeated-report guard, all 34 real local ownership checks pass
 and all four authored mutants are killed by `launch ownership`, with zero
 crashes or gaps in the explicitly partial sensitivity run. ESLint passes;
 the JavaScript semantic check still has nine base diagnostics and zero new ones.
+
+## Final Windows receiving check
+
+At source head `df5daf29238b0c9b0b5707de3a72958a733837f7`, the final
+Windows run passes all 34 ownership checks and kills all four authored mutants
+under `launch ownership`, with zero crashes or gaps in the partial sensitivity
+check. All 22 manual diagnostic scenarios pass. This uses Node 24.8.0 x64,
+CI's exact executable build, on Windows 11 ARM64 emulation. It does not claim
+native x64 hardware equivalence. The reports were downloaded and the temporary
+VM was shut down cleanly.
+
+The final functional source identities are:
+
+- `packages/oracles/oracle-gaps/capture-setup.mjs`: `be8247cf222df4c3b6fada487f8f576481ebae9b`
+
+- `packages/oracles/oracle-gaps/gap-report-capture-records-oracle.property.test.mjs`: `a40a4f857ecf297026a57462dd354768d2db8492`
+
+- `packages/oracles/oracle-gaps/capture-bootstrap-mutants/semantic.json`: `e1763dd644f908b8381f1eafd458f5eb6db52773`
+
+- `docs/oracle-reviews/probes/capture-driver-errors.mjs`: `e396b0edd9866d86c32bc8515554ae51ae4ea619`
+
+## Manual probe early settlement
+
+Review 6500266857 found that the manual probe waited only for installation of
+its controlled timer. If driver setup rejected first, that wait never
+completed. Controlled fixture rejection and an actual missing runtime-source
+copy both reproduced an unsettled top-level await (Node exit 13) before the
+probe could report the failure or remove its temporary directory.
+
+The manual probe now races timer readiness against driver settlement. It
+reports an early setup failure and runs cleanup without trying to invoke an
+uninstalled timer. Both pre-timer histories and all prior controls pass: 24
+manual scenarios in total, with no temporary directories remaining. ESLint
+and formatting pass. The production source and registered owning oracle are
+unchanged, so their final Windows and four-mutant evidence above remains for
+those exact functional source identities. The manual assertions supply no
+oracle mutation credit.
+
+The repaired manual probe source is `4e9678c25c12f07112e8181106ac2d5410b050ec`.

@@ -64,6 +64,8 @@ const h = {
   budget: null,
 }
 const modes = [
+  'fixture-setup-rejection',
+  'runtime-source-copy-failure',
   'missing-current-module',
   'stale-only-modules',
   'deadline',
@@ -119,7 +121,7 @@ for (const mode of modes) {
  };
  const posix=x=>process.platform==='win32'?x.replaceAll(String.fromCharCode(92),'/'):x;
  const sorted=${sorted};
- const runtimeFiles=[];
+ const runtimeFiles=control.mode==='runtime-source-copy-failure'?['capture-setup.mjs']:[];
  const here=dir;
  const module=(name,errors=[],testErrors=[])=>({moduleId:posix(join(dir,name)),errors:()=>errors,children:{allTests:()=>[{result:()=>({errors:testErrors})}]}});
  const context={invalidateFile(){},getRootProject(){return {provide(){}}},runTestSpecifications(){
@@ -157,7 +159,7 @@ for (const mode of modes) {
   return Promise.resolve({unhandledErrors,testModules:modules});
  }};
  let lab={dir,context,specs:[{moduleId:posix(join(dir,'fixture-a.test.mjs'))}]};
- async function fixture(){return lab}
+ async function fixture(){if(control.mode==='fixture-setup-rejection')throw new Error('fixture setup failed');return lab}
  async function closeLab(){control.cleanup++;lab=undefined}
  function setTimeout(callback){control.timer=callback;control.ready();return 1}
  function clearTimeout(){}
@@ -176,8 +178,8 @@ for (const mode of modes) {
       .catch((error) => {
         thrown = error
       })
-    await scheduled
-    if (mode === 'deadline') control.timer()
+    await Promise.race([scheduled, pending])
+    if (mode === 'deadline' && control.timer) control.timer()
     await pending
     const violation = control.observations.length
       ? api.check(h, control.observations, api.model(h))
@@ -215,7 +217,15 @@ for (const mode of modes) {
         'excess-mirror-pair',
         'excess-mirror-triple',
       ].includes(mode)
-      if (hostFault) {
+      if (
+        ['fixture-setup-rejection', 'runtime-source-copy-failure'].includes(
+          mode,
+        )
+      ) {
+        assert.ok(thrown, mode)
+        assert.equal(control.observations.length, 0, mode)
+        assert.equal(control.cleanup, 0, mode)
+      } else if (hostFault) {
         assert.ok(thrown, mode)
         assert.equal(control.observations.length, 0, mode)
         assert.equal(control.cleanup, 1, mode)
