@@ -1,5 +1,15 @@
 # @tanstack/oracles
 
+## 0.0.12
+
+### Patch Changes
+
+- Prevent gap checks from failing during capture setup when native events from a completed test are still pending. ([#504](https://github.com/TanStack/oracles/pull/504))
+
+- Remove CommonJS builds and the `require` export for `@tanstack/oracles/route`. CommonJS callers must switch to ESM imports or dynamic `import()`. Add oracle coverage for conventional declaration selection, byte preservation, and exact rebuild cleanup. ([#495](https://github.com/TanStack/oracles/pull/495))
+
+- Record only probes bound to a property's declared or measured states, so unrelated probes no longer cause determinism failures. Compare reached and entered bound probes as sets, and ignore unbound late calls. Report each late bound call as one Unhandled Rejection through a native Promise job, preserving production's continuation even with fake timers installed before import. ([#486](https://github.com/TanStack/oracles/pull/486))
+
 ## 0.0.11
 
 ### Patch Changes
