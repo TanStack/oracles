@@ -78,6 +78,11 @@ const modes = [
   'malformed-capture',
   'readable-current-error',
   'readable-host-error',
+  'mixed-readable-host-error',
+  'mixed-missing-host-error',
+  'mirrored-capture-error',
+  'mixed-mirrored-host-error',
+  'same-message-host-error',
   'clean',
 ]
 const assertOwnershipViolation = (verdict) => {
@@ -120,12 +125,19 @@ for (const mode of modes) {
   if(control.mode==='host-rejection')return Promise.reject(new Error('nested host rejected'));
   if(control.mode==='missing-current-module')return Promise.resolve({unhandledErrors:[],testModules:[]});
   if(control.mode==='stale-only-modules')return Promise.resolve({unhandledErrors:[],testModules:[module('fixture-b.test.mjs',[new Error('stale module error')])]});
-  const current=['capture-failure','stale-modules','readable-current-error'].includes(control.mode)?[new ReferenceError('current capture initialization failed')]:[];
+  const current=['capture-failure','stale-modules','readable-current-error','mixed-readable-host-error','mixed-missing-host-error','mirrored-capture-error','mixed-mirrored-host-error','same-message-host-error'].includes(control.mode)?[new ReferenceError('current capture initialization failed')]:[];
   const modules=[module('fixture-a.test.mjs',current)];
   if(control.mode==='stale-modules')modules.push(module('fixture-b.test.mjs',[new Error('stale module error')],[new Error('stale test error')]));
-  const unhandledErrors=control.mode==='readable-host-error'?[new Error('unhandled host error')]:[];
-  if(!['capture-failure','stale-modules','missing-capture'].includes(control.mode)){
-   const rows=[{state:'pass',hits:[h.id]},{state:'pass',hits:[h.id+200]}];
+  const unhandledErrors=['readable-host-error','mixed-readable-host-error','mixed-missing-host-error'].includes(control.mode)?[new Error('unhandled host error')]:[];
+  if(['mirrored-capture-error','mixed-mirrored-host-error','same-message-host-error'].includes(control.mode)){
+   const mirrored=new ReferenceError(current[0].message);
+   mirrored.stack=current[0].stack.split('\\n').slice(0,2).join('\\n')+'\\n    at a different host continuation';
+   unhandledErrors.push(mirrored);
+   if(control.mode==='mixed-mirrored-host-error')unhandledErrors.push(new Error('unhandled host error'));
+   if(control.mode==='same-message-host-error')unhandledErrors.push(new ReferenceError(current[0].message));
+  }
+  if(!['capture-failure','stale-modules','missing-capture','mixed-missing-host-error'].includes(control.mode)){
+   const rows=[{state:'pass',hits:[h.id],infected:[],calls:0,outcomes:[]},{state:'pass',hits:[h.id+200],infected:[],calls:0,outcomes:[]}];
    writeFileSync(join(dir,'children.jsonl'),control.mode==='malformed-capture'?'not-json\\n':rows.map(x=>JSON.stringify(x)).join('\\n')+'\\n');
    if(control.mode!=='missing-state'){
     const fields=['ORACLE_GAPS_CHILD_SCHEMATA','ORACLE_GAPS_CHILD_MUTANT','ORACLE_GAPS_CHILD_PROBES','ORACLE_GAPS_CHILD_BUDGET','ORACLE_GAPS_CHILD_TEST','ORACLE_GAPS_CHILD_WRITES'];
@@ -169,6 +181,7 @@ for (const mode of modes) {
         mode,
         cleanup: control.cleanup,
         thrown: thrown?.message ?? null,
+        thrownErrors: thrown?.errors?.map((error) => error.message) ?? [],
         observations: control.observations.length,
         kind: violation?.kind ?? null,
         law: violation?.law ?? null,
@@ -186,11 +199,26 @@ for (const mode of modes) {
         'eacces-state',
         'eio-capture',
         'readable-host-error',
+        'mixed-readable-host-error',
+        'mixed-missing-host-error',
+        'mixed-mirrored-host-error',
+        'same-message-host-error',
       ].includes(mode)
       if (hostFault) {
         assert.ok(thrown, mode)
         assert.equal(control.observations.length, 0, mode)
         assert.equal(control.cleanup, 1, mode)
+        if (mode.includes('host-error') && mode !== 'same-message-host-error') {
+          assert.ok(
+            thrown.errors.some(
+              (error) => error.message === 'unhandled host error',
+            ),
+            mode,
+          )
+        }
+        if (mode === 'same-message-host-error') {
+          assert.equal(thrown.errors.length, 2, mode)
+        }
       } else if (mode === 'clean') {
         assert.equal(thrown, undefined, mode)
         assert.equal(violation?.kind, 'pass', mode)

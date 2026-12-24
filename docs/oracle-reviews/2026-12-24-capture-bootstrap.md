@@ -5,8 +5,9 @@ only to the execution that launched them. A completed execution's event must
 not enter another test's rows, including when the event is already pending
 while the next capture installs its input-read listener. Authority is the
 README's native-telemetry promise and the documented ownership rule on
-`capture-setup.mjs#foldChildren`. The model, law statement, limits, comparison,
-run count, fixed seed, and existing constructed histories are unchanged.
+`capture-setup.mjs#foldChildren`. The law statement, limits, run count, fixed
+seed, and existing constructed histories are unchanged. The ownership
+comparison also observes infection records, call counts, and branch outcomes.
 
 ## Defect and receiving witness
 
@@ -43,10 +44,10 @@ identical native engine behavior on x64 hardware.
 ## Grammar and preservation
 
 The preservation relation is the named launch-ownership law, at the existing
-`children` checkpoint. Its observations remain both tests' hit sets,
-pre-test ownership state, local-context fidelity, and final-fold cut count.
-The pure model gains no state or branch. Event arrival during setup is a
-history dimension, not a new expected result.
+`children` checkpoint. Its observations cover both tests' hit sets,
+infection records, call counts, branch outcomes, pre-test ownership state,
+local-context fidelity, and final-fold cut count. The pure model gains no
+state. Event arrival during setup is a history dimension, not a new rule.
 
 The parts list used for the design-grammar check is:
 
@@ -55,8 +56,8 @@ The parts list used for the design-grammar check is:
   `outcome`.
 - The existing test pair varies duplicate display names, late completion,
   final-fold cuts, site IDs 1–8, and child-context options.
-- The unchanged model predicts ownership from the test pair. The completed
-  owner's startup event adds no hit or cut to either execution.
+- The model predicts ownership from the test pair. The completed owner's
+  startup event contributes no telemetry to either execution.
 - The driver records nested run errors as data and retires a failed lab
   before another history can reuse it. Cleanup failure remains a distinct
   `AggregateError`.
@@ -249,3 +250,62 @@ Final diagnostic source identities:
 
 - `packages/oracles/oracle-gaps/gap-report-capture-records-oracle.property.test.mjs`: `2ca4730524b22a2dfac777b7a44b74e86b8dfb19`
 - `docs/oracle-reviews/probes/capture-driver-errors.mjs`: `0e5aa01c8e50d7808960061912bdf362a9b1c4f8`
+
+## Mixed host errors and complete event observations
+
+Review 6499759707 found that a returned run could contain both a current
+capture-module error and an unhandled host error. The prior catch converted
+that mixed failure to a launch-ownership observation and discarded the host
+error. Two controlled cases reproduced it: one with readable output and one
+with missing output. Both produced a behavioral violation before the repair.
+The repaired driver checks independent host failures first, retains both sets of errors,
+and rethrows after cleanup. Both cases now emit zero observations; the clean
+completed-run control still passes. The standalone probe has twenty modes.
+These diagnostic assertions supply no oracle mutation credit.
+
+The same review identified generated native event fields that the driver did
+not observe. Existing late-completion histories now append infection, call,
+and branch-outcome events as well as hits. The model predicts empty infection
+and outcome records and zero instrumented call counts for the fixture's valid
+executions. It retains the existing final-cut behavior. This strengthens the
+existing launch-ownership law at its existing checkpoint, with no new law or
+history filter. The design-grammar parts are owner identity, native telemetry,
+and host completion; each serves the existing ownership or driver boundary.
+
+Three authored mutants independently admit a completed owner's infection,
+call, or outcome event. Before the observation repair, all three survived the
+real gap check as `not-observed`, with 31 baseline checks passing. This is the
+measured three-of-three defect family, rather than an incident-rate estimate.
+The extended observation and field-specific calibrations judge the same three
+mutants after the repair. All 34 ownership checks pass, and all four authored
+mutants (the original startup defect plus the three telemetry defects) are
+killed by `launch ownership`, with zero crashes or gaps. This four-mutant
+sensitivity check is explicitly partial.
+
+The broad Arca attempt at head `87850cfd` passed all 185 baseline checks twice
+(653.5 s and 672.2 s, no nondeterministic tests). It stopped at timeout results
+for `capture-setup.mjs:M5` and `M6`, field-drop mutants on the unchanged
+fallback-state initializer at line 65. Eight mutant results were retained.
+That run is incomplete: its timeouts are not behavioral kills or evidence of
+a production defect. No complete-module mutation verdict is claimed.
+
+Vitest can report the same capture failure again as an unhandled error while
+unwinding host work. A real run of the startup mutant exposed that neighboring
+case. The driver recognizes a mirrored current-module failure only by object
+identity, or by matching error kind, message, and the first throwing stack
+frame. An unrelated host error with the same message remains a driver error.
+Controlled mirrors with different continuation frames preserve the capture
+observation; a mirror plus an independent host error is still rethrown. The
+original startup mutant is killed after this distinction, rather than merely
+crashing its owner.
+
+ESLint passes after the repair. The explicit JavaScript semantic check still
+has the same nine diagnostics as base, with no new diagnostics.
+
+Review-three source identities:
+
+- `packages/oracles/oracle-gaps/gap-report-capture-records-oracle.property.test.mjs`: `658de0e3ab5f0b680974f20bcc3cb91775d4ac41`
+
+- `packages/oracles/oracle-gaps/capture-bootstrap-mutants/semantic.json`: `e1763dd644f908b8381f1eafd458f5eb6db52773`
+
+- `docs/oracle-reviews/probes/capture-driver-errors.mjs`: `6732dad256dd186468b248fa74e8aa8c2c6c7d19`
