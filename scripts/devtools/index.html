@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Oracle Devtools</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <aside>
+      <header>
+        <svg
+          width="29"
+          height="29"
+          viewBox="0 0 30 30"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.5"
+        >
+          <ellipse
+            cx="15"
+            cy="15"
+            rx="13"
+            ry="6.5"
+            transform="rotate(-35 15 15)"
+          />
+          <ellipse
+            cx="15"
+            cy="15"
+            rx="13"
+            ry="6.5"
+            transform="rotate(35 15 15)"
+          />
+          <circle cx="15" cy="15" r="1.5" fill="currentColor" />
+        </svg>
+        Oracle Devtools
+        <button id="files-toggle" aria-expanded="false">Browse files</button>
+      </header>
+      <input
+        id="find"
+        type="search"
+        placeholder="Find a file or property…"
+        aria-label="Find a file or property"
+      />
+      <div class="file-modes">
+        <button id="allFiles" aria-pressed="true">All files</button
+        ><button
+          id="changedFiles"
+          aria-pressed="false"
+          title="Files whose test source or sample changed since their preceding run"
+        >
+          Changed
+        </button>
+      </div>
+      <div id="sidebar"></div>
+      <footer id="connection" role="status">Connecting…</footer>
+    </aside>
+    <main>
+      <div id="toolbar">
+        <div id="path"></div>
+        <form id="run">
+          <label
+            >Seed
+            <input
+              name="seed"
+              type="number"
+              min="-2147483648"
+              max="2147483647"
+              required
+          /></label>
+          <button
+            type="button"
+            id="dice"
+            title="Choose a new preview seed"
+            aria-label="New seed"
+          >
+            ⤨
+          </button>
+          <label
+            >Draws
+            <input name="samples" type="number" min="1" max="500" required
+          /></label>
+          <select name="mode" aria-label="Preview mode">
+            <option value="run">With driver</option>
+            <option value="inputs">Inputs only</option>
+          </select>
+          <button id="submit" class="primary">Sample file</button>
+        </form>
+      </div>
+      <div id="status" aria-live="polite"></div>
+      <article id="page"></article>
+    </main>
+  </body>
+</html>

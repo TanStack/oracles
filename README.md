@@ -35,6 +35,9 @@ used with other languages, and porting the full toolkit to them is a top priorit
 
 For npm releases, see [the release instructions](RELEASING.md).
 
+For a live, local view of the histories an oracle generates, try the
+[devtools prototype](scripts/devtools/README.md) from this checkout.
+
 ## Packages
 
 - `packages/oracles` (`@tanstack/oracles`): the oracle framework, its skills
