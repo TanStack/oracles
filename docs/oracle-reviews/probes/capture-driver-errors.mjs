@@ -83,6 +83,8 @@ const modes = [
   'mirrored-capture-error',
   'mixed-mirrored-host-error',
   'same-message-host-error',
+  'excess-mirror-pair',
+  'excess-mirror-triple',
   'clean',
 ]
 const assertOwnershipViolation = (verdict) => {
@@ -125,7 +127,7 @@ for (const mode of modes) {
   if(control.mode==='host-rejection')return Promise.reject(new Error('nested host rejected'));
   if(control.mode==='missing-current-module')return Promise.resolve({unhandledErrors:[],testModules:[]});
   if(control.mode==='stale-only-modules')return Promise.resolve({unhandledErrors:[],testModules:[module('fixture-b.test.mjs',[new Error('stale module error')])]});
-  const current=['capture-failure','stale-modules','readable-current-error','mixed-readable-host-error','mixed-missing-host-error','mirrored-capture-error','mixed-mirrored-host-error','same-message-host-error'].includes(control.mode)?[new ReferenceError('current capture initialization failed')]:[];
+  const current=['capture-failure','stale-modules','readable-current-error','mixed-readable-host-error','mixed-missing-host-error','mirrored-capture-error','mixed-mirrored-host-error','same-message-host-error','excess-mirror-pair','excess-mirror-triple'].includes(control.mode)?[new ReferenceError('current capture initialization failed')]:[];
   const modules=[module('fixture-a.test.mjs',current)];
   if(control.mode==='stale-modules')modules.push(module('fixture-b.test.mjs',[new Error('stale module error')],[new Error('stale test error')]));
   const unhandledErrors=['readable-host-error','mixed-readable-host-error','mixed-missing-host-error'].includes(control.mode)?[new Error('unhandled host error')]:[];
@@ -135,6 +137,13 @@ for (const mode of modes) {
    unhandledErrors.push(mirrored);
    if(control.mode==='mixed-mirrored-host-error')unhandledErrors.push(new Error('unhandled host error'));
    if(control.mode==='same-message-host-error')unhandledErrors.push(new ReferenceError(current[0].message));
+  }
+  if(control.mode.startsWith('excess-mirror-')){
+   for(let i=0;i<(control.mode==='excess-mirror-pair'?2:3);i++){
+    const mirrored=new ReferenceError(current[0].message);
+    mirrored.stack=current[0].stack.split('\\n').slice(0,2).join('\\n')+'\\n    at continuation '+i;
+    unhandledErrors.push(mirrored);
+   }
   }
   if(!['capture-failure','stale-modules','missing-capture','mixed-missing-host-error'].includes(control.mode)){
    const rows=[{state:'pass',hits:[h.id],infected:[],calls:0,outcomes:[]},{state:'pass',hits:[h.id+200],infected:[],calls:0,outcomes:[]}];
@@ -203,6 +212,8 @@ for (const mode of modes) {
         'mixed-missing-host-error',
         'mixed-mirrored-host-error',
         'same-message-host-error',
+        'excess-mirror-pair',
+        'excess-mirror-triple',
       ].includes(mode)
       if (hostFault) {
         assert.ok(thrown, mode)
@@ -218,6 +229,13 @@ for (const mode of modes) {
         }
         if (mode === 'same-message-host-error') {
           assert.equal(thrown.errors.length, 2, mode)
+        }
+        if (mode.startsWith('excess-mirror-')) {
+          assert.equal(
+            thrown.errors.length,
+            mode === 'excess-mirror-pair' ? 2 : 3,
+            mode,
+          )
         }
       } else if (mode === 'clean') {
         assert.equal(thrown, undefined, mode)

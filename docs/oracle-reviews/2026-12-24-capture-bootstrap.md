@@ -232,9 +232,10 @@ failures. The clean run stays passing and keeps its warm lab. The revised real
 ownership oracle passes all 31 checks.
 
 The standalone reproduction script is not named by an `owns` entry. Its
-assertions are diagnostic evidence and supply no oracle mutation credit. The
-maintainer's decision to retain it as a one-off script or give it an owning
-oracle is pending; this remains a merge gate.
+assertions are diagnostic evidence and supply no oracle mutation credit.
+Decision by Kyle Mathews (GitHub KyleAMathews), 2026-12-24: keep
+`capture-driver-errors.mjs` as supporting evidence and a manually run
+reproduction outside oracle ownership. It is not part of automatic CI.
 
 A completed host response containing no current fixture, including a response
 with only an earlier fixture, is also a driver failure. Controlled neighboring
@@ -260,7 +261,7 @@ error. Two controlled cases reproduced it: one with readable output and one
 with missing output. Both produced a behavioral violation before the repair.
 The repaired driver checks independent host failures first, retains both sets of errors,
 and rethrows after cleanup. Both cases now emit zero observations; the clean
-completed-run control still passes. The standalone probe has twenty modes.
+completed-run control still passes. The probe included twenty modes at that review.
 These diagnostic assertions supply no oracle mutation credit.
 
 The same review identified generated native event fields that the driver did
@@ -309,3 +310,30 @@ Review-three source identities:
 - `packages/oracles/oracle-gaps/capture-bootstrap-mutants/semantic.json`: `e1763dd644f908b8381f1eafd458f5eb6db52773`
 
 - `docs/oracle-reviews/probes/capture-driver-errors.mjs`: `6732dad256dd186468b248fa74e8aa8c2c6c7d19`
+
+## Repeated diagnostic reports
+
+Review 6500163976 found that one current capture error could account for an
+unbounded number of matching unhandled reports. The diagnostic probe varies
+the excess over two and three reports for one capture error. Both controlled
+cases incorrectly became ownership observations before the repair. The driver
+now consumes a capture report when matching its mirror; remaining host reports
+are rethrown after cleanup. The two excess-report cases now emit zero
+observations, while the single mirror and clean-run controls retain their
+previous outcomes. The manual probe now has 22 modes.
+
+The same review proposed extracting this diagnostic classifier into a new
+oracle-owned helper. Its permanent classification coverage is outside this
+PR's approved manual-reproduction scope. The script remains supporting
+evidence, with no oracle mutation credit. No new product law is introduced.
+
+At source head `938e2e2f`, the real Windows run passed all 34 ownership checks
+and killed all four authored mutants with zero crashes or gaps, using Node
+24.8.0 x64 under Windows ARM64 emulation. Reports were retained before the
+repeated-report guard was changed. The guard's final receiving check is
+recorded separately before merge.
+
+After the repeated-report guard, all 34 real local ownership checks pass
+and all four authored mutants are killed by `launch ownership`, with zero
+crashes or gaps in the explicitly partial sensitivity run. ESLint passes;
+the JavaScript semantic check still has nine base diagnostics and zero new ones.

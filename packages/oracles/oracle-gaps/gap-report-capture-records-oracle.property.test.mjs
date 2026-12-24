@@ -827,17 +827,20 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
       typeof error?.stack === `string`
         ? error.stack.split(`\n`).find((line) => /^\s+at\s/.test(line))
         : undefined
-    hostFailures = runResult.unhandledErrors.filter(
-      (error) =>
-        !captureFailures.some(
-          (failure) =>
-            failure === error ||
-            (origin(error) !== undefined &&
-              failure?.name === error.name &&
-              failure?.message === error.message &&
-              origin(failure) === origin(error)),
-        ),
-    )
+    const unmatched = [...captureFailures]
+    hostFailures = runResult.unhandledErrors.filter((error) => {
+      const at = unmatched.findIndex(
+        (failure) =>
+          failure === error ||
+          (origin(error) !== undefined &&
+            failure?.name === error.name &&
+            failure?.message === error.message &&
+            origin(failure) === origin(error)),
+      )
+      if (at === -1) return true
+      unmatched.splice(at, 1)
+      return false
+    })
     if (hostFailures.length > 0)
       throw new AggregateError(
         [...hostFailures, ...captureFailures],
