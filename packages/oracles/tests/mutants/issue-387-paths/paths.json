@@ -2,8 +2,8 @@
   {
     "id": "direct-target-overwrite",
     "source": "oracle-gaps/paths.mjs",
-    "find": "export function writeWhole(file, text) {\n  const temporary = `${file}.${process.pid}.tmp`\n  writeFileSync(temporary, text)\n  renameSync(temporary, file)\n}",
-    "replace": "export function writeWhole(file, text) { writeFileSync(file, text) }",
+    "find": "export function writeWhole(file, text, { write = writeFileSync } = {}) {\n  const temporary = `${file}.${process.pid}.tmp`\n  try {\n    write(temporary, text)\n    renameSync(temporary, file)\n  } catch (error) {\n    // A temporary file the write could not open is not its own, and stays.\n    if (error.syscall !== `open`)\n      try {\n        unlinkSync(temporary)\n      } catch {\n        // No temporary file of this write's is there.\n      }\n    throw error\n  }\n}",
+    "replace": "export function writeWhole(file, text, { write = writeFileSync } = {}) { write(file, text) }",
     "intent": "publish directly into the target and expose partial writes",
     "author": "issue-387-path-review"
   },
@@ -18,8 +18,8 @@
   {
     "id": "ascii-publication",
     "source": "oracle-gaps/paths.mjs",
-    "find": "writeFileSync(temporary, text)",
-    "replace": "writeFileSync(temporary, text, `ascii`)",
+    "find": "write(temporary, text)",
+    "replace": "write(temporary, text, `ascii`)",
     "intent": "corrupt non-ASCII text during publication",
     "author": "issue-387-path-review"
   }

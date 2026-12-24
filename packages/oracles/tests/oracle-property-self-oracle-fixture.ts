@@ -43,11 +43,29 @@
  * every history, `never` calls it with `false` in every history, `unreached`
  * never calls it, and `late` calls it as `agree` does and once more, with
  * `true`, from a timer that it starts as it returns or throws and does not
- * await, so the call always comes after the history ended. A `late` spec's
- * file waits after its last test, so the last history's call still lands
- * inside the run. With `overReport`, the spec also reports `saw-0`
- * as reached in every history, so only the agreement can keep its count
- * right. `predict` is passed when the spec binds a probe, unless
+ * await, so the call always comes after the history ended. With
+ * `lateCaught`, the work that makes that late call catches what the call
+ * throws, as production that handles its own errors does. With `lateFaked`,
+ * that work makes the call while Vitest fakes `queueMicrotask`, and restores
+ * the real one before the fake queue runs, as a test that fakes its clock
+ * around the late delivery does. With `preloadFake`, the generated child
+ * file installs that fake before it imports this fixture, then restores it
+ * before registration. A `late` spec's file waits after its last
+ * test, so the last history's call still lands inside the run. A
+ * `noisyProbe` spec calls two probes that no state binds: `synthetic#noise`
+ * on every run, entering it on every other one, and once more from a timer
+ * after its history ended, and `synthetic#noise-reach` on every other run
+ * only. A `boundNoise` spec calls `synthetic#saw-0` once more on runs of a
+ * determinism test, and only there: with `entry` on every run, entering it on
+ * every other one, and with `presence` on every other run, with a false
+ * condition. A `pairedProbe` spec also binds `saw-1` to the production probe
+ * `synthetic#saw-1`, predicts that a history enters it when it holds a 1,
+ * and by default calls it with that condition, varying its order against
+ * `synthetic#saw-0`. Its other modes force either condition or omit the call.
+ * Selected paired controls bind fixed-0 as the clean absence premise and
+ * fixed-1 as the clean entry premise. With
+ * `overReport`, the spec also reports `saw-0` as reached in every history,
+ * so only the agreement can keep its count right. `predict` is passed when the spec binds a probe, unless
  * `predictMode` is `missing`; with `extra` it is passed although no state is
  * bound.
  *
@@ -161,7 +179,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import fc from 'fast-check'
 import {
   afterAll,
   aroundEach,
@@ -179,14 +196,23 @@ import {
   useOracleClock,
   violation,
 } from '../src/index.js'
+import {
+  WORK_RATIO,
+  historyOf,
+  outerSuite,
+  shellText,
+  syntheticArbitrary,
+  syntheticIds,
+  syntheticItem,
+} from './oracle-property-self-oracle-inputs.js'
+import type fc from 'fast-check'
 import type { Calibration, EnumeratedHistories } from '../src/index.js'
-
-export const syntheticIds = [
-  `self-oracle.synthetic-0`,
-  `self-oracle.synthetic-1`,
-  `self-oracle.synthetic-2`,
-  `self-oracle.synthetic-3`,
-] as const
+import type {
+  CalibrationDifference,
+  OddKind,
+  SyntheticHistory,
+  SyntheticSpec,
+} from './oracle-property-self-oracle-inputs.js'
 
 // Only a real receiving child controls its host RNG. Importing this fixture
 // in the outer owner preserves that process's Math.random and fresh campaign seed.
@@ -212,231 +238,6 @@ configureOracles({
   retiredVariables: [`SELF_ORACLE_RETIRED`],
 })
 
-export type SyntheticHistory = ReadonlyArray<number>
-
-/** The kinds an `odd` spec records: in the data domain, or one outside it. */
-export const oddKinds = [
-  `domain`,
-  `cycle`,
-  `sparse`,
-  `accessor`,
-  `symbol-key`,
-  `class`,
-  `function`,
-  `symbol`,
-  `dom-exception`,
-  `typed-array`,
-  `date`,
-  `array-holes-and-key`,
-  `array-key`,
-  `array-accessor`,
-  `array-hidden`,
-  `map-key`,
-  `set-key`,
-  `error-name-getter`,
-  `error-message-getter`,
-  `proxy`,
-  `custom-prototype`,
-  `anonymous-class`,
-  `dotted-key`,
-  `shared`,
-  `deep`,
-  `proxy-prototype-error`,
-  `proxy-object-prototype`,
-  `old-error`,
-  `proxy-constructor`,
-] as const
-export type OddKind = (typeof oddKinds)[number]
-
-/** The suite a `nested` spec registers its property in. */
-export const outerSuite = `outer (nested)`
-/** The ratio of a `bound` spec's work bound. */
-export const WORK_RATIO = 1.25
-
-/** The extra text a `shell` label carries: a shell expands or ends at each. */
-export const shellText = `$HOME \`true\` 'q' "q" \\`
-
-export type SyntheticSpec = {
-  id: (typeof syntheticIds)[number]
-  source:
-    | { kind: `generated`; runs: number; seed: number }
-    | { kind: `enumerated`; histories: ReadonlyArray<SyntheticHistory> }
-  /** A second fixed seed, ten times the first, whose text the first's extends. */
-  secondSeed?: boolean
-  /**
-   * The bases each constructed history runs (the property's `bases`); absent
-   * leaves the framework's default. 0 and 1.5 are not whole numbers of at
-   * least 1, so they fail the load.
-   */
-  bases?: number
-  /**
-   * The bases each constructed history draws from the run's random seed,
-   * after its fixed ones (the property's `drawnBases`); absent leaves none.
-   * -1 and 0.5 are not whole numbers of at least 0, so they fail the load.
-   */
-  drawnBases?: number
-  /** Required states; each must be entered by a constructed history. */
-  states: ReadonlyArray<string>
-  constructed: ReadonlyArray<{
-    name: string
-    prefix: SyntheticHistory
-    enters: ReadonlyArray<string>
-    /** This history's own `drawnBases`; absent takes the property's. */
-    drawnBases?: number
-  }>
-  fixed: ReadonlyArray<{
-    name: string
-    history: SyntheticHistory
-    enters?: ReadonlyArray<string>
-    /** Unrelated declaration metadata, not a construction. */
-    buildMetadata?: `own` | `inherited`
-  }>
-  /**
-   * A `.map` the arbitrary applies, with or without an unmapper, to the whole
-   * history or to each item; absent, only a form maps, with an unmapper.
-   */
-  arbitraryMap?: { unmapper: boolean; at: `history` | `item` }
-  /** An enumerated source's required and measured states; absent, a plain list. */
-  enumeratedStates?: {
-    states: ReadonlyArray<string>
-    measured: ReadonlyArray<string>
-    /** Adds a generated source's `constructed`, or binds the first declared state to a probe. */
-    enumeratedShape?: `extra key` | `probe state`
-  }
-  /** The first constructed history's build throws `synthetic build failed`. */
-  throwingBuild?: boolean
-  nondeterministic: boolean
-  calibrations: ReadonlyArray<{
-    name: string
-    kind:
-      | `right`
-      | `wrong-law`
-      | `no-op`
-      | `driver`
-      | `driver-last`
-      | `driver-spin`
-      | `driver-spin-throws`
-      | `inapplicable`
-      | `throws`
-      | `clock`
-      | `corrupt-throws`
-      | `judge-throws`
-      | `judge-driver-throws`
-    /** The difference the calibration requires, as text or a pattern, matching or not; absent, none. */
-    difference?: CalibrationDifference
-    /** Absent inherits the property default; null explicitly stays unbound. */
-    history?: SyntheticSpec[`calibrationHistory`] | null
-  }>
-  /** The proposed binding, passed structurally so the unchanged framework can be judged. */
-  calibrationHistory?:
-    | { constructed: string }
-    | { fixed: string }
-    | { enumerated: number | string }
-  /** Harmless inherited selector keys do not change the one authored own key. */
-  selectorPrototype?: `plain` | `fixed` | `constructed` | `enumerated`
-  /** Preserve generated variation while testing builder identity and consumed plans. */
-  isolatedPlans?: boolean
-  identityHistories?: boolean
-  /** Public alpha-renaming of logical saw-0; the production probe id stays fixed. */
-  probeName?: string
-  probeBinding?:
-    | `empty`
-    | `inferred`
-    | `explicit`
-    | `no-absence`
-    | `null-entered`
-    | `null-binding`
-    | `false-binding`
-    | `zero-binding`
-  /** Independent public selectors for the two clean opposite premises. */
-  probeEntered?: { fixed: string } | { constructed: string }
-  probeNotEntered?: { fixed: string } | { constructed: string }
-  duplicateHistoryNames?: boolean
-  /** `observe`: the driver reports reach itself, the framework's default. */
-  reachVia: `reached` | `observe`
-  /** Each history takes about 300 ms; with `timeout`, tests outlive it. */
-  slow?: boolean
-  timeout?: number
-  /** The check reports the item's value, a number, as its difference. */
-  numberDifference?: boolean
-  /** In a campaign, a history that holds a 4 takes about 2 s; elsewhere, no time. */
-  slowShrink?: boolean
-  /** Registers under an id no oracle configuration knows. */
-  unregistered?: boolean
-  /** How the driver calls the probe bound to `saw-0`; absent, no probe. */
-  probe?: `agree` | `always` | `never` | `unreached` | `late`
-  /** Reports `saw-0` as reached in every history. */
-  overReport?: boolean
-  /** Reports a state outside the declaration, without changing the item language. */
-  extraReach?: boolean | `calibration`
-  /** Registers the same property repeatedly in named enclosing suites. */
-  warningProbe?: boolean
-  calibrationNames?: `indexed` | `varied` | `astral`
-  /** Calls an unbound probe on every run, entering it on every other one, so only determinism sees it. */
-  noisyProbe?: boolean
-  /** `missing` omits `predict` for a bound probe; `extra` passes it unbound. */
-  predictMode?: `missing` | `extra`
-  /** The `owns` option as the gap report reads it: a list, an empty list, a string, or a list with a non-string entry. */
-  ownsMode?: `list` | `empty` | `string` | `bad entry`
-  /** The `work` option: a bound of `WORK_RATIO`, a ratio below 1, one that is not finite, or `null`, which plain JavaScript can pass. */
-  workMode?: `bound` | `below one` | `not finite` | `null`
-  /** Runs every history on a controlled clock, where a 7 spins it. */
-  clock?: boolean
-  /** How the property holds a history's items; the array itself when absent. */
-  form?: `bigint` | `map` | `lossy` | `error` | `errors` | `boxed` | `trap`
-  /** An enumerated label with shell characters, no label at all, or one that names a framework test for the first history. */
-  labelStyle?: `shell` | `default` | `reserved-reach` | `reserved-determinism`
-  /** Registers the property inside `describe(outerSuite)`. */
-  nested?: boolean
-  /** Records -0 and 0 on alternate runs, last. */
-  zeroNoise?: boolean
-  /** Records an object whose key order alternates between runs, last. */
-  orderNoise?: boolean
-  /** Records a fresh function named `tool` on every run, last. */
-  /** What the driver records first, at checkpoint `odd`, as `{ reason }`. */
-  odd?: OddKind
-  /** A model that throws on a trace with fewer items than the history. */
-  strictModel?: boolean
-  /** A model that throws on any trace holding an item 7. */
-  sevenModel?: boolean
-  /** Records an Error whose requestId alternates between runs, last. */
-  errorNoise?: boolean
-  /** Records, last, an Error with no message and one with '' on alternate runs: the same data. */
-  emptyMessage?: boolean
-  /** On a controlled clock, throws right after a 7 spins it. */
-  throwOnSpin?: boolean
-  /** A 6 throws a null-prototype object instead of an Error. */
-  oddThrow?: boolean
-  /** A 6 throws a DOMException instead of an Error. */
-  domThrow?: boolean
-  /** Observes a live array and Map at two checkpoints, changing them between. */
-  liveNoise?: boolean
-  /** Observes a live array, then puts a Date in it. */
-  liveDate?: boolean
-  /** Observes a list from another realm, which the check compares with differs. */
-  realmCheck?: boolean
-  /** Observes an object, then changes it; the check compares what was observed. */
-  snapshotCheck?: boolean
-  /** The check compares two equal lists 20,000 links deep with differs. */
-  deepCheck?: boolean
-  /**
-   * Its file runs as a gap-report mutant copy runs: the switch
-   * `globalThis.__oracleFirstFailure` is on, so a failing unit stops at its
-   * first failure.
-   */
-  firstFailure?: boolean
-}
-
-/** One item of the synthetic language, mostly an ordinary one. */
-const syntheticItem: fc.Arbitrary<number> = fc.oneof(
-  { arbitrary: fc.integer({ min: 0, max: 2 }), weight: 6 },
-  { arbitrary: fc.constantFrom(3, 4, 6, 7), weight: 1 },
-)
-const historyOf = (item: fc.Arbitrary<number>) =>
-  fc.array(item, { minLength: 1, maxLength: 3 })
-/** The synthetic language: one to three items, mostly ordinary ones. */
-export const syntheticArbitrary: fc.Arbitrary<SyntheticHistory> =
-  historyOf(syntheticItem)
 const same = (item: number) => item
 // An unmapper sees any value; the item arbitrary judges whether it is an item.
 const unmapItem = (value: unknown) => value as number
@@ -469,6 +270,7 @@ const allStates = [`saw-0`, `saw-1`, `saw-2`]
 // thousand timers in its second.
 const controlledClock = () => useOracleClock({ maxTimers: 100 })
 const syntheticProbe = `synthetic#saw-0`
+const pairedProbe = `synthetic#saw-1`
 let nonce = 0
 let zeroes = 0
 let orders = 0
@@ -508,6 +310,8 @@ const itemOf = (failure: unknown): number => {
   return code ?? 0
 }
 let noise = 0
+let boundNoise = 0
+let pairs = 0
 // The public aroundEach boundary supplies an immutable owning test context.
 // Continuations retain it after their timeout, although Vitest's global
 // currentTestName may then name the next test. This is input provenance only:
@@ -525,18 +329,25 @@ aroundEach((runTest, { task }) => {
 })
 const owningTestName = () =>
   owningTest.getStore()?.name ?? expect.getState().currentTestName
-// The route registered for the running test, as the gap report reads it.
+// Local recording forwards the existing observers. The outer owner already
+// has the gap runner's route and work hooks installed when it imports us.
 let route: string | undefined
-globalThis.__oracleRoute = (registered) => {
-  const owner = owningTest.getStore()
-  if (owner) owner.route = registered
-  else route = registered
-}
-// The work bound registered for the running test, as the gap report reads it.
 let work: number | undefined
-globalThis.__oracleWorkBound = (ratio) => {
-  work = ratio
+function installSyntheticHooks(): void {
+  const parentRoute = globalThis.__oracleRoute
+  const parentWork = globalThis.__oracleWorkBound
+  globalThis.__oracleRoute = (registered) => {
+    parentRoute?.(registered)
+    const owner = owningTest.getStore()
+    if (owner) owner.route = registered
+    else route = registered
+  }
+  globalThis.__oracleWorkBound = (ratio) => {
+    parentWork?.(ratio)
+    work = ratio
+  }
 }
+installSyntheticHooks()
 beforeEach(() => {
   route = undefined
   work = undefined
@@ -822,13 +633,27 @@ function oddValue(kind: OddKind): unknown {
   }
 }
 
-/** A `late` spec's probe call, which arrives after its history ended. */
-function lateProbe() {
+/**
+ * A probe call that arrives after its history ended: a `late` spec's call of
+ * the probe bound to `saw-0`, which `lateCaught` work wraps in a catch that
+ * swallows what it throws and `lateFaked` work makes under a faked
+ * `queueMicrotask`, or a `noisyProbe` spec's call of a probe no state binds.
+ * A clock that a later history already faked is left alone.
+ */
+function lateProbe(probe: string, caught: boolean, faked: boolean) {
   const probing =
     typeof process === `undefined`
       ? false
       : process.env.NODE_ENV !== `production`
-  probing && globalThis.__oracleProbe?.(`synthetic#saw-0`, true)
+  const faking = faked && !vi.isFakeTimers()
+  if (faking) vi.useFakeTimers({ toFake: [`queueMicrotask`] })
+  try {
+    probing && globalThis.__oracleProbe?.(probe, true)
+  } catch (error) {
+    if (!caught) throw error
+  } finally {
+    if (faking) vi.useRealTimers()
+  }
 }
 
 /**
@@ -876,11 +701,37 @@ function syntheticDriver(
         ? false
         : process.env.NODE_ENV !== `production`
     const condition = probeCondition(spec, history)
+    // A paired spec's second bound probe comes first on every other run.
+    const pairedFirst = spec.pairedProbe === true && pairs++ % 2 === 0
+    const pairedCondition =
+      spec.pairedMode === `always`
+        ? true
+        : spec.pairedMode === `never`
+          ? false
+          : history.includes(1)
+    if (pairedFirst && spec.pairedMode !== `unreached`)
+      probing && globalThis.__oracleProbe?.(pairedProbe, pairedCondition)
     if (condition !== undefined)
-      probing && globalThis.__oracleProbe?.(`synthetic#saw-0`, condition)
-    if (spec.noisyProbe)
-      probing &&
-        globalThis.__oracleProbe?.(`synthetic#noise`, noise++ % 2 === 0)
+      probing && globalThis.__oracleProbe?.(syntheticProbe, condition)
+    if (spec.pairedProbe && !pairedFirst && spec.pairedMode !== `unreached`)
+      probing && globalThis.__oracleProbe?.(pairedProbe, pairedCondition)
+    if (spec.noisyProbe) {
+      const turn = noise++ % 2 === 0
+      probing && globalThis.__oracleProbe?.(`synthetic#noise`, turn)
+      if (turn)
+        probing && globalThis.__oracleProbe?.(`synthetic#noise-reach`, false)
+    }
+    // A determinism test of the spec, also inside an enclosing suite.
+    if (
+      spec.boundNoise &&
+      owningTestName()?.includes(`${spec.id} > determinism`)
+    ) {
+      const turn = boundNoise++ % 2 === 0
+      if (spec.boundNoise === `entry`)
+        probing && globalThis.__oracleProbe?.(syntheticProbe, turn)
+      else if (turn)
+        probing && globalThis.__oracleProbe?.(syntheticProbe, false)
+    }
     if (spec.reachVia === `observe`)
       for (const state of reachedStates(spec)(history)) observe(`reach`, state)
     // A real timer first: a clock that an earlier history released must have
@@ -936,7 +787,16 @@ function syntheticDriver(
       clock?.release()
       // Production work the driver does not await, calling its probe after
       // its history, whether the driver returns or throws.
-      if (spec.probe === `late` && history.includes(0)) setTimeout(lateProbe, 0)
+      if (spec.probe === `late` && history.includes(0))
+        setTimeout(
+          lateProbe,
+          0,
+          syntheticProbe,
+          spec.lateCaught === true,
+          spec.lateFaked === true,
+        )
+      if (spec.noisyProbe)
+        setTimeout(lateProbe, 0, `synthetic#noise`, false, false)
     }
     // Last, so a comparison of only the first observations misses it.
     if (spec.nondeterministic) observe(`nonce`, nonce++)
@@ -1005,19 +865,6 @@ function syntheticCheck(
   return pass
 }
 
-/**
- * A required difference: text that a violation's difference must contain, or
- * a pattern that it must match.
- */
-export type CalibrationDifference =
-  | `text match`
-  | `text mismatch`
-  | `pattern match`
-  | `pattern mismatch`
-  | `later text`
-  | `later pattern`
-  | `empty text`
-  | `empty pattern`
 const differences: Record<CalibrationDifference, string | RegExp> = {
   // Part of `item 0 is 3`, so only containment matches it.
   'text match': `is 3`,
@@ -1131,7 +978,12 @@ function syntheticCalibrations(
       history,
       law: kind === `wrong-law` ? `four` : `three`,
       ...required,
-      corrupt: (trace) => {
+      corrupt: (trace, plan) => {
+        if (
+          calibration.appliesTo !== undefined &&
+          !itemsOf(spec)(plan).includes(calibration.appliesTo)
+        )
+          return undefined
         if (kind === `corrupt-throws`)
           throw new Error(`synthetic corruption failed`)
         if (kind === `judge-throws`)
@@ -1217,6 +1069,9 @@ function declaredEnumerated(
 }
 
 export function syntheticProperty(spec: SyntheticSpec): void {
+  // No history owns registration work, even when this property's driver
+  // later binds the same probe. A development probe here must be silent.
+  if (spec.noisyProbe) lateProbe(syntheticProbe, false, false)
   // An ordinary child still selects its seed without ORACLE_SEED. Control
   // the host draw so observing its inputs/status does not make the outer
   // determinism check compare two different random environments.
@@ -1382,15 +1237,17 @@ export function syntheticProperty(spec: SyntheticSpec): void {
       ? {
           predict: (history: Formed) => ({
             [publicState(`saw-0`)]: items(history).includes(0),
+            ...(spec.pairedProbe
+              ? { [`saw-1`]: items(history).includes(1) }
+              : {}),
           }),
         }
       : {}),
-    ...(spec.probeBinding
+    ...(spec.probeBinding || spec.pairedSelected
       ? {
-          probeHistories:
-            spec.probeBinding === `empty`
-              ? {}
-              : {
+          probeHistories: {
+            ...(spec.probeBinding && spec.probeBinding !== `empty`
+              ? {
                   [publicState(`saw-0`)]:
                     spec.probeBinding === `null-binding`
                       ? (null as never)
@@ -1418,7 +1275,17 @@ export function syntheticProperty(spec: SyntheticSpec): void {
                                     ? { entered: null as never }
                                     : {}),
                               },
-                },
+                }
+              : {}),
+            ...(spec.pairedSelected
+              ? {
+                  [`saw-1`]: {
+                    notEntered: representedSelector(spec, { fixed: `fixed-0` }),
+                    entered: representedSelector(spec, { fixed: `fixed-1` }),
+                  },
+                }
+              : {}),
+          },
         }
       : {}),
     driver,
@@ -1457,7 +1324,7 @@ export function syntheticProperty(spec: SyntheticSpec): void {
   }
   // The last history's late probe call comes after its test; the file waits
   // for it, so the run still reports it.
-  if (spec.probe === `late`)
+  if (spec.probe === `late` || spec.noisyProbe)
     afterAll(() => new Promise((settle) => setTimeout(settle, 50)))
   const register = () => {
     if (spec.source.kind === `enumerated`) {
@@ -1495,11 +1362,14 @@ export function syntheticProperty(spec: SyntheticSpec): void {
       })
       return
     }
-    // With a probe, `saw-0` is a probe-bound state wherever it is declared.
+    // With a probe, `saw-0` is a probe-bound state wherever it is declared,
+    // and with a paired probe, so is `saw-1`.
     const declare = (state: string) =>
       spec.probe && state === `saw-0`
         ? { name: publicState(state), probe: syntheticProbe }
-        : publicState(state)
+        : spec.pairedProbe && state === `saw-1`
+          ? { name: state, probe: pairedProbe }
+          : publicState(state)
     const baseArbitrary = arbitraryOf(spec)
     const arbitrary = spec.identityHistories
       ? baseArbitrary.map(remember, (value) => value)

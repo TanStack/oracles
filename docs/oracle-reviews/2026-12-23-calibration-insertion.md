@@ -1,7 +1,7 @@
 # Calibration insertion in the framework self-oracle
 
 Base: `80e58a00a2c94edc590f76b222a47ecab97076cc`.
-Reviewed source: `packages/oracles/tests/oracle-property-self-oracle.test.ts`, Git blob `9c1d05d5b356ebbaae471cc66701910098928c12`.
+Original reviewed source: `packages/oracles/tests/oracle-property-self-oracle.test.ts`, Git blob `9c1d05d5b356ebbaae471cc66701910098928c12`.
 
 ## Preserved contract and cause
 
@@ -81,7 +81,7 @@ export npm_config_verify_deps_before_run=false
 pnpm --filter @tanstack/oracles build
 cat > packages/oracles/.scratch-calibration-focus.config.mjs <<'JS'
 import config from './vitest.oracle-framework.config.mjs'
-export default { ...config, test: { ...config.test, testNamePattern: 'calibration insertion' } }
+export default { ...config, test: { ...config.test, include: ['**/oracle-property-self-oracle-01.test.ts'], testNamePattern: 'calibration insertion' } }
 JS
 node packages/oracles/oracle-gaps/index.mjs start \
   --package packages/oracles --source src/oracle-property.ts \
@@ -109,3 +109,17 @@ ORC-014 uses the existing real Vitest receiving driver with unchanged premises.
 No runtime package behavior changes, so this test infrastructure repair has no
 release changeset. It does not claim a full framework mutation audit or change
 the existing campaign budgets. PR #495's packaging code remains separate.
+
+## Main integration, 2026-12-24
+
+Main `855b65c4` moved the shared oracle into
+`tests/oracle-property-self-oracle-suite.ts` and left registration wrappers in
+`oracle-property-self-oracle*.test.ts`. The original calibration edits were
+carried into that suite unchanged, with every added and removed line compared
+against the original reviewed patch. Main's wrapper is retained byte-for-byte.
+The merged suite blob is `31b5038c0ae22b327c8c01c52faa7c87daa0842e`.
+
+The focused gap-check baseline passes all 6 selected checks in the first
+partition, including the required generated cases, original regression, and
+wrong-history calibration. Lint, package typechecking, and build pass.
+No law, comparison, grammar bound, budget, or ownership was weakened.
