@@ -74,20 +74,26 @@ test('only guarded publication jobs enter the release queue', () => {
 // release.yml calls pr.yml when a version PR is merged, and its release job
 // needs that call to pass. A pkg.pr.new preview there is not needed, and its
 // failure blocked a release (actions run 47853743739).
-test('a merged version PR gets no preview, other passing runs do', () => {
+test('previews require uncancelled passing runs outside release merges', () => {
   const condition = pr.jobs.preview.if.replaceAll('needs.*.result', 'results')
   const runs = new Function(
     'github',
     'results',
     'always',
+    'cancelled',
     'contains',
     `return (${condition})`,
   )
-  const evaluate = (github, results = ['success', 'skipped']) =>
+  const evaluate = (
+    github,
+    results = ['success', 'skipped'],
+    cancelled = false,
+  ) =>
     runs(
       github,
       results,
       () => true,
+      () => cancelled,
       (list, item) => list.includes(item),
     )
   assert.equal(
@@ -99,6 +105,14 @@ test('a merged version PR gets no preview, other passing runs do', () => {
     true,
   )
   assert.equal(evaluate({ event_name: 'push', event: {} }), true)
+  assert.equal(
+    evaluate(
+      { event_name: 'pull_request', event: { action: 'synchronize' } },
+      ['success', 'success'],
+      true,
+    ),
+    false,
+  )
   assert.equal(
     evaluate({ event_name: 'push', event: {} }, ['success', 'failure']),
     false,
