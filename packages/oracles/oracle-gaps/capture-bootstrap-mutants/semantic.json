@@ -1,0 +1,34 @@
+[
+  {
+    "id": "fail-on-completed-event-during-setup",
+    "source": "oracle-gaps/capture-setup.mjs",
+    "find": "if (key !== null && (!inTest || key !== childOwner)) continue",
+    "replace": "if (key !== null && !inTest) throw new ReferenceError(\"Cannot access 'inTest' before initialization\");\n      if (key !== null && key !== childOwner) continue",
+    "intent": "A pending event from a completed execution fails capture setup instead of being discarded, reproducing the original initialization failure.",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "late-infect-enters-next-execution",
+    "source": "oracle-gaps/capture-setup.mjs",
+    "find": "if (key !== null && (!inTest || key !== childOwner)) continue",
+    "replace": "if (key !== null && (!inTest || key !== childOwner) && event[2] !== `infect`) continue",
+    "intent": "Admit stale infect events from a completed execution into the current owner, breaking launch ownership.",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "late-calls-enters-next-execution",
+    "source": "oracle-gaps/capture-setup.mjs",
+    "find": "if (key !== null && (!inTest || key !== childOwner)) continue",
+    "replace": "if (key !== null && (!inTest || key !== childOwner) && event[2] !== `calls`) continue",
+    "intent": "Admit stale calls events from a completed execution into the current owner, breaking launch ownership.",
+    "author": "Codex (oracle author; self-generated)"
+  },
+  {
+    "id": "late-outcome-enters-next-execution",
+    "source": "oracle-gaps/capture-setup.mjs",
+    "find": "if (key !== null && (!inTest || key !== childOwner)) continue",
+    "replace": "if (key !== null && (!inTest || key !== childOwner) && event[2] !== `outcome`) continue",
+    "intent": "Admit stale outcome events from a completed execution into the current owner, breaking launch ownership.",
+    "author": "Codex (oracle author; self-generated)"
+  }
+]
