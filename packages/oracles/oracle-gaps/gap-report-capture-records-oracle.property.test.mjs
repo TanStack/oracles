@@ -18,6 +18,8 @@
  * history contains two files, so reset witnesses stand alone. The input model
  * predicts semantic sets/counts; the hash relation never imports the renderer.
  * Getter side effects must stay absent from capture's accessor rendering.
+ * Child events from a completed execution can arrive while the next capture
+ * installs its input listener. They remain outside both current test rows.
  *
  * Values are integers 0..8 and bounded arrays/records/accessors containing them.
  * Clock/idle/cut behavior, exotic values, native children, UUID normalization
@@ -739,6 +741,7 @@ oracleProperty({
 // Decoys for all six child fields distinguish lexical local capture context
 // from a later shared environment, including absent and configured options.
 const childHistories = fc.record({
+  startup: fc.constantFrom(`none`, `hit`, `infect`, `calls`, `cut`, `outcome`),
   duplicate: fc.boolean(),
   late: fc.boolean(),
   cut: fc.boolean(),
@@ -763,7 +766,7 @@ async function childDriver(h, observe) {
   const wrapper = join(dir, `harness`, `wrapper.mjs`)
   writeFileSync(
     wrapper,
-    `import {beforeEach} from 'vitest';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});await import('./capture-setup.mjs');`,
+    `import {beforeEach} from 'vitest';import {writeFileSync} from 'node:fs';import {threadId} from 'node:worker_threads';globalThis.__childBefore=[];globalThis.__childContexts=[];beforeEach(()=>{globalThis.__childBefore.push(process.env.ORACLE_GAPS_CHILD_TEST!==undefined)});${h.startup === `none` ? `` : `writeFileSync(${JSON.stringify(join(dir, `harness`, `child-writes-`))}+process.pid+'-'+threadId+'-'+((globalThis.__oracleGapsCopies??0)+1)+'.log',JSON.stringify(['M','completed:'+${h.id},${JSON.stringify(h.startup)},${h.id + 400},true])+'\\n');`}await import('./capture-setup.mjs');`,
   )
   context.invalidateFile(posix(wrapper))
   const childSources = h.manifest ? join(dir, `child-sources.json`) : undefined
@@ -818,25 +821,6 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
       cuts: rows.filter((r) => r.spin).length,
     })
   } catch (error) {
-    process.stderr.write(
-      `child ownership fixture failure: ` +
-        JSON.stringify(
-          {
-            history: h,
-            unhandledErrors: runResult?.unhandledErrors,
-            modules: runResult?.testModules.map((module) => ({
-              errors: module.errors(),
-              tests: [...module.children.allTests()].map((test) => ({
-                name: test.name,
-                result: test.result(),
-              })),
-            })),
-          },
-          null,
-          2,
-        ) +
-        `\n`,
-    )
     // A deadline only rejects the wait. Retire the still-running lab before
     // another history can reuse its files or pending Vitest context.
     try {
@@ -850,7 +834,25 @@ afterAll(()=>writeFileSync(${JSON.stringify(output)},JSON.stringify({before:glob
         },
       )
     }
-    throw error
+    const nested = [
+      ...(runResult?.unhandledErrors ?? []),
+      ...(runResult?.testModules.flatMap((module) => [
+        ...module.errors(),
+        ...[...module.children.allTests()].flatMap(
+          (test) => test.result().errors ?? [],
+        ),
+      ]) ?? []),
+    ]
+    observe(`children`, {
+      error: String(error).replaceAll(dir, `<fixture>`),
+      nested: nested.map((failure) => ({
+        name: failure?.name ?? `Error`,
+        message: String(failure?.message ?? failure).replaceAll(
+          dir,
+          `<fixture>`,
+        ),
+      })),
+    })
   } finally {
     // Only a successful run keeps this lab. A retired lab owns no wrapper
     // for the next history to restore, even if closing it also failed.
@@ -882,6 +884,16 @@ oracleProperty({
     bases: 1,
     fixedSeeds: [20261210],
     constructed: [
+      {
+        name: `capture setup without a pending completion`,
+        enters: [`capture setup without a pending completion`],
+        build: (h) => ({ ...h, startup: `none` }),
+      },
+      {
+        name: `late completion during capture setup`,
+        enters: [`late completion during capture setup`],
+        build: (h) => ({ ...h, startup: `hit` }),
+      },
       {
         name: `same name late completion`,
         enters: [`same-name late`],
@@ -926,6 +938,8 @@ oracleProperty({
       },
     ],
     states: [
+      `capture setup without a pending completion`,
+      `late completion during capture setup`,
       `same-name late`,
       `different-name late`,
       `final cut`,
@@ -949,6 +963,9 @@ oracleProperty({
   }),
   driver: childDriver,
   reached: (h) => [
+    h.startup === `none`
+      ? `capture setup without a pending completion`
+      : `late completion during capture setup`,
     ...(h.late && !h.cut
       ? [h.duplicate ? `same-name late` : `different-name late`]
       : []),

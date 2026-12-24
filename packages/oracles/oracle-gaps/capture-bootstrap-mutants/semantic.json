@@ -1,0 +1,10 @@
+[
+  {
+    "id": "fail-on-completed-event-during-setup",
+    "source": "oracle-gaps/capture-setup.mjs",
+    "find": "if (key !== null && (!inTest || key !== childOwner)) continue",
+    "replace": "if (key !== null && !inTest) throw new ReferenceError(\"Cannot access 'inTest' before initialization\");\n      if (key !== null && key !== childOwner) continue",
+    "intent": "A pending event from a completed execution fails capture setup instead of being discarded, reproducing the original initialization failure.",
+    "author": "Codex (oracle author; self-generated)"
+  }
+]
