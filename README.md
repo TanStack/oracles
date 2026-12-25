@@ -30,6 +30,10 @@ The skill installs the latest npm release of `@tanstack/oracles`. JavaScript
 and TypeScript have the strongest integration today. Oracles can already be
 used with other languages, and porting the full toolkit to them is a top priority.
 
+An oracle can also use a finite `.tla` or `.tla.ts` specification as its
+executable model through the experimental
+[`@tanstack/oracles/tla` adapter](packages/oracles/docs/tla-models.md).
+
 <details>
 <summary>Tooling and contributor reference</summary>
 

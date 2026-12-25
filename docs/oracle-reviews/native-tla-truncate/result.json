@@ -1,0 +1,614 @@
+{
+  "dbCommit": "ff10ca7f170f676d0df5440db5b8cf8036912be4",
+  "oraclesBaseCommit": "80e58a00a2c94edc590f76b222a47ecab97076cc",
+  "engine": "tla@0.0.24",
+  "inputHashes": {
+    "packages/db/tests/truncate-readiness-oracle.test.ts": "fb74f5b7fb15546f8f7039c0d7d941b3ead767f3d16aa7e6166d46420a64bf80",
+    "review-evidence/cache-receipt-tla/ReceiptSettlement.tla": "946e54b60e27d855f8b1375a809565d3a4bb9fc76693493baf0f55f0f06523de"
+  },
+  "native": {
+    "mode": "native",
+    "histories": 63,
+    "compared": 63,
+    "checkpoints": 324,
+    "byFamily": {
+      "replacement": 54,
+      "reentrant": 9
+    },
+    "statistics": {
+      "replacement-false": {
+        "states": 14,
+        "transitions": 38
+      },
+      "replacement-true": {
+        "states": 17,
+        "transitions": 41
+      },
+      "reentrant-false": {
+        "states": 7,
+        "transitions": 13
+      }
+    },
+    "reach": {
+      "actual": 18,
+      "predicted": 18
+    },
+    "legacyCalls": {
+      "expectedReplacementStatus": 0,
+      "expectedLaterStatus": 0,
+      "expectReplacementStatus": 0,
+      "expectReentrantStatuses": 0
+    },
+    "allLegacyCalls": {
+      "expectedReplacementStatus": 0,
+      "expectedLaterStatus": 0,
+      "expectReplacementStatus": 0,
+      "expectReentrantStatuses": 0
+    },
+    "traceDigest": "e1d9c44f1e52f9004f909da3b6c28b8f4c4cfa476ca41cd50e9dfe1d28ffa59e"
+  },
+  "audit": {
+    "mode": "audit",
+    "histories": 63,
+    "compared": 63,
+    "checkpoints": 324,
+    "byFamily": {
+      "replacement": 54,
+      "reentrant": 9
+    },
+    "reach": {
+      "actual": 18,
+      "predicted": 18
+    },
+    "legacyCalls": {
+      "expectedReplacementStatus": 54,
+      "expectedLaterStatus": 54,
+      "expectReplacementStatus": 108,
+      "expectReentrantStatuses": 9
+    },
+    "allLegacyCalls": {
+      "expectedReplacementStatus": 57,
+      "expectedLaterStatus": 55,
+      "expectReplacementStatus": 112,
+      "expectReentrantStatuses": 9
+    },
+    "traceDigest": "e1d9c44f1e52f9004f909da3b6c28b8f4c4cfa476ca41cd50e9dfe1d28ffa59e"
+  },
+  "calibrations": [
+    {
+      "name": "replacement-false: committed",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: publicationsAgree",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: initialError",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: rows",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement rows",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: status",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "settled status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: size",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "later replacement rows",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: committed",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: publicationsAgree",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: initialError",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: rows",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement rows",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: optimisticValue",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "held optimistic row",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: status",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "settled status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: size",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "later replacement rows",
+      "verdict": "violation"
+    },
+    {
+      "name": "reentrant-false: entered",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "reentrant"
+      },
+      "checkpoint": "reentrant entry",
+      "verdict": "violation"
+    },
+    {
+      "name": "reentrant-false: committed",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "reentrant"
+      },
+      "checkpoint": "reentrant batch status",
+      "verdict": "violation"
+    },
+    {
+      "name": "reentrant-false: statuses",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "reentrant"
+      },
+      "checkpoint": "reentrant batch status",
+      "verdict": "violation"
+    },
+    {
+      "name": "reentrant-false: keys",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "reentrant"
+      },
+      "checkpoint": "reentrant batch rows",
+      "verdict": "violation"
+    }
+  ],
+  "checkpointControls": [
+    {
+      "name": "replacement-false: replacement status",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: replacement rows",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement rows",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: settled status",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "settled status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: later replacement status",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "later replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-false: later replacement rows",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "later replacement rows",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: replacement status",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: replacement rows",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement rows",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: held optimistic row",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "held optimistic row",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: settled status",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "settled status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: later replacement status",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "later replacement status",
+      "verdict": "violation"
+    },
+    {
+      "name": "replacement-true: later replacement rows",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "checkpoint": "later replacement rows",
+      "verdict": "violation"
+    },
+    {
+      "name": "reentrant-false: reentrant entry",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "reentrant"
+      },
+      "checkpoint": "reentrant entry",
+      "verdict": "violation"
+    },
+    {
+      "name": "reentrant-false: reentrant batch status",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "reentrant"
+      },
+      "checkpoint": "reentrant batch status",
+      "verdict": "violation"
+    },
+    {
+      "name": "reentrant-false: reentrant batch rows",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "reentrant"
+      },
+      "checkpoint": "reentrant batch rows",
+      "verdict": "violation"
+    }
+  ],
+  "compatibilityControls": [
+    {
+      "group": "replacement-false",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "control": "publication count is unconstrained",
+      "count": 0,
+      "verdict": {
+        "kind": "pass"
+      }
+    },
+    {
+      "group": "replacement-false",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "control": "publication count is unconstrained",
+      "count": 1,
+      "verdict": {
+        "kind": "pass"
+      }
+    },
+    {
+      "group": "replacement-false",
+      "cell": {
+        "status": "loading",
+        "held": false,
+        "family": "replacement"
+      },
+      "control": "publication count is unconstrained",
+      "count": 3,
+      "verdict": {
+        "kind": "pass"
+      }
+    },
+    {
+      "group": "replacement-true",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "control": "publication count is unconstrained",
+      "count": 0,
+      "verdict": {
+        "kind": "pass"
+      }
+    },
+    {
+      "group": "replacement-true",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "control": "publication count is unconstrained",
+      "count": 1,
+      "verdict": {
+        "kind": "pass"
+      }
+    },
+    {
+      "group": "replacement-true",
+      "cell": {
+        "status": "loading",
+        "held": true,
+        "family": "replacement"
+      },
+      "control": "publication count is unconstrained",
+      "count": 3,
+      "verdict": {
+        "kind": "pass"
+      }
+    }
+  ],
+  "originalControls": [
+    {
+      "name": "run never fails",
+      "cell": {
+        "status": "error",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement status",
+      "verdict": {
+        "kind": "violation",
+        "checkpoint": "replacement status",
+        "difference": "no allowed TLA model path permits this observation",
+        "law": "truncate conforms to TLA",
+        "values": {
+          "actual": {
+            "committed": "ready",
+            "publicationsAgree": true,
+            "initialError": false
+          },
+          "expected": [
+            {
+              "committed": "error",
+              "publicationsAgree": true,
+              "initialError": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "later replacement publishes ready",
+      "cell": {
+        "status": "error",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "later replacement status",
+      "verdict": {
+        "kind": "violation",
+        "checkpoint": "later replacement status",
+        "difference": "no allowed TLA model path permits this observation",
+        "law": "truncate conforms to TLA",
+        "values": {
+          "actual": {
+            "committed": "error",
+            "publicationsAgree": false
+          },
+          "expected": [
+            {
+              "committed": "error",
+              "publicationsAgree": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "replacement keeps initial rows",
+      "cell": {
+        "status": "error",
+        "held": false,
+        "family": "replacement"
+      },
+      "checkpoint": "replacement rows",
+      "verdict": {
+        "kind": "violation",
+        "checkpoint": "replacement rows",
+        "difference": "no allowed TLA model path permits this observation",
+        "law": "truncate conforms to TLA",
+        "values": {
+          "actual": {
+            "rows": [
+              {
+                "id": 1,
+                "value": "initial"
+              }
+            ]
+          },
+          "expected": [
+            {
+              "rows": [
+                {
+                  "id": 3,
+                  "value": "replacement"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "formalControls": [
+    {
+      "family": "replacement",
+      "held": false,
+      "control": "original StartRecovery reaches bracket",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): PreparedCutUnreachable"
+    },
+    {
+      "family": "replacement",
+      "held": true,
+      "control": "original StartRecovery reaches bracket",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): PreparedCutUnreachable"
+    },
+    {
+      "family": "reentrant",
+      "held": false,
+      "control": "original StartRecovery reaches bracket",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): PreparedCutUnreachable"
+    },
+    {
+      "flag": "HoldTruncate",
+      "invariant": "TruncateVisibleOnAcceptance",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): TruncateVisibleOnAcceptance"
+    },
+    {
+      "flag": "DelayAcceptanceSignal",
+      "invariant": "AcceptedSignalFollowsAcceptance",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): AcceptedSignalFollowsAcceptance"
+    }
+  ],
+  "publicationEvidence": {
+    "cell": {
+      "status": "error",
+      "held": true,
+      "family": "replacement"
+    },
+    "publications": [
+      {
+        "checkpoint": "replacement status",
+        "committed": "error",
+        "observed": ["error"]
+      },
+      {
+        "checkpoint": "later replacement status",
+        "committed": "error",
+        "observed": ["error"]
+      }
+    ]
+  },
+  "executionErrors": 0
+}

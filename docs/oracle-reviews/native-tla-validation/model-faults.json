@@ -1,0 +1,86 @@
+[
+  {
+    "name": "revive-failed-run",
+    "base": "replacement-unheld",
+    "find": "IF before = \"error\" THEN \"error\"",
+    "replace": "IF before = \"error\" THEN \"ready\"",
+    "violation": "FailedRunRemainsError"
+  },
+  {
+    "name": "ignore-preserve",
+    "base": "replacement-unheld",
+    "find": "ELSE IF last = \"preserve\" THEN before ELSE \"ready\"",
+    "replace": "ELSE \"ready\"",
+    "violation": "PreserveIntentKeepsStatus"
+  },
+  {
+    "name": "use-first-intent",
+    "base": "replacement-unheld",
+    "find": "status' = ReplacementStatus(before, last)",
+    "replace": "status' = ReplacementStatus(before, first)",
+    "violation": "ReadyIntentMakesReady"
+  },
+  {
+    "name": "use-first-reentrant",
+    "base": "reentrant",
+    "find": "status' = ReplacementStatus(\"loading\", last)",
+    "replace": "status' = ReplacementStatus(\"loading\", first)",
+    "violation": "ReentrantFinalIntent"
+  },
+  {
+    "name": "later-revives-error",
+    "base": "replacement-unheld",
+    "find": "status' = ReplacementStatus(status, \"default\")",
+    "replace": "status' = \"ready\"",
+    "violation": "ErrorIsTerminal"
+  },
+  {
+    "name": "keep-old-rows",
+    "base": "replacement-unheld",
+    "find": "THEN <<<<3, \"replacement\">>>> ELSE",
+    "replace": "THEN <<<<1, \"initial\">>>> ELSE",
+    "violation": "ReplacementRowsApply"
+  },
+  {
+    "name": "drop-held-row",
+    "base": "replacement-held",
+    "find": "THEN \"optimistic\" ELSE \"absent\"",
+    "replace": "THEN \"absent\" ELSE \"absent\"",
+    "violation": "HeldOptimisticRowSurvives"
+  },
+  {
+    "name": "keep-later-row",
+    "base": "replacement-unheld",
+    "find": "[] OTHER -> [size |-> 0]",
+    "replace": "[] OTHER -> [size |-> 1]",
+    "violation": "LaterReplacementIsEmpty"
+  },
+  {
+    "name": "wrong-publication",
+    "base": "replacement-unheld",
+    "find": "publicationsAgree |-> s.truncate = \"visible\"",
+    "replace": "publicationsAgree |-> FALSE",
+    "violation": "ReplacementPublicationsAgree"
+  },
+  {
+    "name": "miss-reentrant-entry",
+    "base": "reentrant",
+    "find": "stage = 1 -> [entered |-> s.truncate = \"visible\"]",
+    "replace": "stage = 1 -> [entered |-> FALSE]",
+    "violation": "ReentrantEntered"
+  },
+  {
+    "name": "duplicate-ready-event",
+    "base": "reentrant",
+    "find": "ELSE <<\"ready\">>]",
+    "replace": "ELSE <<\"ready\", \"ready\">>]",
+    "violation": "ReentrantStatusSequence"
+  },
+  {
+    "name": "keep-wrong-key",
+    "base": "reentrant",
+    "find": "[] OTHER -> [keys |-> <<3>>]",
+    "replace": "[] OTHER -> [keys |-> <<2>>]",
+    "violation": "ReentrantFinalRows"
+  }
+]

@@ -34,6 +34,12 @@
         "default": "./dist/esm/index.js"
       }
     },
+    "./tla": {
+      "import": {
+        "types": "./dist/esm/tla.d.ts",
+        "default": "./dist/esm/tla.js"
+      }
+    },
     "./route": {
       "import": {
         "types": "./dist/esm/route.d.ts",
@@ -84,11 +90,18 @@
   },
   "peerDependencies": {
     "fast-check": "^4.0.0",
+    "tla": "0.0.24",
     "vitest": "^4.1.0 || ^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "tla": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@fast-check/vitest": "^0.5.0",
     "fast-check": "^4.10.2",
+    "tla": "0.0.24",
     "typescript-for-tanstack-oracles": "npm:typescript@^5.9.2",
     "vitest": "^4.1.12"
   },

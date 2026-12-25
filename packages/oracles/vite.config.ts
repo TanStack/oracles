@@ -104,7 +104,12 @@ export default defineConfig(async ({ command }) =>
     ? mergeConfig(
         testConfig,
         (await import(`@tanstack/vite-config`)).tanstackViteConfig({
-          entry: [`./src/index.ts`, `./src/route.ts`],
+          entry: [
+            `./src/index.ts`,
+            `./src/route.ts`,
+            `./src/tla.ts`,
+            `./src/oracle-tla-worker.js`,
+          ],
           srcDir: `./src`,
         }),
       )

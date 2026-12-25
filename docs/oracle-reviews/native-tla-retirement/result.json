@@ -1,0 +1,619 @@
+{
+  "dbCommit": "ff10ca7f170f676d0df5440db5b8cf8036912be4",
+  "engine": "tla@0.0.24",
+  "inputHashes": {
+    "review-evidence/deletion-tla/retirement_oracle.tla": "022908fa65f28d9e368f0c42d0806f2c873628e55b792142cdec84c975e2a749",
+    "packages/db/tests/indexed-db/retirement-oracle.test.ts": "cb8e1783b29f28e8c74662488717d5b352274a7ef921765d18bf9de095038ac1",
+    "packages/db/tests/indexed-db/retirement-support.ts": "c136f6b8cff171ec158ec82705b8bdcf3d09a1e70c6723ed6715519e559fbf42",
+    "packages/db/tests/indexed-db/harness.ts": "c5dbaaab483dbb0260e224e68d47ed731738bdc21b647a1df4e8061c0199826a"
+  },
+  "property": "indexeddb.retirement-accepted-publication",
+  "native": {
+    "mode": "native",
+    "histories": 9,
+    "compared": 9,
+    "checkpoints": 81,
+    "legacyApplyCalls": 0,
+    "statistics": {
+      "insert": {
+        "states": 24,
+        "transitions": 23
+      },
+      "update": {
+        "states": 24,
+        "transitions": 23
+      },
+      "delete": {
+        "states": 24,
+        "transitions": 23
+      }
+    },
+    "traceDigest": "96896237821d832c06e7447c05f4c6917f1b69d84e82acea56b018ce60f7351f"
+  },
+  "audit": {
+    "mode": "audit",
+    "histories": 9,
+    "compared": 9,
+    "checkpoints": 81,
+    "legacyApplyCalls": 36,
+    "traceDigest": "96896237821d832c06e7447c05f4c6917f1b69d84e82acea56b018ce60f7351f"
+  },
+  "calibrations": [
+    {
+      "name": "lost operation effect",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "wrong row value",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "wrong key type",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "extra user field",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "missing row",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "duplicate row",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "premature caller success",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "caller after acceptance",
+      "verdict": "violation"
+    },
+    {
+      "name": "lost caller success",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "caller after settlement",
+      "verdict": "violation"
+    },
+    {
+      "name": "recovered closed status",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "name": "missing retirement event",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "name": "later status recovery",
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "closed connection 2",
+      "verdict": "violation"
+    },
+    {
+      "name": "lost operation effect",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "wrong row value",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "wrong key type",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "extra user field",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "missing row",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "duplicate row",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "premature caller success",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "caller after acceptance",
+      "verdict": "violation"
+    },
+    {
+      "name": "lost caller success",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "caller after settlement",
+      "verdict": "violation"
+    },
+    {
+      "name": "recovered closed status",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "name": "missing retirement event",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "name": "later status recovery",
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "closed connection 2",
+      "verdict": "violation"
+    },
+    {
+      "name": "lost operation effect",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "wrong row value",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "wrong key type",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "extra user field",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "missing row",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "duplicate row",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "name": "premature caller success",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "caller after acceptance",
+      "verdict": "violation"
+    },
+    {
+      "name": "lost caller success",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "caller after settlement",
+      "verdict": "violation"
+    },
+    {
+      "name": "recovered closed status",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "name": "missing retirement event",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "name": "later status recovery",
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "closed connection 2",
+      "verdict": "violation"
+    }
+  ],
+  "checkpointControls": [
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted source remains queued",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "caller after acceptance",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "native already committed",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "caller after settlement",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "accepted work survives closure",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "confirmation and optimistic drop",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "insert"
+      },
+      "checkpoint": "closed connection 2",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted source remains queued",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "caller after acceptance",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "native already committed",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "caller after settlement",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "accepted work survives closure",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "confirmation and optimistic drop",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "update"
+      },
+      "checkpoint": "closed connection 2",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted source remains queued",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "caller after acceptance",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "native already committed",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "closed connection 1",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "caller after settlement",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted work precedes caller",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "accepted work survives closure",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "confirmation and optimistic drop",
+      "verdict": "violation"
+    },
+    {
+      "cell": {
+        "reason": "explicit",
+        "kind": "delete"
+      },
+      "checkpoint": "closed connection 2",
+      "verdict": "violation"
+    }
+  ],
+  "compatibilityControls": [
+    {
+      "kind": "insert",
+      "control": "undefined optional property equals absence",
+      "verdict": {
+        "kind": "pass"
+      }
+    },
+    {
+      "kind": "update",
+      "control": "undefined optional property equals absence",
+      "verdict": {
+        "kind": "pass"
+      }
+    },
+    {
+      "kind": "delete",
+      "control": "undefined optional property equals absence",
+      "verdict": {
+        "kind": "pass"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "kind": "insert",
+      "control": "accepted starting cut is reachable through original actions",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): AcceptedCutUnreachable"
+    },
+    {
+      "kind": "update",
+      "control": "accepted starting cut is reachable through original actions",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): AcceptedCutUnreachable"
+    },
+    {
+      "kind": "delete",
+      "control": "accepted starting cut is reachable through original actions",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): AcceptedCutUnreachable"
+    },
+    {
+      "fault": "dropAccepted",
+      "invariant": "AcceptedWorkIsAccountedFor",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): AcceptedWorkIsAccountedFor"
+    },
+    {
+      "fault": "rejectCommitted",
+      "invariant": "TruthfulSettlement",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): TruthfulSettlement"
+    },
+    {
+      "fault": "explicitClose",
+      "invariant": "ClosedConnectionsDoNotBecomeReady",
+      "rejected": "Error: TLA model: preparation failed (invariant-violation): ClosedConnectionsDoNotBecomeReady"
+    }
+  ],
+  "aliasDiagnostic": {
+    "outcome": "prepared with diagnostic data",
+    "fields": ["value", "_ALIASEvalError"],
+    "diagnostic": "\"Attempted to check equality of string \\\"anchor\\\" with non-string:\\n1\""
+  },
+  "executionErrors": 0
+}

@@ -1,0 +1,325 @@
+{
+  "dbCommit": "2a58e5947b0b5c5b4c562e3c7a987c6420149103",
+  "engine": "tla@0.0.24",
+  "native": {
+    "mode": "native",
+    "histories": 946,
+    "compared": 946,
+    "checkpoints": 5544,
+    "oldPredictions": 0,
+    "traceDigest": "87332fee039d5724b68fc75dff38079a60b7a6def8fe9892312b0625bb4fada2",
+    "statistics": {
+      "direct": {
+        "states": 830,
+        "transitions": 829
+      },
+      "find-one": {
+        "states": 427,
+        "transitions": 426
+      },
+      "ordered": {
+        "states": 143,
+        "transitions": 142
+      },
+      "include": {
+        "states": 250,
+        "transitions": 249
+      },
+      "join": {
+        "states": 826,
+        "transitions": 825
+      },
+      "eager-root": {
+        "states": 81,
+        "transitions": 80
+      },
+      "eager-default": {
+        "states": 33,
+        "transitions": 32
+      }
+    },
+    "reachCounts": {
+      "held replay after same-turn initial fulfillment": 12,
+      "direct replay settled with aborted initial transport unresolved": 24,
+      "joined replay settled with aborted initial transport unresolved": 24,
+      "reload settled after replacing a held initial replay": 24,
+      "direct replay replaces a reentrant literal initial acquisition": 2,
+      "joined replay replaces a reentrant literal initial acquisition": 2
+    },
+    "calibrations": [
+      {
+        "field": "ready",
+        "cell": {
+          "consumer": "live-query",
+          "shape": "direct",
+          "steps": ["change", "source-ready", "deliver", "settle"],
+          "history": "change \u2192 source-ready \u2192 deliver \u2192 settle"
+        },
+        "checkpoint": "step 0",
+        "verdict": {
+          "kind": "violation",
+          "checkpoint": "step 0",
+          "difference": "no allowed TLA model path permits this observation",
+          "law": "Model D follows TLA",
+          "values": {
+            "actual": {
+              "ready": true,
+              "preloadSettled": false,
+              "postIds": [],
+              "acquisitions": 1
+            },
+            "expected": [
+              {
+                "ready": false,
+                "preloadSettled": false,
+                "postIds": [],
+                "acquisitions": 1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "field": "preloadSettled",
+        "cell": {
+          "consumer": "live-query",
+          "shape": "direct",
+          "steps": ["change", "source-ready", "deliver", "settle"],
+          "history": "change \u2192 source-ready \u2192 deliver \u2192 settle"
+        },
+        "checkpoint": "step 0",
+        "verdict": {
+          "kind": "violation",
+          "checkpoint": "step 0",
+          "difference": "no allowed TLA model path permits this observation",
+          "law": "Model D follows TLA",
+          "values": {
+            "actual": {
+              "ready": false,
+              "preloadSettled": true,
+              "postIds": [],
+              "acquisitions": 1
+            },
+            "expected": [
+              {
+                "ready": false,
+                "preloadSettled": false,
+                "postIds": [],
+                "acquisitions": 1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "field": "acquisitions",
+        "cell": {
+          "consumer": "live-query",
+          "shape": "direct",
+          "steps": ["change", "source-ready", "deliver", "settle"],
+          "history": "change \u2192 source-ready \u2192 deliver \u2192 settle"
+        },
+        "checkpoint": "step 0",
+        "verdict": {
+          "kind": "violation",
+          "checkpoint": "step 0",
+          "difference": "no allowed TLA model path permits this observation",
+          "law": "Model D follows TLA",
+          "values": {
+            "actual": {
+              "ready": false,
+              "preloadSettled": false,
+              "postIds": [],
+              "acquisitions": 2
+            },
+            "expected": [
+              {
+                "ready": false,
+                "preloadSettled": false,
+                "postIds": [],
+                "acquisitions": 1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "field": "twinDisagreement",
+        "cell": {
+          "consumer": "live-query",
+          "shape": "direct",
+          "steps": ["change", "source-ready", "deliver", "settle"],
+          "history": "change \u2192 source-ready \u2192 deliver \u2192 settle"
+        },
+        "checkpoint": "step 0",
+        "verdict": {
+          "kind": "violation",
+          "checkpoint": "step 0",
+          "difference": "no allowed TLA model path permits this observation",
+          "law": "Model D follows TLA",
+          "values": {
+            "actual": {
+              "ready": false,
+              "preloadSettled": false,
+              "postIds": [],
+              "acquisitions": 1,
+              "twinDisagreement": {}
+            },
+            "expected": [
+              {
+                "ready": false,
+                "preloadSettled": false,
+                "postIds": [],
+                "acquisitions": 1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "field": "postIds",
+        "cell": {
+          "consumer": "live-query",
+          "shape": "direct",
+          "steps": ["change", "source-ready", "deliver", "settle"],
+          "history": "change \u2192 source-ready \u2192 deliver \u2192 settle"
+        },
+        "checkpoint": "step 1",
+        "verdict": {
+          "kind": "violation",
+          "checkpoint": "step 1",
+          "difference": "no allowed TLA model path permits this observation",
+          "law": "Model D follows TLA",
+          "values": {
+            "actual": {
+              "ready": false,
+              "preloadSettled": false,
+              "postIds": [4, 999],
+              "acquisitions": 1
+            },
+            "expected": [
+              {
+                "ready": false,
+                "preloadSettled": false,
+                "postIds": [4],
+                "acquisitions": 1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "field": "enteredPostIds",
+        "cell": {
+          "consumer": "effect",
+          "shape": "direct",
+          "steps": ["source-ready", "deliver", "settle", "change"],
+          "history": "source-ready \u2192 deliver \u2192 settle \u2192 change"
+        },
+        "checkpoint": "step 4",
+        "verdict": {
+          "kind": "violation",
+          "checkpoint": "step 4",
+          "difference": "no allowed TLA model path permits this observation",
+          "law": "Model D follows TLA",
+          "values": {
+            "actual": {
+              "enteredPostIds": [4, 999],
+              "otherEvents": 0,
+              "acquisitions": 1
+            },
+            "expected": [
+              {
+                "enteredPostIds": [4],
+                "otherEvents": 0,
+                "acquisitions": 1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "field": "resolvedIds",
+        "cell": {
+          "consumer": "query-once",
+          "shape": "direct",
+          "steps": ["change", "source-ready", "deliver", "settle"],
+          "history": "change \u2192 source-ready \u2192 deliver \u2192 settle"
+        },
+        "checkpoint": "step 4",
+        "verdict": {
+          "kind": "violation",
+          "checkpoint": "step 4",
+          "difference": "no allowed TLA model path permits this observation",
+          "law": "Model D follows TLA",
+          "values": {
+            "actual": {
+              "resolvedIds": [2, 4, 999],
+              "acquisitions": 1
+            },
+            "expected": [
+              {
+                "resolvedIds": [2, 4],
+                "acquisitions": 1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "field": "otherEvents",
+        "cell": {
+          "consumer": "effect",
+          "shape": "join",
+          "steps": ["rekey", "source-ready", "deliver", "settle", "change"],
+          "history": "rekey \u2192 source-ready \u2192 deliver \u2192 settle \u2192 change"
+        },
+        "checkpoint": "step 5",
+        "verdict": {
+          "kind": "violation",
+          "checkpoint": "step 5",
+          "difference": "no allowed TLA model path permits this observation",
+          "law": "Model D follows TLA",
+          "values": {
+            "actual": {
+              "enteredPostIds": [4],
+              "otherEvents": 2,
+              "acquisitions": 1
+            },
+            "expected": [
+              {
+                "enteredPostIds": [4],
+                "otherEvents": 1,
+                "acquisitions": 1
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "controls": [
+      {
+        "shape": "direct",
+        "flag": "OldRule",
+        "invariant": "ReadyWhenCovered",
+        "rejected": "Error: TLA model: preparation failed (invariant-violation): ReadyWhenCovered"
+      },
+      {
+        "shape": "eager-root",
+        "flag": "IgnoreEager",
+        "invariant": "ReadyMeansCovered",
+        "rejected": "Error: TLA model: preparation failed (invariant-violation): ReadyMeansCovered"
+      }
+    ]
+  },
+  "audit": {
+    "mode": "audit",
+    "histories": 946,
+    "compared": 946,
+    "checkpoints": 5544,
+    "oldPredictions": 5544,
+    "traceDigest": "87332fee039d5724b68fc75dff38079a60b7a6def8fe9892312b0625bb4fada2"
+  },
+  "mismatches": 0,
+  "executionErrors": 0
+}
