@@ -171,6 +171,8 @@ Wait for the developer only when you need their input:
   way first
 - whether to finish setting up the repository for oracles, when they want to
   keep the work (a commit, or a pull request)
+- whether to remove or replace production code that no confirmed bug
+  requires, beyond line-level dead code (`oracles-design` step 8)
 
 Between those points, keep working, and keep telling them what you are doing.
 
